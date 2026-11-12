@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+check_nginx_active.py - Nginx 运行状态检测脚本（并行优化版）
+
+功能：
+1. 自动从 utils.py 加载 Ansible inventory 中的 nginx 相关分组。
+2. 采用优先匹配具体子组并记录已检查 IP 的策略，彻底消除重复输出。
+3. 并行远程检测 Nginx 进程存活及端口监听状态。
+
+状态码（与 check_files / check_nacos 一致）：
+    "1" 正常 —— 进程在跑且配置的端口全部监听
+    "0" 离线 —— 进程不存在
+    "2" 异常 —— 进程在跑但有端口未监听（对外不可用）
+"""
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+import common.utils as utils
+safe_print = utils.safe_print
+safe_main = utils.safe_main
+
+# 状态码与 check_files / check_nacos 保持一致（字符串数字，便于下游直接比较）：
+#   "1" 正常（进程在 + 端口全部监听）  "0" 离线（进程不存在）  "2" 异常（进程在但端口未监听）
+# 控制台文案仍显示中文，二者通过 _STATUS_TEXT 映射。
+STATUS_ACTIVE = "1"
+STATUS_OFFLINE = "0"
+STATUS_ABNORMAL = "2"
+_STATUS_TEXT = {
+    STATUS_ACTIVE: "【正常】",
+    STATUS_ABNORMAL: "【异常】",
+    STATUS_OFFLINE: "【离线】",
+}
+
+
+def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
+    """收集所有 nginx 主机"""
+    raw = utils.get_raw_inventory()
+    hosts_by_group = raw.get("hosts_by_group", {})
+
+    all_groups = [g for g in hosts_by_group.keys() if g.lower().startswith("nginx")]
+    sorted_groups = sorted(all_groups, key=lambda x: (len(x), x), reverse=True)
+
+    if not sorted_groups:
+        return []
+
+    checked_ips: Set[str] = set()
+    host_tasks: List[Tuple[str, str, str, str, List[int], str]] = []
+
+    for group in sorted_groups:
+        for host_item in hosts_by_group[group]:
+            host_name = host_item.get("name")
+            ip = host_item.get("ansible_host") or host_name
+            if ip in checked_ips:
+                continue
+            checked_ips.add(ip)
+            layered = utils.build_layered_service_config("nginx", group, host_name)
+            host_tasks.append((group, host_name, ip, layered["process_name"],
+                               layered["ports"], layered.get("process_match", "cmdline")))
+
+    return host_tasks
+
+
+def _check_host(task: Tuple[str, str, str, str, List[int], str]) -> Tuple[str, str, str, str, List[str], bool, List[Tuple[int, bool]]]:
+    """检查单台主机（端口结果为 (端口, 是否监听) 的结构化列表）"""
+    group, host_name, ip, process_name, ports, process_match = task
+    default_user = utils.DEFAULT_USER
+    # 默认按命令行匹配；nginx.yml 配 process_match: exact 后改为按进程名精确匹配，
+    # 否则 pgrep -f nginx 会误命中 nginx-prometheus-exporter
+    proc_ok, pids = utils.check_remote_process(
+        ip, process_name, default_user, exact=(process_match == "exact"))
+    port_results: List[Tuple[int, bool]] = []
+    for p in ports:
+        port_results.append((p, utils.check_remote_port(ip, p, default_user)))
+    return (group, host_name, ip, process_name, pids, proc_ok, port_results)
+
+
+def _host_status(proc_ok: bool, port_results: List[Tuple[int, bool]]) -> str:
+    """判定主机状态（返回状态码）：进程存活且端口全部监听才算正常。
+
+    “进程在跑但端口没监听”意味着 nginx 无法对外提供服务，归为 2（异常），
+    不计入正常，避免把真实故障掩盖成正常。未配置端口检测时视为端口正常。
+    """
+    if not proc_ok:
+        return STATUS_OFFLINE
+    if any(not listening for _port, listening in port_results):
+        return STATUS_ABNORMAL
+    return STATUS_ACTIVE
+
+
+def _build_host_info(group: str, host_name: str, ip: str, process_name: str,
+                     pids: List[str], proc_ok: bool,
+                     port_results: List[Tuple[int, bool]]) -> Dict[str, Any]:
+    """组装单台主机的结构化结果（文本与 JSON 共用同一份数据）。"""
+    return {
+        "group": group,
+        "host": host_name,
+        "ip": ip,
+        "status": _host_status(proc_ok, port_results),
+        "process_name": process_name,
+        "pids": pids,
+        # 端口写成结构化对象，避免下游为了判断监听状态去解析 "1082(未监听)" 这类文案
+        "ports": [{"port": port, "listening": listening}
+                  for port, listening in port_results],
+    }
+
+
+def _print_host_result(info: Dict[str, Any], emit: Callable[[str], None]) -> None:
+    """按文本格式输出单台主机结果（JSON 模式下 emit 为空实现，不打印）。"""
+    emit(" -> 主机: {:<15} IP: {:<15} 状态: {}".format(
+        info["host"], info["ip"],
+        _STATUS_TEXT.get(info["status"], info["status"])))
+    if info["status"] == STATUS_OFFLINE:
+        emit("    提示: 进程未运行")
+        return
+    emit("    进程名: {}".format(info["process_name"]))
+    emit("    PIDs:   {}".format(", ".join(info["pids"])))
+    port_text = ", ".join(
+        "{}({})".format(item["port"], "监听" if item["listening"] else "未监听")
+        for item in info["ports"]) or "未配置端口检测"
+    emit("    端口:   {}".format(port_text))
+
+
+@safe_main
+def main() -> None:
+    """主检测逻辑"""
+    import argparse
+    from common.output import create_formatter
+
+    parser = argparse.ArgumentParser(description="Nginx 运行状态检测")
+    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
+    args = parser.parse_args()
+    fmt = create_formatter(json_mode=args.json_mode, command="nginx")
+
+    fmt.info("Nginx 运行状态检测开始时间: {}".format(utils.format_timestamp("%Y-%m-%d %H:%M:%S")))
+
+    host_tasks = _collect_nginx_hosts()
+    if not host_tasks:
+        fmt.error("未在 inventory 中发现以 'nginx' 开头的组。")
+        # JSON 模式下结果由 formatter 缓冲，早退前必须落盘，否则一行都不输出
+        fmt.output_result()
+        return
+
+    fmt.info("待检查主机: {} 台".format(len(host_tasks)))
+
+    # JSON 模式下详情只进 data，不写控制台，避免“文字 + JSON”混出
+    emit: Callable[[str], None] = (lambda _msg: None) if args.json_mode else safe_print
+    active: List[Dict[str, Any]] = []
+    abnormal: List[Dict[str, Any]] = []
+    hosts: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = {executor.submit(_check_host, t): t for t in host_tasks}
+        for future in as_completed(futures):
+            try:
+                info = _build_host_info(*future.result())
+            except Exception as e:
+                fmt.error("{} 检查异常: {}".format(futures[future][2], e))
+                continue
+            _print_host_result(info, emit)
+            hosts.append(info)
+            if info["status"] == STATUS_ACTIVE:
+                active.append(info)
+            elif info["status"] == STATUS_ABNORMAL:
+                abnormal.append(info)
+
+    if abnormal:
+        fmt.warning("{} 台 nginx 进程在运行但端口未监听: {}".format(
+            len(abnormal), ", ".join(item["host"] for item in abnormal)))
+    fmt.success("Nginx 检测完成", data={
+        "active_hosts": active,
+        "abnormal_hosts": abnormal,
+        "hosts": hosts,
+    })
+    fmt.output_result()
+
+
+if __name__ == "__main__":
+    main()
+
+
+# ============================================================
+# cli.py 唯一路由自注册（评审 #2）：import 时注册；
+# 脚本模式（python3 xxx.py）运行时由 __main__ guard 跳过
+# ============================================================
+if __name__ != "__main__":
+    from common.entrypoint import register_module_entry
+    register_module_entry(
+        command="check-nginx",
+        module_import="modules.monitor.check_nginx.check_nginx",
+    aliases=["nginx"],
+        help_text="Nginx 状态检测",
+    )

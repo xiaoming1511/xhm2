@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+hshsz.py - 宏盛上载菜单入口
+复用 menus/menu_tools.py 通用菜单引擎。
+"""
+
+from datetime import date
+import os
+from typing import Any, Dict, List
+
+from menus import menu_tools
+from common.paths import get_repo_root
+from common.utils import safe_main
+
+
+_today = date.today().strftime("%Y%m%d")
+
+# 按仓库根派生，不绑定项目名：软链切换或项目改名后仍指向本套代码。
+_REPO_ROOT = get_repo_root()
+
+SCRIPTS: Dict[str, str] = {
+    "beifen": os.path.join(_REPO_ROOT, "modules", "deploy", "beifen", "beifen.py"),
+    "jar": os.path.join(_REPO_ROOT, "modules", "deploy", "run_ansible", "run_ansible.py"),
+}
+
+MENU_DEF: List[Dict[str, Any]] = [
+    {
+        "key": "A",
+        "title": "应用上载",
+        "submenu": [
+            {
+                "key": "1",
+                "title": "执行应用备份",
+                "task": {
+                    "type": "python",
+                    "script": SCRIPTS["beifen"],
+                    "prompts": [
+                        {"type": "str", "label": "请输入 上载文件路径", "default": f"/app/update/V{_today}", "required": True},
+                        {"type": "str", "label": "请输入 上载主机", "example": "jar_a, jar_b", "required": True},
+                    ],
+                    "confirm": "确认执行备份？输入 YES 才执行",
+                },
+            },
+            {
+                "key": "2",
+                "title": "（查看|启动|停止）应用",
+                "task": {"type": "python", "script": SCRIPTS["jar"]},
+            },
+        ],
+    },
+]
+
+
+@safe_main
+def main():
+    """main"""
+    import argparse
+    from common.output import create_formatter
+
+    parser = argparse.ArgumentParser(description="应用上载系统")
+    parser.add_argument("--list", action="store_true", help="列出菜单结构")
+    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出")
+    args = parser.parse_args()
+
+    if args.list:
+        fmt = create_formatter(json_mode=args.json_mode, command="hshsz")
+        menus = menu_tools.build_menu(MENU_DEF)
+        menu_data = menu_tools.list_menu_json(menus)
+        fmt.success("应用上载菜单结构", data={"items": menu_data})
+        fmt.output_result()
+    else:
+        menu_tools.main_loop(menu_tools.build_menu(MENU_DEF), title="应用上载系统")
+
+
+if __name__ == "__main__":
+    main()
+
+
+# ============================================================
+# cli.py 唯一路由自注册（评审 #2）：import 时注册；
+# 脚本模式（python3 xxx.py）运行时由 __main__ guard 跳过
+# ============================================================
+if __name__ != "__main__":
+    from common.entrypoint import register_module_entry
+    register_module_entry(
+        command="menu-hshsz",
+        module_import="menus.hshsz.hshsz",
+    aliases=["hshsz"],
+        help_text="应用上载菜单",
+    )

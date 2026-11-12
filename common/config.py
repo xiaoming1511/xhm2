@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Common framework configuration constants.
+
+框架级常量（并行度、批量大小、超时等）惰性读取 framework.yaml ``defaults`` 节
+（评审 P2-8 配置收敛）：每次属性访问实时读取，支持配置热重载。
+"""
+
+from typing import Sequence
+
+from common.framework_config import get, get_ssh_user, get_encodings
+from common.settings import lazy_get
+
+_SPEC = {
+    "PARALLEL_WORKERS": ("defaults", "parallel_workers", 4),
+    "BATCH_SIZE": ("defaults", "batch_size", 6),
+    "MAX_WORKERS": ("defaults", "max_workers", 30),
+    "QUERY_TIMEOUT": ("defaults", "ssh_timeout", 60),
+    "COMMAND_TIMEOUT": ("defaults", "command_timeout", 30),
+}
+
+_DYNAMIC = {
+    "DEFAULT_REMOTE_USER": get_ssh_user,
+    "DEFAULT_TEXT_ENCODINGS": get_encodings,
+}
+
+
+def __getattr__(name: str) -> object:
+    """惰性读取框架级配置常量（PEP 562）。"""
+    if name in _SPEC:
+        return lazy_get(_SPEC, name)
+    getter = _DYNAMIC.get(name)
+    if getter is not None:
+        return getter()
+    raise AttributeError(name)

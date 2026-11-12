@@ -1,0 +1,10 @@
+deploy_base: /app/redis-6.2.7
+log_base: /app/redis-6.2.7/logs
+
+start_script_name: redis_allstart.sh
+stop_script_name: redis_allstop.sh
+
+ports:
+  - 7006
+  - 7007
+  - 7008

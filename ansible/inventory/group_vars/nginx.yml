@@ -1,0 +1,6 @@
+deploy_base: /app/nginx
+log_base: /logs/nginx1087
+ports: 1082
+start_script_name: nginx_start.sh
+
+process_match: exact

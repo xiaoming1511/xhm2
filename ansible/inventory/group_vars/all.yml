@@ -1,0 +1,22 @@
+ansible_user: wasadmin
+
+# ============================================================================
+# 被管节点解释器
+#
+# ansible-core 2.21 要求被管节点 Python 3.9 - 3.14；目标机系统 python3 是 3.7.9，
+# 不满足。已在 /projects/python3.13.17 单独安装 3.13.17，不影响系统 Python。
+#
+# 为什么必须显式指定：自动发现（interpreter_python = auto）只按固定顺序试
+#   python3.14 → python3.13 → python3.12 → python3.11 → python3.10 → python3.9
+#   → /usr/bin/python3 → python3
+# 前 6 个是裸命令名靠 PATH 解析，/projects 不在 PATH 里，全部命中不了，
+# 最终落到 /usr/bin/python3（3.7.9）→ 模块执行失败。
+#
+# 全量确认覆盖后再取消注释：
+#   ansible-14 all -i inventory/hosts.yml -m raw \
+#     -a 'test -x /projects/python3.13.17/bin/python3.13 && echo OK || echo MISSING'
+#
+# 两个等价命令名都可用，这里用 python3.13（make altinstall 原生生成，
+# 不依赖 python3.13.17 这个后加的软链）。
+# ============================================================================
+# ansible_python_interpreter: /projects/python3.13.17/bin/python3.13

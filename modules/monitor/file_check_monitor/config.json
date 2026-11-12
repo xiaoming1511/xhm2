@@ -1,0 +1,38 @@
+[
+  {
+    "enabled": true,
+    "_comment": "订单日增量文件",
+    "name": "订单日增量文件",
+    "app_name": "HSH_MAINORDER_D",
+    "target": "jara1",
+    "check_dir": "/projects/mpass/hshjob",
+    "pattern": "HSH_MAINORDER_D_{date}",
+    "not_before": "18:00",
+    "expected": 1,
+    "operator": "=="
+  },
+  {
+    "enabled": true,
+    "_comment": "订单明细日增量文件",
+    "name": "订单明细日增量文件",
+    "app_name": "HSH_ORDERDETAIL_D",
+    "target": "jara1",
+    "check_dir": "/projects/mpass/hshjob",
+    "pattern": "HSH_ORDERDETAIL_D_{date}",
+    "not_before": "18:00",
+    "expected": 1,
+    "operator": "=="
+  },
+  {
+    "enabled": true,
+    "_comment": "和商汇销售订单日文件",
+    "name": "和商汇销售订单文件",
+    "app_name": "HSHPhoneOrderDaily",
+    "target": "jara1",
+    "check_dir": "/projects/mpass/hshjob/mobilePhoneSales",
+    "pattern": "HSHPhoneOrderDaily_{date}*",
+    "not_before": "18:00",
+    "expected": 21,
+    "operator": "=="
+  }
+]

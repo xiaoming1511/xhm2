@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Ansible 清单解析器（YAML 为主，兼容旧 ini 文本格式）。
+
+清单文件统一为 ``hosts.yml``（``hosts.ini`` 已废除，不再作为候选文件名）。
+解析器仍保留 ini 文本解析函数（``parse_host_entry`` 等），用于兼容旧数据与
+一次性校验脚本；新部署只维护 YAML 一份，避免两份清单逐组逐机手工对齐。
+"""
+from __future__ import annotations
+
+import os
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+
+HostGroups = Dict[str, List[Dict[str, str]]]
+
+INVENTORY_FILE_NAMES: Tuple[str, ...] = ("hosts.yml", "hosts.yaml")
+
+
+def parse_group_header(line: str) -> Optional[str]:
+    """解析 inventory 分组头如 [jar_a] 并返回组名。"""
+    if line.startswith("[") and line.endswith("]"):
+        return line[1:-1].strip()
+    return None
+
+
+def parse_host_entry(parts: List[str]) -> Tuple[str, str]:
+    """解析一行主机条目为 (name, ansible_host IP)。"""
+    name = parts[0]
+    ip = name
+    for item in parts[1:]:
+        if item.startswith("ansible_host="):
+            ip = item.split("=", 1)[1]
+            break
+    return name, ip
+
+
+def split_group_name(group: str) -> Tuple[str, str]:
+    """拆分组名与后缀（如 jar_a -> ('jar', 'a')）。"""
+    if ":" in group:
+        name, kind = group.split(":", 1)
+        return name, kind
+    return group, "hosts"
+
+
+def expand_host_pattern(name: str) -> List[str]:
+    """展开主机范围模式（如 jara[1:3]）为具体主机名列表。"""
+    match = re.match(r"^([^\[]+)\[(\d+):(\d+)\](.*)$", name)
+    if not match:
+        return [name]
+    prefix, start_raw, end_raw, suffix = match.groups()
+    start, end = int(start_raw), int(end_raw)
+    step = 1 if end >= start else -1
+    if len(start_raw) == len(end_raw) and len(start_raw) > 1 and start_raw.startswith("0"):
+        width = len(start_raw)
+        return [
+            "{}{}{}".format(prefix, str(i).zfill(width), suffix)
+            for i in range(start, end + step, step)
+        ]
+    return [
+        "{}{}{}".format(prefix, i, suffix)
+        for i in range(start, end + step, step)
+    ]
+
+
+def dedupe_hosts(hosts: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """按 (name, ansible_host) 去重主机条目列表。"""
+    seen = set()
+    out = []
+    for host in hosts:
+        key = (host.get("name"), host.get("ansible_host"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(host)
+    return out
+
+
+def _add_host_entry(
+    group: str,
+    line: str,
+    direct_groups: HostGroups,
+    hosts_addr_map: Dict[str, str],
+) -> None:
+    """将一行主机条目追加到直接分组并处理范围展开。"""
+    name, ip = parse_host_entry(line.split())
+    for expanded_name in expand_host_pattern(name):
+        expanded_ip = ip if ip != name else expanded_name
+        direct_groups.setdefault(group, []).append({
+            "name": expanded_name,
+            "ansible_host": expanded_ip,
+        })
+        if "ansible_host=" in line:
+            hosts_addr_map[expanded_name] = expanded_ip
+
+
+def read_inventory_sections(file_path: str) -> Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]:
+    """读取 hosts.ini 各分组及主机条目。"""
+    direct_groups: HostGroups = {}
+    child_groups: Dict[str, List[str]] = {}
+    hosts_addr_map: Dict[str, str] = {}
+    current: Optional[str] = None
+    current_kind = "hosts"
+
+    with open(file_path, "r", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            group = parse_group_header(line)
+            if group is not None:
+                current, current_kind = split_group_name(group)
+                target = child_groups if current_kind == "children" else direct_groups
+                target.setdefault(current, [])
+                continue
+            if current is None:
+                continue
+            if current_kind == "children":
+                child_groups.setdefault(current, []).append(line.split()[0])
+            else:
+                _add_host_entry(current, line, direct_groups, hosts_addr_map)
+    return direct_groups, child_groups, hosts_addr_map
+
+
+def resolve_inventory_groups(
+    direct_groups: HostGroups,
+    child_groups: Dict[str, List[str]],
+    hosts_addr_map: Dict[str, str],
+) -> HostGroups:
+    """解析 inventory 分组、聚合组与主机映射关系。"""
+    def resolve_group(group: str, stack: Optional[List[str]] = None) -> List[Dict[str, str]]:
+        """解析单个分组的层级结构与子组。"""
+        stack = stack or []
+        if group in stack:
+            return []
+        resolved = list(direct_groups.get(group, []))
+        for child in child_groups.get(group, []):
+            resolved.extend(resolve_group(child, stack + [group]))
+        normalized = []
+        for item in resolved:
+            name = item.get("name", "")
+            ip = hosts_addr_map.get(name, item.get("ansible_host", name))
+            normalized.append({"name": name, "ansible_host": ip})
+        return dedupe_hosts(normalized)
+
+    group_names = sorted(set(direct_groups.keys()) | set(child_groups.keys()))
+    return {group: resolve_group(group) for group in group_names}
+
+
+def resolve_inventory_file(base_dir: str) -> str:
+    """返回清单文件路径（hosts.yml 优先，其次 hosts.yaml）。
+
+    hosts.ini 已废除，不再参与选择：即使目录里还残留旧 ini，也不会被误当成
+    生效清单。两者都不存在时返回 hosts.yml 路径，便于调用方在告警里指出
+    期望位置（缺失时 Ansible 会报 ``Unable to parse ... as an inventory source``）。
+    """
+    for name in INVENTORY_FILE_NAMES:
+        candidate = os.path.join(base_dir, name)
+        if os.path.exists(candidate):
+            return candidate
+    return os.path.join(base_dir, INVENTORY_FILE_NAMES[0])
+
+
+def _is_yaml_inventory(file_path: str) -> bool:
+    """按扩展名判断清单是否为 YAML 格式。"""
+    return file_path.lower().endswith((".yml", ".yaml"))
+
+
+def _as_dict(value: Any) -> Dict[str, Any]:
+    """把 None / 非字典值统一成空字典，减少调用方的分支判断。"""
+    return value if isinstance(value, dict) else {}
+
+
+def _yaml_group_nodes(file_path: str) -> Dict[str, Any]:
+    """读取 hosts.yml，返回 ``all.children`` 节点表（空文件返回空字典）。"""
+    import yaml
+
+    with open(file_path, "r", encoding="utf-8") as handle:
+        data = _as_dict(yaml.safe_load(handle))
+    return _as_dict(_as_dict(data.get("all")).get("children"))
+
+
+def _yaml_host_entries(pattern: str, host_vars: Any,
+                       default_ip: str) -> List[Tuple[str, str]]:
+    """把一条 YAML 主机条目（可含范围写法）展开成 (主机名, 地址) 列表。"""
+    ip = str(_as_dict(host_vars).get("ansible_host") or default_ip or pattern)
+    names = expand_host_pattern(str(pattern))
+    if ip == pattern:
+        return [(name, name) for name in names]
+    return [(name, ip) for name in names]
+
+
+def read_inventory_sections_yaml(
+    file_path: str,
+) -> Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]:
+    """读取 hosts.yml 各分组、子组与主机地址（结构对齐 ini 版）。
+
+    只解析 ``all.children``，与 ansible 的 YAML inventory 规范一致；
+    主机值可为空（范围写法 ``jara[1:8]:``），组 vars 的 ansible_host
+    作为该组主机的默认地址。
+    """
+    direct_groups: HostGroups = {}
+    child_groups: Dict[str, List[str]] = {}
+    hosts_addr_map: Dict[str, str] = {}
+
+    for group, node in _yaml_group_nodes(file_path).items():
+        node = _as_dict(node)
+        default_ip = str(_as_dict(node.get("vars")).get("ansible_host") or "")
+        for pattern, host_vars in _as_dict(node.get("hosts")).items():
+            for name, address in _yaml_host_entries(str(pattern), host_vars, default_ip):
+                direct_groups.setdefault(group, []).append(
+                    {"name": name, "ansible_host": address})
+                if address != name:
+                    hosts_addr_map[name] = address
+        for child in _as_dict(node.get("children")):
+            child_groups.setdefault(group, []).append(str(child))
+    return direct_groups, child_groups, hosts_addr_map
+
+
+def _as_bool(value: Any) -> bool:
+    """把 YAML 的 true/false/"false"/0 统一转成布尔值。"""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("false", "0", "no", "off", "")
+
+
+def _enabled_flags_yaml(file_path: str) -> Dict[str, bool]:
+    """从 hosts.yml 收集 enabled 标记（组 vars 为默认值，主机级覆盖）。"""
+    flags: Dict[str, bool] = {}
+    for _group, node in _yaml_group_nodes(file_path).items():
+        node = _as_dict(node)
+        group_enabled = _as_bool(_as_dict(node.get("vars")).get("enabled", True))
+        for pattern, host_vars in _as_dict(node.get("hosts")).items():
+            enabled = _as_bool(_as_dict(host_vars).get("enabled", group_enabled))
+            for name in expand_host_pattern(str(pattern)):
+                flags[name] = enabled
+    return flags
+
+
+def _enabled_flags_ini(file_path: str) -> Dict[str, bool]:
+    """从 hosts.ini 收集 enabled 标记（行为与原实现一致）。"""
+    flags: Dict[str, bool] = {}
+    with open(file_path, "r", encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            if parse_group_header(line) is not None:
+                continue
+            parts = line.split()
+            enabled = True
+            for item in parts[1:]:
+                if item.startswith("enabled="):
+                    enabled = item.split("=", 1)[1].lower() != "false"
+            flags[parts[0]] = enabled
+    return flags
+
+
+def read_enabled_flags(file_path: str) -> Dict[str, bool]:
+    """读取主机 enabled 标记，自动适配 ini / yaml 两种清单格式。"""
+    if not file_path or not os.path.exists(file_path):
+        return {}
+    if _is_yaml_inventory(file_path):
+        return _enabled_flags_yaml(file_path)
+    return _enabled_flags_ini(file_path)
+
+
+def load_inventory_file(
+    file_path: str,
+    warn: Optional[Callable[[str], None]] = None,
+) -> Tuple[HostGroups, List[str], Dict[str, str]]:
+    """加载清单文件（自动识别 ini/yaml），返回分组/主机/地址映射。"""
+    if not os.path.exists(file_path):
+        return {}, [], {}
+    try:
+        if _is_yaml_inventory(file_path):
+            direct, children, addr_map = read_inventory_sections_yaml(file_path)
+        else:
+            direct, children, addr_map = read_inventory_sections(file_path)
+        hosts_by_group = resolve_inventory_groups(direct, children, addr_map)
+    except Exception as exc:
+        if warn:
+            warn("[!] Ansible 清单读取失败 ({}): {}".format(file_path, exc))
+        return {}, [], {}
+
+    all_hosts: List[str] = []
+    for hosts in hosts_by_group.values():
+        for item in hosts:
+            name = item.get("name")
+            if name and name not in all_hosts:
+                all_hosts.append(name)
+    return hosts_by_group, all_hosts, addr_map
+
+
+# 兼容旧名：历史脚本/crontab 可能仍按 load_hosts_ini_file 引用
+load_hosts_ini_file = load_inventory_file

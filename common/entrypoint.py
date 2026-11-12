@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""业务模块入口注册助手（评审 #2：cli.py 唯一路由）。
+
+背景：此前 CLI 路由由 __main__.py 硬编码维护（_SCRIPT_COMMANDS + 直接调用逻辑），
+业务模块自身不感知"命令注册"。本助手让每个业务模块在**被导入时自注册**：
+
+- 包模式（python -m xhm <cmd>）：__main__ 按需导入目标模块 → 模块级代码
+  调用 register_module_entry 完成 cli.py 注册 → 分发到模块 main()；
+- 脚本模式（crontab：python3 xxx.py [args]）：模块以 __main__ 运行，
+  注册代码被 guard 跳过，直接执行自身 main()，行为完全不变。
+
+使用方式（模块入口文件追加）::
+
+    if __name__ != "__main__":
+        from common.entrypoint import register_module_entry
+        register_module_entry(
+            command="monitor",
+            aliases=["mon"],
+            help_text="进程监控",
+            module_import="modules.monitor.process_monitor.monitor",
+        )
+"""
+
+import importlib
+import os
+import sys
+from typing import Callable, List, Optional
+
+from common.cli import register_command as _register_command
+
+# 模块加载缓存：module_import 名 -> 已加载模块
+_loaded: dict = {}
+# xhm 根目录（common/ 的父目录）
+_XHM_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _load_module(module_import: str):
+    """加载（并缓存）目标业务模块，兼容包模式与脚本模式。"""
+    if module_import in _loaded:
+        return _loaded[module_import]
+    if _XHM_ROOT not in sys.path:
+        sys.path.insert(0, _XHM_ROOT)
+    module = importlib.import_module(module_import)
+    _loaded[module_import] = module
+    return module
+
+
+def _make_entry(module_import: str) -> Callable[[List[str]], None]:
+    """构造 CLI handler：加载模块并调用其 main()，透传剩余参数到 sys.argv。"""
+
+    def _handler(remaining_args: List[str]) -> None:
+        """加载业务模块并调用 main()（剩余参数经 sys.argv 透传）。"""
+        module = _load_module(module_import)
+        if not hasattr(module, "main"):
+            sys.stderr.write("[!] 模块 {} 缺少 main() 函数\n".format(module_import))
+            sys.exit(1)
+        old_argv = sys.argv
+        sys.argv = [module.__file__] + list(remaining_args)
+        try:
+            module.main()
+        finally:
+            sys.argv = old_argv
+
+    return _handler
+
+
+def register_module_entry(command: str,
+                          module_import: str,
+                          aliases: Optional[List[str]] = None,
+                          help_text: str = "") -> Callable:
+    """注册业务模块到 cli.py 路由（模块 import 时调用）。
+
+    Args:
+        command: 命令名（如 "monitor"）
+        module_import: 该模块的完整导入路径（如 "modules.monitor.process_monitor.monitor"）
+        aliases: 别名列表
+        help_text: 帮助文本
+
+    Returns:
+        register_command 装饰结果（便于链式使用）
+    """
+    return _register_command(
+        command, aliases=aliases or [], help_text=help_text,
+    )(_make_entry(module_import))

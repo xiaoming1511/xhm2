@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""DPZS 通用字段采集模式（collect）。
+
+从原 ``dpzs20261015.py`` 原样抽出，采集逻辑零改动，仅把与 ``dpzs.py``
+共用的配置读取/主机信息/推送函数改由 ``dpzs_common`` 提供。
+
+[EXTENSION] 通用字段采集模式 —— 与 v1/v2/v3 完全隔离，不触碰
+``*_result.txt`` / ``*.csv`` 的解析与 ``_write_format_v1/v2/v3``。
+
+背景：各接口监控输出的字段名、列位置、字段个数都不相同，原逻辑为每个接口
+写一套解析代码，新增接口就要改脚本。本模式把「源文件路径 + 列序号 + 指标名」
+外置为配置（collect.ini），一个任务段 = 一个接口，新增接口只改配置不改代码。
+
+配置示例（collect.ini）::
+
+    [COLLECT]
+    enabled = nk_csv
+    filename = {ts}_{task}.tok
+
+    [DEFAULT]
+    separator = ,
+    prefix = YX*HSH*
+
+    [nk_csv]
+    file = /app/data/nk.csv
+    key_field = 2
+    time_field = 1
+    fields = 6:success_rate_table:float2,7:failure_rate_table:float2,4:process_volume_table:int
+
+    [nk_csv:rename]
+    odchkorderinfo_echannel = odchkorderinfo
+
+用法::
+
+    python3 dpzs.py --collect                   # 按 enabled 执行（未配置则执行全部任务）
+    python3 dpzs.py --collect --profile nk_csv  # 只执行某个任务
+    python3 dpzs.py --collect --list-profiles   # 列出所有任务
+
+命令行 ``--src-file`` / ``--fields`` / ... 仍可作临时覆盖，优先级最高。
+
+行格式（每条记录的每个采集字段各占一行）::
+
+    <prefix><key字段值>|<指标名>|<该字段值>|<时间戳>
+
+示例（key 列为接口，采集 4 个字段）::
+
+    YX*HSH*realUsrAreaInfo|success_rate_table|100.00|20261015152000
+    YX*HSH*realUsrAreaInfo|failure_rate_table|0.00|20261015152000
+    YX*HSH*realUsrAreaInfo|process_volume_table|370|20261015152000
+    YX*HSH*realUsrAreaInfo|total_count|370|20261015152000
+
+字段规格 ``"<列序号(1基)>:<指标名>[:<类型>]"``，类型 int / float2 / raw；
+采集字段数量不限、可任意增删；key 列与时间列同样可自选。
+"""
+
+import configparser
+import datetime
+import os
+from typing import Any, Dict, List, Optional, Tuple
+
+from common.importer import import_sibling
+from common.utils import ensure_dir, read_text_auto, safe_print, write_text
+
+# 与 dpzs.py 共用：配置读取、主机信息、推送（脚本模式与包模式均可用）
+_common = import_sibling("dpzs_common")
+load_config = _common.load_config
+get_host_info = _common.get_host_info
+_strip_quotes = _common.strip_quotes
+_build_push_manager = _common.build_push_manager
+_push_report_files = _common.push_report_files
+resolve_path = _common.resolve_path
+locate_config = _common.locate_config
+
+# 默认采集源文件：相对仓库根，避免写死 /projects/xhm 导致切项目后读错目录
+_COLLECT_DEFAULT_FILE = "modules/monitor/ato_monitor/ato.txt"
+_COLLECT_DEFAULT_INI = "collect.ini"
+_COLLECT_VALUE_TYPES = ("int", "float2", "raw")
+_COLLECT_RESERVED_SECTIONS = ("collect", "default")
+_COLLECT_FILENAME_DEFAULT = "{host}_{ip}_{ts}.tok"
+# 采集源文件编码探测顺序：utf-8-sig 先行，自动剥掉 Windows 常见的 UTF-8 BOM
+_COLLECT_SOURCE_ENCODINGS = ("utf-8-sig", "utf-8", "gbk", "gb18030", "latin-1")
+
+
+def _parse_field_spec(spec: Any) -> Optional[Tuple[int, str, str]]:
+    """解析单条字段规格 ``"<列序号>:<指标名>[:<类型>]"``（列序号 1 基）。
+
+    Args:
+        spec: 规格字符串，如 ``"6:success_rate_table:float2"``
+
+    Returns:
+        ``(列序号, 指标名, 类型)``；规格非法时返回 ``None``
+    """
+    text = str(spec or "").strip()
+    if not text:
+        return None
+    parts = [p.strip() for p in text.split(":")]
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        return None
+    try:
+        index = int(parts[0])
+    except ValueError:
+        return None
+    if index < 1:
+        return None
+    vtype = parts[2].lower() if len(parts) >= 3 and parts[2] else "int"
+    if vtype not in _COLLECT_VALUE_TYPES:
+        vtype = "int"
+    return index, parts[1], vtype
+
+
+def _format_field_value(raw: str, vtype: str) -> str:
+    """按类型格式化采集字段的值。
+
+    - ``raw`` 不校验，原样返回；
+    - ``int`` / ``float2`` 值无法解析为数值时抛 ``ValueError``；
+      是否因此报错由调用方按 ``strict_value`` 决定（宽容模式回退原值）。
+    """
+    value = _strip_quotes(str(raw or "").strip())
+    if vtype == "raw":
+        return value
+    if vtype == "float2":
+        return "{:.2f}".format(float(value))
+    try:
+        return str(int(value))
+    except ValueError:
+        return str(int(float(value)))
+
+
+def _parse_field_time(raw: str) -> Optional[str]:
+    """严格解析源文件的时间列，返回 ``YYYYMMDDHHMMSS``；无法解析返回 ``None``。
+
+    与 ``format_datetime`` 的区别：本函数解析失败返回 ``None`` 而不是退回
+    「去符号」的近似结果，由调用方据此判为数据异常并报错。
+    """
+    text = _strip_quotes(str(raw or "").strip())
+    if not text:
+        return None
+    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y/%m/%d %H:%M:%S',
+                '%Y/%m/%d %H:%M', '%Y-%m-%d'):
+        try:
+            return datetime.datetime.strptime(text, fmt).strftime('%Y%m%d%H%M%S')
+        except ValueError:
+            continue
+    if len(text) == 14 and text.isdigit():
+        return text
+    return None
+
+
+def _collect_config_path(args: Any) -> str:
+    """解析采集任务配置文件路径（CLI > framework.yaml dpzs.collect.config_ini > 内置默认）。"""
+    cli_value = getattr(args, "collect_config", None)
+    if cli_value:
+        return str(cli_value)
+    from modules.report.dpzs_data.config import COLLECT
+    section = COLLECT or {}
+    if isinstance(section, dict):
+        configured = section.get("config_ini")
+        if configured:
+            return str(configured)
+    return _COLLECT_DEFAULT_INI
+
+
+def _collect_locate_file(path: str) -> Optional[str]:
+    """定位采集配置文件：先按给定路径，再回退到模块目录（crontab 场景）。"""
+    located = locate_config(path)
+    return located if os.path.isfile(located) else None
+
+
+def _load_collect_profiles(path: str) -> Tuple[Dict[str, str], Dict[str, Dict[str, str]], Dict[str, Dict[str, str]]]:
+    """读取采集任务配置文件（INI，键=值）。
+
+    Args:
+        path: 配置文件路径
+
+    Returns:
+        ``([COLLECT] 全局段, {任务名: 任务键值对}, {任务名: {原名: 新名}})``。
+        - ``[COLLECT]`` 段承载全局开关：``enabled``（执行哪些任务）、``filename``（文件名模板）；
+        - 任务段键值对已合并 [DEFAULT] 公共键；
+        - 形如 ``[任务名:rename]`` 的子段解析为「接口名重命名表」，
+          与 [COLLECT] / [DEFAULT] 一样不参与任务列表。
+    """
+    parser = configparser.ConfigParser(delimiters=("=",), interpolation=None,
+                                       inline_comment_prefixes=("#",))
+    parser.read_string(read_text_auto(path, encodings=("utf-8", "gbk", "gb18030", "latin-1")))
+
+    collect_cfg: Dict[str, str] = {}
+    if parser.has_section("COLLECT"):
+        collect_cfg = {k: (v or "").strip()
+                       for k, v in parser.items("COLLECT") if k not in parser.defaults()}
+
+    jobs: Dict[str, Dict[str, str]] = {}
+    renames: Dict[str, Dict[str, str]] = {}
+    for name in parser.sections():
+        section = name.strip()
+        if section.lower() in _COLLECT_RESERVED_SECTIONS:
+            continue
+        if ":" in section:
+            # 子段 [任务名:rename]：接口名映射（key 统一小写，匹配时大小写不敏感）
+            job_name, _, purpose = section.partition(":")
+            if purpose.strip().lower() == "rename":
+                renames[job_name.strip()] = {
+                    k.strip().lower(): v.strip()
+                    for k, v in parser.items(section) if k not in parser.defaults()
+                }
+            continue
+        # items() 已把 [DEFAULT] 公共键并入，段内同名键覆盖公共键
+        jobs[section] = dict(parser.items(name))
+    return collect_cfg, jobs, renames
+
+
+def _collect_cli_overrides(args: Any) -> Dict[str, Any]:
+    """收集命令行显式传入的临时覆盖项（未传的键不出现在结果里）。"""
+    mapping = {
+        "file": getattr(args, "src_file", None),
+        "separator": getattr(args, "sep", None),
+        "prefix": getattr(args, "prefix", None),
+        "key_field": getattr(args, "key_field", None),
+        "time_field": getattr(args, "time_field", None),
+        "fields": getattr(args, "fields", None),
+    }
+    return {k: v for k, v in mapping.items() if v not in (None, "")}
+
+
+def _merged_job_settings(job: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
+    """合并单个任务的最终取值，优先级：命令行覆盖 > 任务段 > 内置默认。"""
+    def _get(key: str, builtin: Any) -> Any:
+        """按优先级取单个键的值。"""
+        value = overrides.get(key, None)
+        if value in (None, ""):
+            value = job.get(key, None)
+        return builtin if value in (None, "") else value
+
+    try:
+        key_field = int(_get("key_field", 2))
+    except (TypeError, ValueError):
+        key_field = 2
+    try:
+        time_field = int(_get("time_field", 1))
+    except (TypeError, ValueError):
+        time_field = 1
+
+    separator = str(_get("separator", ","))
+    if not separator:
+        # 空分隔符回退逗号，避免 split("") 抛 ValueError
+        separator = ","
+    fields_raw = str(_get("fields", ""))
+    return {
+        "file": str(_get("file", _COLLECT_DEFAULT_FILE)),
+        "separator": separator,
+        "prefix": str(_get("prefix", "YX*HSH*")),
+        "key_field": key_field,
+        "time_field": time_field,
+        "specs_raw": [s.strip() for s in fields_raw.split(",") if s.strip()],
+        # 值严格校验开关：true 时 int/float2 字段拿到非数值/空 → 报错
+        "strict_value": str(_get("strict_value", "")).strip().lower() in ("1", "true", "yes", "on"),
+        # 每个任务自己的输出文件名模板（占位符 {host}/{ip}/{ts}/{task}；可在 [DEFAULT] 统一配）
+        "filename": str(_get("filename", _COLLECT_FILENAME_DEFAULT)),
+        # 输出目录（可选）：非空时优先于 config.ini 的 [OUTPUT] output_dir（生产临时验证用）
+        "output_dir": str(_get("output_dir", "")).strip(),
+    }
+
+
+def _parse_specs(raw_specs: List[Any]) -> List[Tuple[int, str, str]]:
+    """解析字段规格列表，忽略非法项并告警。"""
+    specs: List[Tuple[int, str, str]] = []
+    for raw in raw_specs:
+        parsed = _parse_field_spec(raw)
+        if parsed is None:
+            safe_print("[!] 警告: 忽略非法字段规格: {}".format(raw))
+            continue
+        specs.append(parsed)
+    return specs
+
+
+def _build_collect_rows(content: str, opts: Dict[str, Any], specs: List[Tuple[int, str, str]],
+                        renames: Optional[Dict[str, str]] = None,
+                        source: str = "") -> Tuple[List[str], List[str]]:
+    """把源文件文本展开为 tok 行列表。
+
+    列位置与列数**完全由配置决定**（``key_field`` / ``time_field`` / ``fields`` 的列序号），
+    不硬编码任何固定列。源文件约定**无表头**：任何一行取不到配置声明的列、时间列无法解析、
+    或接口列为空，都视为数据异常，抛 ``ValidationError`` 报错终止，避免脏数据下发。
+
+    Args:
+        content: 源文件全文
+        opts: ``_merged_job_settings`` 产出的选项
+        specs: ``(列序号, 指标名, 类型)`` 列表
+        renames: 可选的接口名重命名表（key 小写匹配；未命中用原名）
+        source: 源文件路径（错误提示用）
+
+    Returns:
+        ``(行列表, 记录时间戳列表)``
+
+    Raises:
+        ValidationError: 存在列数不足、时间列无法解析、接口列为空等数据异常
+    """
+    separator = opts["separator"]
+    prefix = opts["prefix"]
+    key_field = opts["key_field"]
+    time_field = opts["time_field"]
+    need_cols = max([s[0] for s in specs] + [key_field, time_field])
+    strict = bool(opts.get("strict_value", False))
+
+    rows: List[str] = []
+    timestamps: List[str] = []
+    errors: List[str] = []
+    for lineno, raw_line in enumerate(content.splitlines(), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(separator)]
+
+        if len(parts) < need_cols:
+            # 精确指出是哪个字段/列取不到（便于定位字段序号误配）
+            missing = ["{}(第{}列)".format(name, index)
+                       for index, name, _ in specs if index > len(parts)]
+            if key_field > len(parts):
+                missing.append("key_field(第{}列)".format(key_field))
+            if time_field > len(parts):
+                missing.append("time_field(第{}列)".format(time_field))
+            errors.append("第 {} 行 列数不足（实际 {} 列）: 取不到 {}".format(
+                lineno, len(parts), "、".join(missing)))
+            continue
+
+        ts = _parse_field_time(parts[time_field - 1])
+        if ts is None:
+            errors.append("第 {} 行 第 {} 列（time_field）不是合法时间: {}".format(
+                lineno, time_field, parts[time_field - 1][:30]))
+            continue
+
+        key = _strip_quotes(parts[key_field - 1])
+        if not key:
+            errors.append("第 {} 行 第 {} 列（key_field）为空".format(lineno, key_field))
+            continue
+
+        if renames:
+            # 接口名重命名（大小写不敏感，未命中保持原名）
+            key = renames.get(key.lower(), key)
+        timestamps.append(ts)
+        for index, name, vtype in specs:
+            raw_value = parts[index - 1]
+            try:
+                value = _format_field_value(raw_value, vtype)
+            except ValueError:
+                if strict:
+                    errors.append("第 {} 行 第 {} 列（{}）值非法: {}".format(
+                        lineno, index, name, raw_value[:20]))
+                    continue
+                value = raw_value  # 宽容模式：原样输出
+            rows.append("{}{}|{}|{}|{}\n".format(prefix, key, name, value, ts))
+
+    if errors:
+        detail = "；".join(errors[:5])
+        if len(errors) > 5:
+            detail += "；…共 {} 处".format(len(errors))
+        from common.exceptions import ValidationError
+        raise ValidationError("采集源数据异常（{}）: {}".format(source or "未知文件", detail))
+    return rows, timestamps
+
+
+def _build_collect_filename(template: str, h_name: str, h_ip: str, ts_min: str, task: str) -> str:
+    """按模板拼装输出文件名。
+
+    占位符：``{host}``=主机名、``{ip}``=主机IP、``{ts}``=时间戳到分钟(YYYYMMDDHHMM)、
+    ``{task}``=任务名（非法文件名字符自动替换为 ``_``）。标识可放在模板任意位置。
+    """
+    safe_task = "".join(c if (c.isalnum() or c in "_-") else "_" for c in str(task or "")).strip("_")
+    return (str(template or _COLLECT_FILENAME_DEFAULT)
+            .replace("{host}", str(h_name))
+            .replace("{ip}", str(h_ip))
+            .replace("{ts}", ts_min)
+            .replace("{task}", safe_task))
+
+
+def _write_format_collect(rows: List[str], file_name: str, output_dir: str = "") -> str:
+    """写出采集指标文件（``file_name`` 由 ``_build_collect_filename`` 按模板拼装），返回文件路径。"""
+    file_path = os.path.join(output_dir, file_name) if output_dir else file_name
+    if output_dir:
+        ensure_dir(output_dir)
+    write_text(file_path, "".join(rows), encoding="gbk")
+    safe_print("已生成采集指标文件: " + file_path)
+    return file_path
+
+
+def process_data_by_collect(args: Any, config_path: str) -> None:
+    """通用字段采集主流程：读任务配置 → 逐任务展开行 → 合并写单个 tok → 推送。
+
+    任务来源为 collect.ini（每个 ``[任务名]`` 段 = 一次采集）：
+      - ``--profile NAME`` 只执行指定任务；
+      - 否则执行 ``[COLLECT] enabled`` 列出的任务，未配置则执行全部任务。
+    命令行 ``--src-file/--fields/...`` 作最高优先级临时覆盖，作用于所有任务。
+    文件名时间戳取「脚本实际执行时间」；**每个任务各自写一个文件**，文件名模板为任务键
+    ``filename``（可在 [DEFAULT] 统一配，占位符 {host}/{ip}/{ts}/{task}，靠 {task} 区分任务）；
+    源文件约定无表头，任何一行列数/时间异常直接报错终止。
+    """
+    overrides = _collect_cli_overrides(args)
+    profile = getattr(args, "profile", None)
+
+    prof_path = _collect_config_path(args)
+    located = _collect_locate_file(prof_path)
+
+    collect_cfg: Dict[str, str] = {}
+    jobs: Dict[str, Dict[str, str]] = {}
+    renames_map: Dict[str, Dict[str, str]] = {}
+    if located:
+        collect_cfg, jobs, renames_map = _load_collect_profiles(located)
+        safe_print("[*] 采集配置: {}（共 {} 个任务）".format(located, len(jobs)))
+    elif overrides.get("file") and overrides.get("fields"):
+        # 无配置文件时允许纯命令行临时采集（兼容旧用法）
+        safe_print("[!] 警告: 未找到采集配置文件 {}，按命令行参数执行单次采集".format(prof_path))
+        jobs = {"cli": {}}
+    else:
+        safe_print("[!] 错误: 未找到采集配置文件 {}，且未通过命令行指定 --src-file/--fields".format(prof_path))
+        return
+
+    if not jobs:
+        safe_print("[!] 错误: 采集配置文件中没有任何任务段（[任务名]）")
+        return
+
+    enabled = [s.strip() for s in (collect_cfg.get("enabled") or "").split(",") if s.strip()]
+
+    if getattr(args, "list_profiles", False):
+        for name, job in jobs.items():
+            safe_print("  - {:<16} file={} fields={}".format(name, job.get("file", ""), job.get("fields", "")))
+        return
+
+    # 选择要执行的任务
+    if profile:
+        if profile not in jobs:
+            safe_print("[!] 错误: 任务不存在: {}（可选: {}）".format(profile, ", ".join(jobs.keys())))
+            return
+        selected = [profile]
+    elif enabled:
+        selected = [n for n in enabled if n in jobs]
+        missing = [n for n in enabled if n not in jobs]
+        if missing:
+            safe_print("[!] 警告: 配置中启用的任务不存在，已忽略: " + ", ".join(missing))
+    else:
+        selected = list(jobs.keys())
+    if not selected:
+        safe_print("[!] 错误: 没有可执行的任务")
+        return
+
+    # 文件名时间戳取「脚本实际执行时间」（与旧 --csv 行为一致）；
+    # 行内末段的时间戳仍取自源数据的时间列，两者用途不同。
+    ts_min = datetime.datetime.now().strftime("%Y%m%d%H%M")
+    h_name, h_ip = get_host_info()
+
+    # config.ini 用于 [OUTPUT]（默认输出目录兜底）与 [PUSH]；缺失时降级（写当前目录、不推送）
+    config = configparser.ConfigParser()
+    if os.path.isfile(config_path):
+        config = load_config(config_path)
+    else:
+        safe_print("[!] 警告: 未找到 config.ini（{}），跳过 OUTPUT/PUSH 配置".format(config_path))
+    config_out_dir = ""
+    if config.has_section('OUTPUT'):
+        config_out_dir = dict(config.items('OUTPUT')).get('output_dir', '').strip()
+
+    # 每个任务各自写一个文件，靠模板里的 {task}（或任务段独立 filename）区分
+    generated: List[str] = []
+    total_rows = 0
+    for name in selected:
+        opts = _merged_job_settings(jobs[name], overrides)
+        specs = _parse_specs(opts["specs_raw"])
+        if not specs:
+            safe_print("[!] 警告: 任务 {} 未配置有效采集字段，跳过".format(name))
+            continue
+        # 相对路径按仓库根展开，让 collect.ini 与部署目录解耦
+        data_file = resolve_path(opts["file"])
+        if not os.path.isfile(data_file):
+            from common.exceptions import ValidationError
+            raise ValidationError("任务 {} 源文件不存在: {}".format(name, data_file))
+        rows, ts_list = _build_collect_rows(
+            read_text_auto(data_file, encodings=_COLLECT_SOURCE_ENCODINGS),
+            opts, specs, renames_map.get(name, {}), source=data_file)
+        safe_print("[*] 任务 {}: {} 条记录 × {} 个字段 = {} 行".format(
+            name, len(ts_list), len(specs), len(rows)))
+        if not rows:
+            safe_print("[!] 警告: 任务 {} 无数据行，未生成文件".format(name))
+            continue
+        total_rows += len(rows)
+        file_name = _build_collect_filename(opts["filename"], h_name, h_ip, ts_min, name)
+        # 输出目录：collect.ini 的 output_dir（任务段 > [DEFAULT]）优先，其次 config.ini [OUTPUT]；
+        # 相对路径按仓库根展开，避免配置绑定项目名
+        out_dir = resolve_path(str(opts.get("output_dir", "") or "").strip() or config_out_dir)
+        generated.append(_write_format_collect(rows, file_name, output_dir=out_dir))
+
+    if not generated:
+        safe_print("[!] 警告: 所选任务均未产出数据，未生成文件")
+        return
+
+    safe_print("[*] 采集汇总: 任务 {} / {} 个文件 / {} 行".format(
+        ",".join(selected), len(generated), total_rows))
+
+    if getattr(args, "no_push", False):
+        safe_print("[*] --no-push：跳过推送")
+        return
+    push_mgr = _build_push_manager(config)
+    _push_report_files(push_mgr, generated)

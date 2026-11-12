@@ -1,0 +1,123 @@
+---
+# ============================================================
+# remote_config.yml — 远程主机配置文件修改（Ansible lineinfile/blockinfile）
+# ============================================================
+# 兼容基线：ansible-core 2.21.x（生产 2.21.5 验证）
+#   - 模块名 FQCN；backup 传原生布尔值（不再依赖字符串 "yes" 的 bool 转换）
+#   - 每个分支条件都显式带 cfg_check.stat.exists，保证结果为布尔值
+#
+# 用途：场景一（修改 nginx 配置）、场景二（修改启动脚本参数）
+#
+# 审计优势：Ansible lineinfile/blockinfile 模块操作，非直接 sed/vi
+#
+# 用法：
+#   # 修改单行配置（替换）
+#   ansible-playbook remote_config.yml -e "target=nginx_a config_path=/app/nginx/conf/nginx.conf config_line='worker_processes 4;' config_regexp='^worker_processes'"
+#
+#   # 在文件末尾追加内容
+#   ansible-playbook remote_config.yml -e "target=jar_a config_path=/projects/mpass/bin/startup_cluster.sh config_block='export JAVA_OPTS=\"$JAVA_OPTS -Xmx2g\"' config_mode=append"
+#
+#   # 在指定标记前插入内容
+#   ansible-playbook remote_config.yml -e "target=jar_a config_path=/projects/mpass/bin/startup_cluster.sh config_block='--new-param=value' config_marker='# === CUSTOM PARAMS ===' config_mode=insertbefore"
+#
+#   # 删除匹配行
+#   ansible-playbook remote_config.yml -e "target=jar_a config_path=/projects/mpass/bin/startup_cluster.sh config_regexp='^OLD_PARAM' config_mode=absent"
+#
+# 参数：
+#   target       — 目标主机组或IP（必填）
+#   config_path  — 配置文件路径（必填）
+#   config_line  — 要写入的单行内容（与 config_block 二选一）
+#   config_block — 要写入的多行内容块
+#   config_regexp— 匹配正则（用于定位或删除）
+#   config_mode  — 操作模式：replace(默认), append, insertbefore, insertafter, absent
+#   config_backup— 是否备份原文件（可选，默认 true；false 关闭）
+#   config_marker— 插入标记（可选，用于 blockinfile）
+# ============================================================
+
+- name: "远程主机配置文件修改（Ansible 模块，无 sed/vi 审计）"
+  hosts: "{{ target }}"
+  gather_facts: false
+
+  vars:
+    config_mode: "replace"
+    config_backup: true
+    _backup: "{{ config_backup | default(true) | bool }}"
+    _mode: "{{ config_mode | default('replace') | string | trim | lower }}"
+
+  tasks:
+    - name: "检查配置文件是否存在"
+      ansible.builtin.stat:
+        path: "{{ config_path }}"
+      register: cfg_check
+
+    - name: "配置文件不存在则跳过"
+      ansible.builtin.debug:
+        msg: "[跳过] {{ inventory_hostname }}: {{ config_path }} 不存在"
+      when: not cfg_check.stat.exists
+
+    # --- 模式一：单行替换 (lineinfile) ---
+    - name: "替换配置行"
+      ansible.builtin.lineinfile:
+        path: "{{ config_path }}"
+        regexp: "{{ config_regexp | default(omit) }}"
+        line: "{{ config_line }}"
+        backup: "{{ _backup }}"
+      when:
+        - config_line is defined
+        - _mode == 'replace'
+        - cfg_check.stat.exists
+
+    # --- 模式二：追加内容块 (blockinfile) ---
+    - name: "追加配置块"
+      ansible.builtin.blockinfile:
+        path: "{{ config_path }}"
+        block: "{{ config_block }}"
+        backup: "{{ _backup }}"
+        marker: "{{ config_marker | default('# {mark} ANSIBLE MANAGED BLOCK') }}"
+        insertafter: EOF
+      when:
+        - config_block is defined
+        - _mode == 'append'
+        - cfg_check.stat.exists
+
+    # --- 模式三：在指定位置前插入 ---
+    - name: "插入配置块（标记前）"
+      ansible.builtin.blockinfile:
+        path: "{{ config_path }}"
+        block: "{{ config_block }}"
+        backup: "{{ _backup }}"
+        marker: "{{ config_marker | default('# {mark} ANSIBLE MANAGED BLOCK') }}"
+        insertbefore: "{{ config_regexp | default('^$') }}"
+      when:
+        - config_block is defined
+        - _mode == 'insertbefore'
+        - cfg_check.stat.exists
+
+    # --- 模式四：在指定位置后插入 ---
+    - name: "插入配置块（标记后）"
+      ansible.builtin.blockinfile:
+        path: "{{ config_path }}"
+        block: "{{ config_block }}"
+        backup: "{{ _backup }}"
+        marker: "{{ config_marker | default('# {mark} ANSIBLE MANAGED BLOCK') }}"
+        insertafter: "{{ config_regexp | default('^$') }}"
+      when:
+        - config_block is defined
+        - _mode == 'insertafter'
+        - cfg_check.stat.exists
+
+    # --- 模式五：删除匹配行 ---
+    - name: "删除匹配行"
+      ansible.builtin.lineinfile:
+        path: "{{ config_path }}"
+        regexp: "{{ config_regexp }}"
+        state: absent
+        backup: "{{ _backup }}"
+      when:
+        - _mode == 'absent'
+        - cfg_check.stat.exists
+
+    - name: "修改完成提示"
+      ansible.builtin.debug:
+        msg: "[完成] {{ inventory_hostname }}: {{ config_path }} 已修改 (mode={{ _mode }})"
+      when: cfg_check.stat.exists

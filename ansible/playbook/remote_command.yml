@@ -1,0 +1,76 @@
+---
+# ============================================================
+# remote_command.yml — 在远程主机执行命令
+# ============================================================
+# 兼容基线：ansible-core 2.21.x（生产 2.21.5 验证）
+#   - assert 用 fail_msg / quiet，条件为纯 Jinja 表达式（不带 {{ }}）
+#   - shell 用 failed_when: false 显式声明「非零退出不算失败」，
+#     不再依赖 2.21 起被弃用的「非零 rc 推断失败」
+#
+# 用途：在远程主机执行任意命令并显示结果
+#
+# 用法示例：
+#   # 方式一：按组名执行
+#   ansible-playbook remote_command.yml -e "target=nginx_a cmd='cat /app/nginx/conf/nginx.conf'"
+#   ansible-playbook remote_command.yml -e "target=jar_a cmd='grep ERROR /logs/hsh/*.log'"
+#
+#   # 方式二：按主机别名执行
+#   ansible-playbook remote_command.yml -e "target=jara1 cmd='whoami'"
+#
+#   # 方式三：按 IP 执行（推荐用 -l，Ansible 会在 inventory 中自动解析）
+#   ansible-playbook remote_command.yml -l 10.108.232.134 -e "cmd='whoami'"
+#   ansible-playbook remote_command.yml -l 134,135,136 -e "cmd='hostname'"
+#
+#   # 方式四：多主机（逗号分隔）
+#   ansible-playbook remote_command.yml -e "target=jara1,jara2 cmd='df -h'"
+#
+# 参数：
+#   target   — 目标主机（组名 / 别名 / 逗号分隔列表）
+#              IP 场景请用 -l 参数代替，Ansible 将自动匹配 ansible_host
+#   cmd      — 要执行的命令（必填）
+#   workdir  — 工作目录（可选，默认 /）
+#
+# 说明：
+#   -l 参数会按 inventory 中的 ansible_host 字段匹配 IP，
+#   正确加载 group_vars 和 host_vars，比直接 -e target=IP 更可靠
+# ============================================================
+
+- name: "远程命令执行"
+  hosts: "{{ target | default('all') }}"
+  gather_facts: false
+  any_errors_fatal: false
+
+  vars:
+    workdir: "/"
+    # 归一化为字符串：-e 传引号或 JSON 非字符串值时不至于类型报错
+    _cmd: "{{ cmd | default('') | string }}"
+
+  tasks:
+    - name: "参数校验"
+      ansible.builtin.assert:
+        that:
+          - _cmd | trim | length > 0
+        fail_msg: "缺少必要参数。用法: -e target=<主机> cmd='命令'"
+        success_msg: "参数校验通过"
+        quiet: true
+
+    - name: "执行远程命令"
+      ansible.builtin.shell:
+        cmd: "{{ _cmd }}"
+        chdir: "{{ workdir }}"
+        executable: /bin/bash
+      register: cmd_result
+      failed_when: false
+      changed_when: false
+
+    - name: "执行结果"
+      ansible.builtin.debug:
+        msg:
+          - "主机: {{ inventory_hostname }} ({{ ansible_host | default(inventory_hostname) }})"
+          - "命令: {{ _cmd }}"
+          - "退出码: {{ cmd_result.rc | default('N/A') }}"
+          - "{{ cmd_result.stdout | default('(无输出)') }}"
+      # 强制标记 changed：ansible.cfg 若启用 display_ok_hosts=no，
+      # 状态为 ok 的 debug 结果会被回调隐藏，调用方（check-files 等）
+      # 就解析不到远程输出；changed 结果始终显示。
+      changed_when: true

@@ -1,0 +1,296 @@
+---
+# ============================================================
+# remote_clean.yml — 清理远程主机文件（支持通配符和多文件）
+# ============================================================
+# 兼容基线：ansible-core 2.21.x（生产 2.21.5 验证）
+#   - 条件只写 Jinja 表达式（不带 {{ }}），且构造上保证返回布尔值
+#   - 布尔字面量 true/false；confirm 传 true/yes/1 均可（bool 过滤器已定义）
+#   - 模块名 FQCN；recurse / remote_src 等参数用原生布尔值
+#
+# 功能：清理远程主机文件，支持单文件、通配符、多文件、按目录+模式清理
+#
+# 安全限制：
+#   1. 禁止清理文件名含违规关键字的文件（审计合规）
+#   2. 删除前必须输入 YES 确认（防误删）
+#
+# 用法：
+#   # 清理单个文件
+#   ansible-playbook remote_clean.yml -e "target=jar_a clean_path=/tmp/old_data"
+#
+#   # 清理多个文件（逗号分隔）
+#   ansible-playbook remote_clean.yml -e "target=jar_a clean_path=/tmp/a,/tmp/b,/tmp/c"
+#
+#   # 通配符清理
+#   ansible-playbook remote_clean.yml -e "target=jar_a clean_path=/tmp/*.tmp"
+#
+#   # 按目录+模式清理
+#   ansible-playbook remote_clean.yml -e "target=jar_a clean_dir=/tmp/cache/ clean_pattern='*.tmp'"
+#
+#   # 按目录+模式+时间清理
+#   ansible-playbook remote_clean.yml -e "target=jar_a clean_dir=/tmp/cache/ clean_pattern='*.dat' clean_age_days=7"
+#
+#   # 跳过确认（自动化场景）
+#   ansible-playbook remote_clean.yml -e "target=jar_a clean_path=/tmp/old_data confirm=true"
+#
+#   # 使用 -l 参数指定主机（推荐，Ansible 会自动解析 inventory 中的组名）
+#   ansible-playbook remote_clean.yml -l role_gateway_a -e "clean_dir=/projects/mpass/ clean_pattern='*.jar'"
+#   ansible-playbook remote_clean.yml -l 10.108.232.134,10.108.232.135 -e "clean_dir=/tmp/ clean_pattern='*.tmp'"
+#
+# 参数：
+#   target        — 目标主机组或IP（可选，可通过 -l 参数代替）
+#   clean_path    — 文件路径（支持通配符 * ? 和逗号分隔多文件，与 clean_dir 二选一）
+#   clean_dir     — 要清理的目录（配合 clean_pattern 或 clean_age_days）
+#   clean_pattern — 文件匹配模式（如 '*.tmp', '*.dat'，配合 clean_dir 使用）
+#   clean_age_days— 清理 N 天前的文件（可选，配合 clean_dir 使用）
+#   confirm       — 设为 true 跳过确认提示（可选，自动化场景使用）
+# ============================================================
+
+- name: "清理远程主机文件"
+  hosts: "{{ target | default('all') }}"
+  gather_facts: false
+
+  vars:
+    forbidden_keyword: "log"
+
+    # -e "clean_path='/tmp/*.tmp'" 会带上首尾单引号，先剥引号再 trim
+    _clean_path_raw: >-
+      {{ clean_path | default('') | regex_replace("^'|'$", '') | trim }}
+
+    # bool 过滤器对 yes/no/true/false/1/0 均有定义，传字符串也能正确判定
+    _skip_confirm: "{{ confirm | default(false) | bool }}"
+
+    # 以下三个标记由比较表达式直接产生布尔值（2.19+ 起模板不再做隐式真值转换）
+    _has_glob: "{{ '*' in _clean_path_raw or '?' in _clean_path_raw }}"
+    _has_multi: "{{ ',' in _clean_path_raw }}"
+    _has_single: "{{ clean_path is defined and not _has_glob and not _has_multi }}"
+
+  tasks:
+    # --- 安全拦截 ---
+    - name: "安全检查"
+      when: clean_path is defined or clean_dir is defined
+      block:
+        - name: "检查路径是否含违规关键字"
+          ansible.builtin.fail:
+            msg: "[安全拦截] 禁止清理含违规关键字的路径: {{ _clean_path_raw }}"
+          when: forbidden_keyword in _clean_path_raw | lower
+
+        - name: "检查模式是否含违规关键字"
+          ansible.builtin.fail:
+            msg: "[安全拦截] 禁止匹配含违规关键字的模式: {{ clean_pattern }}"
+          when:
+            - clean_pattern is defined
+            - forbidden_keyword in clean_pattern | lower
+
+    # ============================================
+    # 方式一：清理单个文件
+    # ============================================
+    - name: "清理单个文件"
+      when: _has_single
+      block:
+        - name: "[确认] 即将清理"
+          ansible.builtin.pause:
+            prompt: |
+              ============================================
+              操作: 清理单个文件
+              路径: {{ _clean_path_raw }}
+              主机: {{ inventory_hostname }}
+              ============================================
+              请输入 YES 确认，其他内容取消:
+          when: not _skip_confirm
+          register: confirm_result
+
+        - name: "检查确认结果"
+          ansible.builtin.fail:
+            msg: "用户取消操作。"
+          when:
+            - not _skip_confirm
+            - confirm_result.user_input | default('') != 'YES'
+
+        - name: "执行清理"
+          ansible.builtin.file:
+            path: "{{ _clean_path_raw }}"
+            state: absent
+
+        - name: "[完成]"
+          ansible.builtin.debug:
+            msg: "[完成] {{ inventory_hostname }}: 已清理 {{ _clean_path_raw }}"
+
+    # ============================================
+    # 方式二：通配符清理
+    # ============================================
+    - name: "通配符清理"
+      when: _has_glob
+      block:
+        # [安全] 评审 P1-③：原实现 `for f in {{ _clean_path_raw }}` 把用户输入
+        # 直接拼进 bash 代码，`/tmp/x; touch /tmp/pwned` 可执行任意命令。
+        # 改为 argv 形式：模式作为位置参数 $1 传入，bash 只对它做
+        # 分词 + 路径展开，不会被当作代码解析。
+        - name: "查找匹配的文件"
+          ansible.builtin.command:
+            argv:
+              - /bin/bash
+              - -c
+              - |
+                for f in $1; do
+                  [ -f "$f" ] && printf '%s\n' "$f"
+                done
+              - xhm-clean
+              - "{{ _clean_path_raw }}"
+          register: glob_files
+          changed_when: false
+          failed_when: false
+
+        - name: "过滤违规关键字"
+          ansible.builtin.set_fact:
+            safe_glob_files: "{{ glob_files.stdout_lines | default([]) | reject('search', forbidden_keyword) | list }}"
+
+        - name: "无匹配文件"
+          ansible.builtin.debug:
+            msg: "未匹配到任何文件。"
+          when: safe_glob_files | length == 0
+
+        - name: "[确认] 即将清理以下文件"
+          ansible.builtin.pause:
+            prompt: |
+              ============================================
+              操作: 通配符清理
+              模式: {{ _clean_path_raw }}
+              主机: {{ inventory_hostname }}
+              匹配文件 ({{ safe_glob_files | length }} 个):
+              {% for f in safe_glob_files %}
+                {{ f }}
+              {% endfor %}
+              ============================================
+              请输入 YES 确认，其他内容取消:
+          when:
+            - safe_glob_files | length > 0
+            - not _skip_confirm
+          register: confirm_result
+
+        - name: "检查确认结果"
+          ansible.builtin.fail:
+            msg: "用户取消操作。"
+          when:
+            - safe_glob_files | length > 0
+            - not _skip_confirm
+            - confirm_result.user_input | default('') != 'YES'
+
+        - name: "执行清理"
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: "{{ safe_glob_files }}"
+          when: safe_glob_files | length > 0
+
+        - name: "[完成]"
+          ansible.builtin.debug:
+            msg: "[完成] {{ inventory_hostname }}: 已清理 {{ safe_glob_files | length }} 个文件"
+
+    # ============================================
+    # 方式三：多文件清理
+    # ============================================
+    - name: "多文件清理"
+      when: _has_multi
+      block:
+        - name: "解析文件列表"
+          ansible.builtin.set_fact:
+            multi_files: "{{ _clean_path_raw.split(',') | map('trim') | list }}"
+
+        - name: "过滤违规关键字"
+          ansible.builtin.set_fact:
+            safe_multi_files: "{{ multi_files | reject('search', forbidden_keyword) | list }}"
+
+        - name: "[确认] 即将清理以下文件"
+          ansible.builtin.pause:
+            prompt: |
+              ============================================
+              操作: 多文件清理
+              主机: {{ inventory_hostname }}
+              文件列表 ({{ safe_multi_files | length }} 个):
+              {% for f in safe_multi_files %}
+                {{ f }}
+              {% endfor %}
+              ============================================
+              请输入 YES 确认，其他内容取消:
+          when: not _skip_confirm
+          register: confirm_result
+
+        - name: "检查确认结果"
+          ansible.builtin.fail:
+            msg: "用户取消操作。"
+          when:
+            - not _skip_confirm
+            - confirm_result.user_input | default('') != 'YES'
+
+        - name: "执行清理"
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: "{{ safe_multi_files }}"
+
+        - name: "[完成]"
+          ansible.builtin.debug:
+            msg: "[完成] {{ inventory_hostname }}: 已清理 {{ safe_multi_files | length }} 个文件"
+
+    # ============================================
+    # 方式四：按目录+模式清理
+    # ============================================
+    - name: "目录模式清理"
+      when: clean_dir is defined
+      block:
+        - name: "查找匹配的文件"
+          ansible.builtin.find:
+            paths: "{{ clean_dir }}"
+            patterns: "{{ clean_pattern | default('*') }}"
+            # omit 仍受支持：整个值解析为 omit 时该参数会被完全丢弃
+            age: "{{ (clean_age_days | string ~ 'd') if clean_age_days is defined else omit }}"
+            recurse: false
+          register: found_files
+
+        - name: "过滤违规关键字"
+          ansible.builtin.set_fact:
+            safe_files: "{{ found_files.files | rejectattr('path', 'search', forbidden_keyword) | list }}"
+
+        - name: "无匹配文件"
+          ansible.builtin.debug:
+            msg: "未匹配到任何文件。"
+          when: safe_files | length == 0
+
+        - name: "[确认] 即将清理以下文件"
+          ansible.builtin.pause:
+            prompt: |
+              ============================================
+              操作: 目录模式清理
+              目录: {{ clean_dir }}
+              模式: {{ clean_pattern | default('*') }}
+              {% if clean_age_days is defined %}时间: {{ clean_age_days }} 天前{% endif %}
+              主机: {{ inventory_hostname }}
+              匹配文件 ({{ safe_files | length }} 个):
+              {% for f in safe_files %}
+                {{ f.path }}
+              {% endfor %}
+              ============================================
+              请输入 YES 确认，其他内容取消:
+          when:
+            - safe_files | length > 0
+            - not _skip_confirm
+          register: confirm_result
+
+        - name: "检查确认结果"
+          ansible.builtin.fail:
+            msg: "用户取消操作。"
+          when:
+            - safe_files | length > 0
+            - not _skip_confirm
+            - confirm_result.user_input | default('') != 'YES'
+
+        - name: "执行清理"
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: absent
+          loop: "{{ safe_files }}"
+          when: safe_files | length > 0
+
+        - name: "[完成]"
+          ansible.builtin.debug:
+            msg: "[完成] {{ inventory_hostname }}: 已清理 {{ safe_files | length }} 个文件"

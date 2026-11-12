@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# ============================================================================
+# xhm-env — xhm 运行环境变量，被 bin/xhm source
+#
+# 提供：
+#   XHM_ROOT  仓库根（framework.yaml / ansible/ 所在）
+#   XHM_PKG   入口包目录（xhm/，含 __main__.py）
+#   XHM_PY    解释器（venv > 生产固定路径 > PATH 中的 python3）
+#   PYTHONPATH 注入仓库根，保证 `from common.*` / `from modules.*` 可解析
+#
+# 注意：本文件会被 `source`，因此禁止 set -e / exit，避免污染调用方 shell。
+# ============================================================================
+
+XHM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
+XHM_PKG="$XHM_ROOT/xhm"
+
+# --- 解释器探测：venv 优先，其次生产固定路径，最后退回 PATH -----------------
+_pick_python() {
+  local candidate
+  for candidate in \
+    "$XHM_ROOT/venv/bin/python" \
+    "/projects/python3.13.17/bin/python3.13" \
+    "$(command -v python3 2>/dev/null)" \
+    "$(command -v python 2>/dev/null)"
+  do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+XHM_PY="$(_pick_python || printf 'python3\n')"
+unset -f _pick_python
+export XHM_ROOT XHM_PKG XHM_PY
+
+# --- 仓库根加入 PYTHONPATH（业务目录在根，不在 xhm/ 包内）-------------------
+case ":${PYTHONPATH:-}:" in
+  *":$XHM_ROOT:"*) ;;
+  *) export PYTHONPATH="$XHM_ROOT${PYTHONPATH:+:$PYTHONPATH}" ;;
+esac
+
+# --- 输出编码：生产终端为 GBK，Python 输出统一 GBK ---------------------------
+# 需要 UTF-8 时用 XHM_PYTHONIO_ENCODING=utf-8 覆盖（本地调试用）。
+#
+# 注意：此处**不再全局 export LC_ALL**。原实现为满足 ansible-core 2.x 把 LC_ALL
+# 切成 UTF-8，但 Python 的 print 编码跟随 LC_ALL，导致 GBK 终端里中文全乱码。
+# ansible 需要的 UTF-8 locale 由 common/ansible_ops.get_ansible_env() 在
+# **子进程**注入，只影响 ansible，与本进程输出互不干扰。
+XHM_PYTHONIO_ENCODING="${XHM_PYTHONIO_ENCODING:-gbk}"
+export XHM_PYTHONIO_ENCODING
+
+# --- ansible.cfg 固定指向项目内配置，避免 cwd 变化导致读错清单 --------------
+if [ -f "$XHM_ROOT/ansible/ansible.cfg" ] && [ -z "${ANSIBLE_CONFIG:-}" ]; then
+  export ANSIBLE_CONFIG="$XHM_ROOT/ansible/ansible.cfg"
+fi
+
+# 被 source 时正常返回；被直接执行时也不报错
+return 0 2>/dev/null || true

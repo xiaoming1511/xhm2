@@ -1,0 +1,177 @@
+---
+# ============================================================
+# manage_jar.yml - JAR 应用服务管理
+# ============================================================
+# 兼容基线：ansible-core 2.21.x（生产 2.21.5 验证）
+#
+# 本文件遵循 2.19 起的新模板引擎（Data Tagging）规则，2.21 下同样适用：
+#   1. when / until / failed_when / assert.that 只写 Jinja 表达式，不用 {{ }} 包裹，
+#      且必须返回布尔值（非布尔结果在 2.19+ 直接报错，不再是隐式真值判断）；
+#   2. 布尔字面量统一 true / false，不写 yes / no / on / off；
+#   3. 模块名使用 FQCN（ansible.builtin.*），消除同名模块的解析歧义；
+#   4. 目标解析用纯 Jinja 表达式，不再 shell echo —— 无子进程、check_mode 安全，
+#      也不会踩 2.21「非零 rc 推断失败」的弃用项。
+#
+# 用法：
+#   # --- 按集群启动 ---
+#   ansible-playbook manage_jar.yml -e target=a -e svc_action=start
+#   ansible-playbook manage_jar.yml -e target=b -e svc_action=stop
+#
+#   # --- 按角色组启动 ---
+#   ansible-playbook manage_jar.yml -e target=common -e svc_action=start
+#   ansible-playbook manage_jar.yml -e target=gateway -e svc_action=status
+#   ansible-playbook manage_jar.yml -e target=business -e svc_action=start
+#
+#   # --- 按主机别名启动 ---
+#   ansible-playbook manage_jar.yml -e target=jara1 -e svc_action=start
+#   ansible-playbook manage_jar.yml -e target=jarb5 -e svc_action=stop
+#
+#   # --- 按 IP 启动 ---
+#   ansible-playbook manage_jar.yml -e target=10.108.232.134 -e svc_action=start
+#   ansible-playbook manage_jar.yml -e target=134 -e svc_action=status
+#
+#   # --- 指定 JAR 包 ---
+#   ansible-playbook manage_jar.yml -e target=a -e svc_action=start \
+#     -e '{"target_jars": ["hsh-mini-common-service.jar"]}'
+#
+# 参数：
+#   target       — 目标标识：集群(a/b)、角色(common/gateway/business)、主机别名、IP（必填）
+#   svc_action   — 操作类型：start / stop / status（必填）
+#   target_jars  — 指定 JAR 包列表（可选，默认操作全部）
+# ============================================================
+
+# ============================================================
+# Play 1: 参数校验与目标解析
+# ============================================================
+- name: 参数校验与目标解析
+  hosts: localhost
+  gather_facts: false
+  connection: local
+
+  vars:
+    _role_groups:
+      common: "role_common"
+      gateway: "role_gateway"
+      business: "role_business"
+
+    # 统一归一化为字符串：-e 传 134 是 str，传 JSON 数字会是 int，
+    # 直接 length / match 会抛类型错误，这里显式 string 化。
+    _target: "{{ target | default('') | string | trim }}"
+    _action: "{{ svc_action | default('') | string | trim }}"
+
+  tasks:
+    - name: 校验目标参数
+      ansible.builtin.assert:
+        that:
+          - _target | length > 0
+        fail_msg: "错误: 必须指定目标。用法: -e target=<集群|角色|主机|IP>"
+        quiet: true
+
+    - name: 校验操作类型参数
+      ansible.builtin.assert:
+        that:
+          - _action in ['start', 'stop', 'status']
+        fail_msg: "错误: 必须指定操作类型。用法: -e svc_action=<start|stop|status>"
+        quiet: true
+
+    - name: 解析目标为 Ansible 主机模式
+      ansible.builtin.set_fact:
+        # 优先级：集群 a/b -> 角色组 -> 短 IP（134 展开为 10.108.232.134）-> 原样（别名或完整 IP）
+        _target_host: >-
+          {{ ('cluster_' ~ _target) if _target in ['a', 'b']
+             else (_role_groups[_target] if _target in _role_groups
+             else ('10.108.232.' ~ _target if _target is match('^[0-9]+$')
+             else _target)) }}
+
+    - name: 显示解析结果
+      ansible.builtin.debug:
+        msg: "目标 '{{ _target }}' -> Ansible 主机 '{{ _target_host }}'"
+
+# ============================================================
+# Play 2: 在目标主机上执行操作
+# ============================================================
+- name: 管理应用服务
+  hosts: "{{ hostvars['localhost']['_target_host'] }}"
+  become: false
+  gather_facts: false
+
+  environment:
+    PYTHONIOENCODING: "utf-8"
+
+  vars:
+    jar_dir: "/projects/mpass"
+    target_jars: []
+    # target_jars 归一化为列表：同时兼容
+    #   -e '{"target_jars": ["hsh-mini-service-gateway.jar"]}'   （JSON 列表）
+    #   -e target_jars=hsh-mini-service-gateway.jar               （k=v 字符串）
+    _target_jars: >-
+      {{ ([target_jars] if target_jars is string else (target_jars | default([], true))) | list }}
+    _enabled: "{{ enabled | default(false) | bool }}"
+
+  pre_tasks:
+    - name: 合并应用列表（group_vars + host_vars）
+      ansible.builtin.set_fact:
+        all_apps: "{{ (apps_base | default([])) + (apps_extra | default([])) }}"
+
+    # target_jars 是「过滤器」而不是「追加项」：
+    #   不给 target_jars -> apps_sel = 本机全部应用（与以前行为一致）
+    #   给了 target_jars -> apps_sel = 本机实际配置了的那些 jar（可能为空）
+    # 「哪些 jar 属于本机」由 inventory 的 group_vars（role_*.apps_base）决定，
+    # 因此新增/调整角色主机时只改 inventory，playbook 不需要维护主机名单。
+    - name: 计算本机待处理应用（按 target_jars 过滤）
+      ansible.builtin.set_fact:
+        apps_sel: >-
+          {{ all_apps if _target_jars | length == 0
+             else (all_apps | selectattr('jar', 'in', _target_jars) | list) }}
+
+    # 以下两个动作都在控制机执行，不建立 SSH 连接：
+    # 未配置目标应用的主机在此退出，不再刷出「只有表头的空状态表」。
+    - name: 本机未配置目标应用，跳过
+      ansible.builtin.debug:
+        msg: >-
+          [跳过] {{ inventory_hostname }} 未配置 {{ _target_jars | join(', ') }}；
+          本机应用: {{ all_apps | map(attribute='jar') | list | unique | join(', ') | default('无', true) }}
+      when: apps_sel | length == 0
+
+    - name: 结束本机
+      ansible.builtin.meta: end_host
+      when: apps_sel | length == 0
+
+    - name: 根据 enabled 状态设置执行标记
+      ansible.builtin.set_fact:
+        should_run: true
+      when: _enabled
+
+    - name: 显示执行范围
+      ansible.builtin.debug:
+        msg: >-
+          目标: {{ target | default('') }}
+          主机: {{ inventory_hostname }}
+          操作: {{ svc_action | default('') }}
+          应用: {{ apps_sel | map(attribute='jar') | list | unique | join(', ') }}
+          执行: {{ should_run | default(false) | bool }}
+
+  tasks:
+    - name: 执行启动任务
+      when:
+        - (svc_action | default('') | string) == 'start'
+        - should_run | default(false) | bool
+      block:
+        - name: 启动应用
+          ansible.builtin.include_tasks: tasks/start.yml
+
+    - name: 执行停止任务
+      when:
+        - (svc_action | default('') | string) == 'stop'
+        - should_run | default(false) | bool
+      block:
+        - name: 停止应用
+          ansible.builtin.include_tasks: tasks/stop.yml
+
+    - name: 执行状态查询任务
+      when:
+        - (svc_action | default('') | string) == 'status'
+        - should_run | default(false) | bool
+      block:
+        - name: 查询应用状态
+          ansible.builtin.include_tasks: tasks/status.yml

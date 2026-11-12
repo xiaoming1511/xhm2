@@ -1,0 +1,91 @@
+---
+# ============================================================
+# remote_archive.yml — 远程主机文件压缩（Ansible archive 模块，非 tar/zip 命令）
+# ============================================================
+# 兼容基线：ansible-core 2.21.x（生产 2.21.5 验证）
+#   - 模块名 FQCN；布尔字面量 true/false（不再写 yes/no）
+#   - 传布尔参数的变量一律用原生布尔值，避免字符串 "yes" 参与 bool 转换
+#   - 条件只写 Jinja 表达式且必须返回布尔值
+#
+# 用途：场景六（压缩迁移，审计记录为 Ansible 模块操作）
+#
+# 用法：
+#   # 压缩目录
+#   ansible-playbook remote_archive.yml -e "target=jar_a src=/logs/hsh/old dest=/tmp/old_logs.tar.gz"
+#
+#   # 压缩后删除源文件
+#   ansible-playbook remote_archive.yml -e "target=jar_a src=/logs/hsh/old dest=/tmp/old.tar.gz remove_source=true"
+#
+#   # 压缩后传输到其他主机
+#   ansible-playbook remote_archive.yml -e "target=jar_a src=/logs/hsh/old dest=/tmp/old.tar.gz transfer_to=10.108.232.132 transfer_dest=/tmp/archives/"
+#
+# 参数：
+#   target        — 目标主机组或IP（必填）
+#   src           — 要压缩的文件/目录路径（必填）
+#   dest          — 压缩包输出路径（必填）
+#   format        — 压缩格式（可选，默认 gz，可选 bz2, xz, zip）
+#   remove_source — 压缩后是否删除源（可选，默认 false；yes/no 仍兼容）
+#   transfer_to   — 压缩后传输到的目标主机IP（可选）
+#   transfer_dest — 传输到目标主机的目录（可选，默认 /tmp/）
+# ============================================================
+
+- name: "远程主机文件压缩（Ansible archive 模块，无 tar 审计）"
+  hosts: "{{ target }}"
+  gather_facts: false
+
+  vars:
+    format: "gz"
+    remove_source: false
+    transfer_dest: "/tmp/"
+
+  tasks:
+    - name: "检查源路径是否存在"
+      ansible.builtin.stat:
+        path: "{{ src }}"
+      register: src_check
+
+    - name: "源不存在则跳过"
+      ansible.builtin.debug:
+        msg: "[跳过] {{ inventory_hostname }}: {{ src }} 不存在"
+      when: not src_check.stat.exists
+
+    - name: "压缩文件/目录"
+      ansible.builtin.archive:
+        path: "{{ src }}"
+        dest: "{{ dest }}"
+        format: "{{ format }}"
+      register: archive_result
+      when: src_check.stat.exists
+
+    - name: "压缩结果"
+      ansible.builtin.debug:
+        msg: "[完成] {{ inventory_hostname }}: {{ src }} -> {{ dest }}"
+      when: src_check.stat.exists
+
+    # --- 可选：压缩后删除源 ---
+    - name: "删除源文件/目录"
+      ansible.builtin.file:
+        path: "{{ src }}"
+        state: absent
+      when:
+        - remove_source | default(false) | bool
+        - src_check.stat.exists
+
+    # --- 可选：压缩后传输到其他主机 ---
+    - name: "传输压缩包到目标主机"
+      ansible.builtin.copy:
+        src: "{{ dest }}"
+        # 末尾斜杠表示「按目录处理、文件名沿用源文件名」，去掉重复斜杠
+        dest: "{{ transfer_dest | regex_replace('/+$', '') }}/"
+        remote_src: true
+      delegate_to: "{{ transfer_to }}"
+      when:
+        - transfer_to is defined
+        - src_check.stat.exists
+
+    - name: "传输完成提示"
+      ansible.builtin.debug:
+        msg: "[传输完成] {{ dest }} -> {{ transfer_to }}:{{ transfer_dest }}"
+      when:
+        - transfer_to is defined
+        - src_check.stat.exists

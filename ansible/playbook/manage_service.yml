@@ -1,0 +1,313 @@
+---
+# ============================================================
+# manage_service.yml - 统一服务管理（Nacos/Nginx/Redis/NodeExporter）
+# ============================================================
+# 兼容基线：ansible-core 2.21.x（生产 2.21.5 验证）
+#   - 条件只写 Jinja 表达式且必须为布尔值；布尔字面量用 true/false
+#   - 模块名使用 FQCN；chdir/executable 直接写在模块参数里，不再用 args:
+#   - raw 任务显式 failed_when，不依赖「非零 rc 推断失败」（2.21 起弃用，2.22 告警）
+#
+# 功能：通过参数化方式管理全部服务的启动/停止/状态查询
+#
+# 用法：
+#   # --- 按服务类型操作全部主机 ---
+#   ansible-playbook manage_service.yml -e service=nacos -e action=start
+#   ansible-playbook manage_service.yml -e service=nginx -e action=status
+#
+#   # --- 按集群操作 ---
+#   ansible-playbook manage_service.yml -e service=nacos -e action=start -e cluster=a
+#   ansible-playbook manage_service.yml -e service=redis -e action=stop -e cluster=b
+#
+#   # --- 按主机别名操作 ---
+#   ansible-playbook manage_service.yml -e service=nacos -e action=start -e target=nacosa1
+#
+#   # --- 按 IP 操作 ---
+#   ansible-playbook manage_service.yml -e service=nginx -e action=status -e target=10.108.232.213
+#   ansible-playbook manage_service.yml -e service=redis -e action=start -e target=189
+#
+# 参数：
+#   service  — 服务类型：nacos / nginx / redis / node_exporter（必填）
+#   action   — 操作类型：start / stop / status（必填）
+#   cluster  — 集群标识：a 或 b（可选，与 target 二选一）
+#   target   — 目标主机：主机别名或 IP（可选，与 cluster 二选一）
+#
+# 说明：block + when 分组，仅输出当前 action 步骤，不再刷屏 SKIPPING
+# ============================================================
+
+# ============================================================
+# Play 1: 参数解析（localhost）
+# ============================================================
+- name: 参数解析
+  hosts: localhost
+  gather_facts: false
+  connection: local
+
+  vars:
+    _service_group_map:
+      nacos_a: nacos_a
+      nacos_b: nacos_b
+      nginx_a: nginx_a
+      nginx_b: nginx_b
+      redis_a: redis_a
+      redis_b: redis_b
+
+    # 归一化为字符串，避免 -e 传数字 / None 时 length、int 报类型错误
+    _service: "{{ service | default('') | string | trim }}"
+    _target: "{{ target | default('') | string | trim }}"
+    _cluster: "{{ cluster | default('') | string | trim | lower }}"
+
+    # target 为短 IP（纯数字）时按 <190 落到 a 集群、否则 b 集群
+    _host_by_short_ip: >-
+      {{ _service_group_map.get(_service ~ '_' ~ ('a' if (_target | int) < 190 else 'b'), _service) }}
+
+  tasks:
+    - name: 校验 service 参数
+      ansible.builtin.assert:
+        that:
+          - _service in ['nacos', 'nginx', 'redis', 'node_exporter']
+        fail_msg: "错误: 必须指定 service 参数 (nacos/nginx/redis/node_exporter)"
+        quiet: true
+
+    - name: 校验 action 参数
+      ansible.builtin.assert:
+        that:
+          - (action | default('') | string) in ['start', 'stop', 'status']
+        fail_msg: "错误: 必须指定 action 参数 (start/stop/status)"
+        quiet: true
+
+    - name: 解析目标主机
+      ansible.builtin.set_fact:
+        # 优先级：node_exporter -> target -> cluster -> service 本身
+        _resolved_host: >-
+          {{ 'all' if _service == 'node_exporter'
+             else ((_target if not (_target is match('^[0-9]+$')) else _host_by_short_ip)
+                   if _target | length > 0
+                   else (_service_group_map.get(_service ~ '_' ~ _cluster, _service ~ '_' ~ _cluster)
+                         if _cluster | length > 0
+                         else _service)) }}
+
+    - name: 显示解析结果
+      ansible.builtin.debug:
+        msg: "服务={{ _service }} 操作={{ action }} 目标={{ _resolved_host }}"
+
+# ============================================================
+# Play 2: 执行服务管理操作
+# ============================================================
+- name: "统一服务管理: {{ service | upper }}"
+  hosts: "{{ hostvars['localhost']['_resolved_host'] }}"
+  gather_facts: false
+  any_errors_fatal: false
+
+  vars:
+    # Play 1 的 vars 不跨 play 继承，这里重新归一化一次
+    _service: "{{ service | default('') | string | trim }}"
+
+    # --- 服务配置（按 service 类型自动选择）---
+    _nacos:
+      bin_path: "/app/nacos/bin"
+      ports: [8848]
+      start_cmd: "sh startup.sh"
+      stop_cmd: "sh shutdown.sh"
+      pgrep_pattern: "java.*[n]acos"
+      name_field: "Nacos"
+      env:
+        JAVA_HOME: /app/jdk1.8.0
+
+    _nginx:
+      bin_path: "/app/nginx"
+      ports: [1087]
+      start_cmd: "./nginx_start.sh"
+      stop_cmd: "./nginx_stop.sh"
+      pgrep_pattern: "nginx: [m]aster process"
+      name_field: "Nginx"
+      env: {}
+
+    _redis:
+      bin_path: "/app/redis-6.2.7"
+      ports: [7006, 7007, 7008]
+      start_cmd: "sh redis_allstart.sh"
+      stop_cmd: "sh redis_allstop.sh"
+      pgrep_pattern: "[r]edis-server"
+      name_field: "Redis"
+      env: {}
+
+    _node_exporter:
+      bin_path: "/app/node_exporter"
+      ports: []
+      start_cmd: "./node_exporter"
+      stop_cmd: "pkill -x node_exporter || true"
+      pgrep_pattern: "[n]ode_exporter"
+      name_field: "Node Exporter"
+      env: {}
+
+    # 动态选择配置（vars lookup 返回值保持原生类型，2.21 下 dict 可直接取属性）
+    svc: "{{ lookup('vars', '_' + _service) }}"
+
+  environment: "{{ svc.env | default({}) }}"
+
+  tasks:
+    # ============================================
+    # 启动
+    # ============================================
+    - name: 启动流程
+      when: action | default('') | string == 'start'
+      block:
+        - name: "启动 {{ svc.name_field }} 服务"
+          ansible.builtin.command:
+            cmd: "{{ svc.start_cmd }}"
+            chdir: "{{ svc.bin_path }}"
+          notify: "等待服务启动完成"
+          when: svc.ports | length > 0
+
+        - name: "检查 {{ svc.name_field }} 是否已运行"
+          ansible.builtin.raw: "LANG=C pgrep -f '{{ svc.pgrep_pattern }}' || true"
+          register: pre_check
+          changed_when: false
+          failed_when: false
+          when: svc.ports | length == 0
+
+        - name: "启动 {{ svc.name_field }} 服务"
+          ansible.builtin.shell:
+            cmd: |
+              cd {{ svc.bin_path }}
+              nohup {{ svc.start_cmd }} > /dev/null 2>&1 &
+            executable: /bin/bash
+          when:
+            - svc.ports | length == 0
+            - pre_check.stdout | default('') | trim == ''
+
+        - name: "验证 {{ svc.name_field }} 启动成功"
+          ansible.builtin.raw: "LANG=C pgrep -f '{{ svc.pgrep_pattern }}' || true"
+          register: start_check
+          changed_when: false
+          until: start_check.stdout | default('') | trim != ''
+          retries: 10
+          delay: 2
+          failed_when: start_check.stdout | default('') | trim == ''
+          when:
+            - svc.ports | length == 0
+            - pre_check.stdout | default('') | trim == ''
+
+        - name: "{{ svc.name_field }} 已在运行"
+          ansible.builtin.debug:
+            msg: "{{ svc.name_field }} 已在 {{ inventory_hostname }} 上运行，跳过启动"
+          when:
+            - svc.ports | length == 0
+            - pre_check.stdout | default('') | trim != ''
+
+    # ============================================
+    # 停止
+    # ============================================
+    - name: 停止流程
+      when: action | default('') | string == 'stop'
+      block:
+        - name: "停止 {{ svc.name_field }} 服务"
+          ansible.builtin.command:
+            cmd: "{{ svc.stop_cmd }}"
+            chdir: "{{ svc.bin_path }}"
+          notify: "等待服务停止"
+          failed_when: false
+          when: svc.ports | length > 0
+
+        - name: "停止 {{ svc.name_field }} 服务"
+          ansible.builtin.raw: "LANG=C {{ svc.stop_cmd }}"
+          failed_when: false
+          changed_when: true
+          when: svc.ports | length == 0
+
+        - name: "验证 {{ svc.name_field }} 已停止"
+          ansible.builtin.raw: "LANG=C pgrep -f '{{ svc.pgrep_pattern }}' || true"
+          register: stop_check
+          changed_when: false
+          failed_when: false
+
+        - name: "停止结果确认"
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }}: {{ svc.name_field }}
+              {{ '仍在运行！' if stop_check.stdout | default('') | trim != '' else '已成功停止' }}
+
+    # ============================================
+    # 状态
+    # ============================================
+    - name: 状态查询流程
+      when: action | default('') | string == 'status'
+      block:
+        - name: "检查 {{ svc.name_field }} 运行状态"
+          ansible.builtin.shell:
+            cmd: |
+              format_time() {
+                local raw_time="$1"
+                date -d "$raw_time" "+%Y-%m-%d %H:%M" 2>/dev/null || echo "N/A"
+              }
+
+              {
+                echo "Application|Port|PID|Status|StartTime"
+                for PORT in {{ svc.ports | join(' ') }}; do
+                  PID=$(pgrep -f "{{ svc.pgrep_pattern }}.*:$PORT" 2>/dev/null | head -1)
+                  if [ -z "$PID" ]; then
+                    if [ "{{ svc.ports | length }}" -eq 1 ]; then
+                      PID=$(pgrep -f "{{ svc.pgrep_pattern }}" 2>/dev/null | head -1)
+                    fi
+                  fi
+
+                  if [ -z "$PID" ]; then
+                    echo "{{ svc.name_field }}|${PORT}|N/A|Stopped|N/A"
+                  else
+                    RAW_START=$(ps -p "$PID" -o lstart= 2>/dev/null | xargs)
+                    FORMATTED_TIME=$(format_time "$RAW_START")
+                    echo "{{ svc.name_field }}|${PORT}|PID=${PID}|Running|${FORMATTED_TIME}"
+                  fi
+                done
+              } | column -t -s '|' -o '   '
+            executable: /bin/bash
+          register: svc_status_ports
+          changed_when: false
+          when: svc.ports | length > 0
+
+        - name: "检查 {{ svc.name_field }} 运行状态"
+          ansible.builtin.shell:
+            cmd: |
+              format_time() {
+                local raw_time="$1"
+                date -d "$raw_time" "+%Y-%m-%d %H:%M" 2>/dev/null || echo "N/A"
+              }
+
+              {
+                echo "Application|Port|PID|Status|StartTime"
+                PID=$(pgrep -f "{{ svc.pgrep_pattern }}" 2>/dev/null | head -1)
+                if [ -z "$PID" ]; then
+                  echo "{{ svc.name_field }}|N/A|N/A|Stopped|N/A"
+                else
+                  RAW_START=$(ps -p "$PID" -o lstart= 2>/dev/null | xargs)
+                  FORMATTED_TIME=$(format_time "$RAW_START")
+                  echo "{{ svc.name_field }}|N/A|PID=${PID}|Running|${FORMATTED_TIME}"
+                fi
+              } | column -t -s '|' -o '   '
+            executable: /bin/bash
+          register: svc_status_process
+          changed_when: false
+          when: svc.ports | length == 0
+
+        - name: "显示 {{ svc.name_field }} 状态"
+          ansible.builtin.debug:
+            msg: "{{ svc_status_ports.stdout_lines | default(svc_status_process.stdout_lines | default(['无输出'])) }}"
+
+  handlers:
+    - name: 等待服务启动完成
+      ansible.builtin.wait_for:
+        port: "{{ item }}"
+        state: started
+        delay: 10
+        timeout: 120
+      loop: "{{ svc.ports }}"
+      when: svc.ports | length > 0
+
+    - name: 等待服务停止
+      ansible.builtin.wait_for:
+        port: "{{ item }}"
+        state: stopped
+        delay: 10
+        timeout: 120
+      loop: "{{ svc.ports }}"
+      when: svc.ports | length > 0

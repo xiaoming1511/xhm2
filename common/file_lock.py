@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""进程级锁文件管理模块（通用，无业务耦合）。
+
+防止同一资源被多个进程同时占用，使用原子创建（O_CREAT|O_EXCL）
+避免 TOCTOU 竞态，0o600 权限防止其他用户读取 PID。
+
+锁文件目录从 framework.yaml 的 temp.lock_dir 读取（未配置时回退到用户目录
+~/.xhm/locks，避免 /tmp 全局可预测路径，见评审 M6）；锁名前缀由调用方传入，
+以区分不同业务场景。
+"""
+
+import atexit
+import hashlib
+import json
+import os
+import re
+from typing import Optional
+
+from common.utils import safe_print, ensure_dir
+from common.framework_config import get as get_config
+
+
+def get_lock_dir() -> str:
+    """获取锁文件目录（跨平台，与 Windows 完全解耦）。
+
+    优先级：
+    1. framework.yaml 的 temp.lock_dir（运维显式指定）
+    2. 用户目录 ``~/.xhm/locks``（评审 M6：收敛到专用目录，
+       避免默认落 /tmp 的可预测全局路径）
+
+    在非 Windows 环境（Linux/Unix/macOS）下仅依赖标准库与 POSIX 语义。
+    """
+    configured = get_config("temp", "lock_dir", None)
+    if configured:
+        return str(configured)
+    return os.path.join(os.path.expanduser("~"), ".xhm", "locks")
+
+
+def _lock_dir_owned_by_user(lock_dir: str) -> bool:
+    """校验锁目录属主为当前用户（评审 M6：防 /tmp 下被其他用户预创建劫持）。
+
+    Args:
+        lock_dir: 锁目录路径
+
+    Returns:
+        True 表示属主可信，或环境无法判断（Windows）
+    """
+    if os.name == "nt":
+        return True
+    try:
+        st = os.stat(lock_dir)
+        return st.st_uid == os.getuid()
+    except (AttributeError, OSError):
+        return True
+
+
+def sanitize_lock_name(name: str) -> str:
+    """净化锁文件名，只保留安全字符，避免跨平台路径分隔符问题。"""
+    return re.sub(r'[^\w\-.]', '_', name)
+
+
+def pid_alive(pid: int) -> bool:
+    """检测指定 PID 的进程是否仍在运行（POSIX 标准实现）。
+
+    使用 os.kill(pid, 0) 检测，不发送真实信号。
+    在非 POSIX 环境下回退为不可知（返回 False 让锁可被接管）。
+    """
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        # 进程不存在
+        return False
+    except PermissionError:
+        # 进程存在但无权限发信号
+        return True
+    except OSError:
+        # 非 POSIX 环境或其他错误，保守视为不存活以允许接管
+        return False
+
+
+def _proc_starttime(pid: int) -> Optional[int]:
+    """读取进程启动时间（Linux /proc/<pid>/stat 第 22 字段，单位 tick）。
+
+    评审 P2-*：与 PID 联合用于判定锁占用者，PID 被系统复用（新进程恰好
+    拿到相同 PID）时启动时间不同，可识别为陈旧锁而非误判仍在运行。
+
+    Args:
+        pid: 进程 ID
+
+    Returns:
+        启动 tick；非 Linux 或读取失败返回 None
+    """
+    if os.name == "nt":
+        return None
+    try:
+        with open("/proc/{}/stat".format(pid), "r", encoding="utf-8",
+                  errors="replace") as f:
+            parts = f.read().split()
+        # stat 首字段为 pid，第 3 字段（comm）可能含空格（括号内）
+        if len(parts) < 22:
+            return None
+        return int(parts[21])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _lock_payload() -> str:
+    """生成锁内容（JSON: pid + 进程启动时间，评审 P2-* 防 PID 复用误判）。"""
+    return json.dumps({"pid": os.getpid(), "start": _proc_starttime(os.getpid())})
+
+
+def _remove_stale_lock(lock_file: str) -> None:
+    """清理残留锁文件（PID 已退出或文件损坏）。"""
+    try:
+        os.remove(lock_file)
+    except OSError:
+        pass
+
+
+def _handle_existing_lock(lock_file: str, resource_desc: str) -> bool:
+    """处理已存在的锁文件，返回 True 表示可接管，False 表示仍在运行。
+
+    锁内容为 JSON（pid + 进程启动时间）或旧版裸 PID：
+    - 进程存在且（有两者启动时间且一致，或缺失启动时间时仅按 PID 存活）
+      → 判定仍在运行，拒绝；
+    - 进程已退出，或 PID 复用（启动时间不一致）→ 清理残留接管。
+
+    Args:
+        lock_file: 锁文件路径
+        resource_desc: 资源描述（用于日志，如配置文件路径）
+    """
+    old_pid: Optional[int] = None
+    old_start: Optional[int] = None
+    try:
+        with open(lock_file, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read().strip()
+        if content.startswith("{"):
+            import json
+            data = json.loads(content)
+            old_pid = int(data.get("pid", 0))
+            old_start = data.get("start")
+        else:
+            old_pid = int(content)
+    except (ValueError, IOError):
+        safe_print("[i] 锁文件损坏，自动接管")
+        _remove_stale_lock(lock_file)
+        return True
+
+    if not old_pid or not pid_alive(old_pid):
+        safe_print("[i] 发现残留锁文件（PID 已退出），自动接管")
+        _remove_stale_lock(lock_file)
+        return True
+
+    # 双校验：PID 存活且启动时间一致 → 真正占用；不一致 → PID 复用（陈旧）
+    current_start = _proc_starttime(old_pid)
+    if old_start is not None and current_start is not None:
+        if old_start != current_start:
+            safe_print("[i] 锁文件 PID {} 已被系统复用（启动时间不一致），自动接管".format(old_pid))
+            _remove_stale_lock(lock_file)
+            return True
+        safe_print("[!] {} 正在被进程 {} 占用，请等待其完成".format(resource_desc, old_pid))
+        return False
+
+    safe_print("[!] {} 正在被进程 {} 占用，请等待其完成".format(resource_desc, old_pid))
+    return False
+
+
+def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]:
+    """获取进程级锁文件，防止同一资源被多个进程同时占用。
+
+    使用原子创建（O_CREAT|O_EXCL）避免 TOCTOU 竞态。
+
+    Args:
+        resource_path: 资源标识（如配置文件路径），用于生成锁文件名
+        lock_prefix: 锁名前缀，用于区分不同业务场景（避免名称冲突）
+
+    Returns:
+        锁文件路径，获取失败返回 None。
+    """
+    lock_dir = get_lock_dir()
+    try:
+        ensure_dir(lock_dir)
+    except Exception as exc:
+        safe_print("[!] 无法创建锁目录 {}: {}".format(lock_dir, exc))
+        return None
+
+    # 属主校验（评审 M6）：目录非当前用户所有则拒绝，防止 /tmp 预创建劫持
+    if not _lock_dir_owned_by_user(lock_dir):
+        safe_print(
+            "[!] 锁目录 {} 属主非当前用户，拒绝使用"
+            "（请清理目录或配置 framework.yaml temp.lock_dir）".format(lock_dir))
+        return None
+
+    # 锁名 = 前缀 + 文件名 + 绝对路径哈希（评审 P2-11）：
+    # 只用 basename 时，不同目录的同名配置文件（如各模块的 config.json）
+    # 会互相排斥，导致本可并行的任务被判「正在被占用」。
+    absolute_path = os.path.abspath(resource_path)
+    digest = hashlib.sha1(
+        os.path.realpath(absolute_path).encode("utf-8", "replace")).hexdigest()[:12]
+    resource_name = sanitize_lock_name(os.path.basename(absolute_path))
+    lock_file = os.path.join(
+        lock_dir, "{}{}_{}.lock".format(lock_prefix, resource_name, digest))
+
+    # 检查残留锁文件
+    if os.path.exists(lock_file):
+        if not _handle_existing_lock(lock_file, resource_path):
+            return None
+
+    # 原子创建锁文件，避免 TOCTOU 竞态；0o600 防止其他用户读取 PID
+    try:
+        fd = os.open(lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, _lock_payload().encode("ascii"))
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        safe_print("[!] 无法创建锁文件: {}".format(exc))
+        return None
+
+    atexit.register(release_lock, lock_file)
+    return lock_file
+
+
+def release_lock(lock_file: str) -> None:
+    """释放锁文件。"""
+    try:
+        if os.path.exists(lock_file):
+            os.remove(lock_file)
+    except OSError:
+        pass

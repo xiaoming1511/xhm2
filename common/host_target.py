@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""主机标识解析（Ansible 目标名）。
+
+Ansible playbook 的 ``hosts: "{{ target }}"`` 只匹配**清单里的主机名或组名**，
+IP 只是 ``ansible_host`` 属性。直接传 IP 得到 ``no hosts matched``，而 Ansible
+对此不报错——表现为「命令成功、输出为空」，监控会误判成业务异常。
+
+两个入口按严格程度区分：
+
+- :func:`resolve_host_target`：要求**单台主机**，解析失败抛 ``ValueError``
+  （file_check 每条规则对应一台机器，多台结果会串味）。
+- :func:`normalize_host_token`：宽松，组名/IP 都尽量纠偏，失败原样返回
+  （``xhm remote`` 允许整组操作）。
+"""
+
+from typing import Dict, List, Optional, Tuple
+
+from common.inventory_utils import get_raw_inventory, parse_ips
+
+
+def _alias_of_ip(ip: str, addr_map: Dict[str, str]) -> Optional[str]:
+    """按 IP 反查清单主机名；找不到返回 None。"""
+    for name, value in addr_map.items():
+        if value == ip:
+            return name
+    return None
+
+
+def _single_ip(token: str) -> str:
+    """把 IP / 短 IP / 范围写法解析成唯一一个 IP。
+
+    Raises:
+        ValueError: 解析不到，或解析出多台
+    """
+    ips = parse_ips(token)
+    if not ips:
+        raise ValueError("无法解析 target: {}".format(token))
+    if len(ips) > 1:
+        raise ValueError("target 解析出 {} 台主机，这里要求单台主机".format(len(ips)))
+    return ips[0]
+
+
+def _single_group_host(token: str, hosts_by_group: Dict[str, List[Dict[str, str]]],
+                       addr_map: Dict[str, str]) -> Tuple[str, str]:
+    """组名转单台主机；组内多于一台时抛 ValueError。
+
+    Raises:
+        ValueError: 组内不是恰好一台主机
+    """
+    names = [item.get("name") for item in hosts_by_group[token] if item.get("name")]
+    if len(names) != 1:
+        raise ValueError(
+            "组 {} 含 {} 台主机，这里要求 target 为单台主机".format(token, len(names)))
+    return names[0], addr_map.get(names[0], names[0])
+
+
+def resolve_host_target(token: str) -> Tuple[str, str]:
+    """把主机标识解析为 (Ansible 目标名, 展示用标识)。
+
+    Args:
+        token: 别名、组名、IP 或短 IP
+
+    Returns:
+        (清单里可匹配的名字, 展示给用户的标识)
+
+    Raises:
+        ValueError: 无法解析，或解析出多台主机
+    """
+    text = (token or "").strip()
+    if not text:
+        raise ValueError("target 不能为空")
+
+    inventory = get_raw_inventory()
+    addr_map = inventory.get("hosts_addr_map") or {}
+    hosts_by_group = inventory.get("hosts_by_group") or {}
+
+    # 1) 主机别名：清单里就是这么写的
+    if text in addr_map:
+        return text, addr_map[text]
+
+    # 2) 组名：只允许组内单台
+    if text in hosts_by_group:
+        return _single_group_host(text, hosts_by_group, addr_map)
+
+    # 3) IP / 短 IP / 范围：反查别名，保证 Ansible 能匹配
+    ip = _single_ip(text)
+    alias = _alias_of_ip(ip, addr_map)
+    return (alias, ip) if alias else (ip, ip)
+
+
+def normalize_host_token(token: str) -> str:
+    """把主机标识尽量转成清单能匹配的名字（组名/别名原样，IP 反查别名）。
+
+    与 :func:`resolve_host_target` 的区别：不做「必须单台主机」的限制，识别
+    不了时**原样返回**。用于 ``xhm remote`` 这类允许整组操作的场景 —— 那里 IP
+    同样匹配不到主机，但组名是合法输入，不能一刀切报错。
+
+    Args:
+        token: 用户输入的主机标识
+
+    Returns:
+        清单里能匹配到的名字；无法判断时返回原值
+    """
+    text = (token or "").strip()
+    if not text:
+        return text
+
+    inventory = get_raw_inventory()
+    addr_map = inventory.get("hosts_addr_map") or {}
+
+    if text in addr_map or text in (inventory.get("hosts_by_group") or {}):
+        return text
+
+    try:
+        ips = parse_ips(text)
+    except ValueError:
+        return text
+    if len(ips) != 1:
+        return text
+    return _alias_of_ip(ips[0], addr_map) or text

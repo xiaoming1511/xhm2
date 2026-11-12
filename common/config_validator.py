@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+config_validator.py - 配置验证模块
+
+提供配置文件验证、Schema 定义、验证错误处理等功能。
+"""
+
+import os
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
+
+import yaml
+
+
+@dataclass
+class ValidationError:
+    """验证错误"""
+    path: str
+    message: str
+    expected_type: Optional[str] = None
+    actual_value: Any = None
+
+
+class ConfigSchema:
+    """配置 Schema 定义"""
+    
+    def __init__(
+        self,
+        required_fields: Optional[Dict[str, type]] = None,
+        optional_fields: Optional[Dict[str, type]] = None,
+        nested_schemas: Optional[Dict[str, "ConfigSchema"]] = None,
+    ):
+        """初始化 Schema
+        
+        Args:
+            required_fields: 必填字段及其类型
+            optional_fields: 可选字段及其类型
+            nested_schemas: 嵌套 Schema
+        """
+        self.required_fields = required_fields or {}
+        self.optional_fields = optional_fields or {}
+        self.nested_schemas = nested_schemas or {}
+    
+    def validate(self, config: Dict[str, Any], path: str = "") -> List[ValidationError]:
+        """验证配置
+        
+        Args:
+            config: 配置字典
+            path: 配置路径（用于错误定位）
+            
+        Returns:
+            验证错误列表
+        """
+        errors: List[ValidationError] = []
+        
+        # 验证必填字段
+        for field_name, expected_type in self.required_fields.items():
+            if field_name not in config:
+                errors.append(ValidationError(
+                    path=f"{path}.{field_name}" if path else field_name,
+                    message=f"缺少必填字段: {field_name}",
+                    expected_type=expected_type.__name__,
+                ))
+            elif not isinstance(config[field_name], expected_type):
+                errors.append(ValidationError(
+                    path=f"{path}.{field_name}" if path else field_name,
+                    message=f"字段类型错误: {field_name}",
+                    expected_type=expected_type.__name__,
+                    actual_value=type(config[field_name]).__name__,
+                ))
+        
+        # 验证可选字段
+        for field_name, expected_type in self.optional_fields.items():
+            if field_name in config and not isinstance(config[field_name], expected_type):
+                errors.append(ValidationError(
+                    path=f"{path}.{field_name}" if path else field_name,
+                    message=f"字段类型错误: {field_name}",
+                    expected_type=expected_type.__name__,
+                    actual_value=type(config[field_name]).__name__,
+                ))
+        
+        # 验证嵌套 Schema
+        for field_name, schema in self.nested_schemas.items():
+            if field_name in config:
+                nested_path = f"{path}.{field_name}" if path else field_name
+                errors.extend(schema.validate(config[field_name], nested_path))
+        
+        return errors
+
+
+# 预定义的配置 Schema
+FRAMEWORK_SCHEMA = ConfigSchema(
+    required_fields={
+        "defaults": dict,
+        "network": dict,
+    },
+    optional_fields={
+        "inventory": dict,
+        "ansible": dict,
+        "logging": dict,
+        "temp": dict,
+        "monitor": dict,
+        "deploy": dict,
+        "alert": dict,
+        "sql": dict,
+        "clickhouse": dict,
+        "redis": dict,
+        "gonghao": dict,
+        "hint_analyzer": dict,
+        "ansible_playbook": dict,
+        "query_and_update": dict,
+        "beifen": dict,
+        "dispatch_monitor": dict,
+        "dpzs": dict,
+        "check_files": dict,
+        "check_nacos": dict,
+        "sendsms": dict,
+    },
+    nested_schemas={
+        "defaults": ConfigSchema(
+            required_fields={
+                "ssh_user": str,
+                "ssh_timeout": int,
+            },
+            optional_fields={
+                "connect_timeout": int,
+                "command_timeout": int,
+                "scp_timeout": int,
+                "rsync_timeout": int,
+                "parallel_workers": int,
+                "batch_size": int,
+                "max_workers": int,
+                "max_parallel_count": int,
+            },
+        ),
+        "network": ConfigSchema(
+            required_fields={
+                "default_subnet": str,
+            },
+        ),
+        "monitor": ConfigSchema(
+            optional_fields={
+                "services": dict,
+            },
+        ),
+        "sql": ConfigSchema(
+            required_fields={
+                "mysql_paths": list,
+                "mysqldump_paths": list,
+                "allowed_output_dirs": list,
+                "max_db_connections": int,
+                "max_tasks": int,
+                "disallow_functions": list,
+            },
+            optional_fields={
+                "default_login_path": str,
+                "default_database": str,
+                "default_character_set": str,
+                "default_timeout": int,
+            },
+        ),
+        "clickhouse": ConfigSchema(
+            required_fields={
+                "client_paths": list,
+                "default_host": str,
+                "default_port": int,
+                "default_user": str,
+                "default_password": str,
+                "default_database": str,
+                "default_timeout": int,
+                "disallow_functions": list,
+            },
+        ),
+        "redis": ConfigSchema(
+            optional_fields={
+                "decrypt_tool": str,
+                "key_prefix": str,
+                "ip_map": dict,
+                "ip_labels": dict,
+                "default_port": int,
+                "default_cli_path": str,
+                "reload_wait_sec": int,
+                "reload_max_retries": int,
+                "default_ip_num": str,
+            },
+        ),
+        "gonghao": ConfigSchema(
+            optional_fields={
+                "base_dir": str,
+                "remote_log_path": str,
+                "log_base_path": str,
+                "log_file_prefix": str,
+                "threshold": int,
+                "log_backup_group": str,
+                "log_backup_mpaasend_pattern": str,
+                "log_backup_user": str,
+                "special_rules": list,
+                "batch_size": int,
+                "find_timeout": int,
+                "read_batch_timeout": int,
+            },
+        ),
+        "hint_analyzer": ConfigSchema(
+            optional_fields={
+                "large_table_threshold": int,
+                "small_driver_threshold": int,
+                "hash_join_threshold": int,
+                "large_resultset_threshold": int,
+                "join_multiplier": int,
+            },
+        ),
+        "ansible_playbook": ConfigSchema(
+            optional_fields={
+                "jar": str,
+                "service": str,
+            },
+        ),
+        "ansible": ConfigSchema(
+            optional_fields={
+                "playbook_dir": str,
+                "playbook_bin": str,
+                "inventory_bin": str,
+            },
+        ),
+        "query_and_update": ConfigSchema(
+            optional_fields={
+                "sep": str,
+                "table": str,
+                "login_path": str,
+                "mysql_host": str,
+                "mysql_port": int,
+                "mysql_user": str,
+                "mysql_password": str,
+            },
+        ),
+        "beifen": ConfigSchema(
+            optional_fields={
+                "default_deploy_base": str,
+                "parallel_max_workers": int,
+            },
+        ),
+        "dispatch_monitor": ConfigSchema(
+            optional_fields={
+                "monitor_script": str,
+            },
+        ),
+        "dpzs": ConfigSchema(
+            optional_fields={
+                "default_src_dir": str,
+                # [EXTENSION] 通用字段采集模式配置块（file/separator/prefix/key_field/time_field/fields）
+                "collect": dict,
+            },
+        ),
+        "check_files": ConfigSchema(
+            optional_fields={
+                "output_dir": str,
+                "config_json": str,
+                "output_retention_days": int,
+            },
+        ),
+        "check_nacos": ConfigSchema(
+            optional_fields={
+                "nacos_group": str,
+            },
+        ),
+        "sendsms": ConfigSchema(
+            optional_fields={
+                "remote_cmd_prefix": str,
+            },
+        ),
+    },
+)
+
+
+def validate_config_file(
+    config_path: str,
+    schema: Optional[ConfigSchema] = None,
+) -> Tuple[bool, List[ValidationError]]:
+    """验证配置文件
+    
+    Args:
+        config_path: 配置文件路径
+        schema: 配置 Schema
+        
+    Returns:
+        (是否验证通过, 错误列表)
+    """
+    if not os.path.exists(config_path):
+        return False, [ValidationError(
+            path=config_path,
+            message=f"配置文件不存在: {config_path}",
+        )]
+    
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            config = yaml.safe_load(f) or {}
+    except Exception as e:
+        return False, [ValidationError(
+            path=config_path,
+            message=f"配置文件解析失败: {str(e)}",
+        )]
+    
+    if schema is None:
+        schema = FRAMEWORK_SCHEMA
+    
+    errors = schema.validate(config)
+    return len(errors) == 0, errors
+
+
+def validate_config_dict(
+    config: Dict[str, Any],
+    schema: Optional[ConfigSchema] = None,
+) -> Tuple[bool, List[ValidationError]]:
+    """验证配置字典
+    
+    Args:
+        config: 配置字典
+        schema: 配置 Schema
+        
+    Returns:
+        (是否验证通过, 错误列表)
+    """
+    if schema is None:
+        schema = FRAMEWORK_SCHEMA
+    
+    errors = schema.validate(config)
+    return len(errors) == 0, errors
+
+
+def format_validation_errors(errors: List[ValidationError]) -> str:
+    """格式化验证错误
+    
+    Args:
+        errors: 错误列表
+        
+    Returns:
+        格式化的错误信息
+    """
+    if not errors:
+        return "验证通过"
+    
+    lines = ["配置验证失败:"]
+    for error in errors:
+        lines.append(f"  - {error.path}: {error.message}")
+        if error.expected_type:
+            lines.append(f"    期望类型: {error.expected_type}")
+        if error.actual_value is not None:
+            lines.append(f"    实际类型: {error.actual_value}")
+    
+    return "\n".join(lines)

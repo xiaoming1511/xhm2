@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Ansible JAR 服务管理工具 (全功能恢复版)
+1. 恢复：IP 格式和组名详细提示语。
+2. 恢复：JAR 包名示例提示语。
+3. 恢复：当前目标可用的 JAR 包星号 (*) 列表提示。
+4. 保持：过滤 Include 和 Verify 相关冗余任务摘要。
+"""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))))
+import json
+from typing import Dict, List, Optional, Tuple
+
+import common.utils as utils
+safe_print = utils.safe_print
+safe_main = utils.safe_main
+
+def _get_playbook_path() -> str:
+    """惰性读取 JAR 管理 playbook 路径（兼容脚本模式，评审 P2-14）。"""
+    from modules.deploy.config import JAR_PLAYBOOK
+    return JAR_PLAYBOOK
+
+
+def get_inventory_data():
+    """ 通过 ansible-inventory 获取资产全量 JSON 数据 """
+    try:
+        # 显式 -i + 固定可执行名：多版本 ansible 共存时避免版本漂移与 cwd 差异
+        from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
+        cmd = [get_ansible_bin("inventory"), "-i", get_inventory_file(), "--list"]
+        success, stdout, stderr = utils.run_command(
+            cmd, timeout=30, env=get_ansible_env())
+        if success:
+            return json.loads(stdout)
+    except Exception as e:
+        safe_print("[!] 获取 Ansible 资产数据失败: {}".format(e))
+    return {}
+
+
+def _build_ip_alias_map(hostvars) -> dict:
+    """从 inventory hostvars 构建 IP -> 主机别名映射。"""
+    mapping = {}
+    for alias, variables in hostvars.items():
+        ip = variables.get('ansible_host')
+        if ip:
+            mapping[ip] = alias
+    return mapping
+
+
+def _resolve_ip_targets(ip_input: str, ip_to_alias: dict) -> str:
+    """补齐短 IP 并映射主机别名（parse_ip_input 辅助）。"""
+    try:
+        ips = utils.parse_ips(ip_input)
+    except Exception:
+        return ip_input
+    return ",".join(ip_to_alias.get(ip, ip) for ip in ips)
+
+
+def parse_ip_input(ip_input, inventory_data):
+    """ 解析用户输入并转换为主机别名或组名 """
+    target = ip_input.strip()
+    if not target:
+        return ""
+
+    hostvars = inventory_data.get('_meta', {}).get('hostvars', {})
+    ip_to_alias = _build_ip_alias_map(hostvars)
+
+    # 支持的目标格式
+    _cluster_map = {'a': 'a', 'b': 'b'}
+    # 与 group_vars/role_*.yml 一一对应：新增角色时在此补一个简写即可
+    _role_map = {'common': 'common', 'gateway': 'gateway', 'business': 'business',
+                 'cart': 'cart', 'openapi': 'openapi', 'public': 'public'}
+
+    # 1. 集群标识（a, b）
+    if target.lower() in _cluster_map:
+        return "cluster_{}".format(_cluster_map[target.lower()])
+
+    # 2. 角色组（common, gateway, business）
+    if target.lower() in _role_map:
+        return "role_{}".format(_role_map[target.lower()])
+
+    # 3. 如果输入已经是已知的别名或组名，直接返回
+    if target in hostvars:
+        return target
+
+    # 4. 检查是否是已知的主机组
+    if target in inventory_data.keys():
+        return target
+
+    # 5. 尝试补全 IP (如 151 -> 10.108.232.151)
+    return _resolve_ip_targets(target, ip_to_alias)
+
+
+def _should_skip_task(stripped: str, skip_keywords: List[str]) -> bool:
+    """判断是否应该跳过该任务"""
+    if "TASK [" not in stripped:
+        return False
+    for sk in skip_keywords:
+        if sk in stripped:
+            return True
+    return False
+
+
+def _skip_to_next_task(lines: List[str], start: int) -> int:
+    """跳过当前任务直到下一个 TASK"""
+    i = start + 1
+    while i < len(lines) and "TASK [" not in lines[i] and "PLAY RECAP" not in lines[i]:
+        i += 1
+    return i
+
+
+def extract_task_block(output: str, action: str) -> str:
+    """截取输出并过滤红框内的 Include 辅助任务"""
+    if not output:
+        return "未获取到输出内容。"
+
+    lines = output.splitlines()
+    result_lines = []
+    in_target_task = False
+    
+    task_keywords = {
+        'status': "Display .jar runtime status",
+        'start': "Start specific JARs",
+        'stop': "Show stop result"
+    }
+    
+    skip_keywords = [
+        "Include stop tasks",
+        "Include status tasks",
+        "verify relevant",
+        "Identify and stop running JARs"
+    ]
+
+    keyword = task_keywords.get(action, "TASK [")
+    
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+
+        if keyword in stripped and "TASK [" in stripped:
+            in_target_task = True
+
+        if in_target_task:
+            if _should_skip_task(stripped, skip_keywords):
+                i = _skip_to_next_task(lines, i)
+                continue 
+            else:
+                result_lines.append(line)
+
+            if "PLAY RECAP" in stripped:
+                break
+        i += 1
+
+    return "\n".join(result_lines) if result_lines else "执行完成。"
+
+
+def _extract_available_jars(target_alias: str, inventory_data: Dict) -> set:
+    """提取可用的 JAR 包列表"""
+    available_jars = set()
+    hostvars = inventory_data.get('_meta', {}).get('hostvars', {})
+    first_target = target_alias.split(',')[0]
+
+    def _as_app_list(value) -> list:
+        """只接受真正的列表；ansible-inventory --list 可能输出未渲染的模板字符串。"""
+        return value if isinstance(value, list) else []
+
+    def _apps_of(d: Dict) -> list:
+        """取一个变量字典里的应用清单（已合并视图优先）。"""
+        apps = _as_app_list(d.get('all_apps'))
+        if apps:
+            return apps
+        # 兜底：all_apps 缺失或未渲染时，合并所有角色的 apps_role_* + apps_base + apps_extra。
+        # 注意不能只读 apps_base：一台主机同属多个 role_* 组时，apps_base 会被
+        # “排序最后”那个角色的值覆盖（多个 role_*.yml 定义同名变量），JAR 会少算。
+        apps = _as_app_list(d.get('apps_base'))
+        for key, value in d.items():
+            if key.startswith('apps_role_'):
+                apps = apps + _as_app_list(value)
+        return apps + _as_app_list(d.get('apps_extra'))
+
+    def extract_from_dict(d):
+        """从 inventory 字典中提取 JAR 包名到 available_jars。"""
+        if not d:
+            return
+        for app in _apps_of(d):
+            if isinstance(app, dict) and app.get('jar'):
+                available_jars.add(app['jar'])
+
+    if first_target in hostvars:
+        extract_from_dict(hostvars[first_target])
+
+    for key, value in inventory_data.items():
+        if key not in ['_meta', 'all'] and isinstance(value, dict):
+            if first_target in value.get('hosts', []):
+                extract_from_dict(value.get('vars', {}))
+
+    return available_jars
+
+
+def _display_jars_list(available_jars: set) -> None:
+    """显示可用的 JAR 包列表"""
+    safe_print("\n" + "-" * 50)
+    if available_jars:
+        safe_print("当前目标可用的 JAR 包列表:")
+        for jar_name in sorted(list(available_jars)):
+            safe_print("  * {}".format(jar_name))
+    else:
+        safe_print("提示: 未在变量中检测到 JAR 包定义。")
+    safe_print("-" * 50)
+
+
+def get_jars_input(action: str, target_alias: str, inventory_data: Dict) -> List[str]:
+    """获取 JAR 包输入"""
+    if action not in ['start', 'stop']:
+        return []
+    
+    available_jars = _extract_available_jars(target_alias, inventory_data)
+    _display_jars_list(available_jars)
+
+    safe_print("\n请输入要操作的 JAR 包名 (空格分隔，直接回车则操作全部):")
+    safe_print("示例: hsh-mini-common-service.jar hsh-mini-business-service.jar")
+    
+    jar_input = input("\n> ").strip()
+    return jar_input.split() if jar_input else []
+
+
+def _get_user_choice() -> Optional[str]:
+    """获取用户选择"""
+    safe_print("\n" + "=" * 45)
+    safe_print("         Ansible JAR 服务管理工具")
+    safe_print("=" * 45)
+    safe_print("1. 启动 (start) | 2. 停止 (stop) | 3. 状态 (status) | 4. 退出")
+    choice = input("请选择 (1-4): ").strip()
+    if choice == '4':
+        return None
+    return {'1': 'start', '2': 'stop', '3': 'status'}.get(choice)
+
+
+def _get_target_input() -> Optional[str]:
+    """获取目标输入"""
+    safe_print("\n支持格式:")
+    safe_print("  集群: a 或 b")
+    safe_print("  角色: common, gateway, business")
+    safe_print("  别名: jara1, jarb5 等")
+    safe_print("  IP: 10.108.232.134 或 134")
+    return input("\n请输入目标: ").strip()
+
+
+def _execute_ansible(action: str, target_alias: str, jars: List[str], batch_mode: bool = False) -> Tuple[bool, str]:
+    """执行 Ansible 命令
+
+    Args:
+        action: 操作类型 (start/stop/status)
+        target_alias: 目标主机别名
+        jars: JAR 包列表
+        batch_mode: 是否为批处理模式（跳过用户确认）
+
+    Returns:
+        (成功与否, 输出内容) 元组
+    """
+    from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
+
+    # 整体 JSON 传参：k=v 形式会被 Ansible 的 parse_kv 再分词，target_jars 这类
+    # 含空格的 JSON 字符串会被截断
+    extra_vars = {"jar": action}
+    if jars:
+        extra_vars["target_jars"] = jars
+
+    cmd = [get_ansible_bin("playbook"), _get_playbook_path(),
+           "-i", get_inventory_file(),
+           "-e", json.dumps(extra_vars, ensure_ascii=False),
+           "-l", target_alias]
+
+    if not batch_mode:
+        safe_print("\n执行命令: {}".format(" ".join(cmd)))
+        if input("\n回车执行，输入 n 取消: ").strip().lower() == 'n':
+            return False, "用户取消"
+
+    success, stdout, stderr = utils.run_command(
+        cmd, timeout=300, env=get_ansible_env())
+    output = extract_task_block(stdout, action) if success else (stderr or stdout)
+    return success, output
+
+
+def _run_batch_mode(args, inv_data, fmt):
+    """批处理模式执行"""
+    target_alias = parse_ip_input(args.target, inv_data)
+    jars = args.jars or []
+    ok, output = _execute_ansible(args.action, target_alias, jars, batch_mode=True)
+    fmt.success("Ansible 执行完成", data={
+        "action": args.action,
+        "target": target_alias,
+        "jars": jars,
+        "success": ok,
+        "output": output[:500] if output else "",
+    })
+    fmt.output_result()
+
+
+def _run_interactive_mode(inv_data):
+    """交互模式执行"""
+    while True:
+        try:
+            action = _get_user_choice()
+            if action is None:
+                break
+            if not action:
+                continue
+
+            safe_print("\n[当前操作]: {}".format(action.upper()))
+
+            ip_input = _get_target_input()
+            if not ip_input:
+                continue
+
+            target_alias = parse_ip_input(ip_input, inv_data)
+            if not target_alias:
+                safe_print("\n[错误] 解析失败，已拦截。")
+                continue
+
+            safe_print("目标解析为: {}".format(target_alias))
+
+            jars = get_jars_input(action, target_alias, inv_data)
+            _execute_ansible(action, target_alias, jars)
+
+            if input("\n回车继续，输入 q 退出: ").strip().lower() == 'q':
+                break
+        except KeyboardInterrupt:
+            break
+        except Exception as e:
+            safe_print("\n运行时异常: {}".format(e))
+
+
+@safe_main
+def main():
+    """main"""
+    import argparse
+    from common.output import create_formatter
+
+    parser = argparse.ArgumentParser(description="Ansible JAR 服务管理工具")
+    parser.add_argument("--batch", action="store_true", help="批处理模式（非交互）")
+    parser.add_argument("--action", choices=["start", "stop", "status"], help="操作类型")
+    parser.add_argument("--target", help="目标主机或主机组")
+    parser.add_argument("--jars", nargs="*", help="JAR 包列表")
+    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
+    args = parser.parse_args()
+    fmt = create_formatter(json_mode=args.json_mode, command="ansible")
+
+    inv_data = get_inventory_data()
+
+    if args.batch and args.action and args.target:
+        _run_batch_mode(args, inv_data, fmt)
+    else:
+        _run_interactive_mode(inv_data)
+
+if __name__ == "__main__":
+    main()
+
+
+# ============================================================
+# cli.py 唯一路由自注册（评审 #2）：import 时注册；
+# 脚本模式（python3 xxx.py）运行时由 __main__ guard 跳过
+# ============================================================
+if __name__ != "__main__":
+    from common.entrypoint import register_module_entry
+    register_module_entry(
+        command="deploy-ansible",
+        module_import="modules.deploy.run_ansible.run_ansible",
+    aliases=["ansible"],
+        help_text="Ansible JAR 管理",
+    )

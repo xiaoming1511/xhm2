@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+ssh_utils.py - SSH/SCP 操作工具
+
+提供 SSH 远程命令执行、SCP 文件传输等功能。
+"""
+
+import os
+import re
+import shlex
+import subprocess
+from typing import List, Optional, Tuple, cast
+
+from common.framework_config import get_ssh_user
+from common.text import decode_bytes
+from common.utils import safe_print, run_command, format_timestamp
+
+# 默认 SSH 用户
+DEFAULT_USER = get_ssh_user()
+
+# OpenSSH >= 7.6 才支持 StrictHostKeyChecking=accept-new（安全评审 M1）
+_SSH_ACCEPT_NEW: Optional[bool] = None
+
+# ControlPath 默认收敛到用户级目录（评审 M1/M6：避免 /tmp 可预测全局路径）
+DEFAULT_CONTROL_PATH = os.path.join("~", ".ssh", "controlmasters", "xhm_%h_%p_%r")
+
+
+def _ssh_supports_accept_new() -> bool:
+    """检测本机 OpenSSH 是否支持 accept-new（>= 7.6），结果模块级缓存。
+
+    旧版本（如 CentOS 7 自带 OpenSSH 7.4）不支持 accept-new，评审 P1-5 决策：
+    不再静默降级为 no（存在中间人风险），而是升级为严格校验（yes）——
+    连接前须预置 known_hosts（``ssh-keyscan -H <host> >> ~/.ssh/known_hosts``，
+    对应运维待办 O-4，见 ``docs/DEPLOY_CHECKLIST.md``），否则该类主机连接会被拒绝。
+
+    Returns:
+        True 表示支持 accept-new
+    """
+    global _SSH_ACCEPT_NEW
+    if _SSH_ACCEPT_NEW is None:
+        ok, out, err = run_command(["ssh", "-V"], timeout=10)
+        text = "{} {}".format(out, err)
+        # 兼容 "OpenSSH_8.9p1" 与 Windows "OpenSSH_for_Windows_8.1p1" 格式
+        m = re.search(r"OpenSSH(?:_[A-Za-z]+)*_(\d+)\.(\d+)", text)
+        _SSH_ACCEPT_NEW = bool(m) and (int(m.group(1)), int(m.group(2))) >= (7, 6)
+        if not _SSH_ACCEPT_NEW:
+            safe_print(
+                "[!] SSH 版本低于 7.6（不支持 StrictHostKeyChecking=accept-new），"
+                "已启用严格校验（yes）。请先预置 known_hosts："
+                "ssh-keyscan -H <host> >> ~/.ssh/known_hosts"
+                "（运维待办 O-4，见 docs/DEPLOY_CHECKLIST.md）"
+            )
+    return _SSH_ACCEPT_NEW
+
+
+def _host_key_checking_mode() -> str:
+    """返回默认主机密钥校验模式（评审 P1-5 严格策略）。
+
+    - 支持 accept-new：使用 accept-new；
+    - 低版本：返回 ``yes``（严格校验，拒绝未知主机），不再降级 no。
+    """
+    return "accept-new" if _ssh_supports_accept_new() else "yes"
+
+
+def build_rsync_ssh_e_option(connect_timeout: int = 5) -> str:
+    """构造 rsync ``-e`` 使用的 ssh 选项串（统一复用主机密钥校验模式）。
+
+    评审 P0-2：此前 parallel_utils 硬编码 ``StrictHostKeyChecking=no`` 与 M1 加固矛盾，
+    所有 rsync 通道必须走本函数，保证与 ansible.cfg / ssh_utils 的校验口径一致。
+
+    性能优化：附带 ControlMaster 复用，使多文件/多轮 rsync 共享同一条 SSH 连接
+    （与 build_ssh_command 使用同一 ControlPath），避免「每个文件每台主机各握手一次」；
+    ControlPath 目录不可用时自动省略该段，行为退回原样。
+
+    Args:
+        connect_timeout: ssh ConnectTimeout 秒数
+
+    Returns:
+        形如 ``ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new``
+    """
+    opt = "ssh -o BatchMode=yes -o ConnectTimeout={} -o StrictHostKeyChecking={}".format(
+        connect_timeout, _host_key_checking_mode())
+    resolved_control = os.path.expanduser(DEFAULT_CONTROL_PATH)
+    if _ensure_control_dir(resolved_control):
+        opt += (" -o ControlMaster=auto -o ControlPersist=300s"
+                " -o ControlPath={}").format(resolved_control)
+    return opt
+
+
+def _ensure_control_dir(control_path: str) -> bool:
+    """确保 ControlPath 的目录存在且权限 700（ssh 不自动创建目录）。
+
+    Args:
+        control_path: 展开后的 ControlPath（可含 %h/%p/%r 通配符，但目录部分不可含）
+
+    Returns:
+        True 表示目录可用；目录含通配符或创建失败返回 False
+        （调用方应禁用 ControlMaster，避免 ssh 因目录缺失报错）
+    """
+    parent = os.path.dirname(control_path)
+    if not parent or "%" in parent:
+        return False
+    try:
+        os.makedirs(parent, exist_ok=True)
+        os.chmod(parent, 0o700)
+        return True
+    except OSError:
+        return False
+
+
+def refresh_runtime_config() -> None:
+    """Refresh cached SSH defaults after config reload."""
+    global DEFAULT_USER
+    DEFAULT_USER = get_ssh_user()
+
+
+def _resolve_user(user: Optional[str]) -> str:
+    """Return the effective SSH user for one operation."""
+    return user or get_ssh_user()
+
+
+def _host_key_checking_mode_for(strict_host_key_checking: Optional[bool]) -> str:
+    """计算 StrictHostKeyChecking 模式：None 自动、True 严格、False 关闭。"""
+    if strict_host_key_checking is None:
+        return _host_key_checking_mode()
+    return "yes" if strict_host_key_checking else "no"
+
+
+def build_ssh_command(
+    host: str,
+    command: str,
+    user: Optional[str] = None,
+    *,
+    connect_timeout: int = 10,
+    batch_mode: bool = True,
+    strict_host_key_checking: Optional[bool] = None,
+    quiet: bool = False,
+    control_master: bool = True,
+    control_path: str = DEFAULT_CONTROL_PATH,
+) -> List[str]:
+    """构建 SSH 远程命令列表
+
+    Args:
+        host: 目标主机
+        command: 要执行的命令
+        user: SSH 用户名
+        connect_timeout: 连接超时（秒）
+        batch_mode: 是否使用批处理模式
+        strict_host_key_checking: None=自动（accept-new，低版本回退 no）；
+            True=yes（严格校验）；False=no（显式关闭，不推荐）
+        quiet: 是否静默模式
+        control_master: 是否启用连接复用
+        control_path: ControlMaster socket 路径模板（默认收敛到 ~/.ssh/controlmasters）
+    """
+    user = _resolve_user(user)
+    cmd = ["ssh"]
+    if quiet:
+        cmd.append("-q")
+    cmd.extend(["-o", "ConnectTimeout={}".format(connect_timeout)])
+    cmd.extend(["-o", "BatchMode={}".format("yes" if batch_mode else "no")])
+    cmd.extend(["-o", "StrictHostKeyChecking={}".format(
+        _host_key_checking_mode_for(strict_host_key_checking))])
+    if control_master:
+        resolved_control = os.path.expanduser(control_path)
+        if _ensure_control_dir(resolved_control):
+            cmd.extend([
+                "-o", "ControlMaster=auto",
+                "-o", "ControlPersist=300s",
+                "-o", "ControlPath={}".format(resolved_control),
+            ])
+        else:
+            safe_print("[i] 无法创建 ControlPath 目录，本次连接禁用连接复用")
+
+    cmd.append("{}@{}".format(user, host) if user else host)
+    cmd.append(command)
+    return cmd
+
+
+def run_remote_command(
+    host: str,
+    command: str,
+    user: Optional[str] = None,
+    timeout: int = 60,
+) -> Tuple[bool, str]:
+    """执行 SSH 远程命令并获取输出"""
+    user = _resolve_user(user)
+    ssh_cmd = build_ssh_command(host, command, user=user)
+    ok, out, err = run_command(ssh_cmd, timeout=timeout)
+    if not ok and os.environ.get("XHM_DEBUG"):
+        safe_print("[DEBUG] SSH 失败 host={}, user={}, stderr={}, stdout={}".format(
+            host, user, err, out[:200]))
+    return ok, out if ok else (err or out)
+
+
+def run_scp_command(
+    local_path: str,
+    remote_path: str,
+    *,
+    host: Optional[str] = None,
+    user: Optional[str] = None,
+    timeout: int = 60,
+    recursive: bool = False,
+    preserve_perms: bool = False,
+) -> Tuple[bool, str, str]:
+    """执行 SCP 文件拷贝。
+
+    Args:
+        preserve_perms: 若为 True，添加 -p 参数保留源文件权限和时间戳
+    """
+    user = _resolve_user(user)
+    remote_target = remote_path
+    if host:
+        remote_target = "{}@{}:{}".format(user, host, remote_path)
+    cmd = ["scp"]
+    if recursive:
+        cmd.append("-r")
+    if preserve_perms:
+        cmd.append("-p")
+    # 主机密钥校验默认 accept-new（低版本回退 no），评审 M1
+    cmd.extend(["-o", "BatchMode=yes"])
+    cmd.extend(["-o", "StrictHostKeyChecking={}".format(_host_key_checking_mode())])
+    cmd.extend([local_path, remote_target])
+    return cast(Tuple[bool, str, str], run_command(cmd, timeout=timeout))
+
+
+def shell_quote(s: str) -> str:
+    """对字符串进行 Shell 转义"""
+    return shlex.quote(str(s))
+
+
+def cmd_to_str(cmd: List[str]) -> str:
+    """将命令列表转换为转义后的单行 Shell 字符串"""
+    return " ".join(shell_quote(x) for x in cmd)

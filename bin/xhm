@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# 新树启动器：自带环境，不依赖调用者的 shell 配置
+# 用法：/projects/xhm2/bin/xhm <command> [args...]
+set -euo pipefail
+XHM_ROOT="$(readlink -f "$(dirname "${BASH_SOURCE[0]}")/..")"
+# shellcheck disable=SC1091
+. "$XHM_ROOT/bin/xhm-env"
+
+if [ ! -x "$XHM_PY" ]; then
+  echo "错误：找不到新解释器 $XHM_PY" >&2
+  echo "      先装 /projects/python3.13.17，或在 $XHM_ROOT/venv 建好 venv" >&2
+  exit 1
+fi
+
+cd "$XHM_ROOT"
+exec "$XHM_PY" -m xhm "$@"

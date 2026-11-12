@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# ============================================================================
+# xhm 全局包装：ansible-inventory（ansible-core 2.21）
+#
+# 与另外两个包装同构，但**不接 zm**：--list 的 JSON 经常被 jq/python 消费，
+# 转成 GBK 会破坏下游解析。需要终端看中文时自行加 | zm。
+# 不影响系统自带的 /usr/bin/ansible-inventory。
+#
+# 用法：
+#   ansible-inventory221 --host jara1
+#   ansible-inventory221 --graph jar_a
+#   ansible-inventory221 --list | python3 -c "import json,sys;print(len(json.load(sys.stdin)))"
+# ============================================================================
+set -u
+
+BIN=/projects/venvs/ansible-current/bin/ansible-inventory
+FALLBACK_ROOT=/projects/xhm-current
+
+resolve_root() {
+  if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ]; then
+    printf '%s\n' "$XHM_ROOT"
+    return 0
+  fi
+  local dir="$PWD"
+  while [ "$dir" != "/" ]; do
+    if [ -f "$dir/framework.yaml" ] && [ -d "$dir/ansible" ]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+    dir="$(dirname "$dir")"
+  done
+  if [ -d "$FALLBACK_ROOT/ansible" ]; then
+    printf '%s\n' "$FALLBACK_ROOT"
+    return 0
+  fi
+  return 1
+}
+
+export LC_ALL=C.UTF-8
+export LANG=C.UTF-8
+
+ROOT="$(resolve_root || true)"
+if [ -n "$ROOT" ]; then
+  export ANSIBLE_CONFIG="${XHM_ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}"
+fi
+
+if [ ! -x "$BIN" ]; then
+  echo "[!] 找不到 $BIN，请检查 /projects/venvs/ansible-current 软链" >&2
+  exit 127
+fi
+
+INV="${ROOT:+$ROOT/ansible/inventory/hosts.yml}"
+has_inv=0
+for arg in "$@"; do
+  case "$arg" in
+    -i|--inventory|--inventory-file|-i*|--inventory=*) has_inv=1 ;;
+  esac
+done
+
+args=("$@")
+if [ "$has_inv" -eq 0 ] && [ -n "$INV" ] && [ -f "$INV" ]; then
+  args=(-i "$INV" "$@")
+fi
+
+exec "$BIN" "${args[@]}"

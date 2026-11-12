@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""校验 hosts.yml 与 hosts.ini 的结构等价性。
+
+切换清单格式前必须跑一次：确认两个文件的组归属与主机变量完全一致，
+否则切换当天会出现"某些主机没被部署"这类难以定位的问题。
+
+比较两项内容：
+  1. 每个组的最终主机集合（children 递归展开 + jara[1:8] 范围展开）
+  2. 每台主机最终生效的 ansible_host / cluster / enabled
+
+用法：
+    python check_parity.py                      # 同目录 hosts.ini vs hosts.yml
+    python check_parity.py a.ini b.yml
+    python check_parity.py --stats              # 只打印统计
+
+退出码：0 = 完全一致，1 = 存在差异，2 = 文件缺失
+"""
+import os
+import re
+import sys
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("需要 PyYAML：pip install pyyaml")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+COMPARE_VARS = ("ansible_host", "cluster", "enabled")
+
+
+def expand(name):
+    """展开 jara[1:8] 形式的主机范围。"""
+    m = re.match(r"^(.+?)\[(\d+):(\d+)\](.*)$", name)
+    if not m:
+        return [name]
+    prefix, lo, hi, suffix = m.groups()
+    lo, hi = int(lo), int(hi)
+    step = 1 if hi >= lo else -1
+    return ["%s%d%s" % (prefix, i, suffix) for i in range(lo, hi + step, step)]
+
+
+def norm(value):
+    """把 INI 的字符串与 YAML 的布尔/数字统一成可比较的字符串。"""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+# ----------------------------------------------------------------------------
+# INI
+# ----------------------------------------------------------------------------
+def parse_ini(path):
+    """返回 (组->主机列表, 组->子组列表, 主机->行内变量)。"""
+    groups, children, host_vars = {}, {}, {}
+    current, kind = None, "hosts"
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            m = re.match(r"^\[(.+?)\]$", line)
+            if m:
+                header = m.group(1).strip()
+                if ":" in header:
+                    current, kind = header.split(":", 1)[0].strip(), "children"
+                else:
+                    current, kind = header, "hosts"
+                groups.setdefault(current, [])
+                children.setdefault(current, [])
+                continue
+            if current is None:
+                continue
+            if kind == "children":
+                children[current].append(line.split()[0])
+                continue
+            parts = line.split()
+            for name in expand(parts[0]):
+                groups[current].append(name)
+                inline = {}
+                for item in parts[1:]:
+                    if "=" in item:
+                        k, v = item.split("=", 1)
+                        inline[k] = v
+                if inline:
+                    host_vars[name] = inline
+    return groups, children, host_vars
+
+
+# ----------------------------------------------------------------------------
+# YAML
+# ----------------------------------------------------------------------------
+def walk_yaml(node, group, inherited, groups, children, host_vars):
+    """递归展开 YAML 清单，把组变量沿继承链下发给主机。"""
+    if not isinstance(node, dict):
+        return
+    own_vars = dict(inherited)
+    own_vars.update(node.get("vars") or {})
+    for host, hv in (node.get("hosts") or {}).items():
+        for name in expand(str(host)):
+            groups.setdefault(group, []).append(name)
+            merged = dict(own_vars)
+            merged.update(hv or {})
+            host_vars.setdefault(name, {}).update(merged)
+    for child, sub in (node.get("children") or {}).items():
+        children.setdefault(group, []).append(child)
+        children.setdefault(child, [])
+        walk_yaml(sub or {}, child, own_vars, groups, children, host_vars)
+
+
+def parse_yaml(path):
+    """返回 (组->主机列表, 组->子组列表, 主机->生效变量)。"""
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    groups, children, host_vars = {}, {}, {}
+    walk_yaml(data.get("all") or {}, "all", {}, groups, children, host_vars)
+    # all / ungrouped 是 Ansible 的隐式组，INI 里不存在，不参与比较
+    for implicit in ("all", "ungrouped"):
+        groups.pop(implicit, None)
+        children.pop(implicit, None)
+    return groups, children, host_vars
+
+
+# ----------------------------------------------------------------------------
+# 比较
+# ----------------------------------------------------------------------------
+def resolve(groups, children):
+    """把 children 递归展开，得到每个组的最终主机集合。"""
+    memo = {}
+
+    def walk(g, stack=()):
+        if g in memo:
+            return memo[g]
+        if g in stack:
+            return set()
+        acc = set(groups.get(g) or [])
+        for child in children.get(g) or []:
+            acc |= walk(child, stack + (g,))
+        memo[g] = acc
+        return acc
+
+    for g in set(list(groups) + list(children)):
+        walk(g)
+    return memo
+
+
+def compare(ini, yml):
+    ini_groups, ini_children, ini_hv = parse_ini(ini)
+    yml_groups, yml_children, yml_hv = parse_yaml(yml)
+    ini_res = resolve(ini_groups, ini_children)
+    yml_res = resolve(yml_groups, yml_children)
+
+    problems = []
+
+    only_ini = sorted(set(ini_res) - set(yml_res))
+    only_yml = sorted(set(yml_res) - set(ini_res))
+    for g in only_ini:
+        problems.append("组只在 INI 中存在: %s" % g)
+    for g in only_yml:
+        problems.append("组只在 YAML 中存在: %s" % g)
+
+    for g in sorted(set(ini_res) & set(yml_res)):
+        a, b = ini_res[g], yml_res[g]
+        if a != b:
+            miss = sorted(a - b)
+            extra = sorted(b - a)
+            if miss:
+                problems.append("组 %s 缺少主机: %s" % (g, ", ".join(miss)))
+            if extra:
+                problems.append("组 %s 多出主机: %s" % (g, ", ".join(extra)))
+
+    for host in sorted(set(ini_hv) | set(yml_hv)):
+        for key in COMPARE_VARS:
+            a = norm((ini_hv.get(host) or {}).get(key, ""))
+            b = norm((yml_hv.get(host) or {}).get(key, ""))
+            if a != b:
+                problems.append("主机 %s 的 %s: INI=%r YAML=%r" % (host, key, a, b))
+
+    return problems, ini_res, yml_res
+
+
+def main(argv):
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    args = [a for a in argv[1:] if not a.startswith("-")]
+    ini = args[0] if len(args) > 0 else os.path.join(HERE, "hosts.ini")
+    yml = args[1] if len(args) > 1 else os.path.join(HERE, "hosts.yml")
+
+    for path in (ini, yml):
+        if not os.path.exists(path):
+            print("文件不存在: %s" % path)
+            return 2
+
+    problems, ini_res, yml_res = compare(ini, yml)
+    hosts = set()
+    for g in ini_res.values():
+        hosts |= g
+
+    print("INI : %s" % ini)
+    print("YAML: %s" % yml)
+    print("组数 %d，唯一主机 %d" % (len(ini_res), len(hosts)))
+
+    if "--stats" in argv:
+        print("\n%-16s %s" % ("组", "主机数"))
+        for g in sorted(ini_res, key=lambda x: (-len(ini_res[x]), x)):
+            print("%-16s %d" % (g, len(ini_res[g])))
+        return 0
+
+    if not problems:
+        print("\n结论：两种格式完全等价，可以安全切换。")
+        return 0
+
+    print("\n发现 %d 处差异：" % len(problems))
+    for p in problems:
+        print("  - %s" % p)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

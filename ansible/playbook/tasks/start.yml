@@ -1,0 +1,127 @@
+---
+# ============================================================
+# tasks/start.yml — 启动 JAR 应用（由 manage_jar.yml include）
+# ============================================================
+# 兼容基线：ansible-core 2.21.x
+#   - 模块名 FQCN；shell 用 cmd + executable 写法，不再用 args:
+#   - 允许失败的步骤显式 failed_when: false（替代 ignore_errors），
+#     不再走 2.21 起弃用的「非零 rc 推断失败」
+#   - 条件均为布尔表达式
+# ============================================================
+
+- name: 合并应用列表（group_vars + host_vars）
+  ansible.builtin.set_fact:
+    all_apps: "{{ (apps_base | default([])) + (apps_extra | default([])) }}"
+
+- name: 显示待启动的应用列表
+  ansible.builtin.debug:
+    msg: >-
+      待启动应用共 {{ all_apps | length }} 个:
+      {% for app in all_apps %}
+       - {{ app.name }} ({{ app.jar }}){% if app.port is defined and app.port %} 端口:{{ app.port }}{% endif %}
+      {% endfor %}
+  when: all_apps | length > 0
+
+- name: 停止已运行的进程后再启动
+  ansible.builtin.shell:
+    cmd: |
+      {% if target_jars is defined and target_jars | length > 0 %}
+      check_list="{{ target_jars | join(' ') }}"
+      {% else %}
+      check_list="{{ all_apps | map(attribute='jar') | list | join(' ') }}"
+      {% endif %}
+
+      # 收集所有 PID，一次性并发停止
+      all_pids=""
+      declare -A pid_jar
+      for jar in $check_list; do
+          pids=$(ps -ef | grep "[j]ava" | grep "$jar" | awk '{print $2}')
+          for pid in $pids; do
+              kill "$pid" > /dev/null 2>&1 &
+              all_pids="$all_pids $pid"
+              pid_jar[$pid]="$jar"
+          done
+      done
+
+      if [ -n "$all_pids" ]; then
+          # 统一等待 5 秒
+          sleep 5
+
+          # 一次性检查所有进程结果
+          for pid in $all_pids; do
+              jar="${pid_jar[$pid]}"
+              if ps -p "$pid" > /dev/null 2>&1; then
+                  kill -9 "$pid" > /dev/null 2>&1
+                  echo "$jar (PID: $pid) 已强制停止"
+              else
+                  echo "$jar (PID: $pid) 已正常停止"
+              fi
+          done
+      fi
+
+      for jar in $check_list; do
+          pids=$(ps -ef | grep "[j]ava" | grep "$jar" | awk '{print $2}')
+          if [ -z "$pids" ]; then
+              echo "$jar 未在运行，跳过"
+          fi
+      done
+    executable: /bin/bash
+  register: stop_result
+  changed_when: false
+  failed_when: false
+
+- name: 通过 process_restart.sh 启动应用
+  ansible.builtin.shell:
+    cmd: "./bin/process_restart.sh {{ item.jar }}"
+    chdir: "{{ jar_dir }}"
+    executable: /bin/bash
+  loop: "{{ all_apps }}"
+  when: all_apps | length > 0
+  register: start_result
+  failed_when: false
+
+- name: 通过 process_restart.sh 启动指定应用
+  ansible.builtin.shell:
+    cmd: "./bin/process_restart.sh {{ item }}"
+    chdir: "{{ jar_dir }}"
+    executable: /bin/bash
+  loop: "{{ target_jars }}"
+  when: target_jars is defined and (target_jars | length > 0)
+  register: start_individual_result
+  failed_when: false
+
+- name: 验证进程是否启动成功
+  ansible.builtin.shell:
+    cmd: |
+      failed=""
+      {% if target_jars is defined and target_jars | length > 0 %}
+      check_list="{{ target_jars | join(' ') }}"
+      {% else %}
+      check_list="{{ all_apps | map(attribute='jar') | list | join(' ') }}"
+      {% endif %}
+
+      for jar in $check_list; do
+          if ! pgrep -f "$jar" > /dev/null; then
+              echo "错误: $jar 未运行"
+              failed="$failed $jar"
+          fi
+      done
+
+      if [ -n "$failed" ]; then
+          exit 1
+      fi
+    executable: /bin/bash
+  register: check_started
+  until: check_started.rc == 0
+  retries: 20
+  delay: 3
+  failed_when: check_started.rc != 0
+  changed_when: false
+  when: (target_jars is defined and (target_jars | length > 0)) or (all_apps | length > 0)
+
+- name: 显示启动验证结果
+  ansible.builtin.debug:
+    msg: "{{ check_started.stdout_lines | default(['无输出']) }}"
+  when:
+    - check_started is defined
+    - check_started.stdout_lines is defined

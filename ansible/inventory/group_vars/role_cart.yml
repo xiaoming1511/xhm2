@@ -1,0 +1,4 @@
+# role_cart 角色应用（A/B 集群共用）
+# 主机分布：role_cart_a = jara[1:3]，role_cart_b = jarb[1:3]
+apps_base:
+  - { name: hsh-mini-cart-service, jar: hsh-mini-cart-service.jar, port: 9030 }

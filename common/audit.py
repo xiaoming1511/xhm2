@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+audit.py - 统一操作审计（评审 P1-1 合规红线）
+
+背景：旧实现远程操作「无直接 SSH/rm/scp 审计」（__main__.py 帮助文本自述），
+全项目仅 SQL DML 有审计日志。本模块提供 CLI 层统一审计通道：
+
+- JSONL 按日滚动落盘（audit-YYYYMMDD.jsonl），保留策略由运维侧归档（≥180 天）；
+- 记录：时间戳 / 操作人 / 动作 / 目标主机 / 命令 / 执行结果 / 详情摘要；
+- 零新增依赖（stdlib 即可），文件权限 0o600；
+- 审计失败不阻塞主流程，仅打印警告。
+
+配置：framework.yaml ``audit.log_dir``（默认 ~/.xhm/audit）。
+"""
+
+import datetime
+import getpass
+import json
+import os
+import sys
+from typing import Any, Dict, List, Optional
+
+from common.framework_config import get as get_config
+from common.utils import safe_print
+
+DEFAULT_AUDIT_DIR = "~/.xhm/audit"
+
+
+def audit_dir() -> str:
+    """返回审计目录（配置优先，缺省 ~/.xhm/audit）。"""
+    return str(get_config("audit", "log_dir", DEFAULT_AUDIT_DIR) or DEFAULT_AUDIT_DIR)
+
+
+def _audit_file(dt: Optional[datetime.datetime] = None) -> str:
+    """计算某天的审计文件路径（按日滚动）。"""
+    day = (dt or datetime.datetime.now()).strftime("%Y%m%d")
+    directory = os.path.expanduser(audit_dir())
+    os.makedirs(directory, exist_ok=True)
+    return os.path.join(directory, "audit-{}.jsonl".format(day))
+
+
+def _current_user() -> str:
+    """返回操作人（优先 LOGNAME/USER 环境变量，其次 getpass）。"""
+    for var in ("LOGNAME", "USER", "USERNAME"):
+        value = os.environ.get(var)
+        if value:
+            return value
+    try:
+        return getpass.getuser()
+    except Exception:
+        return "unknown"
+
+
+def log_audit(action: str, target: str, command: str,
+              ok: bool, detail: Optional[str] = None) -> None:
+    """写入一条操作审计记录（JSONL 追加，0o600）。
+
+    Args:
+        action: 动作类型（如 remote.cmd / deploy.sync / service.stop / sql.dml）
+        target: 目标主机/组/资源
+        command: 执行的命令或参数摘要
+        ok: 执行是否成功
+        detail: 详情摘要（可选，截断至 500 字符防爆库）
+    """
+    record: Dict[str, Any] = {
+        "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+        "user": _current_user(),
+        "action": action,
+        "target": str(target or "-"),
+        "command": str(command or "")[:500],
+        "ok": bool(ok),
+    }
+    if detail:
+        record["detail"] = str(detail)[:500]
+    line = json.dumps(record, ensure_ascii=False)
+
+    try:
+        path = _audit_file()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8", errors="replace"))
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        safe_print("[!] 审计写入失败（不影响主流程）: {}".format(exc))
+
+
+def query_audit(limit: int = 100, action: Optional[str] = None,
+                dt: Optional[datetime.datetime] = None) -> List[Dict[str, Any]]:
+    """查询今日（或指定日期）审计记录，返回最近 limit 条。
+
+    Args:
+        limit: 返回条数上限
+        action: 按动作类型过滤（可选）
+        dt: 指定日期（缺省今天）
+
+    Returns:
+        审计记录列表（按写入顺序）
+    """
+    records: List[Dict[str, Any]] = []
+    path = _audit_file(dt)
+    if not os.path.exists(path):
+        return records
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if action and record.get("action") != action:
+                    continue
+                records.append(record)
+    except OSError as exc:
+        safe_print("[!] 审计读取失败: {}".format(exc))
+        return []
+    return records[-limit:]
+
+
+if __name__ == "__main__":
+    # 便捷查询：python audit.py [limit] [action]
+    _limit = int(sys.argv[1]) if len(sys.argv) > 1 else 100
+    _action = sys.argv[2] if len(sys.argv) > 2 else None
+    for _record in query_audit(limit=_limit, action=_action):
+        safe_print(json.dumps(_record, ensure_ascii=False))

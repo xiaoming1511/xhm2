@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""SQL 完整性校验与分级风险识别。
+
+职责:
+  1. 文件完整性校验: 编码、BOM、空文件、语句终止符
+  2. SQL 语法校验: 通过 EXPLAIN 检查首条语句
+  3. 高风险识别: DROP / TRUNCATE / DELETE 无 WHERE / UPDATE 无 WHERE / ALTER TABLE
+  4. DDL 识别: DDL 在 MySQL 中隐式提交，事务不可回滚
+"""
+
+import re
+from typing import Any, Dict, List, Tuple
+
+from common.utils import safe_print
+from common.importer import import_sibling
+
+
+# ============================================================
+# 风险级别常量
+# ============================================================
+RISK_LOW = "LOW"
+RISK_MEDIUM = "MEDIUM"
+RISK_HIGH = "HIGH"
+
+# DDL 语句正则（隐式提交，事务不可回滚）
+# 评审 P1-3：TRUNCATE 后的 TABLE 在 MySQL 中可省略（`TRUNCATE t;` 合法），
+# 且 DROP 还可作用于 TRIGGER/PROCEDURE/FUNCTION/EVENT/USER，一并纳入。
+_DDL_PATTERN = re.compile(
+    r'\b(?:CREATE\s+(?:TABLE|DATABASE|INDEX|VIEW)|'
+    r'ALTER\s+(?:TABLE|DATABASE)|'
+    r'DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER)|'
+    r'TRUNCATE(?:\s+TABLE)?|'
+    r'RENAME\s+TABLE)\b',
+    re.IGNORECASE
+)
+
+# 高风险操作正则
+_HIGH_RISK_DDL_PATTERN = re.compile(
+    r'\b(?:DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER)|'
+    r'TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)\b',
+    re.IGNORECASE
+)
+
+# DELETE / UPDATE 语句识别（按语句切分后逐条判断 WHERE，不再依赖结尾分号）
+_DELETE_STMT_PATTERN = re.compile(r'^\s*DELETE\s+FROM\b', re.IGNORECASE)
+_UPDATE_STMT_PATTERN = re.compile(r'^\s*UPDATE\b', re.IGNORECASE)
+
+# 字符串字面量（用于 WHERE 检测前遮蔽，避免 'where' 出现在字符串里造成漏判）
+_STRING_LITERAL_PATTERN = re.compile(r"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.)*\"")
+
+
+def _has_top_level_where(stmt: str) -> bool:
+    """判断语句在**最外层**是否含 WHERE 关键字。
+
+    括号内的 WHERE 属于子查询，不能作为「已限定范围」的依据
+    （如 ``UPDATE t SET a=(SELECT 1 FROM x WHERE id=1)`` 仍是全表更新）；
+    字符串字面量会先被遮蔽，避免 ``SET name='where'`` 误判。
+
+    Args:
+        stmt: 单条 SQL 语句
+
+    Returns:
+        True 表示存在最外层 WHERE
+    """
+    masked = _STRING_LITERAL_PATTERN.sub("''", stmt).lower()
+    depth = 0
+    for index, ch in enumerate(masked):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0 and masked.startswith("where", index):
+            before = masked[index - 1] if index > 0 else " "
+            after = masked[index + 5:index + 6] or " "
+            if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
+                return True
+    return False
+
+
+# [EXTENSION]: 新增文件完整性检查规则时，在 validate_file_integrity 中添加检查项
+# 使用方式: 添加新的 if 检查，返回 (False, "原因")
+def validate_file_integrity(content: str, file_name: str) -> Tuple[bool, str]:
+    """校验 SQL 文件完整性。
+
+    Returns:
+        (是否通过, 失败原因或"OK")
+    """
+    # BOM 检测（read_text_auto 已处理，但防御性检查）
+    if content.startswith("\ufeff"):
+        return False, "文件包含 UTF-8 BOM"
+
+    # 去除注释和空白后检查
+    stripped = _strip_comments(content).strip()
+    if not stripped:
+        return False, "文件内容为空（仅含注释或空白）"
+
+    # 语句终止符检查：SQL 内容应至少含一个分号
+    # 例外：单条 DDL 如 CREATE TABLE 可能跨行但应有分号
+    if ";" not in stripped:
+        return False, "未找到语句终止符 ';'"
+
+    return True, "OK"
+
+
+def _strip_comments(sql: str) -> str:
+    """剥离 SQL 注释（行注释 -- 和 #，块注释 /* */）。"""
+    # 块注释
+    s = re.sub(r'/\*[\s\S]*?\*/', ' ', sql)
+    # 行注释
+    s = re.sub(r'--[^\n]*', ' ', s)
+    s = re.sub(r'#[^\n]*', ' ', s)
+    return s
+
+
+def _prepare_for_scan(sql_content: str) -> str:
+    """风险扫描前的预处理：剥离注释 + 遮蔽字符串字面量。
+
+    字符串里出现的 ``drop table`` / ``where`` 不会被执行，参与匹配只会造成
+    误判（把普通 SELECT 判成 HIGH，或把全表 UPDATE 判成已限定）。保留标识符
+    与关键字本身不变。
+    """
+    return _STRING_LITERAL_PATTERN.sub("''", _strip_comments(sql_content))
+
+
+# [EXTENSION]: 新增风险识别规则时，在 classify_risk 中添加检测模式
+# 使用方式: 添加新的正则模式和 hits.append() 调用，返回 RISK_HIGH
+def classify_risk(sql_content: str) -> Tuple[str, List[str]]:
+    """识别 SQL 内容的风险级别。
+
+    Returns:
+        (风险级别, 命中的风险描述列表)
+    """
+    hits: List[str] = []
+    stripped = _prepare_for_scan(sql_content)
+
+    # 高风险：DROP / TRUNCATE / ALTER TABLE
+    for m in _HIGH_RISK_DDL_PATTERN.finditer(stripped):
+        hits.append("{}".format(m.group(0)))
+
+    # 高风险：DELETE / UPDATE 无 WHERE
+    # 按语句切分后逐条判断，末句不带分号也能命中（评审 P1-3）
+    for stmt in split_statements(sql_content):
+        if _DELETE_STMT_PATTERN.match(stmt):
+            if not _has_top_level_where(stmt):
+                hits.append("DELETE 无 WHERE")
+        elif _UPDATE_STMT_PATTERN.match(stmt):
+            if not _has_top_level_where(stmt):
+                hits.append("UPDATE 无 WHERE")
+
+    if hits:
+        return RISK_HIGH, hits
+    if _DDL_PATTERN.search(stripped):
+        return RISK_MEDIUM, ["DDL 语句"]
+    return RISK_LOW, []
+
+
+# [EXTENSION]: 新增 DDL 类型时，更新 _DDL_PATTERN 正则
+# 使用方式: 在 _DDL_PATTERN 中添加新的 DDL 关键字
+def contains_ddl(sql_content: str) -> bool:
+    """检测 SQL 是否包含 DDL 语句（隐式提交，事务不可回滚）。"""
+    return bool(_DDL_PATTERN.search(_prepare_for_scan(sql_content)))
+
+
+def split_statements(sql_content: str) -> List[str]:
+    """粗略切分 SQL 语句（按分号）。
+
+    仅用于计数和语法校验，不处理字符串字面量中的分号。
+    """
+    stripped = _strip_comments(sql_content)
+    stmts = [s.strip() for s in stripped.split(";") if s.strip()]
+    return stmts
+
+
+def validate_syntax(task: Dict[str, Any], sql_content: str,
+                    timeout: int = 30) -> Tuple[bool, str]:
+    """通过 EXPLAIN 校验 SQL 语法（仅校验首条语句）。
+
+    Args:
+        task: 含 login_path/database/charset
+        sql_content: SQL 文本
+        timeout: EXPLAIN 超时秒数
+
+    Returns:
+        (是否通过, 错误信息或"OK")
+    """
+    stmts = split_statements(sql_content)
+    if not stmts:
+        return False, "无可执行语句"
+
+    first = stmts[0]
+    # DDL 语句 EXPLAIN 不可用，跳过语法校验（依赖执行阶段反馈）
+    if _DDL_PATTERN.search(first):
+        return True, "DDL 语句跳过 EXPLAIN 校验"
+
+    # EXPLAIN 仅对 SELECT/INSERT/UPDATE/DELETE 有效
+    # 非 DML/DDL 语句跳过
+    keyword = first.split()[0].upper() if first.split() else ""
+    if keyword not in ("SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE"):
+        return True, "非 DML 语句跳过 EXPLAIN 校验"
+
+    try:
+        # 动态导入 dml_runner（避免循环依赖，评审 P2-8 样板收敛）
+        _dml_runner = import_sibling('dml_runner')
+        executor, import_err = _dml_runner._import_executor()
+        if executor is None:
+            safe_print("[i] 未集成 execute_sql 模块（{}），跳过语法校验".format(import_err))
+            return True, "SKIP"
+        # 复用 execute_sql 模块的 mysql 查询能力
+        explain_sql = "EXPLAIN {}".format(first)
+        ok, _, stderr = executor.run_mysql_query(task, explain_sql, timeout=timeout)
+        if not ok:
+            return False, stderr or "EXPLAIN 失败"
+        return True, "OK"
+    except ImportError:
+        # 独立运行（不在 xhm 包内）时跳过
+        safe_print("[i] 未集成 execute_sql 模块，跳过语法校验")
+        return True, "SKIP"
+    except Exception as exc:
+        return False, "校验异常: {}".format(exc)

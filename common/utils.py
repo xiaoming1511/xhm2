@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""核心工具函数库：命令执行、编码回退、并行与异常辅助。"""
+from __future__ import annotations
+
+import datetime
+import atexit
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
+"""
+utils.py - 运维与日志工具通用库
+提供文件操作、命令执行、SSH/SCP通信、Ansible配置解析及并行同步分发等功能。
+"""
+
+
+# --- 异常体系：从 exceptions.py 导入 ---
+from common.exceptions import (  # noqa: E402
+    XhmError, SSHConnectionError, SSHCommandError, SCPTransferError,
+    RemoteError, MySQLQueryError, SqlError,
+    ConfigParseError, ConfigError, AnsibleInventoryError,
+    FileOperationError, NetworkError, ValidationError,
+)
+
+
+def safe_main(func: Callable) -> Callable:
+    """统一入口装饰器：捕获异常并格式化输出，设置退出码。
+
+    装饰 ``def main():`` 后，异常处理自动生效：
+    - ``XhmError``    → 打印业务错误，exit(2)
+    - ``KeyboardInterrupt`` → 打印中断提示，exit(130)
+    - ``Exception``   → 打印未知异常，exit(1)
+
+    用法::
+
+        @safe_main
+        def main():
+            ...
+
+        if __name__ == "__main__":
+            main()
+    """
+    import functools
+
+    from common.exit_codes import EXIT_CONFIG, EXIT_INTERRUPTED, EXIT_RUNTIME
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        """wrapper"""
+        try:
+            func(*args, **kwargs)
+        except KeyboardInterrupt:
+            safe_print("\n[!] 用户中断，已退出。")
+            sys.exit(EXIT_INTERRUPTED)
+        except XhmError as e:
+            safe_print("[!] 业务错误: {}".format(e))
+            sys.exit(EXIT_CONFIG)
+        except Exception as e:
+            safe_print("[!] 未知异常: {}".format(e))
+            sys.exit(EXIT_RUNTIME)
+
+    return wrapper
+
+# --- 常量与配置：从 inventory_utils 导入 ---
+from common.inventory_utils import (  # noqa: E402
+    ANSIBLE_INVENTORY_BASE, ANSIBLE_INVENTORY_FILE,
+    ANSIBLE_GROUP_VARS_DIR, ANSIBLE_HOST_VARS_DIR,
+    ANSIBLE_ALL_GROUP_VARS_FILE, ANSIBLE_JAR_GROUP_VARS_FILE, ANSIBLE_LOG_GROUP_VARS_FILE,
+    DEFAULT_USER, DEFAULT_SUBNET, DEFAULT_TEXT_ENCODINGS,
+)
+
+
+def _debug(msg: str) -> None:
+    """打印调试信息"""
+    safe_print(msg)
+
+
+def ensure_dir(path: str) -> None:
+    """确保目录存在，若不存在则递归创建"""
+    if path and not os.path.exists(path):
+        os.makedirs(path, exist_ok=True)
+
+
+# --- 文本处理：从 text.py 导入（保持向后兼容）---
+from common.text import decode_bytes, read_text_auto, open_file_with_encoding  # noqa: F401
+
+
+# 日志文件句柄缓存（评审 P2-7）：原实现每次 safe_print 都 open/write/close，
+# 高频输出时每行 3 次 syscall。改为复用同一句柄；路径变更时自动切换。
+#
+# 评审 P3-⑧：句柄常开后，外部 logrotate 把文件改名重建，写入仍落在旧 inode 上，
+# 新日志文件不再增长。这里按固定间隔 stat 一次比较 (st_dev, st_ino)，
+# 发现被替换/删除就重开——间隔 2s，比每行 stat 便宜，又能保证轮转后及时切换。
+_log_file_handle: Optional[Any] = None
+_log_file_path: Optional[str] = None
+_log_file_ident: Optional[tuple] = None
+_log_file_checked: float = 0.0
+_LOG_REOPEN_INTERVAL = 2.0
+_log_file_lock = threading.Lock()
+
+
+def _close_log_file() -> None:
+    """关闭缓存的日志文件句柄（进程退出时由 atexit 调用）。"""
+    global _log_file_handle, _log_file_path, _log_file_ident, _log_file_checked
+    with _log_file_lock:
+        if _log_file_handle is not None:
+            try:
+                _log_file_handle.close()
+            except OSError:
+                pass
+        _log_file_handle = None
+        _log_file_path = None
+        _log_file_ident = None
+        _log_file_checked = 0.0
+
+
+def _log_file_rotated(log_file: str) -> bool:
+    """判断日志文件是否已被 logrotate 替换/删除（走缓存句柄前调用）。"""
+    try:
+        stat = os.stat(log_file)
+    except OSError:
+        return True
+    return (stat.st_dev, stat.st_ino) != _log_file_ident
+
+
+def _append_log_line(text: str, log_file: str) -> None:
+    """把一行文本追加到日志文件（句柄复用，0o600，失败不影响主流程）。"""
+    global _log_file_handle, _log_file_path, _log_file_ident, _log_file_checked
+    with _log_file_lock:
+        try:
+            now = time.monotonic()
+            need_reopen = _log_file_handle is None or _log_file_path != log_file
+            if not need_reopen and (now - _log_file_checked) >= _LOG_REOPEN_INTERVAL:
+                # 定期确认路径仍指向同一 inode（防 logrotate 后写旧文件）
+                _log_file_checked = now
+                if _log_file_rotated(log_file):
+                    need_reopen = True
+            if need_reopen:
+                if _log_file_handle is not None:
+                    try:
+                        _log_file_handle.close()
+                    except OSError:
+                        pass
+                    _log_file_handle = None
+                log_dir = os.path.dirname(log_file)
+                if log_dir:
+                    os.makedirs(log_dir, exist_ok=True)
+                # 0o600 仅在创建时生效，与旧实现权限口径一致
+                fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                _log_file_handle = os.fdopen(
+                    fd, "a", encoding="utf-8", errors="replace", newline="\n")
+                _log_file_path = log_file
+                stat = os.fstat(fd)
+                _log_file_ident = (stat.st_dev, stat.st_ino)
+                _log_file_checked = now
+            _log_file_handle.write(text + "\n")
+            # 保持「tail -f 实时可见」，只 flush 不再重开文件
+            _log_file_handle.flush()
+        except (OSError, ValueError):
+            pass  # 日志写入失败不影响主流程
+
+
+atexit.register(_close_log_file)
+
+
+def safe_print(message: Any = "") -> None:
+    """安全打印函数，防止在不同终端环境下因编码问题导致 UnicodeEncodeError。
+
+    若设置环境变量 XHM_LOG_FILE，则同步写入日志文件（权限 0o600，防止未授权访问）。
+    日志句柄在进程内复用，避免每次输出都开关文件（评审 P2-7）。
+    """
+    text = message if isinstance(message, str) else str(message)
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        encoding = sys.stdout.encoding or "utf-8"
+        print(text.encode(encoding, errors="replace").decode(encoding, errors="replace"))
+    # 同步写入日志文件（如果配置了 XHM_LOG_FILE）
+    log_file = os.environ.get("XHM_LOG_FILE")
+    if log_file:
+        _append_log_line(text, log_file)
+
+
+# --- 信号处理：子进程清理机制 ---
+# 全局活跃子进程集合，用于 SIGINT/SIGTERM 时清理
+_active_procs: set = set()
+_active_procs_lock = threading.Lock()
+
+
+def register_proc(proc: subprocess.Popen) -> None:
+    """注册活跃子进程，便于信号到来时统一清理。
+
+    用法::
+
+        proc = subprocess.Popen(...)
+        register_proc(proc)
+        try:
+            ...
+        finally:
+            unregister_proc(proc)
+    """
+    with _active_procs_lock:
+        _active_procs.add(proc)
+
+
+def unregister_proc(proc: subprocess.Popen) -> None:
+    """注销子进程（正常结束时调用）"""
+    with _active_procs_lock:
+        _active_procs.discard(proc)
+
+
+def cleanup_active_procs() -> None:
+    """清理所有活跃子进程（SIGINT/SIGTERM 时调用）"""
+    with _active_procs_lock:
+        procs = list(_active_procs)
+    for proc in procs:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            except Exception:
+                pass
+
+
+def install_signal_handlers() -> None:
+    """安装 SIGINT/SIGTERM 信号处理器，确保中断时清理子进程并优雅退出。
+
+    用法（在 main 函数入口调用一次）::
+
+        install_signal_handlers()
+    """
+    def _handler(signum, frame):
+        """handler
+
+        Args:
+            signum (Any): signum 参数
+            frame (Any): frame 参数
+        """
+        safe_print("\n[!] 收到中断信号，正在清理子进程...")
+        cleanup_active_procs()
+        sys.exit(130)
+
+    import signal
+    try:
+        signal.signal(signal.SIGINT, _handler)
+    except (ValueError, OSError):
+        pass  # 非主线程无法注册信号
+    try:
+        signal.signal(signal.SIGTERM, _handler)
+    except (ValueError, OSError):
+        pass
+
+
+def _output_encoding() -> str:
+    """业务输出文件的默认写入编码（配置 logging.output_encoding，缺省 gbk）。
+
+    生产终端与下游系统都是 GBK，输出文件写 UTF-8 会让 cat / 导入直接乱码。
+    需要 UTF-8 时设 ``XHM_OUTPUT_ENCODING=utf-8`` 或改 framework.yaml。
+    """
+    try:
+        from common.settings import get_output_encoding
+        return get_output_encoding()
+    except Exception:  # 配置层未就绪时退回 GBK，避免写文件直接失败
+        return "gbk"
+
+
+def write_text(path: str, content: str, encoding: Optional[str] = None,
+               append: bool = False) -> None:
+    """将字符串写入文件，支持追加模式
+
+    ``encoding`` 缺省取业务输出编码（framework.yaml 的 logging.output_encoding，
+    默认 gbk），需要 UTF-8 的调用方显式传 ``encoding="utf-8"``。
+
+    newline="\\n" 强制 LF 行尾：文本模式默认会把 \\n 转成平台换行符，
+    导致 Windows 本地生成的报表是 CRLF、生产 Linux 是 LF，下游按行解析时
+    末段残留 \\r。此处统一为 LF，保证两端字节一致。
+    """
+    ensure_dir(os.path.dirname(path))
+    mode = "a" if append else "w"
+    with open(path, mode, encoding=encoding or _output_encoding(), newline="\n") as f:
+        f.write(content)
+
+
+def write_lines(path: str, lines: Sequence[str], encoding: Optional[str] = None,
+                append: bool = False) -> None:
+    """将字符串列表拼接后写入文件（编码规则同 write_text）"""
+    write_text(path, "".join(lines), encoding=encoding, append=append)
+
+
+def atomic_write_lines(path: str, lines: Sequence[str],
+                       encoding: Optional[str] = None) -> None:
+    """原子写文件（临时文件 + ``os.replace``），编码规则同 write_text。
+
+    覆盖式写入时，读者可能读到「已截断但未写完」的半截文件（评审 P3-⑨：
+    alert 并发扫描结果文件会解析失败、漏判规则）。这里先写同目录临时文件
+    再原子替换，读者要么看到旧文件、要么看到完整新文件。
+
+    Args:
+        path: 目标文件
+        lines: 待写入的行（调用方保证每行自带换行）
+        encoding: 编码，缺省取业务输出编码
+    """
+    import tempfile
+
+    target_dir = os.path.dirname(os.path.abspath(path))
+    ensure_dir(target_dir)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_atomic_", dir=target_dir)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding or _output_encoding(),
+                       newline="\n") as handle:
+            handle.write("".join(lines))
+            handle.flush()
+            os.fsync(handle.fileno())
+        # Windows 上目标文件被读者打开时 replace 会短暂抛 PermissionError，
+        # 重试几次即可（Linux 的 rename 不受影响）
+        last_error: Optional[OSError] = None
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except PermissionError as exc:
+                last_error = exc
+                time.sleep(0.05 * (attempt + 1))
+        raise last_error  # type: ignore[misc]
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def format_timestamp(fmt: str = "%Y%m%d%H%M", dt: Optional[datetime.datetime] = None) -> str:
+    """格式化时间戳，默认为 YYYYMMDDHHmm"""
+    base = dt or datetime.datetime.now()
+    return base.strftime(fmt)
+
+
+# --- 按时间粒度 + 维度字段进行两级分组 ---
+def group_by_time_and_key(
+    items: List[Dict],
+    timestamp_field: str,
+    key_field: str,
+    time_fmt: str = "%Y%m%d_%H",
+) -> Dict[str, Dict[str, List[Dict]]]:
+    """
+    将记录按时间粒度（由 time_fmt 控制）和指定字段进行两级分组。
+    例如 time_fmt="%Y%m%d_%H" 表示按小时分组。
+    :param items: 待分组的记录列表
+    :param timestamp_field: 记录中 datetime 类型的时间戳字段名
+    :param key_field: 第二级分组的字段名（如 hostname）
+    :param time_fmt: 时间粒度的 strftime 格式
+    :return: {time_key: {key_value: [records]}}
+    """
+    groups: Dict[str, Dict[str, List[Dict]]] = defaultdict(lambda: defaultdict(list))
+    for item in items:
+        ts = item.get(timestamp_field)
+        if ts is None:
+            continue
+        time_key = ts.strftime(time_fmt) if isinstance(ts, datetime.datetime) else str(ts)
+        groups[time_key][item.get(key_field, "-")].append(item)
+    return groups
+
+
+def run_command(
+    cmd: Union[Iterable[str], str],
+    *,
+    shell: bool = False,
+    timeout: int = 30,
+    cwd: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Tuple[bool, str, str]:
+    """
+    在本地执行系统命令
+    :return: (是否成功, 标准输出, 标准错误)
+    """
+    cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
+    try:
+        p = subprocess.run(
+            cmd_arg,
+            shell=shell,
+            capture_output=True,
+            text=False,
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+            check=False,
+        )
+    except Exception as exc:
+        return False, "", str(exc)
+
+    out = decode_bytes(p.stdout or b"").strip()
+    err = decode_bytes(p.stderr or b"").strip()
+    return p.returncode == 0, out, err
+
+
+def run_foreground_command(
+    cmd: Union[Iterable[str], str],
+    *,
+    shell: bool = False,
+    cwd: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+    check: bool = False,
+    timeout: Optional[int] = None,
+) -> int:
+    """在前台执行命令（输出直接重定向到终端），返回退出码"""
+    cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
+    cp = subprocess.run(cmd_arg, shell=shell, cwd=cwd, env=env, check=False, timeout=timeout)
+    if check and cp.returncode != 0:
+        raise RuntimeError("命令执行失败，returncode={}".format(cp.returncode))
+    return int(cp.returncode)
+
+
+def _emit_transcoded(raw: bytes, source_encoding: str) -> None:
+    """把子进程输出的一行按**本进程终端编码**写出。
+
+    UTF-8 字节直接落到 GBK 终端就是乱码，所以必须解码后重新编码；写
+    ``sys.stdout.buffer`` 而不是 ``print``，是为了避开 print 的二次编码。
+    被替换成 StringIO 等场景（测试）退化为文本写出。
+    """
+    target = getattr(sys.stdout, "encoding", None) or "gbk"
+    text = raw.decode(source_encoding, errors="replace")
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is not None:
+        buffer.write(text.encode(target, errors="replace"))
+        buffer.flush()
+    else:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+
+def run_command_streaming(
+    cmd: Sequence[str],
+    *,
+    env: Optional[Dict[str, str]] = None,
+    source_encoding: str = "utf-8",
+) -> int:
+    """执行命令并把输出**实时**转成本进程终端编码后打印，返回退出码。
+
+    为什么需要：ansible 在 ``LC_ALL=C.UTF-8`` 下输出的是 UTF-8 字节，而生产终端
+    是 GBK。直接继承子进程 stdout 就会把 UTF-8 字节原样吐到 GBK 终端，中文全是
+    乱码 —— 这正是旧 wrapper 里 ``| zm`` 那一步在干的事，框架路径此前没有。
+
+    与 ``run_command`` 的区别：那个**整段捕获**再返回字符串（适合解析输出，例如
+    check-files 读 marker），本函数**边跑边转码打印**（适合给人看执行过程），
+    长输出不会全压在内存里。
+
+    Args:
+        cmd: 命令参数列表（不走 shell，避免引号二次解析）
+        env: 子进程环境变量
+        source_encoding: 子进程输出编码（ansible 由 UTF-8 locale 决定）
+
+    Returns:
+        子进程退出码；启动失败返回 127，Ctrl-C 中断返回 130
+    """
+    try:
+        proc = subprocess.Popen(
+            list(cmd),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            shell=False,
+        )
+    except OSError as exc:
+        sys.stderr.write("[!] 命令启动失败: {}\n".format(exc))
+        return 127
+
+    try:
+        assert proc.stdout is not None
+        for raw_line in iter(proc.stdout.readline, b""):
+            _emit_transcoded(raw_line, source_encoding)
+        proc.stdout.close()
+        return int(proc.wait())
+    except KeyboardInterrupt:
+        proc.terminate()
+        return 130
+
+
+# --- SSH/SCP 操作：从 ssh_utils 导入（保持向后兼容）---
+from common.ssh_utils import build_ssh_command, run_remote_command, run_scp_command, shell_quote, cmd_to_str  # noqa: F401
+
+
+def backup_local_file(path: str) -> bool:
+    """在本地对指定路径进行带日期后缀的备份（cp -rp）"""
+    if not os.path.exists(path):
+        _debug("错误: 本地源路径不存在, 无法备份")
+        return False
+    backup_path = "{}_{}".format(path, format_timestamp("%Y%m%d"))
+    ok, _, _ = run_command(["cp", "-rp", path, backup_path])
+    if ok:
+        _debug("本地备份成功: {}".format(backup_path))
+    return ok
+
+
+def get_dynamic_parallel_count() -> int:
+    """根据系统 CPU 核心数和负载动态计算推荐的并行并发数"""
+    try:
+        cpu_count = os.cpu_count() or 1
+        load_1, _, _ = os.getloadavg()
+        available = int(cpu_count - load_1)
+        return max(1, min(available, 10))
+    except Exception as e:
+        return 2
+
+
+# --- 并行执行：从 parallel_utils 导入（保持向后兼容）---
+from common.parallel_utils import (  # noqa: F401
+    cancel_all, reset_cancel,
+    parallel_batch_execute, parallel_sync, dispatch_files,
+)
+
+
+
+
+
+# --- Re-exports from inventory_utils ---
+from common.inventory_utils import (  # noqa: E402, F401
+    _yaml_load, load_ansible_aliases,
+    _parse_group_header, _parse_host_entry, _load_inventory, _load_hosts_ini,
+    get_raw_inventory, expand_target_hosts,
+    discover_role_group_names,
+    _build_legacy_from_raw, get_monitoring_config, clear_config_cache,
+    set_inventory_base,
+    is_valid_ip, parse_ips,
+)
+
+# --- Re-exports from inventory_monitoring ---
+from common.inventory_monitoring import (  # noqa: E402, F401
+    check_remote_process, check_remote_port, normalize_ports,
+    batch_probe_host,
+    build_layered_service_config,
+    parse_compact_datetime, format_compact_minute,
+    validate_config, _check_host_active, detect_active_env_suffixes,
+)

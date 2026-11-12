@@ -1,0 +1,54 @@
+{
+    "channel": "hsh",
+    "code": "10086123",
+    "active_interval": 300,
+    "content_valid_sec": 600,
+    "fields": ["event_time", "api", "avg_duration_ms", "total_count", "success_count", "success_avg", "fail_avg", "sysfail_avg"],
+    "float_fields": ["fail_avg", "sysfail_avg", "avg_duration_ms"],
+    "alert_rules": {
+        "jar_fail": {
+            "log_path": "modules/monitor/process_monitor/output/jar/jar_*/jar_*.txt",
+            "check_field": "status",
+            "operator": "==",
+            "threshold": "0"
+        },
+        "nacos_server_fail": {
+            "log_path": "modules/monitor/process_monitor/output/nacos/nacos_*/nacos_*.txt",
+            "check_field": "status",
+            "operator": "==",
+            "threshold": "0"
+        },
+        "value_high": {
+            "check_field": "status",
+            "operator": ">",
+            "threshold": 90
+        },
+        "file_check_fail": {
+            "log_path": "modules/monitor/file_check_monitor/output/file_check_*.txt",
+            "conditions": [
+                {"check_field": "status", "operator": "==", "threshold": "0"},
+                {"check_field": "status", "operator": "==", "threshold": "2"}
+            ],
+            "active_interval": 32400,
+            "content_valid_sec": 43200
+        },
+        "ato_fail": {
+            "log_path": "modules/monitor/ato_monitor/ato.txt",
+            "separator": ",",
+            "conditions": [
+                {"check_field": "fail_avg", "operator": ">", "threshold": "60"},
+                {"check_field": "sysfail_avg", "operator": ">", "threshold": "5"},
+                {"check_field": "avg_duration_ms", "operator": ">", "threshold": "10000"}
+            ]
+        }
+    },
+
+    "templates": {
+        "jar_fail": "应用服务状态告警\n应用: {app_name}\n端口: {port}\nIP: {ip}\n时间: {event_time}\n原因: 当前状态异常(状态值:{status})\n建议: 请尽快检查该进程是否存在。",
+        "nacos_server_fail": "应用服务状态告警\n应用: {app_name}\nIP: {ip}\n时间: {event_time}\n原因: nacos服务节点状态未注册(状态值:{status})\n建议: 请尽快检查该进程是否存在。",
+        "value_high": "阈值预警\n应用: {app_name}\n地址: {ip}\n当前值: {status}\n阈值: 90\n时间: {event_time}",
+        "logic_alert": "自定义逻辑告警\n任务名称: {task_name}\n执行状态: {status}\n错误信息: {err_msg}\n时间: {event_time}",
+        "file_check_fail": "文件监控告警\n检查项: {name}\n应用: {app_name}\n主机: {ip}\n数据日期: {check_date}\n时间: {event_time}\n文件数: {file_count}\n期望数: {expected_count}\n实际文件: {actual_files_preview}\n说明: {message}\n建议: 文件数为 0 请检查取数任务；目录不可达或 ansible 失败请检查主机连通与 ansible 环境。",
+        "ato_fail": "120和商汇(告警监控预警检查)\n监控时间:{event_time}\n能运:{api}\n近5分钟调用总量:{total_count}\n业务失败率:{fail_avg:.2f},阈值:{fail_avg_threshold}\n系统失败率:{sysfail_avg:.2f},阈值:{sysfail_avg_threshold}\n能运耗时(毫秒):{avg_duration_ms:.2f},阈值:{avg_duration_ms_threshold}\n【中国移动】"
+    }
+}

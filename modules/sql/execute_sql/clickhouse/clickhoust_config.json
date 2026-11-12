@@ -1,0 +1,21 @@
+[
+    {
+      "_comment": "能运接口5分钟成功率",
+      "type": "clickhouse",
+      "sql": "SELECT toStartOfFiveMinute(start_time) + INTERVAL 5 MINUTE AS time, api, round(avg(duration_ms), 2) AS avg_duration_ms, count(*) AS total_count, countIf(http_status = 200) AS success_count, round(countIf(http_status = 200) * 100.0 / count(*), 2) AS success_avg, round(countIf(http_status = 200 AND business_code NOT IN ('0', '1','2','100','988001','981053','920120','981004','981020','981063','986000')) * 100.0 / count(*), 2) AS fail_avg, round(countIf(http_status != 200) * 100.0 / count(*), 2) AS sysfail_avg FROM hsh_ato_log_distributed WHERE start_time >= toStartOfFiveMinute(now() - INTERVAL 5 MINUTE) AND start_time < toStartOfFiveMinute(now()) GROUP BY api, time HAVING total_count >= 10 ORDER BY time, api",
+      "output_path": "/projects/xhm/modules/monitor/ato_monitor/ato.txt",
+      "separator": ",",
+      "cron_minutes": 1
+    },
+    {
+      "_comment": "能力接口5分钟成功率",
+      "type": "clickhouse",
+      "enabled": true,
+      "sqls": [
+          "SELECT toStartOfFiveMinute(start_time) + INTERVAL 5 MINUTE AS time_bucket_end, capability_code, count(*) AS total_count, countIf(ret_code IN ('0', '1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS success_count, round((total_count - sysfail_count) * 100.0 / nullIf(total_count, 0), 2) AS chenggonglv, countIf(ret_code IN ('1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS  fail_count, countIf(ret_code NOT IN ('0', '1','2','100','988001','981053','920120','981004','981020','981063','986000') OR ret_code IS NULL) AS sysfail_count FROM abilitytiming_distributed WHERE start_time >= toStartOfFiveMinute(now()) - INTERVAL 5 MINUTE AND start_time < toStartOfFiveMinute(now()) AND capability_code IN ('chinaphonequery', 'queryblacklist', 'queryfraudblack', 'qrycanreservenum', 'qrywhitecardstatus', 'qryimsiinfo', 'issimplepwd', 'personcustinstall', 'custregconfirm', 'odchkorderinfo_echannel', 'mixproductorder_pre', 'odqryorderfee', 'odcommitorder', 'mixodcommitorder', 'QueryChooseNumberColumn', 'QueryGoodsPordInfo', 'QueryChooseNumberOffline', 'ChooseNumberLockNccCRM', 'telnumtmppick', 'realUsrAreaInfo', 'GetPaymentTDCContent', 'kq_createContract') AND merchant_id = 'ECOP_ZNZD' GROUP BY time_bucket_end, capability_code ORDER BY time_bucket_end DESC",
+          "SELECT toStartOfFiveMinute(start_time) AS time_bucket_end, api AS capability_code, count(*) AS total_count, countIf(http_status = 200) AS success_count, round(countIf(http_status = 200) * 100.0 / count(*), 2) AS chenggonglv, countIf(http_status != 200) AS fail_count, countIf(http_status >= 500 AND http_status < 600) AS sysfail_count FROM hsh_ato_log_distributed WHERE api IN ('face_match_b64', 'ocr_idcard_b64') AND start_time >= toStartOfFiveMinute(now()) AND start_time <  toStartOfFiveMinute(now()) + INTERVAL 5 MINUTE GROUP BY capability_code, time_bucket_end ORDER BY time_bucket_end, capability_code"
+          ],
+      "output_path": "/projects/xhm/temp/nk/temp.csv",
+      "separator": ","
+    }
+]

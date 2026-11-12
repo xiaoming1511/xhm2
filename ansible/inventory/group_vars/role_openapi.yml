@@ -1,0 +1,18 @@
+# role_openapi 角色应用（A/B 集群共用）
+#
+# 主机分布：
+#   role_openapi_a = jara[4:8] + jara[17:23]  （12 台：137-141, 159-161, 180-183）
+#   role_openapi_b = jarb[4:11] + jarb[16:18] （11 台：145-149, 162-164, 207-209）
+#
+# 即 role_openapi = role_common - role_cart（cart 机器当前不跑 openapi）。
+# 将来 cart 机器要跑 openapi，只需在 hosts.yml 的 role_openapi_a / role_openapi_b
+# 里各补一行 jara[1:3] / jarb[1:3]，本文件不用改。
+#
+# 不变式：openapi 只允许跑在 common 的机器上。
+# 主机区间在 role_common_* 与 role_openapi_* 各写了一遍，common 扩容时若忘了同步，
+# 由 check_app_matrix.py 的 E7 检查报错，不会静默漂移。
+host_subset_of: role_common
+
+apps_base:
+  - { name: hsh-mini-openapi-service, jar: hsh-mini-openapi-service.jar, port: 9003 }
+

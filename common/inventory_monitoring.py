@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Monitoring helpers extracted from inventory utilities."""
+
+from __future__ import annotations
+
+import datetime
+import os
+import re
+import shlex
+from typing import Any, Dict, List, Optional, Set, Tuple, cast
+
+# 批量探测的分段标记与端口提取（batch_probe_host 使用）
+_MARK_PROC = "@@XHM_PROC@@"
+_MARK_PORT = "@@XHM_PORT@@"
+_PORT_RE = re.compile(r":(\d+)\s")
+
+
+def check_remote_process(
+    host: str,
+    process_name: str,
+    user: Optional[str] = None,
+    exact: bool = False,
+) -> Tuple[bool, List[str]]:
+    """Return whether the remote process exists and its PID list.
+
+    ``exact=True`` 用 ``pgrep -x`` 精确匹配进程名（comm），适用于进程名就是
+    二进制名的服务（如 nginx）；``exact=False``（默认）用 ``pgrep -f`` 匹配
+    完整命令行，适用于 java 应用名、redis-server 这类进程名与 comm 不一致的场景。
+
+    注意：``pgrep -f nginx`` 会把 ``nginx-prometheus-exporter`` 这类命令行里
+    带 nginx 的进程一起匹配进来，导致“没起 nginx 却显示进程在跑”。
+    """
+    from common import inventory_utils as inv_utils
+
+    utils = inv_utils._lazy_import_utils()
+    if not host or not process_name:
+        return False, []
+    safe_name = re.sub(r"[;'\"|&$()]", "", process_name).strip()
+    ok, out = utils.run_remote_command(
+        host,
+        "pgrep {} '{}'".format("-x" if exact else "-f", safe_name),
+        inv_utils._resolve_user(user),
+    )
+    pids = [x for x in out.splitlines() if x.strip().isdigit()]
+    return bool(pids), pids
+
+
+def batch_probe_host(
+    host: str,
+    exact_names: Optional[List[str]] = None,
+    fuzzy_names: Optional[List[str]] = None,
+    ports: Optional[List[int]] = None,
+    user: Optional[str] = None,
+) -> Dict[str, Any]:
+    """一次 SSH 采集一台主机上多个进程与监听端口（评审 P2-⑥）。
+
+    原实现每个应用一次 ``pgrep``、每个端口一次 ``ss``，10 台×10 应用×2 端口
+    约 300 次串行 SSH。这里把「同一主机」的探测合并成一条远程脚本：
+    批量 ``pgrep`` + 一次 ``ss/netstat`` 快照，Python 侧解析。
+
+    远端脚本用 ``printf`` 输出分段标记；进程名经 ``shlex.quote`` 引用后
+    拼进 ``for n in ...`` 列表（不参与代码解析），与 pgrep 的匹配语义一致。
+
+    Args:
+        host: 目标主机
+        exact_names: 用 ``pgrep -x`` 精确匹配（comm）的进程名
+        fuzzy_names: 用 ``pgrep -f`` 匹配完整命令行的进程名
+        ports: 需要判断监听状态的端口列表
+        user: SSH 用户
+
+    Returns:
+        ``{"ok": bool, "processes": {name: [pid, ...]}, "listening": set(int)}``；
+        ``ok=False`` 表示本轮 SSH 失败，调用方按「进程不存在」处理。
+    """
+    from common import inventory_utils as inv_utils
+
+    utils = inv_utils._lazy_import_utils()
+    exact_names = [n for n in (exact_names or []) if n]
+    fuzzy_names = [n for n in (fuzzy_names or []) if n]
+    ports = [int(p) for p in (ports or [])]
+
+    def _quote_all(names: List[str]) -> str:
+        return " ".join(shlex.quote(n) for n in names)
+
+    script: List[str] = [
+        "printf '%s\\n' {!r}".format(_MARK_PROC),
+    ]
+    if exact_names:
+        script.append(
+            "for n in {}; do printf 'E\\t%s\\t' \"$n\"; "
+            "pgrep -x \"$n\" 2>/dev/null | tr '\\n' ','; printf '\\n'; done".format(
+                _quote_all(exact_names)))
+    if fuzzy_names:
+        script.append(
+            "for n in {}; do printf 'F\\t%s\\t' \"$n\"; "
+            "pgrep -f \"$n\" 2>/dev/null | tr '\\n' ','; printf '\\n'; done".format(
+                _quote_all(fuzzy_names)))
+    script.append("printf '%s\\n' {!r}".format(_MARK_PORT))
+    script.append("(ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) 2>/dev/null")
+    command = "; ".join(script)
+
+    ok, output = utils.run_remote_command(host, command, inv_utils._resolve_user(user))
+    result: Dict[str, Any] = {"ok": ok, "processes": {}, "listening": set()}
+    if not ok or not output:
+        return result
+
+    section = "proc"
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if line == _MARK_PORT:
+            section = "port"
+            continue
+        if line == _MARK_PROC or not line:
+            continue
+        if section == "proc":
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                name = parts[1]
+                pids_text = parts[2] if len(parts) > 2 else ""
+                result["processes"][name] = [
+                    pid for pid in pids_text.split(",") if pid.strip().isdigit()]
+        else:
+            match = _PORT_RE.search(line)
+            if match:
+                result["listening"].add(int(match.group(1)))
+    return result
+
+
+def check_remote_port(
+    host: str,
+    port: Optional[int],
+    user: Optional[str] = None,
+) -> bool:
+    """Return whether the remote port is listening.
+
+    单端口场景的兼容接口；多端口/多服务请用 :func:`batch_probe_host`，
+    避免每个端口各开一次 SSH。
+    """
+    from common import inventory_utils as inv_utils
+
+    utils = inv_utils._lazy_import_utils()
+    if port is None:
+        return False
+    resolved_user = inv_utils._resolve_user(user)
+    ok, out = utils.run_remote_command(
+        host,
+        "ss -l -n -t | grep ':{} '".format(port),
+        resolved_user,
+    )
+    if ok and out.strip():
+        return True
+    ok_ns, out_ns = utils.run_remote_command(
+        host,
+        "netstat -lnt | grep ':{} '".format(port),
+        resolved_user,
+    )
+    return ok_ns and bool(out_ns.strip())
+
+
+def normalize_ports(value: Any) -> List[int]:
+    """Normalize a port value into a list of integers."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [int(v) for v in value if str(v).strip().isdigit()]
+    if isinstance(value, str):
+        return [int(p) for p in value.split(",") if p.strip().isdigit()]
+    try:
+        return [int(value)]
+    except Exception:
+        return []
+
+
+def _merge_host_extra_ports(host_cfg: Dict[str, Any], service: str,
+                            ports: List[int]) -> None:
+    """合并主机独立配置中的额外端口（build_layered_service_config 辅助）。"""
+    extra_key = "{}_extra".format(service)
+    if not host_cfg.get(extra_key):
+        return
+    for item in host_cfg[extra_key]:
+        ports.extend(normalize_ports(item.get("ports") or item.get("port")))
+
+
+def _read_group_vars(name: str) -> Dict[str, Any]:
+    """按需读取 group_vars/<name>.yml；文件不存在时返回空字典且不告警。"""
+    from common import inventory_utils as inv_utils
+
+    path = os.path.join(inv_utils.ANSIBLE_GROUP_VARS_DIR, "{}.yml".format(name))
+    if not os.path.exists(path):
+        return {}
+    return inv_utils._yaml_load(path) or {}
+
+
+def _layered_group_cfg(service: str, group_name: str) -> Dict[str, Any]:
+    """按层合并 group_vars：服务级 <service>.yml ← 集群级 <group>.yml。
+
+    集群级（如 nginx_a.yml）覆盖服务级（如 nginx.yml），未覆盖的键继续继承。
+    这样同一服务在主备集群上端口/进程名不同时，无需在代码里特判。
+    """
+    merged = dict(_read_group_vars(service))
+    merged.update(_read_group_vars(group_name))
+    return merged
+
+
+def build_layered_service_config(service: str, group_name: str, host_name: str) -> dict:
+    """Merge group and host overrides for a monitored service."""
+    from common import inventory_utils as inv_utils
+
+    raw = inv_utils.get_raw_inventory()
+    group_cfg = raw.get("group_vars", {}).get(group_name) or _layered_group_cfg(
+        service, group_name)
+    host_cfg = raw.get("host_vars", {}).get(host_name) or {}
+    ports = normalize_ports(group_cfg.get("ports") or group_cfg.get("port"))
+    _merge_host_extra_ports(host_cfg, service, ports)
+    return {
+        "service": service,
+        "process_name": group_cfg.get("process_name") or service,
+        # exact=按进程名精确匹配（nginx 这类二进制名）；cmdline=匹配完整命令行（默认）
+        "process_match": str(group_cfg.get("process_match") or "cmdline"),
+        "ports": sorted(set(ports)),
+        "group_vars": group_cfg,
+        "host_vars": host_cfg,
+    }
+
+
+def parse_compact_datetime(
+    time_str: str,
+    fmt: str = "%Y%m%d%H%M",
+) -> Optional[datetime.datetime]:
+    """Parse a compact timestamp such as 202310101200."""
+    try:
+        if len(time_str) == len(datetime.datetime.now().strftime(fmt)):
+            return datetime.datetime.strptime(time_str, fmt)
+    except Exception:
+        pass
+    return None
+
+
+def format_compact_minute(raw_time: Any) -> str:
+    """Format a compact minute string into YYYY-mm-dd HH:MM."""
+    text = str(raw_time)
+    if len(text) == 12 and text.isdigit():
+        return "{}-{}-{} {}:{}".format(
+            text[:4], text[4:6], text[6:8], text[8:10], text[10:12]
+        )
+    return text
+
+
+def validate_config(
+    config: Optional[Dict[str, Any]] = None,
+    strict: bool = False,
+) -> bool:
+    """Validate the legacy monitoring configuration shape."""
+    from common import inventory_utils as inv_utils
+
+    cfg = config or inv_utils.get_monitoring_config()
+    jars = cfg.get("jar_clusters", {})
+    if not jars and strict:
+        return False
+    return all(isinstance(v.get("service_port_map"), dict) for v in jars.values())
+
+
+def _check_host_active(
+    host_item: Dict[str, str],
+    group: str,
+    check_ports: bool,
+) -> Optional[str]:
+    """Return the active environment suffix for one nginx host."""
+    host_name = host_item.get("name") or ""
+    ip = host_item.get("ansible_host") or host_name
+
+    layered = build_layered_service_config("nginx", group, host_name)
+    process_name = layered.get("process_name", "nginx")
+    ports = layered.get("ports", [])
+
+    proc_ok, _ = check_remote_process(
+        ip, process_name, exact=(layered.get("process_match") == "exact"))
+    if not proc_ok:
+        return None
+
+    if check_ports and ports:
+        port_ok = any(check_remote_port(ip, port) for port in ports)
+        if not port_ok:
+            return None
+
+    return group.split("_")[-1]
+
+
+def detect_active_env_suffixes(
+    labels: Optional[List[str]] = None,
+    check_ports: bool = True,
+) -> List[str]:
+    """Scan nginx groups and return active environment suffixes."""
+    from common import inventory_utils as inv_utils
+
+    raw = inv_utils.get_raw_inventory()
+    hosts_by_group = raw.get("hosts_by_group", {})
+
+    if labels is not None:
+        nginx_subgroups = [
+            "nginx_{}".format(lbl)
+            for lbl in labels
+            if "nginx_{}".format(lbl) in hosts_by_group
+        ]
+    else:
+        nginx_subgroups = [
+            group
+            for group in hosts_by_group.keys()
+            if "_" in group and group.lower().startswith("nginx_")
+        ]
+
+    active_suffixes: Set[str] = set()
+    for group in nginx_subgroups:
+        for host_item in hosts_by_group.get(group, []):
+            suffix = _check_host_active(host_item, group, check_ports)
+            if suffix is not None:
+                active_suffixes.add(suffix)
+                break
+
+    return sorted(active_suffixes)
+
+
+def get_active_cluster_jar_hosts() -> List[str]:
+    """通过 nginx 进程状态判断活跃集群，返回对应 JAR 主机 IP 列表。"""
+    from common import inventory_utils as inv_utils
+
+    active_suffixes = detect_active_env_suffixes()
+    if not active_suffixes:
+        raise ValueError("未检测到活跃的 nginx 集群")
+
+    active_cluster = active_suffixes[0]
+    raw = inv_utils.get_raw_inventory()
+    jar_hosts = inv_utils.expand_target_hosts("jar_{}".format(active_cluster), raw)
+    if not jar_hosts:
+        raise ValueError("活跃集群 {} 无 JAR 主机".format(active_cluster))
+    return cast(List[str], jar_hosts)

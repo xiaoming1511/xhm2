@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+framework_config.py - 框架配置加载器
+
+从 framework.yaml 加载全局配置，支持环境变量覆盖。
+配置项优先级：环境变量 > framework.yaml > 内置默认值
+"""
+
+import copy
+import json
+import os
+import re
+import sys
+from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
+
+from common.exceptions import ConfigParseError
+
+# 配置文件路径：xhm/framework.yaml
+_CONFIG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CONFIG_FILE = os.path.join(_CONFIG_DIR, "framework.yaml")
+
+# 环境变量占位符模式：${VAR_NAME}
+_ENV_PLACEHOLDER_PATTERN = re.compile(r'\$\{(\w+)\}')
+
+# 敏感字段名（日志输出时自动遮蔽）
+_SENSITIVE_KEYS = {"password", "passwd", "secret", "token", "api_key", "private_key"}
+
+# 全局缓存
+_cache: Optional[Dict[str, Any]] = None
+
+# 内置默认值（当 framework.yaml 不存在时使用）
+_DEFAULTS: Dict[str, Any] = {
+    "defaults": {
+        "ssh_user": "wasadmin",
+        "ssh_timeout": 60,
+        "connect_timeout": 10,
+        "command_timeout": 30,
+        "scp_timeout": 60,
+        "rsync_timeout": 600,
+        "parallel_workers": 4,
+        "batch_size": 6,
+        "max_workers": 30,
+        "max_parallel_count": 10,
+    },
+    "inventory": {
+        # 空串 = 由 common.paths 按仓库根派生（framework.yaml 缺该项时同样生效）
+        "base_path": "",
+    },
+    "network": {
+        "default_subnet": "10.108.232.",
+    },
+    "logging": {
+        "default_encoding": "utf-8",
+        "fallback_encodings": ["utf-8", "gbk", "gb18030", "latin-1"],
+    },
+    "temp": {
+        "sync_prefix": "/app/sync_tmp_",
+    },
+    "monitor": {
+        "services": {
+            "jar": {"prefix": "jar", "strategy": "service_port_map", "description": "JAR 应用"},
+            "public": {"prefix": "public", "strategy": "service_port_map", "description": "独立应用主机（非 A/B 集群）"},
+            "nginx": {"prefix": "nginx", "strategy": "layered_config", "description": "Nginx 服务"},
+            "redis": {"prefix": "redis", "strategy": "layered_config", "description": "Redis 服务"},
+            "nacos": {"prefix": "nacos", "strategy": "layered_config", "description": "Nacos 服务"},
+        },
+    },
+    "deploy": {
+        "update_base": "/app/update",
+    },
+    "alert": {
+        "sendsms_command": "sendsms",
+        "default_content_valid_sec": 600,
+        "default_active_interval": 300,
+    },
+    "sql": {
+        "mysql_command": "mysql",
+        "mysql_paths": ["/usr/local/mysql/bin/mysql", "/usr/bin/mysql", "mysql"],
+        "mysqldump_paths": ["/usr/local/mysql/bin/mysqldump", "/usr/bin/mysqldump", "mysqldump"],
+        "default_character_set": "utf8mb4",
+        "default_timeout": 7200,
+        "default_login_path": "",
+        "default_database": "",
+        "allowed_output_dirs": [],
+        "max_db_connections": 8,
+        "max_tasks": 100,
+        "disallow_functions": [
+            "load_file", "sleep", "benchmark", "get_lock", "release_lock",
+            "is_free_lock", "is_used_lock", "master_pos_wait", "source_pos_wait",
+            "information_schema", "mysql.user"
+        ],
+    },
+    "clickhouse": {
+        "client_paths": ["/usr/bin/clickhouse-client", "clickhouse-client"],
+        "default_host": "localhost",
+        "default_port": 9000,
+        "default_user": "default",
+        "default_password": "",
+        "default_database": "",
+        "default_timeout": 7200,
+        "disallow_functions": [
+            "url", "file", "remote", "remoteSecure", "cluster", "clusterAllReplicas"
+        ],
+    },
+    "redis": {
+        "decrypt_tool": "/home/wasadmin/tools/DesEncryptOrDesDecrypt",
+        "key_prefix": "HSH:SYSTEMPARAM:",
+        "ip_map": {"1": "redisa1", "2": "redisb1"},
+        "ip_labels": {"1": "Redis节点1(redisa1)", "2": "Redis节点2(redisb1)"},
+        "default_port": 7006,
+        "default_cli_path": "/app/redis-6.2.7/bin/redis-cli",
+        "reload_wait_sec": 3,
+        "reload_max_retries": 10,
+        "default_ip_num": "1",
+    },
+    "gonghao": {
+        "base_dir": "",
+        "remote_log_path": "/logs/hsh/common/hsh-mini-common-service-mpaasEnd.log",
+        "log_base_path": "/hsh/mpass/common",
+        "log_file_prefix": "hsh-mini-common-service-mpaasEnd",
+        "threshold": 300,
+        "log_backup_group": "log",
+        "log_backup_mpaasend_pattern": (
+            "/hsh/mpass/common/10.108.232.*/hsh-mini-common-service-mpaasEnd"
+            "*{date}_{hour:02d}*"
+        ),
+        "log_backup_user": "wasadmin",
+        "special_rules": [
+            {"pattern": "/carry/reApply", "min_count": 600},
+        ],
+        "batch_size": 100,
+        "find_timeout": 180,
+        "read_batch_timeout": 300,
+    },
+    "hint_analyzer": {
+        "large_table_threshold": 100000,
+        "small_driver_threshold": 50000,
+        "hash_join_threshold": 200000,
+        "large_resultset_threshold": 500000,
+        "join_multiplier": 5,
+    },
+    "ansible": {
+        # 空串 = 由 common.paths 按仓库根派生（<项目根>/ansible/playbook）
+        "playbook_dir": "",
+        # 空串 = 用 PATH 上的 ansible-playbook / ansible-inventory；
+        # 多版本共存时在此固定命令名（如 ansible-playbook221）
+        "playbook_bin": "",
+        "inventory_bin": "",
+    },
+    "ansible_playbook": {
+        # 空串 = 由 modules/deploy/config.py 按仓库根派生
+        "jar": "",
+        "service": "",
+    },
+    "query_and_update": {
+        "sep": "|~|",
+        "table": "HSH.MCI_SA_SYSTEMPARAM",
+        "login_path": "hsh",
+        "mysql_host": "10.108.228.233",
+        "mysql_port": 8882,
+        "mysql_user": "hsh",
+        "mysql_password": "",
+    },
+    "beifen": {
+        "default_deploy_base": "/projects/mpass/",
+        "parallel_max_workers": 8,
+    },
+    "dispatch_monitor": {
+        # 空串 = 由 modules/monitor/dispatch_monitor/config.py 按仓库根派生
+        "monitor_script": "",
+    },
+    "dpzs": {
+        # 空串 = 由 modules/report/dpzs_data/config.py 按仓库根派生
+        "default_src_dir": "",
+        # [EXTENSION] 通用字段采集模式：采集任务配置文件名（任务内容见该文件）
+        "collect": {
+            "config_ini": "collect.ini",
+        },
+    },
+    "check_files": {
+        # 空串 = 由 modules/monitor/file_check_monitor/config.py 按模块目录派生
+        "output_dir": "",
+        "config_json": "",
+        # 历史结果文件保留天数（alert 会 glob output/file_check_*.txt）；<=0 不清理
+        "output_retention_days": 7,
+    },
+    "check_nacos": {
+        "nacos_group": "hsh",
+    },
+    "sendsms": {
+        "remote_cmd_prefix": ". ~/.profile; perl /projects/tools/execute/sendsms",
+    },
+
+}
+
+
+def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """递归合并两个字典，override 优先。"""
+    result = copy.deepcopy(base)
+    for key, value in override.items():
+        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+            result[key] = _deep_merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value) if isinstance(value, (dict, list)) else value
+    return result
+
+
+def _warn_env_value(env_name: str, raw: str) -> None:
+    """输出环境变量解析失败警告。"""
+    print("[!] 环境变量 {} 值无法解析（{}），已忽略".format(env_name, raw), file=sys.stderr)
+
+
+def _coerce_bool(raw: str, env_name: str, original: Any) -> bool:
+    """环境变量布尔转换。"""
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _coerce_int(raw: str, env_name: str, original: Any) -> Any:
+    """环境变量整数转换（失败保留原值并告警）。"""
+    try:
+        return int(raw)
+    except ValueError:
+        _warn_env_value(env_name, raw)
+        return original
+
+
+def _coerce_float(raw: str, env_name: str, original: Any) -> Any:
+    """环境变量浮点转换（失败保留原值并告警）。"""
+    try:
+        return float(raw)
+    except ValueError:
+        _warn_env_value(env_name, raw)
+        return original
+
+
+def _coerce_list(raw: str, env_name: str, original: Any) -> List[str]:
+    """环境变量列表转换（逗号分隔）。"""
+    return [x.strip() for x in raw.split(",")]
+
+
+def _coerce_dict(raw: str, env_name: str, original: Any) -> Any:
+    """环境变量嵌套字典转换（需 JSON 字面量，失败保留原值并告警）。"""
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        _warn_env_value(env_name, raw)
+        return original
+    if isinstance(parsed, dict):
+        return parsed
+    _warn_env_value(env_name, raw)
+    return original
+
+
+_ENV_COERCERS = {
+    bool: _coerce_bool,
+    int: _coerce_int,
+    float: _coerce_float,
+    list: _coerce_list,
+    dict: _coerce_dict,
+}
+
+
+def _env_override(config: Dict[str, Any]) -> Dict[str, Any]:
+    """用环境变量覆盖配置。格式：XHM_<SECTION>_<KEY>=value
+
+    评审 P2-*：原实现仅处理 int/float/list，布尔被字符串化、嵌套 dict 被忽略、
+    转换失败静默丢弃。现按原始类型分发转换（bool/dict 补齐），失败可见告警。
+    """
+    for section, values in config.items():
+        if not isinstance(values, dict):
+            continue
+        for key, original in values.items():
+            env_name = "XHM_{}_{}".format(section.upper(), key.upper())
+            env_val = os.environ.get(env_name)
+            if env_val is None:
+                continue
+            coerce = _ENV_COERCERS.get(type(original))
+            values[key] = coerce(env_val, env_name, original) if coerce else env_val
+    return config
+
+
+def _load_yaml_config(filepath: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """从 YAML 文件加载配置，返回 (config_dict, error_msg)。"""
+    import yaml
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            file_config = yaml.safe_load(f) or {}
+        if isinstance(file_config, dict):
+            return file_config, None
+        return None, "framework.yaml 内容不是有效的字典格式"
+    except yaml.YAMLError as e:
+        return None, "YAML 解析失败: {}".format(str(e))
+
+
+def _resolve_config_placeholders(config: Dict[str, Any]) -> Dict[str, Any]:
+    """递归解析配置中所有字符串值的环境变量占位符（load 阶段宽松模式）。
+
+    load 阶段对**所有**键占位符未解析保留原文（含 ${} 标记），
+    保证普通工具/导入不因未设敏感变量而阻塞；
+    敏感键（password/token/secret）的严格拦截延后到 ``get()`` 实际读取该键时
+    （评审 #11，防密钥静默缺失同时保可用性）。
+
+    Args:
+        config: 解析后的配置字典
+
+    Returns:
+        占位符解析后的配置字典（未定义变量保留原文）
+    """
+    _resolve_config_placeholders_inner(config, "config")
+    return config
+
+
+def _resolve_config_placeholders_inner(config: Dict[str, Any], path: str) -> None:
+    """递归解析占位符（原地修改），load 阶段一律宽松不抛错。"""
+    for key, value in config.items():
+        key_path = "{}.{}".format(path, key)
+        if isinstance(value, dict):
+            _resolve_config_placeholders_inner(value, key_path)
+        elif isinstance(value, str):
+            config[key] = _resolve_env_placeholder(
+                value, key_path, strict=False)
+
+
+def _resolve_env_placeholder(value: str, key_path: str = "config",
+                             strict: bool = True) -> str:
+    """解析 ${VAR_NAME} 占位符为环境变量值。
+
+    敏感键（strict=True，默认）在环境变量未定义时抛出 ConfigParseError，
+    防止口令/密钥因遗漏定义而静默丢失；普通配置项（strict=False）未定义时
+    保留原样（含 ${} 标记），保证可用性。
+
+    Args:
+        value: 原文
+        key_path: 配置路径（错误信息定位用）
+        strict: 是否对未定义环境变量严格抛错
+
+    Returns:
+        占位符解析后的字符串
+
+    Raises:
+        ConfigParseError: strict 且存在未定义环境变量的占位符
+    """
+    unresolved: List[str] = []
+    seen: List[str] = []  # 同一变量只报一次
+
+    def _replace(match: Any) -> str:
+        """Replace one environment placeholder."""
+        var = match.group(1)
+        env_val = os.environ.get(var)
+        if env_val is None:
+            unresolved.append(var)
+            if var not in seen:
+                seen.append(var)
+            return match.group(0)
+        return env_val
+
+    resolved = _ENV_PLACEHOLDER_PATTERN.sub(_replace, value)
+    if strict and unresolved:
+        raise ConfigParseError(
+            "配置 {} 含未定义环境变量 {}，请先设置后重试（如 export {}）。".format(
+                key_path, ", ".join(sorted(seen)), seen[0]))
+    return resolved
+
+
+def is_sensitive_key(key: str) -> bool:
+    """判断配置键名是否包含敏感字段。"""
+    return key.lower() in _SENSITIVE_KEYS or any(
+        sk in key.lower() for sk in _SENSITIVE_KEYS)
+
+
+def redact_config(value: Any, key: str = "") -> Any:
+    """Return a deep copy with sensitive configuration values masked.
+
+    Args:
+        value: Configuration value or nested container.
+        key: Parent key used to identify sensitive values.
+
+    Returns:
+        A redacted copy safe for terminal and task output.
+    """
+    if key and is_sensitive_key(key):
+        return "***"
+    if isinstance(value, dict):
+        return {
+            item_key: redact_config(item_value, str(item_key))
+            for item_key, item_value in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_config(item) for item in value]
+    return copy.deepcopy(value)
+
+
+def load_config() -> Dict[str, Any]:
+    """加载并缓存框架配置。"""
+    global _cache
+    if _cache is not None:
+        return _cache
+
+    config = copy.deepcopy(_DEFAULTS)
+    load_error = None
+
+    if os.path.exists(_CONFIG_FILE):
+        file_config, load_error = _load_yaml_config(_CONFIG_FILE)
+        if file_config is not None:
+            config = _deep_merge(config, file_config)
+    else:
+        load_error = "配置文件不存在: {}".format(_CONFIG_FILE)
+
+    if load_error:
+        print("[!] 框架配置加载警告: {}".format(load_error), file=sys.stderr)
+
+    config = _env_override(config)
+    config = _resolve_config_placeholders(config)
+    _cache = config
+    return config
+
+
+def get(section: str, key: Optional[str] = None, default: Any = None) -> Any:
+    """获取配置项。
+
+    用法::
+
+        get("defaults", "ssh_user")           # 返回 "wasadmin"
+        get("monitor", "services")            # 返回服务类型字典
+        get("defaults")                        # 返回整个 defaults 字典
+
+    安全说明（评审 #11）：load 时对**非敏感键**占位符保留原文不报错；
+    敏感键（password/token/secret）占位符在**实际读取该键**时若环境变量
+    未定义则抛 ``ConfigParseError``，防密钥静默缺失。
+    """
+    cfg = load_config()
+    section_data = cfg.get(section, {})
+    if not isinstance(section_data, dict):
+        return default
+    if key is None:
+        return section_data
+    value = section_data.get(key, default)
+    if isinstance(value, str) and is_sensitive_key(str(key)):
+        return _resolve_env_placeholder(value, "{}.{}".format(section, key),
+                                         strict=True)
+    return value
+
+
+def get_services() -> Dict[str, Dict[str, str]]:
+    """获取监控服务类型注册表。"""
+    return cast(Dict[str, Dict[str, str]], get("monitor", "services", {}))
+
+
+def get_ssh_user() -> str:
+    """获取默认 SSH 用户。"""
+    return cast(str, get("defaults", "ssh_user", "wasadmin"))
+
+
+def get_timeouts() -> Dict[str, int]:
+    """获取所有超时配置。"""
+    defaults = get("defaults", default={})
+    return {
+        "ssh": defaults.get("ssh_timeout", 60),
+        "connect": defaults.get("connect_timeout", 10),
+        "command": defaults.get("command_timeout", 30),
+        "scp": defaults.get("scp_timeout", 60),
+        "rsync": defaults.get("rsync_timeout", 600),
+    }
+
+
+def get_encodings() -> Sequence[str]:
+    """获取编码回退列表。"""
+    return cast(
+        Sequence[str],
+        get("logging", "fallback_encodings", ["utf-8", "gbk", "gb18030", "latin-1"]),
+    )
+
+
+def _refresh_module_snapshots() -> None:
+    """刷新各模块 import 时快照的默认值（评审 P2-*）。
+
+    ssh_utils / log_search / ansible_ops / inventory_utils 在模块导入时对
+    默认 SSH 用户等配置做了快照，reload_config 后若不刷新则热更新不生效。
+    此处统一调度各模块的 refresh_runtime_config。
+    """
+    import importlib
+    for module_name in ("common.ssh_utils", "common.log_search",
+                        "common.ansible_ops"):
+        try:
+            module = importlib.import_module(module_name)
+            refresh = getattr(module, "refresh_runtime_config", None)
+            if callable(refresh):
+                refresh()
+        except Exception as exc:
+            print("[!] 刷新配置快照失败 {}: {}".format(module_name, exc), file=sys.stderr)
+    try:
+        from common.inventory_utils import refresh_runtime_config
+        refresh_runtime_config()
+    except Exception as exc:
+        print("[!] 刷新清单配置快照失败: {}".format(exc), file=sys.stderr)
+
+
+def reload_config() -> None:
+    """强制重新加载配置（用于测试或配置热更新）。
+
+    模块级 config 常量已收敛为惰性读取（common.settings / common.config），
+    访问时实时读取最新配置；ssh/ansible/日志搜索侧 import 时快照由
+    _refresh_module_snapshots 统一刷新（评审 P2-*）。
+    """
+    global _cache
+    _cache = None
+    load_config()
+    _refresh_module_snapshots()

@@ -1,0 +1,590 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""MySQL 流式执行模块：构建命令、启动子进程、双线程并发读取 stdout/stderr
+流式写入输出文件（避免大结果集 OOM 与 stderr 死锁）。
+
+[EXTENSION]: 底层流式函数可被其他数据源客户端复用（如 clickhouse_client）：
+_start_proc, _stream_output_to_file, _finalize_mysql_proc, create_secure_tmp, _cleanup_on_exception
+"""
+
+import codecs
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple
+
+from common.exceptions import ValidationError
+from common.utils import (
+    safe_print, ensure_dir, register_proc, unregister_proc,
+)
+from common.framework_config import get as get_config
+from common.text import decode_bytes
+from common.mysql_charset import _get_task_charset, _mysql_charset_to_codec
+
+# 库名/表名合法字符：字母数字下划线美元符（MySQL 标识符子集）
+_DB_IDENT_PATTERN = re.compile(r"^[A-Za-z0-9_$]+$")
+
+
+def _safe_positional(value: Any, kind: str) -> str:
+    """校验作为位置参数传给 mysql/mysqldump 的库名/表名（评审 P1-2）。
+
+    位置参数若以 ``-`` 开头会被 mysql 客户端当作命令行选项解析，
+    从而绕过 ``_DUMP_OPTION_DENYLIST``（如 ``--result-file=/etc/xxx``），
+    因此在此统一拒绝非标识符与选项形态的值。
+
+    Raises:
+        ValidationError: 值以 '-' 开头或含非法字符
+    """
+    text = str(value)
+    if text.startswith("-"):
+        raise ValidationError(
+            "{} 不允许以 '-' 开头（会被当作命令行选项）: {}".format(kind, text))
+    if not _DB_IDENT_PATTERN.match(text):
+        raise ValidationError(
+            "{} 含非法字符（仅允许字母/数字/下划线/$）: {}".format(kind, text))
+    return text
+
+
+# 模块级 DB 连接限流信号量，懒加载
+_db_semaphore: Optional[threading.Semaphore] = None
+_db_semaphore_lock = threading.Lock()
+
+# 无换行缓冲上限（评审 P2-8）：超过后先落盘，避免大字段把内存吃满
+_MAX_PENDING_BYTES = 4 * 1024 * 1024
+
+_mysql_cmd_cache: Optional[str] = None
+_mysqldump_cmd_cache: Optional[str] = None
+
+
+def create_secure_tmp(output_path: str) -> Tuple[int, str]:
+    """在输出目录内创建随机命名临时输出文件（0o600），防可预测路径攻击（评审 M6）。
+
+    使用 tempfile.mkstemp 生成不可预测文件名并原子创建（0o600）；
+    与最终输出文件同目录，保证后续 os.replace 原子落位（同一文件系统）。
+
+    Args:
+        output_path: 最终输出文件路径
+
+    Returns:
+        (已打开的文件描述符, 临时文件路径)
+
+    Raises:
+        OSError: 目录不可写或创建失败
+    """
+    output_dir = os.path.dirname(output_path) or "."
+    fd, tmp_path = tempfile.mkstemp(
+        prefix="{}.tmp_".format(os.path.basename(output_path)),
+        dir=output_dir,
+    )
+    return fd, tmp_path
+
+
+def get_mysql_cmd() -> str:
+    """获取缓存的 mysql 命令路径，首次调用时从配置路径中查找可用客户端。"""
+    global _mysql_cmd_cache
+    if _mysql_cmd_cache is None:
+        mysql_paths = get_config("sql", "mysql_paths",
+                                 ["/usr/local/mysql/bin/mysql", "/usr/bin/mysql", "mysql"])
+        for path in mysql_paths:
+            if os.path.isabs(path) and os.path.exists(path):
+                _mysql_cmd_cache = path
+                break
+            if not os.path.isabs(path) and shutil.which(path):
+                _mysql_cmd_cache = shutil.which(path)
+                break
+        else:
+            _mysql_cmd_cache = "mysql"
+        safe_print("[i] 使用 MySQL 客户端: {}".format(_mysql_cmd_cache))
+    return _mysql_cmd_cache
+
+
+def get_mysqldump_cmd() -> str:
+    """获取缓存的 mysqldump 命令路径，首次调用时从配置路径中查找可用客户端。"""
+    global _mysqldump_cmd_cache
+    if _mysqldump_cmd_cache is None:
+        dump_paths = get_config("sql", "mysqldump_paths",
+                                ["/usr/local/mysql/bin/mysqldump", "/usr/bin/mysqldump", "mysqldump"])
+        for path in dump_paths:
+            if os.path.isabs(path) and os.path.exists(path):
+                _mysqldump_cmd_cache = path
+                break
+            if not os.path.isabs(path) and shutil.which(path):
+                _mysqldump_cmd_cache = shutil.which(path)
+                break
+        else:
+            _mysqldump_cmd_cache = "mysqldump"
+        safe_print("[i] 使用 mysqldump 客户端: {}".format(_mysqldump_cmd_cache))
+    return _mysqldump_cmd_cache
+
+
+# 硬拒绝选项（即使加入白名单配置也拒绝）：--result-file/--where 越界写文件；
+# --execute/--tab 任意导出/执行；--user/--password/--defaults-file 凭据泄露/劫持
+_DUMP_OPTION_DENYLIST = {
+    "--result-file", "--where", "--execute", "--tab",
+    "--defaults-file", "--plugin-dir", "--user", "--password",
+}
+
+
+def _validate_dump_options(task: Dict[str, Any]) -> List[str]:
+    """白名单校验 mysqldump 选项，返回合法选项列表（评审 M2）。
+
+    只允许 ``sql.mysqldump_allowed_options`` 配置中列出的选项；
+    硬拒绝集（--result-file/--where/--execute/--tab 等）即使被加入配置也拒绝；
+    非法选项打印警告并忽略，不阻断执行。
+
+    Args:
+        task: 任务配置字典（可选 dump_options 字段）
+
+    Returns:
+        通过校验的选项列表
+    """
+    allowed = get_config("sql", "mysqldump_allowed_options", [
+        "--single-transaction", "--no-tablespaces", "--routines",
+        "--triggers", "--events", "--set-gtid-purged=OFF",
+        "--skip-add-locks", "--skip-lock-tables",
+    ]) or []
+    allowed_set = set(allowed)
+    raw = task.get("dump_options", "--single-transaction --no-tablespaces")
+    validated: List[str] = []
+    for token in [] if not raw else raw.split():
+        if not token.startswith("--"):
+            safe_print("[!] 忽略非选项参数: {}".format(token))
+            continue
+        name = token.split("=", 1)[0]
+        if name in _DUMP_OPTION_DENYLIST:
+            safe_print("[!] 忽略被禁止的 mysqldump 选项: {}".format(token))
+            continue
+        if token not in allowed_set:
+            safe_print("[!] mysqldump 选项不在白名单，已忽略: {}".format(token))
+            continue
+        validated.append(token)
+    return validated
+
+
+def build_mysqldump_cmd(task: Dict[str, Any]) -> List[str]:
+    """Build mysqldump command arguments."""
+    charset = _get_task_charset(task)
+    login_path = task.get("login_path") or get_config("sql", "default_login_path", "")
+    database = task.get("database") or get_config("sql", "default_database", "")
+    cmd = [get_mysqldump_cmd()]
+    if login_path:
+        cmd.append("--login-path={}".format(login_path))
+    cmd.append("--default-character-set={}".format(charset))
+    # dump_options 经白名单校验透传（评审 M2：防 --result-file/--where 越界写文件）
+    cmd.extend(_validate_dump_options(task))
+    if database:
+        cmd.append(_safe_positional(database, "库名"))
+    tables = task.get("tables", [])
+    if tables:
+        cmd.extend(_safe_positional(table, "表名") for table in tables)
+    return cmd
+
+
+def build_mysql_cmd(task: Dict[str, Any], sql: Optional[str] = None) -> List[str]:
+    """Build mysql command arguments.
+
+    Args:
+        task: 任务配置字典（可选 charset 字段覆盖默认字符集）
+        sql:  若提供则用 -e 传 SQL（兼容旧调用，仅用于纯 ASCII 元数据查询）；
+              若为 None 则返回基础命令，SQL 通过 stdin 传入（推荐，无编码问题）。
+    """
+    charset = _get_task_charset(task)
+    login_path = task.get("login_path") or get_config("sql", "default_login_path", "")
+    database = task.get("database") or get_config("sql", "default_database", "")
+    cmd = [get_mysql_cmd()]
+    if login_path:
+        cmd.append("--login-path={}".format(login_path))
+    cmd.extend([
+        "--default-character-set={}".format(charset),
+        "-N", "-B",
+    ])
+    if sql is not None:
+        cmd.extend(["-e", sql])
+    if database:
+        cmd.append(_safe_positional(database, "库名"))
+    return cmd
+
+
+def get_db_semaphore(max_workers: int) -> threading.Semaphore:
+    """获取 DB 连接限流信号量（懒加载，线程安全）。
+
+    并发上限取 min(max_workers, sql.max_db_connections)。
+    默认与 max_workers 相同（不额外限制），仅在配置更小值时生效。
+    """
+    global _db_semaphore
+    if _db_semaphore is None:
+        with _db_semaphore_lock:
+            if _db_semaphore is None:
+                configured = get_config("sql", "max_db_connections", None)
+                limit = max_workers
+                if configured is not None and configured > 0:
+                    limit = min(max_workers, int(configured))
+                _db_semaphore = threading.Semaphore(max(1, limit))
+    return _db_semaphore
+
+
+def _read_stream_to_bytes(stream: BinaryIO, buffer: dict, key: str) -> None:
+    """在独立线程中读取完整字节流，写入 buffer[key]。
+
+    用于并发读取子进程 stderr，防止 stderr 管道缓冲写满导致死锁
+    （主线程在循环读 stdout 时，子进程可能因 stderr 缓冲满而阻塞写入）。
+    """
+    try:
+        buffer[key] = stream.read()
+    except Exception:
+        buffer[key] = b""
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+
+def _make_timeout_handler(proc: subprocess.Popen, timeout: int) -> Optional[threading.Timer]:
+    """创建子进程超时终止处理器。"""
+    if not timeout or timeout <= 0:
+        return None
+    def _terminate_on_timeout() -> None:
+        """terminate on timeout
+        """
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    return threading.Timer(timeout, _terminate_on_timeout)
+
+
+def _start_proc(cmd: List[str], timeout: int,
+                stdin_data: Optional[bytes] = None,
+                extra_env: Optional[Dict[str, str]] = None
+                ) -> Tuple[subprocess.Popen, Optional[threading.Timer],
+                           threading.Thread, dict]:
+    """启动子进程，返回 (proc, timer, stderr_thread, stderr_buffer)。
+
+    严格控制子进程环境变量，仅保留 PATH 和 HOME（mysql --login-path 依赖 ~/.mylogin.cnf）。
+    extra_env 接受额外的环境变量键值对（用于传递密码等敏感信息，避免命令行泄露）。
+    timeout=0 表示永不超时，不启动超时计时器。
+    stdin_data 不为 None 时，将其写入子进程 stdin 后关闭（用于管道传 SQL，避免命令行编码问题）。
+    """
+    child_env = {
+        'PATH': os.environ.get('PATH', ''),
+        'HOME': os.environ.get('HOME', ''),
+    }
+    if extra_env:
+        child_env.update(extra_env)
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE if stdin_data is not None else None,
+        text=False, env=child_env,
+    )
+    register_proc(proc)
+
+    # 评审 P1-7：先启动超时计时器，再写 stdin。
+    # 若先写 stdin，DB 连接不可达时子进程不读管道，父线程阻塞在 write，
+    # 而计时器尚未生效，配置的 timeout 形同虚设（信号量槽位被长期占用）。
+    timer = _make_timeout_handler(proc, timeout)
+    if timer:
+        timer.start()
+
+    if stdin_data is not None and proc.stdin is not None:
+        try:
+            proc.stdin.write(stdin_data)
+            proc.stdin.close()
+        except Exception:
+            pass
+
+    stderr_buffer: dict = {}
+    stderr_thread = threading.Thread(
+        target=_read_stream_to_bytes,
+        args=(proc.stderr, stderr_buffer, "data"),
+        daemon=True,
+    )
+    stderr_thread.start()
+    return proc, timer, stderr_thread, stderr_buffer
+
+
+def _detect_stream_codec(data: bytes) -> str:
+    """探测字节流编码（取头部样本，避免尾部被截断的多字节字符干扰）。
+
+    Args:
+        data: 待探测的字节（通常是一段超长单行的前缀）
+
+    Returns:
+        可解码的编码名，全部失败时回退 latin-1（永不抛错）
+    """
+    sample = data[:64 * 1024]
+    for enc in ("utf-8", "gbk", "gb18030", "latin-1"):
+        try:
+            sample.decode(enc)
+            return enc
+        except UnicodeDecodeError:
+            continue
+    return "latin-1"
+
+
+def _stream_output_to_file(proc: subprocess.Popen, out_f: BinaryIO, separator: str,
+                           label: str) -> int:
+    """流式读取 proc.stdout 并写入 out_f，返回写入行数。
+
+    按块读取字节流，按行分隔后做分隔符替换，长查询时定期打印进度日志。
+
+    内存上限（评审 P2-8）：若某个"行"迟迟没有换行符（大 TEXT/BLOB 字段），
+    ``pending`` 会无界增长。超过 ``_MAX_PENDING_BYTES`` 时改用**增量解码器**
+    把已完整解码的字符先行落盘，未解码完的半个多字节字符留在解码器内部，
+    因此不会出现跨块截断导致的乱码。
+    """
+    rows = 0
+    progress_interval = 10  # 秒
+    last_progress_time = time.time()
+    start_time = last_progress_time
+    pending = b""
+    overflow_decoder: Optional[Any] = None
+
+    def _flush_overflow() -> None:
+        """把超长行的前半段落盘（增量解码，保留不完整字符）。"""
+        nonlocal overflow_decoder, pending
+        if overflow_decoder is None:
+            overflow_decoder = codecs.getincrementaldecoder(
+                _detect_stream_codec(pending))(errors="replace")
+        text = overflow_decoder.decode(pending, final=False)
+        pending = b""
+        if text:
+            out_f.write(text.replace("\t", separator).encode("utf-8"))
+
+    assert proc.stdout is not None
+    while True:
+        chunk = proc.stdout.read(65536)
+        if not chunk:
+            break
+        pending += chunk
+        if b"\n" not in pending:
+            # 整块都没有换行：超阈值就先落盘，避免缓冲区无界增长
+            if len(pending) >= _MAX_PENDING_BYTES:
+                _flush_overflow()
+            now_ts = time.time()
+            if now_ts - last_progress_time >= progress_interval:
+                safe_print("[i] {} 进行中: 已处理 {} 行，耗时 {:.0f}s".format(
+                    label, rows, now_ts - start_time))
+                last_progress_time = now_ts
+            continue
+        # 按换行切分，最后一块可能不完整，留到下次
+        lines = pending.split(b"\n")
+        pending = lines.pop()
+        if lines and overflow_decoder is not None:
+            # 超长行终于换行：解码器里可能还压着 1~3 个"半个字符"的字节，
+            # 必须拼回该行首段，否则会丢字节
+            try:
+                held = overflow_decoder.getstate()[0]
+            except Exception:
+                held = b""
+            overflow_decoder = None
+            if held:
+                lines[0] = held + lines[0]
+        for line_bytes in lines:
+            line = decode_bytes(line_bytes)
+            out_f.write((line.replace("\t", separator) + "\n").encode("utf-8"))
+            rows += 1
+        # 行已结束，增量解码器状态作废（残余字节属于该行的尾部，已随 lines 写出）
+        overflow_decoder = None
+        # 进度日志：距离上次打印超过间隔则输出
+        now_ts = time.time()
+        if now_ts - last_progress_time >= progress_interval:
+            elapsed = now_ts - start_time
+            safe_print("[i] {} 进行中: 已处理 {} 行，耗时 {:.0f}s".format(label, rows, elapsed))
+            last_progress_time = now_ts
+    # 处理最后一块（不带换行的尾部）
+    if pending or overflow_decoder is not None:
+        if overflow_decoder is not None:
+            # 该行前半段已由增量解码器写出，尾部必须用同一个解码器收尾
+            tail = overflow_decoder.decode(pending, final=True)
+        else:
+            tail = decode_bytes(pending)
+        out_f.write(tail.replace("\t", separator).encode("utf-8"))
+        rows += 1
+    return rows
+
+
+def _stream_raw_to_file(proc: subprocess.Popen, out_f: BinaryIO, label: str) -> int:
+    """流式读取 proc.stdout 并原始写入 out_f（不做转换），返回写入行数。"""
+    rows = 0
+    progress_interval = 10
+    last_progress_time = time.time()
+    start_time = last_progress_time
+    assert proc.stdout is not None
+    while True:
+        chunk = proc.stdout.read(65536)
+        if not chunk:
+            break
+        out_f.write(chunk)
+        rows += chunk.count(b"\n")
+        now_ts = time.time()
+        if now_ts - last_progress_time >= progress_interval:
+            elapsed = now_ts - start_time
+            safe_print("[i] {} 进行中: 已写入 {} 行，耗时 {:.0f}s".format(label, rows, elapsed))
+            last_progress_time = now_ts
+    return rows
+
+
+def _finalize_mysql_proc(proc: subprocess.Popen, timer: Optional[threading.Timer],
+                         stderr_thread: threading.Thread, stderr_buffer: dict
+                         ) -> Tuple[int, str]:
+    """收尾：取消计时器、关闭 stdout、等待 stderr 线程、注销子进程。
+
+    Returns:
+        (returncode, stderr_text)
+    """
+    if timer is not None:
+        timer.cancel()
+    if proc.stdout:
+        proc.stdout.close()
+    # 等待 stderr 读取线程结束，确保拿到完整错误信息
+    stderr_thread.join(timeout=10)
+    stderr_bytes = stderr_buffer.get("data", b"")
+    proc.wait()
+    unregister_proc(proc)
+    stderr_text = decode_bytes(stderr_bytes).strip()
+    return proc.returncode, stderr_text
+
+
+def _remove_tmp_file(tmp_path: str) -> None:
+    """尽力删除临时文件，忽略不存在/权限错误。"""
+    try:
+        if tmp_path:
+            os.remove(tmp_path)
+    except OSError:
+        pass
+
+
+def _cleanup_on_exception(proc: Optional[subprocess.Popen], tmp_path: str) -> None:
+    """异常时清理子进程和临时文件。"""
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    if proc is not None:
+        unregister_proc(proc)
+    if os.path.exists(tmp_path):
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+
+
+def run_mysql_streaming(task: Dict[str, Any], sql: str, output_path: str,
+                        separator: str, timeout: int, label: str) -> Tuple[bool, int, str]:
+    """流式执行 mysql 并写入输出文件，避免大结果集 OOM。
+
+    使用双线程并发读取 stdout/stderr，防止 stderr 缓冲写满导致死锁：
+    - 主线程流式处理 stdout（按行写入文件）
+    - 后台线程全量读取 stderr 到 bytes 变量
+
+    Returns:
+        (是否成功, 写入行数, 错误信息)
+    """
+    ensure_dir(os.path.dirname(output_path))
+
+    proc = None
+    rows = 0
+    tmp_path = ""
+    try:
+        # SQL 通过 stdin 管道传入，避免 -e 命令行参数在 GBK locale 下的编码问题
+        # stdin 字节按任务字符集编码，确保字符串字面量与表列排序规则一致
+        mysql_charset = _get_task_charset(task)
+        sql_encoding = _mysql_charset_to_codec(mysql_charset)
+        sql_bytes = (sql + "\n").encode(sql_encoding)
+        proc, timer, stderr_thread, stderr_buffer = _start_proc(
+            build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes)
+        try:
+            # 评审 M6：随机命名临时文件（防可预测路径劫持）
+            fd, tmp_path = create_secure_tmp(output_path)
+            with os.fdopen(fd, "wb") as out_f:
+                rows = _stream_output_to_file(proc, out_f, separator, label)
+        finally:
+            returncode, stderr_text = _finalize_mysql_proc(
+                proc, timer, stderr_thread, stderr_buffer)
+
+        if returncode != 0:
+            _remove_tmp_file(tmp_path)
+            return False, rows, stderr_text or "mysql 退出码 {}".format(returncode)
+
+        os.replace(tmp_path, output_path)
+        return True, rows, ""
+    except Exception as exc:
+        _cleanup_on_exception(proc, tmp_path)
+        return False, rows, str(exc)
+
+
+def run_mysqldump(task: Dict[str, Any], output_path: str,
+                  timeout: int, label: str) -> Tuple[bool, int, str]:
+    """执行 mysqldump 导出表数据和结构到文件。
+
+    流式写入输出文件，避免大表导出 OOM。
+
+    Returns:
+        (是否成功, 写入行数, 错误信息)
+    """
+    ensure_dir(os.path.dirname(output_path))
+
+    proc = None
+    rows = 0
+    tmp_path = ""
+    try:
+        proc, timer, stderr_thread, stderr_buffer = _start_proc(
+            build_mysqldump_cmd(task), timeout)
+        try:
+            # 评审 M6：随机命名临时文件（防可预测路径劫持）
+            fd, tmp_path = create_secure_tmp(output_path)
+            with os.fdopen(fd, "wb") as out_f:
+                rows = _stream_raw_to_file(proc, out_f, label)
+        finally:
+            returncode, stderr_text = _finalize_mysql_proc(
+                proc, timer, stderr_thread, stderr_buffer)
+
+        if returncode != 0:
+            _remove_tmp_file(tmp_path)
+            return False, rows, stderr_text or "mysqldump 退出码 {}".format(returncode)
+
+        os.replace(tmp_path, output_path)
+        return True, rows, ""
+    except Exception as exc:
+        _cleanup_on_exception(proc, tmp_path)
+        return False, rows, str(exc)
+
+
+def run_mysql_query(task: Dict[str, Any], sql: str, timeout: int = 60
+                    ) -> Tuple[bool, str, str]:
+    """轻量 SQL 查询（用于 EXPLAIN、元数据查询等），SQL 通过 stdin 传入避免编码问题。
+
+    Returns:
+        (是否成功, stdout 文本, stderr 文本)
+    """
+    mysql_charset = _get_task_charset(task)
+    sql_encoding = _mysql_charset_to_codec(mysql_charset)
+    sql_bytes = (sql + "\n").encode(sql_encoding)
+    proc = None
+    try:
+        proc, timer, stderr_thread, stderr_buffer = _start_proc(
+            build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes)
+        assert proc.stdout is not None
+        stdout_bytes = proc.stdout.read()
+        returncode, stderr_text = _finalize_mysql_proc(
+            proc, timer, stderr_thread, stderr_buffer)
+        stdout_text = decode_bytes(stdout_bytes).strip()
+        if returncode != 0:
+            return False, stdout_text, stderr_text or "mysql 退出码 {}".format(returncode)
+        return True, stdout_text, ""
+    except Exception as exc:
+        if proc is not None:
+            _cleanup_on_exception(proc, "")
+        return False, "", str(exc)

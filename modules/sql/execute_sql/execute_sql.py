@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""execute_sql.py - SQL 批量执行入口。
+
+通过 mysql --login-path 或 clickhouse-client 连接数据库，流式导出查询结果到文件。
+支持任务级超时、并行执行、SQL 安全校验、输出路径白名单、进程锁和定时调度。
+
+用法:
+    python3 execute_sql.py <配置文件路径> [--json] [--auto-hint] [--date YYYY-MM-DD]
+
+安全限制详见 print_usage_guide()。
+"""
+
+import contextlib
+import json
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple, cast
+
+from common.importer import import_sibling
+
+# 确保当前目录在 sys.path 中（解决脚本模式下的导入问题）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from common.utils import (
+    safe_print, read_text_auto, safe_main,
+    format_timestamp,
+    ValidationError, FileOperationError, install_signal_handlers,
+)
+from common.output import create_formatter
+
+from common.mysql_client import run_mysql_streaming, run_mysqldump, get_db_semaphore
+from common.clickhouse_client import run_ch_streaming
+
+# ================================================
+# 动态导入模块（统一处理脚本模式和包模式，评审 P2-8 样板收敛）
+# ================================================
+
+# 导入任务准备模块
+try:
+    task_preparer = import_sibling('task_preparer')
+    _validate_task = task_preparer._validate_task
+    _render_task_values = task_preparer._render_task_values
+    _build_task_label = task_preparer._build_task_label
+    _log_task_to_file = task_preparer._log_task_to_file
+    _check_task_enabled = task_preparer._check_task_enabled
+    _inject_hint = task_preparer._inject_hint
+    _report_task_result = task_preparer._report_task_result
+    _prepare_dump = task_preparer._prepare_dump
+    _prepare_task = task_preparer._prepare_task
+    _to_int_setting = task_preparer.to_int_setting
+except Exception as e:
+    safe_print("[!] 导入 task_preparer 失败: {}".format(e))
+    raise
+
+# 导入定时调度模块
+try:
+    task_scheduler = import_sibling('task_scheduler')
+    should_run_task = task_scheduler.should_run_task
+    mark_task_run = task_scheduler.mark_task_run
+except Exception as e:
+    safe_print("[!] 导入 task_scheduler 失败: {}".format(e))
+    raise
+
+from common.file_lock import acquire_lock
+
+
+# 使用指南文本（配置校验失败时输出）
+_USAGE_GUIDE = """
+============================================================
+[配置校验失败] 请参考以下 JSON 规范进行修正:
+------------------------------------------------------------
+方式 A: 任务列表 (推荐)
+[{"enabled":true,
+  "sql":"SELECT * FROM table WHERE time>='{month_first_day} 00:00:00'",
+  "output_path":"/path/monthly_{today}.txt","hint":"/*+ leading(b) use_nl(a) */"}]
+
+方式 B: 单个对象
+{"enabled":true,
+ "sql":"SELECT * FROM table","output_path":"/path/a.txt"}
+
+方式 C: mysqldump 表数据备份
+{"type":"dump","tables":["t1","t2"],
+ "output_path":"/path/backup_{today}.sql"}
+dump: tables 为空导出整库; dump_options 可选(默认 --single-transaction --no-tablespaces)
+
+方式 D: ClickHouse 查询
+{"type":"clickhouse",
+ "sql":"SELECT * FROM events WHERE date='{today}'",
+ "output_path":"/path/events_{today}.txt","cron_minutes":5}
+多条语句写入同一文件（顺序执行，结果连续写入同一输出文件）:
+{"type":"clickhouse",
+ "sqls":["SELECT * FROM a WHERE d='{today}'","SELECT * FROM b WHERE d='{today}'"],
+ "output_path":"/path/merged_{today}.csv","separator":",","cron_minutes":5}
+  sqls: 仅 type=clickhouse 支持；每条仍是单条 SELECT，逐条安全校验，
+        执行走 clickhouse-client --multiquery，结果顺序写入同一输出文件
+clickhouse: host/port/user/password 默认从 framework.yaml 读取，可在任务中覆盖
+
+可选字段:
+  login_path - MySQL login-path; 默认从 sql.default_login_path 读取
+  database   - 数据库名; 默认从 sql.default_database 或 clickhouse.default_database 读取
+  enabled - true启用(默认)/false禁用
+  type    - select(默认) / dump / clickhouse
+  sqls    - 多条 SQL(数组)，仅 type=clickhouse；与 sql 二选一，同时存在以 sqls 为准
+  charset - 连接/数据字符集，默认utf8mb4；GBK库需设置"gbk"避免排序规则冲突
+  hint    - SQL优化hint(select 类型，MySQL 专用)
+  separator - 列分隔符默认"|"(select/clickhouse 类型)
+  timeout - 单任务超时(秒)，默认7200；0=永不超时
+  cron_minutes - 任务执行间隔(分钟)，如 5 表示每 5 分钟执行一次；0=每次执行
+  _comment - 任务备注
+
+安全限制:
+  - 仅允许 SELECT，禁止多语句注入/INTO OUTFILE/LOAD_FILE 等
+  - SQL 函数黑名单: sql.disallow_functions
+  - ClickHouse 函数黑名单: clickhouse.disallow_functions
+  - output_path 必须在 sql.allowed_output_dirs 白名单目录下
+  - 路径遍历(../)和符号链接攻击将被拒绝
+  - 任务数量上限: sql.max_tasks(默认100)
+  - dump类型: 表名校验(仅字母/数字/下划线)
+  - SQL字面量脱敏后写入running.txt
+输出与日志:
+  - running.txt 追加记录任务详情，按天分段
+============================================================
+"""
+
+def print_usage_guide() -> None:
+    """输出使用指南。"""
+    safe_print(_USAGE_GUIDE)
+
+
+def get_dynamic_params(target_date: Optional[str] = None) -> Dict[str, str]:
+    """get dynamic params.
+
+    Args:
+        target_date: 指定查询日期（YYYY-MM-DD），默认为今天。
+    """
+    real_now = datetime.now()
+    if target_date:
+        try:
+            now = datetime.strptime(target_date, "%Y-%m-%d")
+        except ValueError:
+            safe_print("警告: 日期格式错误（应为 YYYY-MM-DD），将使用今天")
+            now = real_now
+    else:
+        now = real_now
+    month_first = now.replace(day=1)
+    tomorrow = now + timedelta(days=1)
+    return {
+        "today": now.strftime("%Y-%m-%d"),
+        "tomorrow": tomorrow.strftime("%Y-%m-%d"),
+        "month_first_day": month_first.strftime("%Y-%m-%d"),
+        # 带时分（到分钟）的执行时刻，用于输出文件名防覆盖，不受 --date 影响
+        "now": real_now.strftime("%Y-%m-%d_%H%M"),
+    }
+
+
+@safe_main
+def main() -> None:
+    """main"""
+    # 安装信号处理器，确保 Ctrl+C 时清理子进程并优雅退出
+    install_signal_handlers()
+
+    json_mode = "--json" in sys.argv
+    auto_hint = "--auto-hint" in sys.argv
+    target_date = None
+
+    args = []
+    i = 1
+    while i < len(sys.argv):
+        arg = sys.argv[i]
+        if arg == "--json":
+            json_mode = True
+        elif arg == "--auto-hint":
+            auto_hint = True
+        elif arg == "--date" and i + 1 < len(sys.argv):
+            target_date = sys.argv[i + 1]
+            i += 1
+        else:
+            args.append(arg)
+        i += 1
+
+    fmt = create_formatter(json_mode=json_mode, command="sql")
+
+    if len(args) < 1:
+        raise ValidationError(
+            "参数不足，用法: python3 execute_sql.py <配置文件路径> [--json] [--auto-hint] [--date YYYY-MM-DD]\n"
+            "  --auto-hint   自动分析 SQL 并注入最优 hint（会额外查询表元数据）\n"
+            "  --date DATE   指定查询日期（默认今天），示例: --date 2026-07-08"
+        )
+    run_mysql_export(args[0], fmt, auto_hint=auto_hint, target_date=target_date)
+
+
+def _load_tasks(file_path: str) -> List[Dict[str, Any]]:
+    """加载任务配置"""
+    target_file = os.path.abspath(file_path)
+    if not os.path.exists(target_file):
+        raise FileOperationError("找不到指定的文件", path=target_file)
+
+    try:
+        content = read_text_auto(target_file)
+    except Exception as e:
+        raise FileOperationError("无法识别文件编码", path=file_path, detail=str(e))
+
+    try:
+        data = json.loads(content)
+        if isinstance(data, dict):
+            safe_print("提示: 检测到单个对象配置，已自动转换为任务列表。")
+            return [data]
+        elif isinstance(data, list):
+            return data
+        else:
+            raise FileOperationError("JSON 根节点必须是对象或列表")
+    except (json.JSONDecodeError, ValueError) as exc:
+        safe_print("解析失败: 文件 {} 格式非法。".format(file_path))
+        safe_print("错误细节: {}".format(exc))
+        print_usage_guide()
+        return []
+
+
+def _check_cron_skip(config_path: str, task_key: str, cron_minutes: int, label: str) -> Optional[Dict[str, Any]]:
+    """检查定时调度，返回跳过结果或 None。"""
+    if config_path and not should_run_task(config_path, task_key, int(cron_minutes)):
+        safe_print("[i] {} 未到执行间隔（cron_minutes={}），跳过".format(label, cron_minutes))
+        return {"ok": True, "skipped": True, "label": label, "rows": 0,
+                "elapsed": 0, "start": "", "end": "", "output_path": "", "stderr": ""}
+    return None
+
+
+def _execute_task_by_type(task_type: str, task: Dict[str, Any], prepared: Dict[str, Any],
+                          label: str, semaphore) -> Tuple[bool, int, str]:
+    """按任务类型分派执行。"""
+    sem_ctx = semaphore if semaphore is not None else contextlib.nullcontext()
+    with sem_ctx:
+        if task_type == "dump":
+            return cast(Tuple[bool, int, str],
+                        run_mysqldump(task, prepared["output_path"], prepared["timeout"], label))
+        elif task_type == "clickhouse":
+            return cast(Tuple[bool, int, str],
+                        run_ch_streaming(task, prepared["final_sql"], prepared["output_path"],
+                                         prepared["separator"], prepared["timeout"], label))
+        else:
+            return cast(Tuple[bool, int, str],
+                        run_mysql_streaming(task, prepared["final_sql"], prepared["output_path"],
+                                            prepared["separator"], prepared["timeout"], label))
+
+
+def _process_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
+                  auto_hint: bool = False,
+                  semaphore=None, config_path: Optional[str] = None) -> Dict[str, Any]:
+    """执行一个 SQL 导出任务。
+
+    Returns:
+        包含执行结果的字典：ok/rows/elapsed/start/end/label/output_path/stderr/skipped。
+    """
+    label = _build_task_label(index, task)
+    task_key = task.get("_comment", "").strip() or "task_{}".format(index + 1)
+
+    # 定时调度检查（非法值告警后按 0 处理，避免单任务模式下报「未知异常」）
+    cron_minutes = _to_int_setting(task.get("cron_minutes"), 0, "cron_minutes", label)
+    skip_result = _check_cron_skip(config_path or "", task_key, cron_minutes, label)
+    if skip_result:
+        return skip_result
+
+    # 准备阶段（含 auto-hint 的元数据查询）同样会建立 DB 连接，
+    # 必须与导出阶段共用同一个信号量，否则 sql.max_db_connections 形同虚设（评审 P2-11）
+    sem_ctx = semaphore if semaphore is not None else contextlib.nullcontext()
+    with sem_ctx:
+        prepared = _prepare_task(index, task, time_params, auto_hint)
+    if prepared is None:
+        return {"ok": False, "label": label, "rows": 0, "elapsed": 0,
+                "start": "", "end": "", "output_path": "", "stderr": "校验失败"}
+    if prepared.get("skipped"):
+        return {"ok": True, "skipped": True, "label": label, "rows": 0,
+                "elapsed": 0, "start": "", "end": "", "output_path": "", "stderr": ""}
+
+    start_ts = time.time()
+    start_str = format_timestamp("%Y-%m-%d %H:%M:%S", datetime.fromtimestamp(start_ts))
+    ok, rows, stderr = _execute_task_by_type(
+        task.get("type", "select"), task, prepared, label, semaphore)
+    end_ts = time.time()
+    end_str = format_timestamp("%Y-%m-%d %H:%M:%S", datetime.fromtimestamp(end_ts))
+    elapsed = end_ts - start_ts
+
+    _report_task_result(ok, rows, stderr, label, start_str, end_str, elapsed,
+                        prepared["output_path"])
+    _log_task_to_file(label, start_str, end_str, elapsed, ok, rows,
+                      prepared["sql_masked"], prepared["output_path"], stderr)
+
+    if ok and config_path:
+        mark_task_run(config_path, task_key)
+
+    return {"ok": ok, "label": label, "rows": rows, "elapsed": elapsed,
+            "start": start_str, "end": end_str,
+            "output_path": prepared["output_path"], "stderr": stderr}
+
+
+def _build_result_entry(task_num: int, result: Dict[str, Any]) -> Dict[str, Any]:
+    """构建 JSON 输出的任务结果条目，包含运行时间信息。"""
+    entry = {
+        "task": task_num,
+        "status": "skipped" if result.get("skipped") else
+                  ("completed" if result["ok"] else "failed"),
+        "label": result.get("label", ""),
+        "start_time": result.get("start", ""),
+        "end_time": result.get("end", ""),
+        "elapsed_sec": round(result.get("elapsed", 0), 2),
+        "rows": result.get("rows", 0),
+    }
+    if result.get("output_path"):
+        entry["output_path"] = result["output_path"]
+    if result.get("stderr"):
+        entry["error"] = result["stderr"]
+    return entry
+
+
+def _run_single_task(task: Dict[str, Any], time_params: Dict[str, str],
+                     auto_hint: bool, semaphore, config_path: str) -> Tuple[List[Dict], List[int]]:
+    """执行单个任务，返回 (results, failed_indices)。"""
+    result = _process_task(0, task, time_params, auto_hint=auto_hint,
+                           semaphore=semaphore, config_path=config_path)
+    results = [_build_result_entry(1, result)]
+    failed = [] if result["ok"] else [1]
+    return results, failed
+
+
+def _run_parallel_tasks(tasks: List[Dict[str, Any]], time_params: Dict[str, str],
+                        auto_hint: bool, semaphore, max_workers: int,
+                        config_path: str
+                        ) -> Tuple[List[Dict], List[int]]:
+    """并行执行多个任务，返回 (results, failed_indices)。"""
+    results: List[Dict] = []
+    failed_indices: List[int] = []
+    safe_print("[i] 共 {} 个任务，并行执行（max_workers={}）".format(len(tasks), max_workers))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {
+            executor.submit(_process_task, idx, task, time_params, auto_hint,
+                            semaphore, config_path): idx
+            for idx, task in enumerate(tasks)
+        }
+        for future in as_completed(futures):
+            idx = futures[future]
+            try:
+                result = future.result()
+                results.append(_build_result_entry(idx + 1, result))
+                if not result["ok"]:
+                    failed_indices.append(idx + 1)
+            except Exception as exc:
+                safe_print("[!] 任务 #{} 执行异常: {}".format(idx + 1, exc))
+                results.append({"task": idx + 1, "status": "failed", "error": str(exc)})
+                failed_indices.append(idx + 1)
+    return results, failed_indices
+
+
+def _guard_export_run(lock_file, file_path, max_workers, fmt,
+                      target_date) -> Optional[Tuple]:
+    """执行前守卫检查：锁/任务加载/任务数上限（run_mysql_export 辅助）。
+
+    Returns:
+        (tasks, time_params, semaphore, max_workers) 或 None（中止）
+    """
+    if lock_file is None:
+        safe_print("[!] 无法获取锁，中止执行。请等待其他进程完成或手动清理锁文件")
+        return None
+    tasks = _load_tasks(file_path)
+    if not tasks:
+        return None
+    from modules.sql.execute_sql.config import MAX_TASKS
+    max_tasks = int(MAX_TASKS)
+    if max_tasks > 0 and len(tasks) > max_tasks:
+        safe_print("[!] 任务数量 {} 超过上限 {}，拒绝执行（可在 framework.yaml 调整 sql.max_tasks）".format(
+            len(tasks), max_tasks))
+        return None
+    time_params = get_dynamic_params(target_date)
+    return tasks, time_params, get_db_semaphore(max_workers)
+
+
+def run_mysql_export(file_path: str, fmt=None, max_workers: Optional[int] = None,
+                     auto_hint: bool = False, target_date: Optional[str] = None) -> None:
+    """执行 MySQL 导出：加载任务、并行导出并输出结果。"""
+    if fmt is None:
+        fmt = create_formatter()
+    if max_workers is None:
+        from common.config import PARALLEL_WORKERS
+        max_workers = int(PARALLEL_WORKERS)
+    max_workers = max(1, max_workers)
+
+    lock_file = acquire_lock(file_path, lock_prefix="execute_sql_")
+    guarded = _guard_export_run(lock_file, file_path, max_workers, fmt, target_date)
+    if guarded is None:
+        return
+    tasks, time_params, semaphore = guarded
+
+    if auto_hint:
+        safe_print("[i] 自动优化模式已启用，将分析 SQL 并查询表元数据")
+
+    if target_date:
+        safe_print("[i] 查询日期: {} ~ {}".format(time_params["today"], time_params["tomorrow"]))
+
+    if len(tasks) == 1:
+        results, failed_indices = _run_single_task(tasks[0], time_params, auto_hint,
+                                                    semaphore, file_path)
+    else:
+        results, failed_indices = _run_parallel_tasks(
+            tasks, time_params, auto_hint, semaphore, max_workers, file_path)
+
+    fmt.success("SQL 导出完成", data={"tasks": results, "file": file_path})
+    fmt.output_result()
+
+    if failed_indices:
+        safe_print("[!] 失败任务清单: #{}".format(", #".join(str(i) for i in failed_indices)))
+        safe_print("[!] 共 {} 个任务失败".format(len(failed_indices)))
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
+
+
+# ============================================================
+# cli.py 唯一路由自注册（评审 #2）：import 时注册；
+# 脚本模式（python3 xxx.py）运行时由 __main__ guard 跳过
+# ============================================================
+if __name__ != "__main__":
+    from common.entrypoint import register_module_entry
+    register_module_entry(
+        command="sql-execute",
+        module_import="modules.sql.execute_sql.execute_sql",
+    aliases=["sql"],
+        help_text="SQL/ClickHouse 批量执行",
+    )

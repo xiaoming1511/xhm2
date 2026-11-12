@@ -1,0 +1,300 @@
+# ============================================================
+# xhm 自动化运维框架 - 全局配置
+# ============================================================
+
+# --- 默认值 ---
+defaults:
+  ssh_user: wasadmin
+  ssh_timeout: 60
+  connect_timeout: 10
+  command_timeout: 30
+  scp_timeout: 60
+  rsync_timeout: 600
+  playbook_timeout: 600
+  parallel_workers: 4
+  batch_size: 6
+  max_workers: 30
+  max_parallel_count: 10
+
+# --- Ansible 清单 ---
+# 留空 = 按仓库根自动派生（<项目根>/ansible/inventory），不再绑定项目名，
+# 使 /projects/xhm 与 /projects/xhm2 并行部署、软链切换时各读各的清单。
+# 仅当清单不在仓库内时才需要显式配置绝对路径。
+inventory:
+  base_path: ""
+
+# --- Ansible 剧本目录 / 可执行文件 ---
+# playbook_dir 留空 = 按仓库根自动派生（<项目根>/ansible/playbook）
+#
+# 可执行文件走「版本目录软链」切换，与 /projects/xhm-current 同一套机制：
+#   /projects/venvs/ansible-current -> /projects/venvs/ansible221   （新版）
+#   /projects/venvs/ansible-current -> /projects/venvs/ansible-system（旧版）
+# 切换只改软链目标，配置永远不动：
+#   ln -sfn /projects/venvs/ansible-system /projects/venvs/ansible-current
+# 直接调 venv 的 bin/ 而不是 /home/wasadmin/bin/*221 wrapper，是为了避开
+# wrapper 里硬编码的 ANSIBLE_CONFIG=/projects/xhm2/... 与 `| zm` 管道；
+# locale 与 ANSIBLE_CONFIG 由 common/ansible_ops.get_ansible_env() 统一注入。
+# 留空 = 使用 PATH 上的 ansible-playbook / ansible-inventory。
+ansible:
+  playbook_dir: ""
+  playbook_bin: /projects/venvs/ansible-current/bin/ansible-playbook
+  inventory_bin: /projects/venvs/ansible-current/bin/ansible-inventory
+
+# --- 网络 ---
+network:
+  default_subnet: "10.108.232."
+
+# --- 日志 / 输出文件 ---
+logging:
+  # 读取文件时的首选解码（读不到会按 fallback_encodings 依次尝试）
+  default_encoding: utf-8
+  # 写业务输出文件用的编码：监控结果、巡检结果、报表、执行日志等
+  # 生产终端与下游系统均为 GBK，写成 UTF-8 会导致 cat/导入乱码
+  output_encoding: gbk
+  fallback_encodings:
+    - utf-8
+    - gbk
+    - gb18030
+    - latin-1
+
+# --- 临时文件 ---
+temp:
+  sync_prefix: /app/sync_tmp_
+
+# --- 监控服务类型 ---
+# 添加新服务类型只需在此添加条目
+monitor:
+  services:
+    jar:
+      prefix: jar
+      strategy: service_port_map
+      description: JAR 应用
+    public:
+      prefix: public
+      strategy: service_port_map
+      description: 独立应用主机
+    nginx:
+      prefix: nginx
+      strategy: layered_config
+      description: Nginx 服务
+    redis:
+      prefix: redis
+      strategy: layered_config
+      description: Redis 服务
+    nacos:
+      prefix: nacos
+      strategy: layered_config
+      description: Nacos 服务
+
+# --- 部署 ---
+deploy:
+  update_base: /app/update
+
+# --- 告警 ---
+alert:
+  sendsms_command: /home/wasadmin/bin/sendsms
+  default_content_valid_sec: 600
+  default_active_interval: 300
+  state_file: ~/.xhm/alert_state.json
+  config_json: ""
+
+# --- SQL 执行 ---
+sql:
+  mysql_command: mysql
+  default_login_path: "hsh"
+  default_database: "hsh"
+  mysql_paths:
+    - /usr/local/mysql/bin/mysql
+    - /usr/bin/mysql
+    - mysql
+  mysqldump_paths:
+    - /usr/local/mysql/bin/mysqldump
+    - /usr/bin/mysqldump
+    - mysqldump
+  # mysqldump 选项白名单（安全评审 M2）：任务 dump_options 仅允许下列选项透传，
+  # 其他选项被忽略并告警；--result-file/--where/--execute/--tab 等硬拒绝
+  mysqldump_allowed_options:
+    - --single-transaction
+    - --no-tablespaces
+    - --routines
+    - --triggers
+    - --events
+    - --set-gtid-purged=OFF
+    - --skip-add-locks
+    - --skip-lock-tables
+  # 客户端输出字符集，强制 mysql/mysqldump 按此编码输出，避免中文乱码
+  default_character_set: utf8mb4
+  default_timeout: 7200
+  # 单任务超时（秒）：任务级 timeout 字段可覆盖此默认值；timeout=0 表示永不超时
+  # 输出路径白名单：任务 output_path 必须位于下列目录之一（realpath 规范化后前缀匹配）
+  # 相对路径按仓库根展开（dpzs_data 在 /projects/xhm2 部署下即 /projects/xhm2/dpzs_data），
+  # 因此不随项目名漂移；非本项目的目录仍写绝对路径。
+  # 空列表表示不强制；配置后路径遍历（../）和越界写入将被拒绝
+  allowed_output_dirs:
+    - /projects/cnf/resp
+    - /home/wasadmin/output
+    - dpzs_data
+    - temp
+  # DB 最大并发连接数（默认与 parallel_workers 相同）
+  max_db_connections: 8
+  # 单次执行的任务数量上限，防止配置错误导致 DoS
+  max_tasks: 100
+  # SQL 函数黑名单：命中则拒绝执行（预置常见危险函数）
+  disallow_functions:
+    - load_file
+    - sleep
+    - benchmark
+    - get_lock
+    - release_lock
+    - is_free_lock
+    - is_used_lock
+    - master_pos_wait
+    - source_pos_wait
+    - information_schema
+    - mysql.user
+
+# --- ClickHouse 执行 ---
+clickhouse:
+  client_paths:
+    - /projects/wasadmin/xhm/bin/clickhouse-client
+    - /projects/wasadmin/bin/clickhouse-client
+    - /usr/bin/clickhouse-client
+    - clickhouse-client
+  default_host: "10.108.240.164"
+  default_port: 9000
+  default_user: produser
+  default_password: "${XHM_CLICKHOUSE_PASSWORD}"
+  default_database: "nginx_logs"
+  default_timeout: 7200
+  disallow_functions:
+    - url
+    - file
+    - remote
+    - remoteSecure
+    - cluster
+    - clusterAllReplicas
+
+# --- Redis 缓存操作（del_redis 模块） ---
+# 安全说明：密文禁止硬编码到代码/Git，须由运维在部署环境导出环境变量注入：
+#   export XHM_REDIS_ENC_PASS=<密文>   （del_redis 通过环境变量读取）
+redis:
+  decrypt_tool: /home/wasadmin/tools/DesEncryptOrDesDecrypt
+  key_prefix: "HSH:SYSTEMPARAM:"
+  ip_map:
+    "1": redisa1
+    "2": redisb1
+  ip_labels:
+    "1": "Redis节点1(redisa1)"
+    "2": "Redis节点2(redisb1)"
+  default_port: 7006
+  default_cli_path: /app/redis-6.2.7/bin/redis-cli
+  reload_wait_sec: 3
+  reload_max_retries: 10
+  default_ip_num: "1"
+
+# --- 工号高频监控（gonghao 模块） ---
+gonghao:
+  # 留空 = 按仓库根自动派生（<项目根>/modules/monitor/gonghao）
+  base_dir: ""
+  remote_log_path: /logs/hsh/common/hsh-mini-common-service-mpaasEnd.log
+  log_base_path: /hsh/mpass/common
+  log_file_prefix: hsh-mini-common-service-mpaasEnd
+  threshold: 300
+  log_backup_group: log
+  log_backup_mpaasend_pattern: "/hsh/mpass/common/10.108.232.*/hsh-mini-common-service-mpaasEnd*{date}_{hour:02d}*"
+  log_backup_user: wasadmin
+  special_rules:
+    - pattern: /carry/reApply
+      min_count: 600
+  batch_size: 100
+  find_timeout: 180
+  read_batch_timeout: 300
+
+# --- SQL Hint 优化分析（hint_analyzer 模块） ---
+hint_analyzer:
+  large_table_threshold: 100000
+  small_driver_threshold: 50000
+  hash_join_threshold: 200000
+  large_resultset_threshold: 500000
+  join_multiplier: 5
+
+# --- Ansible Playbook 路径 ---
+# 留空 = 按仓库根自动派生（<项目根>/ansible/playbook/manage_*.yml）
+ansible_playbook:
+  jar: ""
+  service: ""
+
+# --- 操作审计（评审 P1-1） ---
+audit:
+  log_dir: ~/.xhm/audit
+
+# --- 系统参数查询/修改（queryAndUpdate_sql 模块） ---
+query_and_update:
+  sep: "|~|"
+  table: HSH.MCI_SA_SYSTEMPARAM
+  mysql_host: 10.108.228.233
+  mysql_port: 8882
+  mysql_user: hsh
+  mysql_password: ""
+  login_path: hsh
+
+# --- 部署备份（beifen 模块） ---
+beifen:
+  default_deploy_base: /projects/mpass/
+  parallel_max_workers: 8
+
+# --- 并发监控调度（dispatch_monitor 模块） ---
+dispatch_monitor:
+  # 留空 = 按仓库根自动派生（<项目根>/modules/monitor/process_monitor/monitor.py）
+  monitor_script: ""
+  python_bin: /projects/python3.13.17/bin/python3.13
+  components:
+    - flag: -jar
+      prefix: jar
+    - flag: -redis
+      prefix: redis
+    - flag: -nacos
+      prefix: nacos
+    - flag: -nginx
+      prefix: nginx
+
+# --- 数据报表（dpzs 模块） ---
+dpzs:
+  # 留空 = 按仓库根自动派生（<项目根>/dpzs_data）
+  default_src_dir: ""
+  local_ip: ""
+  config_ini: config.ini
+  collect:
+    config_ini: collect.ini
+
+# --- 文件存在性监控（check_files 模块，评审 P2-17：路径收敛到配置源） ---
+check_files:
+  output_dir: ""
+  config_json: ""
+  # 历史结果文件保留天数：alert 会 glob output/file_check_*.txt 全部历史文件，
+  # 不清理会越积越多、每轮告警扫描越来越慢。<=0 表示不清理。
+  output_retention_days: 7
+
+# --- Nacos 巡检（check_nacos 模块） ---
+check_nacos:
+  nacos_group: hsh
+  scheme: http
+  port: 8848
+  namespace: prod
+  user: nacos
+
+# --- 短信发送（sendsms 模块） ---
+sendsms:
+  remote_cmd_prefix: ". ~/.profile; perl /projects/tools/execute/sendsms"
+  remote_host: 10.108.240.188
+  remote_user: wasadmin
+
+# --- 菜单（hshyj 模块，评审 P2-9） ---
+menus:
+  # Redis 节点标签（原代码标签含硬编码 IP）
+  hshyj_redis_labels:
+    "1": "Redis节点1(10.108.232.189)"
+    "2": "Redis节点2(10.108.232.197)"
+    "3": "所有节点"
+
+

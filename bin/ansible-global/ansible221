@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# ============================================================================
+# xhm 全局包装：ansible（ad-hoc，ansible-core 2.21）
+#
+# 与 ansible-playbook221 同构：注入 UTF-8 locale、按当前项目派生
+# ANSIBLE_CONFIG 与 inventory、版本走 /projects/venvs/ansible-current 软链。
+# 不影响系统自带的 /usr/bin/ansible。
+#
+# 用法：
+#   ansible221 jara1 -m shell -a "df -h"
+#   ansible221 jar_a -m shell -a "uptime" -f 10
+#   XHM_ANSIBLE_RAW=1 ansible221 ...   # 不经过 zm，保留原始 UTF-8 输出
+# ============================================================================
+set -u
+
+BIN=/projects/venvs/ansible-current/bin/ansible
+FALLBACK_ROOT=/projects/xhm-current
+
+resolve_root() {
+  if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ]; then
+    printf '%s\n' "$XHM_ROOT"
+    return 0
+  fi
+  local dir="$PWD"
+  while [ "$dir" != "/" ]; do
+    if [ -f "$dir/framework.yaml" ] && [ -d "$dir/ansible" ]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+    dir="$(dirname "$dir")"
+  done
+  if [ -d "$FALLBACK_ROOT/ansible" ]; then
+    printf '%s\n' "$FALLBACK_ROOT"
+    return 0
+  fi
+  return 1
+}
+
+export LC_ALL=C.UTF-8
+export LANG=C.UTF-8
+
+ROOT="$(resolve_root || true)"
+if [ -n "$ROOT" ]; then
+  export ANSIBLE_CONFIG="${XHM_ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}"
+fi
+
+if [ ! -x "$BIN" ]; then
+  echo "[!] 找不到 $BIN，请检查 /projects/venvs/ansible-current 软链" >&2
+  exit 127
+fi
+
+INV="${ROOT:+$ROOT/ansible/inventory/hosts.yml}"
+has_inv=0
+for arg in "$@"; do
+  case "$arg" in
+    -i|--inventory|--inventory-file|-i*|--inventory=*) has_inv=1 ;;
+  esac
+done
+
+args=("$@")
+if [ "$has_inv" -eq 0 ] && [ -n "$INV" ] && [ -f "$INV" ]; then
+  args=(-i "$INV" "$@")
+fi
+
+# 输出经 zm 转 GBK 便于终端查看；用 PIPESTATUS 保住 ansible 的真实退出码
+if [ "${XHM_ANSIBLE_RAW:-0}" != "1" ] && command -v zm >/dev/null 2>&1; then
+  "$BIN" "${args[@]}" 2>&1 | zm
+  exit ${PIPESTATUS[0]}
+fi
+
+exec "$BIN" "${args[@]}"

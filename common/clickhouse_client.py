@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ClickHouse 流式执行模块。
+
+负责构建 clickhouse-client 命令、启动子进程、流式写入输出文件。
+复用 mysql_client 的底层子进程管理和流式输出函数，避免代码重复。
+
+[EXTENSION]: 新增数据源客户端时，复用 mysql_client 的底层流式执行函数
+当前已复用: _start_proc, _stream_output_to_file, _finalize_mysql_proc,
+            _create_output_tmp_file, _cleanup_on_exception
+新增客户端只需实现: build_xxx_cmd() 构建命令, run_xxx_streaming() 编排调用
+"""
+
+import os
+import shutil
+from typing import Any, Dict, List, Tuple
+
+from common.utils import safe_print, ensure_dir
+from common.framework_config import get as get_config
+from common import mysql_client
+from common.mysql_client import (
+    _start_proc,
+    _stream_output_to_file,
+    _finalize_mysql_proc,
+    create_secure_tmp,
+    _cleanup_on_exception,
+)
+
+_ch_cmd_cache = None
+
+
+def get_ch_cmd() -> str:
+    """获取缓存的 clickhouse-client 命令路径，首次调用时从配置路径中查找。"""
+    global _ch_cmd_cache
+    if _ch_cmd_cache is None:
+        ch_paths = get_config("clickhouse", "client_paths",
+                              ["/usr/bin/clickhouse-client", "clickhouse-client"])
+        for path in ch_paths:
+            if os.path.isabs(path) and os.path.exists(path):
+                _ch_cmd_cache = path
+                break
+            if not os.path.isabs(path) and shutil.which(path):
+                _ch_cmd_cache = shutil.which(path)
+                break
+        else:
+            _ch_cmd_cache = "clickhouse-client"
+        safe_print("[i] 使用 ClickHouse 客户端: {}".format(_ch_cmd_cache))
+    return _ch_cmd_cache
+
+
+def _resolve_conn_value(task: Dict[str, Any], key: str, section: str,
+                        cfg_key: str, default: Any) -> Any:
+    """解析连接参数：任务字段优先，回退配置默认（build_ch_cmd 辅助）。"""
+    return task.get(key) or get_config(section, cfg_key, default)
+
+
+def build_ch_cmd(task: Dict[str, Any]) -> List[str]:
+    """构建 clickhouse-client 命令参数。
+
+    连接参数优先级：任务字段 > framework.yaml 默认值。
+    使用 --query 传 SQL（ClickHouse 原生 UTF-8，无编码问题）。
+    """
+    host = _resolve_conn_value(task, "host", "clickhouse",
+                               "default_host", "localhost")
+    if not task.get("host"):
+        safe_print("[!] 警告: task 中未配置 host，使用默认值 {}".format(host))
+    port = _resolve_conn_value(task, "port", "clickhouse",
+                               "default_port", 9000)
+    user = _resolve_conn_value(task, "user", "clickhouse",
+                               "default_user", "default")
+    password = _resolve_conn_value(task, "password", "clickhouse",
+                                   "default_password", "")
+
+    cmd = [
+        get_ch_cmd(),
+        "--host={}".format(host),
+        "--port={}".format(port),
+        "--user={}".format(user),
+        "--format=TabSeparated",
+    ]
+    # 密码通过 CLICKHOUSE_PASSWORD 环境变量传递（避免 ps aux 泄露）
+    # clickhouse-client 原生支持此环境变量
+    database = _resolve_conn_value(task, "database", "clickhouse",
+                                   "default_database", "")
+    if database:
+        cmd.extend(["--database", database])
+    return cmd
+
+
+def run_ch_streaming(task: Dict[str, Any], sql: str, output_path: str,
+                     separator: str, timeout: int,
+                     label: str) -> Tuple[bool, int, str]:
+    """流式执行 clickhouse-client 并写入输出文件。
+
+    评审 P1-6：SQL 经 **stdin 管道**传入（配合 ``--multiquery``），不再使用
+    ``--query`` 命令行参数——避免大 SQL 超 ARG_MAX 报 E2BIG、避免 SQL 明文暴露
+    于 ``ps aux``；与 mysql_client 的 stdin 设计保持一致。
+    ClickHouse 输出为 TabSeparated 格式，复用 _stream_output_to_file 将制表符
+    替换为自定义分隔符。
+
+    Returns:
+        (是否成功, 写入行数, 错误信息)
+    """
+    ensure_dir(os.path.dirname(output_path))
+
+    proc = None
+    rows = 0
+    tmp_path = ""
+    try:
+        cmd = build_ch_cmd(task)
+        # 多语句支持：stdin 模式必须 --multiquery，与 --query 单语句语义等价
+        cmd.extend(["--multiquery"])
+        # 密码通过 CLICKHOUSE_PASSWORD 环境变量传递，避免 ps aux 泄露
+        password = task.get("password") or get_config("clickhouse", "default_password", "")
+        extra_env = {"CLICKHOUSE_PASSWORD": password} if password else None
+        stdin_data = sql.encode("utf-8")
+        proc, timer, stderr_thread, stderr_buffer = _start_proc(
+            cmd, timeout, stdin_data=stdin_data, extra_env=extra_env)
+        try:
+            # 评审 M6：随机命名临时文件（防可预测路径劫持）
+            fd, tmp_path = create_secure_tmp(output_path)
+            with os.fdopen(fd, "wb") as out_f:
+                rows = _stream_output_to_file(proc, out_f, separator, label)
+        finally:
+            returncode, stderr_text = _finalize_mysql_proc(
+                proc, timer, stderr_thread, stderr_buffer)
+
+        if returncode != 0:
+            mysql_client._remove_tmp_file(tmp_path)
+            return False, rows, stderr_text or "clickhouse-client 退出码 {}".format(returncode)
+
+        os.replace(tmp_path, output_path)
+        return True, rows, ""
+    except Exception as exc:
+        _cleanup_on_exception(proc, tmp_path)
+        return False, rows, str(exc)

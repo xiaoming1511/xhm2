@@ -1,0 +1,10 @@
+[
+  {
+    "enabled": true,
+    "_comment": "DQ_GZ_202610191_2008190021",
+    "login_path": "hsh",
+    "database": "hsh",
+    "sql": "select (case when a.OPERATOR_ID=a.ACCEPT_ID then a.OPERATOR_ID else a.ACCEPT_ID end),substr(to_char(a.CREATE_TIME,'yyyy-mm-dd hh24:mi:ss'),1,7),a.WAY_ID,type1.dictname,count(distinct a.order_id) from hsh.MCI_OM_MAINORDER a,hsh.MCI_OM_ORDERDETAIL b,hsh.MCI_SA_DICT state,hsh.MCI_SA_DICT type,hsh.MCI_SA_DICT type1 where a.CREATE_TIME>= '2026-10-01 00:00:00' and a.CREATE_TIME < '2026-10-23 00:00:00' and a.ORDER_ID=b.ORDER_ID and a.state=state.dictid and state.groupid='ORDER_STATE' and a.state='SUCCESS' and a.ORDER_TYPE=type.dictid and type.groupid='ORDER_TYPE' and b.BUSINESS_TYPE=type1.dictid and type1.groupid='BUSINESS_TYPE' and a.region='GZ' group by (case when a.OPERATOR_ID=a.ACCEPT_ID then a.OPERATOR_ID else a.ACCEPT_ID end),substr(to_char(a.CREATE_TIME,'yyyy-mm-dd hh24:mi:ss'),1,7),a.WAY_ID,type1.dictname",
+    "output_path": "/projects/xhm/temp/DQ_GZ_202610191_2008190021/DQ_GZ_202610191_2008190021.txt"
+  }
+]

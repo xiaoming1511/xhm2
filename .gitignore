@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 虚拟环境
+venv/
+.venv/
+
+# IDE / 编辑器
+.idea/
+.vscode/
+
+# 工作区记忆（本地工作文件，不入库）
+.workbuddy/
+
+# 监控运行产物（按 check_files.output_retention_days 自动清理）
+modules/**/output/
+
+# 任务运行态数据（执行时间戳、巡检中间状态、报表临时输出）
+# 每次跑任务都会变，入库只会产生脏 diff 与误提交
+*_runtime.json
+modules/**/running.txt
+modules/**/alerting.txt
+dpzs_data/*.txt
+dpzs_data/*.csv
+
+# 已废弃的 ansible 转接脚本目录（bin/setup.sh 已删除，生产上可能残留）
+bin/ansible-bin/
+
+# 日志与临时文件
+*.log
+*.tmp
+.DS_Store
+
+# 临时/手工备份文件（不属于源码，且可能残留旧口令）
+*_bak
+*_ceshi
+modules/sql/execute_sql/clickhouse/clickhoust_config.json20261015

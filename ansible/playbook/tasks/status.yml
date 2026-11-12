@@ -1,0 +1,100 @@
+---
+# ============================================================
+# tasks/status.yml — 查询 JAR 应用状态（由 manage_jar.yml include）
+# ============================================================
+# 兼容基线：ansible-core 2.21.x
+#   - 模块名 FQCN；shell 用 cmd + executable 写法
+#   - 2.19 起模板结果为 None 不再自动转空串，port 为 null 的应用显式转 ''
+#     （否则会渲染成字面量 "None" 参与 grep，产生假 Stopped/错行）
+#   - 条件均为布尔表达式，含 defined 保护的访问顺序保持不变
+#
+# 入参（由 manage_jar.yml 的 pre_tasks 计算，见该文件注释）：
+#   apps_sel — 本机本次需要处理的应用列表（已按 target_jars 过滤，含同 jar 多端口）
+#              未配置目标应用的主机已在 pre_tasks 里 end_host，不会进到这里
+# ============================================================
+
+- name: 检查哪些 JAR 文件存在
+  ansible.builtin.shell:
+    cmd: |
+      jars=""
+      {% for jar_name in apps_sel | map(attribute='jar') | list | unique %}
+      path=$(find "{{ jar_dir }}" -type f -name "{{ jar_name }}" 2>/dev/null | head -n 1)
+      if [ -n "$path" ]; then
+        jars="${jars:+$jars }$path"
+      fi
+      {% endfor %}
+      echo "$jars"
+    executable: /bin/bash
+  register: existing_jars_output
+  changed_when: false
+  when: apps_sel | length > 0
+
+- name: 解析已存在的 JAR 文件集合
+  ansible.builtin.set_fact:
+    existing_jar_files: "{{ existing_jars_output.stdout | trim | split() | map('basename') | list | unique }}"
+  when:
+    - existing_jars_output is defined
+    - existing_jars_output.stdout is defined
+    - existing_jars_output.stdout | trim | length > 0
+
+- name: 查询每个应用的运行状态（支持同 JAR 多端口，shell 层去重）
+  ansible.builtin.shell:
+    cmd: |
+      ps_snapshot=$(ps -eo pid,lstart,cmd --no-headers | grep "[j]ava" || true)
+
+      echo "Application|Port|PID|Status|StartTime"
+
+      declare -A seen
+
+      {% for app in apps_sel | default([]) %}
+      jar_file="{{ app.jar }}"
+      # port 为 null 时渲染成空串（而不是 "None"），保持与 2.18 及以前一致
+      cfg_port="{{ app.port | default('', true) }}"
+      key="${jar_file}:${cfg_port}"
+
+      if echo " {{ existing_jar_files | default([]) | join(' ') }} " | grep -qw "$jar_file" && [[ -z "${seen[$key]+x}" ]]; then
+        seen[$key]=1
+
+        ps_line=$(echo "$ps_snapshot" | grep -F "$jar_file" | grep -F "port=${cfg_port}" | head -n 1)
+
+        if [ -z "$ps_line" ]; then
+          known_ports="{{ apps_sel | selectattr('jar', 'equalto', app.jar) | map(attribute='port') | reject('equalto', none) | unique | sort | list | join(',') }}"
+          port_count=$(echo "$known_ports" | tr ',' '\n' | sed '/^$/d' | wc -l)
+          if [ "$port_count" -le 1 ]; then
+            ps_line=$(echo "$ps_snapshot" | grep -F "$jar_file" | head -n 1)
+          fi
+        fi
+
+        if [ -n "$ps_line" ]; then
+          pid=$(echo "$ps_line" | awk '{print $1}')
+          raw_date=$(echo "$ps_line" | awk '{for(i=2;i<=6;i++) printf "%s ", $i; print ""}')
+          formatted_date=$(date -d "$raw_date" "+%Y-%m-%d %H:%M:%S" 2>/dev/null || echo "$raw_date")
+          echo "${jar_file}|${cfg_port}|PID=${pid}|Running|${formatted_date}"
+        else
+          echo "${jar_file}|${cfg_port}|N/A|Stopped|N/A"
+        fi
+      fi
+      {% endfor %}
+    executable: /bin/bash
+  register: jar_status_raw
+  changed_when: false
+  when: apps_sel | length > 0
+
+- name: 格式化输出状态表
+  ansible.builtin.shell:
+    cmd: |
+      echo "{{ jar_status_raw.stdout }}" | column -t -s '|' -o '   '
+    executable: /bin/bash
+  register: jar_status
+  changed_when: false
+  when:
+    - jar_status_raw is defined
+    - jar_status_raw.stdout is defined
+
+- name: 显示运行状态
+  ansible.builtin.debug:
+    msg: "{{ jar_status.stdout_lines | default(['No output']) }}"
+  changed_when: true
+  when:
+    - jar_status is defined
+    - jar_status.stdout is defined

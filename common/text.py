@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+text.py - 统一文本处理工具
+
+提供编码检测、文件读取等文本处理功能，消除代码重复。
+"""
+
+from typing import IO, Optional, Sequence, Tuple
+
+# 默认编码回退列表
+DEFAULT_ENCODINGS: Sequence[str] = ("utf-8", "gbk", "gb18030", "latin-1")
+
+
+def decode_bytes(data: bytes, encodings: Optional[Sequence[str]] = None) -> str:
+    """
+    尝试使用多种编码解析字节流，若均失败则使用 utf-8 强制替换解析
+    
+    Args:
+        data: 待解码的字节数据
+        encodings: 尝试使用的编码列表，默认使用 DEFAULT_ENCODINGS
+    
+    Returns:
+        解码后的字符串
+    """
+    if not data:
+        return ""
+    
+    encs = encodings or DEFAULT_ENCODINGS
+    for enc in encs:
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", "replace")
+
+
+def read_text_auto(
+    path: str,
+    encodings: Optional[Sequence[str]] = None,
+    strip: bool = False,
+) -> str:
+    """
+    自动检测编码并读取文本文件内容
+    
+    Args:
+        path: 文件路径
+        encodings: 编码候选列表，默认使用 DEFAULT_ENCODINGS
+        strip: 是否去除首尾空格
+    
+    Returns:
+        文件内容字符串
+    
+    Raises:
+        IOError: 文件读取失败
+    """
+    encs = encodings or DEFAULT_ENCODINGS
+    last_error: Optional[Exception] = None
+    
+    for enc in encs:
+        try:
+            with open(path, "r", encoding=enc) as f:
+                content = f.read()
+            return content.strip() if strip else content
+        except (UnicodeDecodeError, OSError) as exc:
+            last_error = exc
+    
+    if last_error is not None:
+        raise last_error
+    raise IOError("failed to read file: {}".format(path))
+
+
+def open_file_with_encoding(
+    path: str,
+    mode: str = "r",
+    encodings: Optional[Sequence[str]] = None,
+) -> Tuple[IO, str]:
+    """
+    尝试多种编码打开文件，返回 (file_object, encoding)
+    
+    Args:
+        path: 文件路径
+        mode: 打开模式，默认 "r"
+        encodings: 编码候选列表，默认使用 DEFAULT_ENCODINGS
+    
+    Returns:
+        (file_object, encoding) 元组
+    
+    Raises:
+        IOError: 无法以任何编码打开文件
+    """
+    encs = encodings or DEFAULT_ENCODINGS
+
+    for enc in encs:
+        fp = None
+        try:
+            fp = open(path, mode, encoding=enc)
+            # 验证编码是否正确：整文件流式解码一遍再回到开头。
+            # 只 readline() 不够——TextIOWrapper 按块解码，块内若无中文就会被判为
+            # 合规（如首行是纯 ASCII 的 JSON、后面才是 GBK 中文），读到后面才炸。
+            if mode == "r":
+                while fp.read(65536):
+                    pass
+                fp.seek(0)
+            return fp, enc
+        except (UnicodeDecodeError, OSError):
+            if fp is not None:
+                fp.close()
+            continue
+
+    raise IOError("无法识别文件编码: {}".format(path))

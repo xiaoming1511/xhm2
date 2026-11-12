@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""``xhm remote`` 子命令实现（远程操作 → ansible-playbook）。
+
+从 ``xhm/__main__.py`` 拆出：入口文件只保留命令表与分发，具体子命令逻辑放这里，
+避免 CLI 入口因各子命令实现膨胀而不断突破文件长度上限。
+
+统一处理三件事，调用方不需要关心：
+
+- **清单**：显式 ``-i``（``ansible.cfg`` 里的 inventory 已注释，相对路径随 cwd 失效）
+- **extra vars**：整体走 JSON。``-e key=value`` 会被 Ansible 的 parse_kv 再分词，
+  含空格/引号/分号的远程命令会被截断成 ``cmd=echo`` 这种半截值
+- **locale**：``get_ansible_env()`` 注入 UTF-8，否则 GBK 终端下 ansible 直接拒跑
+"""
+
+import json
+import os
+import sys
+from typing import Dict, List, Optional, Sequence
+
+_REMOTE_PLAYBOOKS = {
+    "cmd": "remote_command.yml",
+    "cfg": "remote_config.yml",
+    "copy": "remote_copy.yml",
+    "fetch": "remote_copy.yml",
+    "clean": "remote_clean.yml",
+    "archive": "remote_archive.yml",
+}
+
+_REMOTE_USAGE = """\
+远程操作（经 ansible-playbook 执行）
+
+  xhm remote cmd     <target> <shell 命令...>          执行任意命令
+  xhm remote cfg     <target> <config_path> <k=v...>   改配置行/块
+  xhm remote copy    <src_host> <src_path> <dest_host> <dest_path>
+  xhm remote fetch   <src_host> <src_path> <dest_path> 远端→控制机
+  xhm remote clean   <target> <clean_path> [k=v...]    清理路径
+  xhm remote archive <target> <src> <dest> [k=v...]    打包归档
+
+  clean 支持 --yes / -y 跳过逐台确认；非交互环境（cron/CI）自动跳过。
+  target 用清单里的主机组（jar_a）、主机别名（jara1）或 IP；
+  IP 会自动反查清单别名，解析不出或多台主机时直接报错退出。
+  ansible 版本、清单路径、UTF-8 locale 由框架自动处理，无需手工指定。
+"""
+
+# 每个子命令要求的最少位置参数
+_MIN_ARGS = {"cmd": 2, "cfg": 2, "copy": 4, "fetch": 3, "clean": 2, "archive": 3}
+
+# 需要转成清单主机名的 extra vars 键
+_TARGET_KEYS = ("target", "src_host", "dest_host")
+
+
+def _resolve_ansible_playbook() -> Optional[str]:
+    """定位 ansible-playbook：只认 framework.yaml ``ansible.playbook_bin``。
+
+    ``bin/ansible-bin`` 转接脚本兜底已移除：那与全局 ``~/bin/*221``、``
+    ansible-current`` 软链构成三套并行机制，PATH 顺序一变就静默跑错版本。
+    现在唯一权威是配置 + 软链，找不到就明确报错。
+    """
+    from common.ansible_ops import get_ansible_bin, is_executable
+
+    binary = get_ansible_bin("playbook")
+    return binary if is_executable(binary) else None
+
+
+def _build_extra_vars(sub: str, positional: Sequence[str]) -> Dict[str, object]:
+    """按子命令把位置参数转成 extra vars（调用方已校验数量）。"""
+    if sub == "cmd":
+        return {"target": positional[0], "cmd": " ".join(positional[1:])}
+    if sub == "cfg":
+        return {"target": positional[0], "config_path": positional[1]}
+    if sub == "copy":
+        return {
+            "src_host": positional[0], "src_path": positional[1],
+            "dest_host": positional[2], "dest_path": positional[3],
+        }
+    if sub == "fetch":
+        return {
+            "src_host": positional[0], "src_path": positional[1],
+            "dest": "local", "dest_path": positional[2],
+        }
+    if sub == "clean":
+        return {"target": positional[0], "clean_path": positional[1]}
+    return {"target": positional[0], "src": positional[1], "dest": positional[2]}
+
+
+def _normalize_targets(extra_vars: Dict[str, object]) -> Dict[str, object]:
+    """把 target/src_host/dest_host 转成清单可匹配的名字（IP→别名，组名保留）。"""
+    from common.host_target import normalize_host_token
+
+    resolved = dict(extra_vars)
+    for key in _TARGET_KEYS:
+        if key in resolved:
+            resolved[key] = normalize_host_token(str(resolved[key]))
+    return resolved
+
+
+def _run_playbook(sub: str, extra_vars: Dict[str, object]) -> int:
+    """拼 ansible-playbook 命令行并执行。"""
+    from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
+    from common.paths import get_playbook_path
+
+    playbook = get_playbook_path(_REMOTE_PLAYBOOKS[sub])
+    if not os.path.isfile(playbook):
+        sys.stderr.write("[!] playbook 不存在: {}\n".format(playbook))
+        return 1
+
+    binary = _resolve_ansible_playbook()
+    if binary is None:
+        sys.stderr.write(
+            "[!] 找不到 ansible-playbook：framework.yaml ansible.playbook_bin={} "
+            "不可执行（检查 /projects/venvs/ansible-current 软链）\n".format(
+                get_ansible_bin("playbook")))
+        return 1
+
+    cmd: List[str] = [binary, playbook]
+
+    inventory = get_inventory_file()
+    if os.path.exists(inventory):
+        cmd.extend(["-i", inventory])
+
+    cmd.extend(["-e", json.dumps(extra_vars, ensure_ascii=False)])
+
+    print("[*] {}".format(" ".join(cmd)))
+
+    # 输出要经管道转码（ansible 出 UTF-8，终端是 GBK），ansible 会因此认为
+    # 自己不在 TTY 上而关掉颜色；终端场景显式打开，保持可读性。
+    from common.utils import run_command_streaming
+
+    env = get_ansible_env()
+    if sys.stdout.isatty():
+        env.setdefault("ANSIBLE_FORCE_COLOR", "1")
+    return run_command_streaming(cmd, env=env)
+
+
+def run(argv: Sequence[str]) -> int:
+    """``xhm remote`` 入口。
+
+    Args:
+        argv: 子命令及其参数（不含 ``remote`` 本身）
+
+    Returns:
+        进程退出码
+    """
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(_REMOTE_USAGE)
+        return 0 if argv else 2
+
+    sub = argv[0]
+    if sub not in _REMOTE_PLAYBOOKS:
+        sys.stderr.write("[!] 未知子命令: {}\n\n{}".format(sub, _REMOTE_USAGE))
+        return 2
+
+    positional = [arg for arg in argv[1:] if not arg.startswith("-")]
+    extras = [arg for arg in argv[1:] if "=" in arg and not arg.startswith("-")]
+
+    if len(positional) < _MIN_ARGS[sub]:
+        print(_REMOTE_USAGE)
+        return 2
+
+    extra_vars: Dict[str, object] = _build_extra_vars(sub, positional)
+    for item in extras:
+        key, _, value = item.partition("=")
+        if key and key not in extra_vars:
+            extra_vars[key] = value
+
+    if sub == "clean":
+        rc = _apply_clean_guard(extra_vars, argv)
+        if rc is not None:
+            return rc
+
+    return _run_playbook(sub, _normalize_targets(extra_vars))
+
+
+def _apply_clean_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> Optional[int]:
+    """clean 子命令的安全校验与确认策略（评审 P1-③ / P2-④）。
+
+    - 参数含 shell 元字符或指向 log：直接拒绝（playbook 侧已是 argv 传参，
+      这里再拦一道，避免 playbook 被改回 shell 写法时重新暴露）；
+    - ``--yes``：跳过逐台 ``pause``；
+    - 非交互（cron/CI）：自动跳过确认并提示，否则 playbook 会卡在等待输入。
+
+    Returns:
+        None 表示继续执行，否则为应返回的退出码
+    """
+    from common.ansible_ops import validate_clean_args
+
+    rejection = validate_clean_args(
+        str(extra_vars.get("clean_path") or "") or None,
+        str(extra_vars.get("clean_dir") or "") or None,
+        str(extra_vars.get("clean_pattern") or "") or None,
+    )
+    if rejection:
+        sys.stderr.write("[!] {}\n".format(rejection))
+        return 2
+
+    skip_confirm = "--yes" in argv or "-y" in argv
+    if not skip_confirm and not sys.stdin.isatty():
+        print("[i] 非交互环境，已自动跳过清理确认（等同 --yes）")
+        skip_confirm = True
+    extra_vars["confirm"] = "true" if skip_confirm else "false"
+    return None

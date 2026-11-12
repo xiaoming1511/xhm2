@@ -1,0 +1,21 @@
+[
+    {"key": "1", "code": "E_quick_auth_vaildtime", "title": "鉴权有效时长配置，上线时配置时间为1800s", "example": "1800"},
+    {"key": "2", "code": "E_quick_short_sign_5G_switch", "title": "是否开启5G快签短链签名（配置了地市表示开启）", "example": "0/1 或 GZ|SZ|DG|FS|ST|JM|SG|QY|ZQ|YF|MZ|HY|HZ|ZH|ZS|JY|CZ|SW|MM|YJ|ZJ"},
+    {"key": "3", "code": "E_quick_sign_5G_switch", "title": "5G快签地市开关配置 用|分隔 配置GZ即广州地市开启电签", "example": "GZ|SZ|DG|FS|ST|JM|SG|QY|ZQ|YF|MZ|HY|HZ|ZH|ZS|JY|CZ|SW|MM|YJ|ZJ"},
+    {"key": "4", "code": "HSH_Sensitive_Switch", "title": "APP底座敏感业务是否开启校验 0 关闭 1 打开", "example": "0/1"},
+    {"key": "5", "code": "PHOTO_OUTOCHECK_SWITCH", "title": "前置稽核开关（0：关闭，1：拦截，2：提醒）", "example": "0/1/2"},
+    {"key": "6", "code": "group_qqq_switch", "title": "亲情圈流程开关（1 打开，0 关闭）", "example": "0/1"},
+    {"key": "7", "code": "hsh_kd_open_branch_switch", "title": "宽带开户地市开关", "example": "GZ|SZ|DG|FS|ST|JM|SG|QY|ZQ|YF|MZ|HY|HZ|ZH|ZS|JY|CZ|SW|MM|YJ|ZJ"},
+    {"key": "8", "code": "hsh_kd_third_party_switch", "title": "第三方地址可办理开关", "example": "0/1"},
+    {"key": "9", "code": "hsh_kd_third_party_type", "title": "第三方地址网络来源", "example": "字段值按你的系统约定"},
+    {"key": "10", "code": "hsh_offsite_kd_pay_switch", "title": "异地宽带先装后收开关", "example": "0/1"},
+    {"key": "11", "code": "isopen_branch_scanfacestatus", "title": "地市刷脸登录开关（地市缩写，空=全省关闭，多地市用|分隔）", "example": "GZ|SZ|DG|FS|ST|JM|SG|QY|ZQ|YF|MZ|HY|HZ|ZH|ZS|JY|CZ|SW|MM|YJ|ZJ"},
+    {"key": "12", "code": "isopen_ip_check_province_config", "title": "是否开启省外白名单功能开关（0 关 1 开）", "example": "0/1"},
+    {"key": "13", "code": "isopen_ip_check_province_extime", "title": "基站最后一次握手时间与当前时间间隔配置（单位秒）", "example": "300"},
+    {"key": "14", "code": "local_openaccount_warn_switch", "title": "开户提醒的地市编码（用|分隔）", "example": "020|0755"},
+    {"key": "15", "code": "query_noclass_on_off", "title": "查询吉祥号码", "example": "按脚本参数约定"},
+    {"key": "16", "code": "OPERATOR_FACE_AUTH_ALL", "title": "强制刷脸开关", "example": "0/1"},
+    {"key": "17", "code": "QD_HKD_SHELFFILTER_ON", "title": "标签筛选开关", "example": "GZ|SZ|DG|FS|ST|JM|SG|QY|ZQ|YF|MZ|HY|HZ|ZH|ZS|JY|CZ|SW|MM|YJ|ZJ"},
+    {"key": "18", "code": "anti-counterfeit-global-switch", "title": "AI防伪图片全局开关", "example": "0/1"},
+    {"key": "19", "code": "FACE_ALIVE_SWITCH_BRANCH", "title": "关闭活体检查开关", "example": "GZ|SZ|DG|FS|ST|JM|SG|QY|ZQ|YF|MZ|HY|HZ|ZH|ZS|JY|CZ|SW|MM|YJ|ZJ"}
+]

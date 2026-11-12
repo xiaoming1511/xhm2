@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+xhm.common - 核心模块
+
+包模式导入引导（评审 P0-5）：
+xhm.common 以下全部模块沿用 AGENTS.md 规定的顶层绝对导入
+（``from common.X import ...``，禁相对导入），其成立前提是「xhm 包目录在 sys.path」：
+
+- 源树直跑（crontab 脚本模式 / python -m xhm）：由 __main__.py 或 crontab 的
+  PYTHONPATH 注入，天然满足；
+- 包模式（``import xhm.common`` / pip 安装）：此处自动把 xhm 包目录补入 sys.path，
+  与脚本模式补位对称，保证 ``from common.*`` 全部可解析。
+"""
+
+import os
+import sys
+
+_XHM_PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _XHM_PKG_DIR not in sys.path:
+    sys.path.insert(0, _XHM_PKG_DIR)
+
+from common.utils import (  # noqa: E402, F401
+    parse_ips,
+    expand_target_hosts,
+    run_command,
+    run_remote_command,
+    safe_print,
+    safe_main,
+    XhmError,
+    SSHConnectionError,
+    SSHCommandError,
+    SCPTransferError,
+    MySQLQueryError,
+    ConfigParseError,
+    parallel_batch_execute,
+)
+
+__all__ = [
+    "parse_ips",
+    "expand_target_hosts",
+    "run_command",
+    "run_remote_command",
+    "safe_print",
+    "safe_main",
+    "XhmError",
+    "SSHConnectionError",
+    "SSHCommandError",
+    "SCPTransferError",
+    "MySQLQueryError",
+    "ConfigParseError",
+    "parallel_batch_execute",
+]
+
+
+def _align_stdio_encoding() -> None:
+    """统一控制台输出编码，避免 GBK 终端中文乱码。
+
+    生产终端为 GBK，默认按 gbk 输出；需要 UTF-8 时用
+    ``XHM_PYTHONIO_ENCODING=utf-8`` 覆盖（本地 Windows 调试常用）。
+
+    ansible-core 2.x 要求的 UTF-8 locale 由 ``common.ansible_ops.get_ansible_env()``
+    在**子进程**注入（``xhm remote``、playbook 调用都走它），与这里互不影响
+    ——这里只影响本进程的 stdout/stderr。
+    """
+    encoding = (os.environ.get("XHM_PYTHONIO_ENCODING") or "gbk").strip()
+    if not encoding:
+        return
+    if encoding.lower().replace("_", "-") in ("utf-8", "utf8"):
+        return
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding=encoding, errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+_align_stdio_encoding()

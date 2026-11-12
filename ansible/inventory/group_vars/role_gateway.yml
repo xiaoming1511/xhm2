@@ -1,0 +1,4 @@
+# role_gateway 角色应用（A/B 集群共用）
+apps_base:
+  - { name: hsh-mini-service-gateway, jar: hsh-mini-service-gateway.jar, port: 7010 }
+  - { name: hsh-mini-service-gateway, jar: hsh-mini-service-gateway.jar, port: 7011 }

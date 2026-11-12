@@ -1,0 +1,16 @@
+# xhm 运行时依赖（Python 3.8+）
+#
+# 安装：pip install -r requirements.txt
+# 仅需标准库即可启动核心功能；下列第三方包按功能启用。
+
+# 必需：framework.yaml / ansible 清单解析
+PyYAML>=5.4
+
+# 可选：重试策略（缺失时回退到 common/error_handler.py 内置的手写重试循环）
+# tenacity>=8.0
+
+# 可选：系统指标采集（缺失时监控指标输出占位数据并打印一次告警）
+# psutil>=5.8
+
+# 可选：单元测试使用标准库 unittest，无需额外依赖
+# 运行：python -m unittest discover -s tests -v

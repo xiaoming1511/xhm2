@@ -1,0 +1,5 @@
+deploy_base: /app/nacos/bin
+log_base: /app/nacos/logs
+
+start_script_name: startup.sh
+stop_script_name: shutdown.sh

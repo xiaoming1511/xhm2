@@ -1,0 +1,162 @@
+---
+# ============================================================
+# remote_copy.yml — 统一文件传输（控制机/远程主机互传）
+# ============================================================
+# 兼容基线：ansible-core 2.21.x（生产 2.21.5 验证）
+#   - 模式判定变量由比较表达式直接给出布尔值，条件里不再出现字符串真值判断
+#   - 模块名 FQCN；backup / flat / remote_src 用原生布尔值
+#
+# 功能：控制机与远程主机之间、远程主机之间的文件传输
+#       所有操作通过控制机中转，审计记录为 Ansible 模块操作
+#
+# 用法：
+#   # 模式一：控制机 → 远程主机（替代 distribute_file.yml）
+#   ansible-playbook remote_copy.yml \
+#     -e src=local -e src_path=/tmp/app.jar \
+#     -e dest_host=jar_a -e dest_path=/projects/mpass/
+#
+#   # 模式二：远程主机 → 控制机（替代 remote_fetch.yml）
+#   ansible-playbook remote_copy.yml \
+#     -e src_host=10.252.186.192 -e src_path=/logs/app/error.log \
+#     -e dest=local -e dest_path=/tmp/logs/
+#
+#   # 模式三：远程主机A → 远程主机B（原有功能）
+#   ansible-playbook remote_copy.yml \
+#     -e src_host=log -e src_path=/hsh/mpass/data.csv \
+#     -e dest_host=jar_a -e dest_path=/tmp/
+#
+# 参数：
+#   src_host   — 源主机IP或主机组（模式三必填，模式一填 local）
+#   src_path   — 源文件路径（必填）
+#   dest_host  — 目标主机IP或主机组（模式三必填，模式二填 local）
+#   dest_path  — 目标目录（必填）
+#   cleanup    — 是否清理中转文件（可选，默认 true；false 保留）
+# ============================================================
+
+- name: "统一文件传输"
+  hosts: "{{ src_host | default('localhost') }}"
+  gather_facts: false
+
+  vars:
+    cleanup: true
+    _tmp_dir: "/tmp/xhm_transfer_{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}"
+    _cleanup: "{{ cleanup | default(true) | bool }}"
+    # 比较表达式本身即布尔值；2.19+ 模板不再做隐式真值转换，必须保持原生 bool
+    _is_src_local: "{{ src is defined and src == 'local' }}"
+    _is_dest_local: "{{ dest is defined and dest == 'local' }}"
+
+  tasks:
+    # --- 模式一：控制机 → 远程主机 ---
+    - name: "检查控制机源文件"
+      ansible.builtin.stat:
+        path: "{{ src_path }}"
+      register: local_src_stat
+      delegate_to: localhost
+      run_once: true
+      when: _is_src_local
+
+    - name: "控制机源文件不存在则终止"
+      ansible.builtin.fail:
+        msg: "控制机上未找到源文件: {{ src_path }}"
+      when:
+        - _is_src_local
+        - not local_src_stat.stat.exists
+
+    - name: "创建远程目标目录"
+      ansible.builtin.file:
+        path: "{{ dest_path }}"
+        state: directory
+        mode: '0755'
+      delegate_to: "{{ dest_host }}"
+      when: _is_src_local
+
+    - name: "分发文件到远程主机"
+      ansible.builtin.copy:
+        src: "{{ src_path }}"
+        dest: "{{ dest_path }}/{{ src_path | basename }}"
+        mode: '0755'
+        backup: true
+      delegate_to: "{{ dest_host }}"
+      when: _is_src_local
+
+    - name: "分发完成"
+      ansible.builtin.debug:
+        msg: "[完成] 控制机:{{ src_path }} -> {{ dest_host }}:{{ dest_path }}/"
+      when: _is_src_local
+
+    # --- 模式二：远程主机 → 控制机 ---
+    - name: "检查远程源文件"
+      ansible.builtin.stat:
+        path: "{{ src_path }}"
+      register: remote_src_stat
+      when: _is_dest_local
+
+    - name: "拉取文件到控制机"
+      ansible.builtin.fetch:
+        src: "{{ src_path }}"
+        dest: "{{ dest_path }}/{{ inventory_hostname }}/"
+        flat: true
+      when:
+        - _is_dest_local
+        - remote_src_stat.stat.exists
+
+    - name: "远程文件不存在提示"
+      ansible.builtin.debug:
+        msg: "[跳过] {{ inventory_hostname }}: {{ src_path }} 不存在"
+      when:
+        - _is_dest_local
+        - not remote_src_stat.stat.exists
+
+    - name: "拉取完成"
+      ansible.builtin.debug:
+        msg: "[完成] {{ inventory_hostname }}:{{ src_path }} -> 控制机:{{ dest_path }}/"
+      when:
+        - _is_dest_local
+        - remote_src_stat.stat.exists
+
+    # --- 模式三：远程主机A → 远程主机B ---
+    - name: "创建中转目录"
+      ansible.builtin.file:
+        path: "{{ _tmp_dir }}"
+        state: directory
+      delegate_to: localhost
+      when:
+        - not _is_src_local
+        - not _is_dest_local
+
+    - name: "从源主机拉取到控制机"
+      ansible.builtin.fetch:
+        src: "{{ src_path }}"
+        dest: "{{ _tmp_dir }}/"
+        flat: true
+      register: relay_fetch
+      when:
+        - not _is_src_local
+        - not _is_dest_local
+
+    - name: "从控制机推送到目标主机"
+      ansible.builtin.copy:
+        src: "{{ _tmp_dir }}/{{ src_path | basename }}"
+        dest: "{{ dest_path }}/"
+      delegate_to: "{{ dest_host }}"
+      when:
+        - not _is_src_local
+        - not _is_dest_local
+        - relay_fetch is succeeded
+
+    - name: "中转完成"
+      ansible.builtin.debug:
+        msg: "[完成] {{ src_host }}:{{ src_path }} -> {{ dest_host }}:{{ dest_path }}/"
+      when:
+        - not _is_src_local
+        - not _is_dest_local
+
+    - name: "清理中转文件"
+      ansible.builtin.file:
+        path: "{{ _tmp_dir }}"
+        state: absent
+      delegate_to: localhost
+      when:
+        - not _is_src_local
+        - not _is_dest_local
+        - _cleanup

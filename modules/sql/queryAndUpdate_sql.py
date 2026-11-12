@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""业务参数查询/修改：基于 MCI_SA_SYSTEMPARAM 表。"""
+
+import re
+import sys
+from typing import List, Tuple
+
+from common.utils import safe_print, run_command, safe_main, MySQLQueryError, ValidationError
+from common.terminal_ui import display_width
+
+
+def usage() -> None:
+    """usage"""
+    safe_print("用法:")
+    safe_print("  python3 temp.py query  <PARAMNAME>")
+    safe_print("  python3 temp.py update <PARAMNAME> <PARAMVALUE>")
+    safe_print("示例:")
+    safe_print("  python3 temp.py q PHOTO_OUTOCHECK_SWITCH")
+    safe_print("  python3 temp.py u PHOTO_OUTOCHECK_SWITCH 2")
+
+
+def run_mysql(sql: str) -> str:
+    """run mysql
+
+    不使用 ``--force``：出错必须让 mysql 以非 0 退出，否则 UPDATE 失败会被
+    后续 SELECT 掩盖成「执行成功」（评审 P1-1）。
+    """
+    from modules.sql.config import LOGIN_PATH
+    cmd = [
+        "mysql",
+        "--login-path={}".format(LOGIN_PATH),
+        "-N",
+        "-s",
+        "-e",
+        sql,
+    ]
+    ok, out, err = run_command(cmd, timeout=60)
+    if not ok:
+        raise MySQLQueryError("MySQL 执行失败", stdout=out, stderr=err)
+    return str(out)
+
+
+def sql_quote(s: str) -> str:
+    r"""sql quote
+
+    反斜杠必须先于单引号转义：MySQL 默认把 ``\`` 当作转义符，
+    只翻倍单引号时 ``\'`` 会吃掉收尾引号，令字面量越界（SQL 注入）。
+    """
+    return "'" + str(s).replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+# 值校验（评审 P1-1）：出现以下字符直接拒绝，不依赖服务端 sql_mode
+#   \  —— MySQL 默认转义符，是字面量越界的入口
+#   '  " —— 字面量边界 / 标识符边界
+#   ;  —— 多语句分隔符
+#   --  #  /*  */ —— 注释起始符
+_PARAMVALUE_FORBIDDEN = ("\\", "'", '"', ";", "--", "#", "/*", "*/")
+_PARAMVALUE_MAX_LEN = 200
+
+
+def validate_paramname(paramname: str) -> None:
+    """validate paramname"""
+    if not re.match(r"^[A-Za-z0-9_-]+$", paramname):
+        raise ValidationError("无效的 PARAMNAME: {}".format(paramname))
+
+
+def validate_paramvalue(value: str) -> None:
+    """校验 PARAMVALUE，拦截可突破字符串字面量的字符。
+
+    Raises:
+        ValidationError: 超长、含控制字符或含危险字符
+    """
+    if len(value) > _PARAMVALUE_MAX_LEN:
+        raise ValidationError(
+            "PARAMVALUE 超长（{} > {}）".format(len(value), _PARAMVALUE_MAX_LEN))
+    for ch in value:
+        if ord(ch) < 0x20 or ord(ch) == 0x7F:
+            raise ValidationError("PARAMVALUE 含控制字符，已拒绝")
+    for token in _PARAMVALUE_FORBIDDEN:
+        if token in value:
+            raise ValidationError(
+                "PARAMVALUE 含非法字符 '{}'，已拒绝（如确需写入请联系 DBA）".format(token))
+
+
+def normalize_paramvalue(value: str) -> Tuple[str, str]:
+    """normalize paramvalue"""
+    value = value.strip()
+    if not value:
+        raise ValidationError("PARAMVALUE 不能为空")
+    # 三种类型统一先过基础校验（长度/控制字符/危险字符），
+    # 避免 NUM/CODE 的正则命中导致长度限制被绕过
+    validate_paramvalue(value)
+    if re.match(r"^\d+(?:\|\d+)*$", value):
+        return value, "NUM"
+    if re.match(r"^[A-Za-z0-9]+(?:\|[A-Za-z0-9]+)*$", value):
+        return value.upper(), "CODE"
+    return value, "STR"
+
+
+def build_query_sql(paramname: str) -> str:
+    """build query sql"""
+    from modules.sql.config import SEP, TABLE
+    pn = sql_quote(paramname)
+    return "SELECT CONCAT(PARAMNAME, '{}', PARAMDESC, '{}', PARAMVALUE) FROM {} WHERE PARAMNAME = {};".format(
+        SEP,
+        SEP,
+        TABLE,
+        pn,
+    )
+
+
+def build_update_sql(paramname: str, value_raw: str) -> str:
+    """build update sql"""
+    from modules.sql.config import SEP, TABLE
+    value_norm, kind = normalize_paramvalue(value_raw)
+    val_expr = value_norm if kind == "NUM" and ("|" not in value_norm) else sql_quote(value_norm)
+    pn = sql_quote(paramname)
+    return (
+        "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "
+        "COMMIT; "
+        "SELECT CONCAT(PARAMNAME, '{sep}', PARAMDESC, '{sep}', PARAMVALUE) "
+        "FROM {table} WHERE PARAMNAME = {param};"
+    ).format(table=TABLE, value=val_expr, param=pn, sep=SEP)
+
+
+def _pad(text: str, width: int) -> str:
+    """pad"""
+    return str(text + (" " * max(0, width - display_width(text))))
+
+
+def print_table(rows: List[List[str]], headers: List[str]) -> None:
+    """print table"""
+    cols = len(headers)
+    widths = [display_width(h) for h in headers]
+
+    for row in rows:
+        for i in range(cols):
+            cell = row[i] if i < len(row) else ""
+            widths[i] = max(widths[i], display_width(cell))
+
+    line = "+-" + "-+-".join("-" * w for w in widths) + "-+"
+    safe_print(line)
+    safe_print("| " + " | ".join(_pad(headers[i], widths[i]) for i in range(cols)) + " |")
+    safe_print(line)
+
+    if not rows:
+        safe_print("| " + _pad("(无数据)", sum(widths) + (3 * (cols - 1))) + " |")
+        safe_print(line)
+        return
+
+    for row in rows:
+        row = row + [""] * (cols - len(row))
+        safe_print("| " + " | ".join(_pad(row[i], widths[i]) for i in range(cols)) + " |")
+    safe_print(line)
+
+
+def parse_rows(out: str) -> List[List[str]]:
+    """parse rows"""
+    from modules.sql.config import SEP
+    rows: List[List[str]] = []
+    for line in [x for x in out.splitlines() if x.strip()]:
+        if SEP in line:
+            rows.append([c.strip() for c in line.split(SEP)])
+    return rows
+
+
+@safe_main
+def main() -> None:
+    """main"""
+    from common.output import create_formatter
+
+    json_mode = "--json" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--json"]
+    fmt = create_formatter(json_mode=json_mode, command="query")
+
+    if len(args) < 2:
+        usage()
+        raise ValidationError("参数不足")
+
+    action = args[0].strip().lower()
+    paramname = args[1].strip()
+
+    validate_paramname(paramname)
+    headers = ["PARAMNAME", "PARAMDESC", "PARAMVALUE"]
+
+    if action in ("query", "q"):
+        rows = parse_rows(run_mysql(build_query_sql(paramname)))
+        if json_mode:
+            fmt.success("查询完成", data={"rows": rows, "headers": headers})
+        else:
+            print_table(rows, headers)
+    elif action in ("update", "u"):
+        if len(args) != 3:
+            usage()
+            raise ValidationError("update 操作需要 3 个参数")
+        rows = parse_rows(run_mysql(build_update_sql(paramname, args[2])))
+        if json_mode:
+            fmt.success("更新完成", data={"rows": rows, "headers": headers})
+        else:
+            print_table(rows, headers)
+    else:
+        raise ValidationError("未知操作: {}".format(action))
+
+    fmt.output_result()
+
+
+if __name__ == "__main__":
+    main()
+
+
+# ============================================================
+# cli.py 唯一路由自注册（评审 #2）：import 时注册；
+# 脚本模式（python3 xxx.py）运行时由 __main__ guard 跳过
+# ============================================================
+if __name__ != "__main__":
+    from common.entrypoint import register_module_entry
+    register_module_entry(
+        command="sql-query",
+        module_import="modules.sql.queryAndUpdate_sql",
+    aliases=["query"],
+        help_text="业务参数查询/修改",
+    )

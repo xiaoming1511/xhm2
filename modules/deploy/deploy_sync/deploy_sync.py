@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""文件同步分发：多主机并行 rsync 同步。"""
+
+import sys
+import glob
+
+from common.utils import safe_print, parallel_sync, parse_ips, dispatch_files, safe_main, XhmError
+from common.audit import log_audit
+
+
+def _report_sync(src_host: str, src_path: str, target_input: str,
+                 dest_path: str, data: dict) -> None:
+    """输出同步结果、写入审计，并在存在失败时抛业务异常。
+
+    Args:
+        src_host: 源主机（local 为本地）
+        src_path: 源路径
+        target_input: 目标主机标识
+        dest_path: 目标路径
+        data: 结果数据字典（含 success/fail/统计）
+
+    Raises:
+        XhmError: 存在失败主机时
+    """
+    log_audit(
+        "deploy.sync", target_input,
+        "{} {} -> {}".format(src_host, src_path, dest_path),
+        data.get("success", False) and not data.get("fail", 0),
+        detail=str(data)[:200],
+    )
+    if not data.get("success", True) or data.get("fail", 0):
+        raise XhmError("同步存在失败主机，请检查上述日志")
+
+
+@safe_main
+def main() -> None:
+    """main"""
+    from common.output import create_formatter
+
+    json_mode = "--json" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--json"]
+    fmt = create_formatter(json_mode=json_mode, command="sync")
+
+    if len(args) != 4:
+        fmt.info("用法说明:")
+        fmt.info("1. 远程中转: python3 deploy_sync.py <源主机> <源路径> <目标组> <目标路径> [--json]")
+        fmt.info("2. 本地分发: python3 deploy_sync.py local <本地路径> <目标组> <目标路径> [--json]")
+        return
+
+    src_host = args[0]
+    src_path = args[1]
+    target_input = args[2]
+    dest_path = args[3]
+
+    if src_host.lower() == "local":
+        fmt.info("模式：本地分发 | 源路径: {}".format(src_path))
+        ips = parse_ips(target_input)
+        local_files = glob.glob(src_path)
+        success_count, failed = dispatch_files(local_files, ips, dest_path)
+        data = {
+            "source": src_path,
+            "target": target_input,
+            "success": success_count,
+            "fail": len(failed),
+            "failed_hosts": [ip for ip, _ in failed],
+        }
+    else:
+        fmt.info("模式：远程中转 | 源主机: {}".format(src_host))
+        rc = parallel_sync(src_host, src_path, target_input, dest_path)
+        data = {
+            "source": src_host,
+            "target": target_input,
+            "success": rc == 0,
+            "fail": rc != 0,
+        }
+
+    fmt.success("同步完成", data=data)
+    fmt.output_result()
+    _report_sync(src_host, src_path, target_input, dest_path, data)
+
+
+if __name__ == "__main__":
+    main()
+
+
+# ============================================================
+# cli.py 唯一路由自注册（评审 #2）：import 时注册；
+# 脚本模式（python3 xxx.py）运行时由 __main__ guard 跳过
+# ============================================================
+if __name__ != "__main__":
+    from common.entrypoint import register_module_entry
+    register_module_entry(
+        command="deploy-sync",
+        module_import="modules.deploy.deploy_sync.deploy_sync",
+    aliases=["sync"],
+        help_text="文件同步分发",
+    )

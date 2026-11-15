@@ -94,7 +94,10 @@ def normalize_paramvalue(value: str) -> Tuple[str, str]:
     if re.match(r"^\d+(?:\|\d+)*$", value):
         return value, "NUM"
     if re.match(r"^[A-Za-z0-9]+(?:\|[A-Za-z0-9]+)*$", value):
-        return value.upper(), "CODE"
+        # OCR 批次八：不做静默大写化——PARAMVALUE 是用户输入的值，
+        # 主机名/路径/混合大小写 ID 是大小写敏感的，悄悄改写后写进库里
+        # 的就是另一个值。确需大写的码值由业务方自行输入大写形式。
+        return value, "CODE"
     return value, "STR"
 
 

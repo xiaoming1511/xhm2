@@ -566,7 +566,15 @@ def _build_summary(tongji_dir: str, day_dir: str, today: str) -> None:
         for line in read_text_auto(tf).splitlines():
             parts = line.strip().split("|")
             if len(parts) >= 4:
-                count, jiekou = int(parts[0]), parts[1]
+                try:
+                    count = int(parts[0])
+                except ValueError:
+                    # OCR 批次八：单行截断/半截写入（如上次进程被杀的残留）
+                    # 不能让整个当日汇总崩溃；跳过并提示。
+                    safe_print("[!] 跳过非法统计行 {}: {!r}".format(
+                        os.path.basename(tf), line[:80]))
+                    continue
+                jiekou = parts[1]
                 if not check_special_rules(jiekou, count):
                     summary_lines.append((parts[3], count, jiekou, parts[2]))
     summary_lines.sort(key=lambda x: x[0])

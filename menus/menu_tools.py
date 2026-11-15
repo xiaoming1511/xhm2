@@ -192,7 +192,10 @@ def collect_task_args(prompts: List[Prompt]) -> Optional[List[str]]:
     for p in prompts:
         if p.ptype == "str":
             v = ask_str(p.label, p.default, example=p.example, required=p.required)
-            out.append(v)
+            # OCR 批次八：可选提示留空时 ask_str 返回 ""，原样追加会让下游
+            # 收到空参数而不是「未提供」，任务侧 default 兜底随之失效。
+            if v or p.required:
+                out.append(v)
         elif p.ptype == "int":
             if not _collect_int(p, out):
                 return None

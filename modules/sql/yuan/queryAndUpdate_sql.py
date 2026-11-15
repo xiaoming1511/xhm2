@@ -182,8 +182,11 @@ def build_update_sql(paramname: str, value_raw: str) -> str:
     """build update sql"""
     sep = _config.SEP
     table = _config.TABLE
-    value_norm, kind = normalize_paramvalue(value_raw)
-    val_expr = value_norm if kind == "NUM" and ("|" not in value_norm) else sql_quote(value_norm)
+    value_norm = normalize_paramvalue(value_raw)[0]
+    # 评审：PARAMVALUE 是字符串列，纯数字不再发裸字面量——MySQL 会隐式
+    # 转换（007 存成 7；超长数字串经 DECIMAL/DOUBLE 丢位）。sql_quote
+    # 本身转义安全，无必要为 NUM 特判。
+    val_expr = sql_quote(value_norm)
     pn = sql_quote(paramname)
     return (
         "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "
@@ -263,6 +266,12 @@ def main() -> None:
             usage()
             raise ValidationError("update 操作需要 3 个参数")
         rows = parse_rows(run_mysql(build_update_sql(paramname, args[2])))
+        if not rows:
+            # 评审：UPDATE 用 -N -s 无输出，尾部 SELECT 空结果是唯一信号
+            # ——空说明 PARAMNAME 不存在（typo），JSON 模式不能再报
+            # 「更新完成」+ 空行列表、非 JSON 模式打 (无数据) 像查询失败。
+            raise ValidationError(
+                "更新失败: PARAMNAME [{}] 不存在（UPDATE 后回读无数据）".format(paramname))
         if json_mode:
             fmt.success("更新完成", data={"rows": rows, "headers": headers})
         else:

@@ -200,7 +200,8 @@ class XhmParser:
 
     def _parse_option(self, remaining: List[str], i: int,
                       short_to_long: Dict[str, str],
-                      known_names: set) -> tuple:
+                      known_names: set,
+                      flag_names: Optional[set] = None) -> tuple:
         """解析单个选项
 
         Args:
@@ -208,9 +209,16 @@ class XhmParser:
             i: 当前索引
             short_to_long: 短选项到长选项的映射
             known_names: 已声明选项名集合
+            flag_names: 不带值的布尔选项名集合（arg_def 约定
+                ``"value": False``；未提供时按"所有选项都带值"处理）
 
         Returns:
-            (key, value, next_index) 元组
+            (key, value, next_index) 元组；声明带值的选项缺值时抛
+            ``ValueError``（由调用方转成 usage 错误）
+
+        评审：原实现不知道选项是否带值，贪婪吞掉下一个非选项 token——
+        ``--verbose server01`` 会把位置参数吸进 verbose；``--name --port``
+        这类"带值选项后跟另一选项"被静默置 True 而不是报缺值。
         """
         arg = remaining[i]
         if arg.startswith("--"):
@@ -219,13 +227,18 @@ class XhmParser:
             short_key = arg[1:]
             key = short_to_long.get(short_key, short_key)
 
-        # 评审 P2-*：允许以 "-" 开头的合法值（如 --days -7 的负数值），
-        # 仅当下一 token 是已知选项名时才视为缺值（value=True）
+        # 布尔选项：不吞任何后续 token
+        if flag_names and key in flag_names:
+            return key, True, i + 1
+
         if i + 1 < len(remaining):
             nxt = remaining[i + 1]
             is_known_option = nxt.startswith("-") and nxt.lstrip("-") in known_names
             if not nxt.startswith("-") or (nxt.startswith("-") and not is_known_option):
                 return key, nxt, i + 2
+            # 带值选项后紧跟另一个已知选项 → 缺值，不能静默置 True
+            raise ValueError("选项 --{} 需要一个值".format(key))
+        # 已到末尾：与旧行为兼容（无法进一步判定），按开关处理
         return key, True, i + 1
 
     def parse_args(self, args: Optional[List[str]] = None) -> ParsedArgs:
@@ -256,6 +269,12 @@ class XhmParser:
         arguments = cmd_def.get("arguments", [])
         short_to_long = self._build_short_to_long(arguments)
         known_names = self._build_known_option_names(arguments)
+        # 值感知（OCR 批次十二）：arg_def 约定 "value": False 为布尔选项
+        flag_names = set()
+        for arg_def in arguments:
+            if arg_def.get("value", True) is False:
+                for name in arg_def.get("args", []):
+                    flag_names.add(name.lstrip("-"))
 
         # 解析参数
         parsed_args = {}
@@ -264,7 +283,12 @@ class XhmParser:
         while i < len(remaining):
             arg = remaining[i]
             if arg.startswith("-"):
-                key, value, i = self._parse_option(remaining, i, short_to_long, known_names)
+                try:
+                    key, value, i = self._parse_option(
+                        remaining, i, short_to_long, known_names, flag_names)
+                except ValueError as exc:
+                    print("[!] {}".format(exc), file=sys.stderr)
+                    return ParsedArgs(command=cmd, args={})
                 if key not in known_names:
                     unknown_options.append(key)
                 parsed_args[key] = value

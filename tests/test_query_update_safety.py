@@ -118,9 +118,17 @@ class BuildSqlTest(unittest.TestCase):
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
 
-    def test_update_num_unquoted(self):
+    def test_update_num_quoted(self):
+        # OCR 批次十二：纯数字此前发裸字面量，但 PARAMVALUE 是字符串列——
+        # MySQL 隐式转换会把 007 存成 7、超长数字串经 DECIMAL/DOUBLE 丢位。
+        # 统一走 sql_quote（转义安全），字面忠实入库。
         sql = Q.build_update_sql("SWITCH_A", "2")
-        self.assertIn("PARAMVALUE = 2 ", sql)
+        self.assertIn("PARAMVALUE = '2'", sql)
+
+    def test_update_leading_zeros_preserved(self):
+        # 前导零不得被隐式转换吃掉
+        sql = Q.build_update_sql("SWITCH_A", "007")
+        self.assertIn("PARAMVALUE = '007'", sql)
 
     def test_update_str_quoted(self):
         sql = Q.build_update_sql("SWITCH_A", "hello world")

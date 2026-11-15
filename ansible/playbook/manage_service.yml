@@ -152,7 +152,9 @@
 
     _nginx:
       bin_path: "/app/nginx"
-      ports: [1087]
+      # OCR 批次三十一（业务确认）：实际监听端口为 1082（原 1087 与
+      # group_vars/nginx.yml 及实际部署不符）
+      ports: [1082]
       start_cmd: "./nginx_start.sh"
       stop_cmd: "./nginx_stop.sh"
       pgrep_pattern: "nginx: [m]aster process"

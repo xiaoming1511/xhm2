@@ -55,14 +55,14 @@ SELECT
     toStartOfFiveMinute(start_time) + INTERVAL 5 MINUTE AS time_bucket_end,
     capability_code,
     count(*) AS total_count,
-    -- 口径说明（评审）：success_count 的码值集合是 fail_count 的超集（多 '0'），
-    -- 即「业务侧已返回应答」而非「业务成功」；chenggonglv = (total - sysfail)/total
-    -- 实际是「系统可用率」（只排除系统级失败，业务失败码 1/2/100/... 计入分子）。
-    -- 若下游需要真实业务成功率，应改为 success_count 只含 '0' 并用
-    -- success_count/total_count——涉及列语义变更，需与 dpzs_temp.py 消费方确认后调整。
+    -- 口径说明（OCR 批次三十一·业务确认定稿）：success_count 的码值集合是
+    -- fail_count 的超集（多 '0'），即「业务侧已返回应答」；chenggonglv =
+    -- (total - sysfail)/total 是「系统成功率」（只排除系统级失败，业务失败码
+    -- 1/2/100/... 计入分子）。用户已确认这就是期望语义，第二条 SQL
+    -- （hsh_ato_log 维度）已按同一公式统一，列名与列序不变。
     -- OCR 批次二十八（仅备注，不改口径）：success/fail/sysfail 三个 countIf 的
     -- ret_code 码值集合在一条 SQL 里重复出现三次，后续增删码值时极易漏改导致
-    -- 统计口径互相矛盾；如需消除重复（CTE/标记列方案）须与消费方确认口径后另行修改。
+    -- 统计口径互相矛盾；如需消除重复（CTE/标记列方案）另行修改。
     countIf(ret_code IN ('0', '1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS success_count,
     round((total_count - sysfail_count) * 1.0 / nullIf(total_count, 0), 4) AS chenggonglv,
     countIf(ret_code IN ('1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS fail_count,
@@ -100,11 +100,15 @@ SELECT
     toStartOfFiveMinute(start_time) + INTERVAL 5 MINUTE AS time_bucket_end,
     api AS capability_code,
     count(*) AS total_count,
-    countIf(http_status = 200) AS success_count,
-    -- 与第一条对齐：nullIf 防 0 除、保留 4 位小数
-    round(countIf(http_status = 200) * 1.0 / nullIf(count(*), 0), 4) AS chenggonglv,
-    countIf(http_status != 200) AS fail_count,
-    countIf(http_status >= 500 AND http_status < 600) AS sysfail_count
+    -- OCR 批次三十一（业务确认）：与第一条 SQL 统一口径为「系统成功率」——
+    -- success = 业务侧已返回应答（total - 系统级失败），业务失败（非 200
+    -- 且非 5xx，如 4xx 业务拒绝）计入分子；sysfail 仅含 5xx 与空值。
+    -- 与第一条 SQL（ret_code 维度）公式完全对齐：
+    --   chenggonglv = (total - sysfail) / total
+    countIf(http_status IS NOT NULL AND (http_status < 500 OR http_status >= 600)) AS success_count,
+    round((count(*) - countIf((http_status >= 500 AND http_status < 600) OR http_status IS NULL)) * 1.0 / nullIf(count(*), 0), 4) AS chenggonglv,
+    countIf(http_status != 200 AND (http_status < 500 OR http_status >= 600)) AS fail_count,
+    countIf((http_status >= 500 AND http_status < 600) OR http_status IS NULL) AS sysfail_count
 FROM hsh_ato_log_distributed
 WHERE
     api IN ('face_match_b64', 'ocr_idcard_b64')

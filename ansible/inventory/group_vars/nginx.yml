@@ -1,6 +1,8 @@
 deploy_base: /app/nginx
 log_base: /logs/nginx1087
-ports: 1082
+# OCR 批次三十一（业务确认）：实际监听端口是 1082（原标量写法会被
+# manage_service.yml 的 loop/length/join 过滤器拒绝，且与 _nginx.ports 不一致）
+ports: [1082]
 start_script_name: nginx_start.sh
 
 process_match: exact

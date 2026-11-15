@@ -270,6 +270,15 @@ dpzs:
   config_ini: config.ini
   collect:
     config_ini: collect.ini
+  # OCR 批次三十一（业务确认）：报表推送渠道从 config.ini [PUSH] 收敛到框架
+  # 配置——生产 IP/用户/目录统一进 framework.yaml。config.ini [PUSH] 仍作
+  # 兜底（framework 未配 push 节时回退）；两处都配置时以 framework 为准。
+  push:
+    local_dir: /home/itm6/asiainfo/data31
+    remote_host: 10.108.131.97
+    remote_user: itm6
+    remote_dir: /data/bsm_dashboard/yx
+    file_mode: "644"
 
 # --- 文件存在性监控（check_files 模块，评审 P2-17：路径收敛到配置源） ---
 check_files:

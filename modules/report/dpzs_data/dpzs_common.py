@@ -111,17 +111,36 @@ def resolve_path(path: str) -> str:
     return os.path.join(get_repo_root(), path)
 
 
+def _framework_push_cfg() -> dict:
+    """读取 framework.yaml ``dpzs.push``（OCR 批次三十一）。
+
+    生产 IP/用户/目录已从 config.ini [PUSH] 收敛到框架配置；framework
+    未配置 push 节时返回空 dict，由调用方回退 config.ini。
+    """
+    try:
+        from common.framework_config import get as fc_get
+        push = fc_get("dpzs", "push")
+        if isinstance(push, dict):
+            return {k: str(v).strip() if v is not None else ""
+                    for k, v in push.items()}
+    except Exception as exc:
+        safe_print("[!] 警告: 读取 framework.yaml dpzs.push 失败（{}），回退 config.ini [PUSH]".format(exc))
+    return {}
+
+
 def build_push_manager(config) -> PushManager:
-    """根据 config.ini [PUSH] 段构建推送管理器。
+    """根据 framework.yaml ``dpzs.push``（优先）或 config.ini [PUSH] 构建推送管理器。
 
     配置项：
       local_dir   - 本地推送目录
       remote_host - 远程主机 IP
       remote_user - 远程 SSH 用户（可选，默认使用框架配置的 ssh_user）
       remote_dir  - 远程推送目录
-      file_mode   - 文件权限（八进制字符串，如 "755"）
+      file_mode   - 文件权限（八进制字符串，如 "644"）
     """
-    push_cfg = dict(config.items('PUSH')) if config.has_section('PUSH') else {}
+    push_cfg = _framework_push_cfg()
+    if not push_cfg:
+        push_cfg = dict(config.items('PUSH')) if config.has_section('PUSH') else {}
     local_dir = push_cfg.get('local_dir', '').strip()
     remote_host = push_cfg.get('remote_host', '').strip()
     remote_user = push_cfg.get('remote_user', '').strip()

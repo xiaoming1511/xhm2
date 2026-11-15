@@ -126,8 +126,16 @@ def _run_playbook(sub: str, extra_vars: Dict[str, object]) -> int:
     cmd: List[str] = [binary, playbook]
 
     inventory = get_inventory_file()
-    if os.path.exists(inventory):
-        cmd.extend(["-i", inventory])
+    # OCR 批次二十七：清单文件不存在时原先静默不带 -i，ansible 会回落到
+    # /etc/ansible/hosts——默认清单里恰好有同名组（如 jar_a）时，playbook
+    # 就在非预期主机上执行（cmd/clean/archive 属破坏性操作，尤为危险）。
+    # 缺清单属于配置错误，显式报错退出而不是降级。
+    if not os.path.isfile(inventory):
+        sys.stderr.write(
+            "[!] 清单文件不存在: {}（检查 framework.yaml inventory.base_path）\n".format(
+                inventory))
+        return 1
+    cmd.extend(["-i", inventory])
 
     cmd.extend(["-e", json.dumps(extra_vars, ensure_ascii=False)])
 
@@ -152,7 +160,13 @@ def _run_playbook(sub: str, extra_vars: Dict[str, object]) -> int:
     if sys.stdout.isatty():
         env.setdefault("ANSIBLE_FORCE_COLOR", "1")
     # 评审 L2：streaming 现在支持超时，避免 playbook 挂死永久阻塞
-    timeout = int(get_config("defaults", "playbook_timeout", 600))
+    # OCR 批次二十七：playbook_timeout 配空值（None）或带单位字符串时
+    # int() 裸抛 TypeError/ValueError，把一次远程操作变成 traceback。
+    # 与 common/ansible_ops._playbook_timeout 同口径：异常一律回 600。
+    try:
+        timeout = int(get_config("defaults", "playbook_timeout", 600) or 600)
+    except (TypeError, ValueError):
+        timeout = 600
     return run_command_streaming(cmd, env=env, timeout=timeout)
 
 

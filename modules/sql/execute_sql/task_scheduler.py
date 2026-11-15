@@ -84,13 +84,23 @@ def should_run_task(config_path, task_key, cron_minutes):
 
     with _STATE_LOCK:
         state = _load_state(config_path)
-        last_run_str = state.get(task_key, {}).get("last_run", "")
+        # OCR 批次二十七：状态文件若含旧格式/手修条目（如
+        # {"<task_key>": "2026-01-01 00:00:00"}），get 返回 str 而非 dict，
+        # 链式 .get 会 AttributeError 打断整个任务运行。非 dict 条目按
+        # 「从未执行」处理，重新跑一次即可。
+        entry = state.get(task_key)
+        last_run_str = entry.get("last_run", "") if isinstance(entry, dict) else ""
     if not last_run_str:
         return True
 
     try:
         last_run = datetime.strptime(last_run_str, "%Y-%m-%d %H:%M:%S")
         elapsed = (datetime.now() - last_run).total_seconds() / 60.0
+        if elapsed < 0:
+            # OCR 批次二十七：last_run 在未来（NTP 校时/跨机器拷贝状态文件）
+            # 时 elapsed 为负，原实现会静默跳过任务直到墙钟追上（可达数小时）。
+            # 未来时间戳视为「到期应执行」。
+            return True
         return elapsed >= cron_minutes
     except ValueError:
         return True

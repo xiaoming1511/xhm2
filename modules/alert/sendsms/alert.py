@@ -7,6 +7,7 @@ import contextlib
 import glob
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -195,22 +196,40 @@ def load_config(config_path: Optional[str]) -> Dict[str, Any]:
 _IDENTITY_FIELDS = ("app_name", "name", "ip", "api")
 
 
-def _alert_identity(data_context: Dict[str, Any]) -> str:
+def _alert_identity(data_context: Dict[str, Any],
+                    rule: Optional[Dict[str, Any]] = None) -> str:
     """提取「谁出问题了」的身份标识，作为去重键的一部分。
 
     Args:
         data_context: 单行日志解析后的字段字典
+        rule: 规则配置（OCR 批次二十七：支持 rule.identity_fields 覆盖默认字段）
 
     Returns:
-        形如 ``HSH_MAINORDER_D|jara1`` 的标识；全缺失时返回 ``-``
+        形如 ``HSH_MAINORDER_D|jara1`` 的标识；全缺失时以去除时间戳后的
+        日志行稳定片段兜底（不再恒为 ``-``，避免不同对象共用去重键互吞告警）
     """
+    # OCR 批次二十七：身份字段支持从规则配置读取（identity_fields 列表），
+    # 未配置时沿用默认优先级字段。
+    fields = None
+    if isinstance(rule, dict):
+        fields = rule.get("identity_fields")
+    if not isinstance(fields, (list, tuple)) or not fields:
+        fields = _IDENTITY_FIELDS
     parts: List[str] = []
-    for field in _IDENTITY_FIELDS:
+    for field in fields:
         value = data_context.get(field)
         text = str(value).strip() if value is not None else ""
         if text and text not in parts:
             parts.append(text)
-    return "|".join(parts) or "-"
+    if parts:
+        return "|".join(parts)
+    # OCR 批次二十七：身份字段全缺失时以日志行（去除前导时间戳）兜底，
+    # 使不同日志对象得到不同去重键，而不是全部共用 "-"。
+    raw = str(data_context.get("raw_line") or "").strip()
+    stripped = re.sub(
+        r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\s*|^\d{12,14}\s*",
+        "", raw).strip()
+    return stripped[:80] or "-"
 
 
 _OPS = {
@@ -231,7 +250,13 @@ def check_condition(actual_value: Any, operator: str, threshold: Any) -> bool:
     except (ValueError, TypeError):
         val = str(actual_value)
         thresh = str(threshold)
-    return bool(_OPS.get(operator, lambda a, b: False)(val, thresh))
+    # OCR 批次二十七：未识别的运算符（配置笔误，如 "=" / "=>"）静默恒 False
+    # 会让规则永远不触发且无人知晓，至少打一条告警便于发现配置错误。
+    op = _OPS.get(operator)
+    if op is None:
+        safe_print("[!] 未识别的比较运算符: {!r}，该条件恒为 False，请检查规则配置".format(operator))
+        return False
+    return bool(op(val, thresh))
 
 
 def _safe_gbk(value: str) -> bytes:
@@ -423,7 +448,7 @@ def _process_line(
         # 周期去重（2026-09-05）：同一监控周期内同一「对象 + 异常值」只发 1 条，
         # 监控文件更新推进周期后再次放行（故障持续=每周期 1 条心跳短信）。
         # 评审 P1-1：键里必须带身份，否则多个应用同时异常会被并成 1 条。
-        identity = _alert_identity(data_context)
+        identity = _alert_identity(data_context, rule)
         dedup_key = "{}:{}:{}".format(rule_name, identity, str(actual_value))
         allowed, reason = _edge_decision(dedup_key, now_ts)
         if not allowed:
@@ -453,7 +478,7 @@ def _process_line(
 # ============================================================
 
 def _parse_data_file(data_file: str, config: Dict[str, Any], rule: Dict[str, Any],
-                     template: Dict[str, Any], rule_name: str,
+                     template: str, rule_name: str,
                      cached_dt_fmt: Optional[str],
                      content_valid_sec: float,
                      now_ts: float) -> Optional[str]:

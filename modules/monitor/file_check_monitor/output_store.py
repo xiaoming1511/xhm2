@@ -33,6 +33,13 @@ def write_results(rows: List[Dict[str, Any]], date_str: str) -> str:
         rows: 结果行
         date_str: 归档日期（%Y%m%d）
     """
+    # OCR 批次二十七：date_str 直接拼进文件名且未校验格式——本模块清理逻辑
+    # （_FILE_NAME_RE）只识别严格 file_check_YYYYMMDD.txt，调用方传入其他
+    # 格式（含路径分隔符/通配符）会产生既不被回收也破坏 alert glob 约定的
+    # 文件，还有路径遍历风险。写入前强制校验 8 位数字。
+    if not (isinstance(date_str, str) and re.match(r"^\d{8}$", date_str)):
+        raise ValueError(
+            "date_str 必须是 8 位数字（%Y%m%d），当前: {!r}".format(date_str))
     from modules.monitor.file_check_monitor.config import OUTPUT_DIR
 
     ensure_dir(str(OUTPUT_DIR))
@@ -60,7 +67,10 @@ def prune_outputs(keep_days: Any) -> None:
     if days <= 0:
         return
 
-    cutoff = datetime.now() - timedelta(days=days)
+    # OCR 批次二十七：改用日期比较。原实现 cutoff 带时间分量而 stamp 是当日
+    # 00:00，按完整时间戳比较等价于多删一天的文件；且 check_files 按「昨天」
+    # 归档，keep_days=1 时刚写入的昨天文件会立刻被删掉，alert 永远读不到。
+    cutoff_date = (datetime.now() - timedelta(days=days)).date()
     for path in glob_mod.glob(os.path.join(str(OUTPUT_DIR), "file_check_*.txt")):
         match = _FILE_NAME_RE.match(os.path.basename(path))
         if not match:
@@ -69,7 +79,7 @@ def prune_outputs(keep_days: Any) -> None:
             stamp = datetime.strptime(match.group(1), "%Y%m%d")
         except ValueError:
             continue
-        if stamp >= cutoff:
+        if stamp.date() >= cutoff_date:
             continue
         with contextlib.suppress(OSError):
             os.remove(path)

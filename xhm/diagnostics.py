@@ -18,14 +18,22 @@ def _describe_ansible_bin(kind: str) -> str:
     配置不动；这里把 realpath 打出来，才能一眼看出当前指向哪个版本。
     """
     import os
+    import shutil
 
-    from common.ansible_ops import get_ansible_bin
+    from common.ansible_ops import get_ansible_bin, is_executable
 
     name = get_ansible_bin(kind)
-    if not os.path.isfile(name):
+    # OCR 批次二十七：get_ansible_bin 回退 PATH 默认时返回裸命令名（如
+    # ansible-playbook），对裸名调 os.path.isfile 会相对 cwd 解析、几乎必然
+    # False，把实际可用的 ansible 误报成「(未找到)」，破坏本函数「从输出
+    # 反查加载的是谁」的目的。复用 is_executable 判定；裸名经 shutil.which
+    # 解析出绝对路径后再取 realpath（isfile 也不校验可执行权限）。
+    if not is_executable(name):
         return "{} (未找到)".format(name)
-    real = os.path.realpath(name)
-    return "{} -> {}".format(name, real) if real != name else name
+    resolved = name if os.path.isabs(name) or os.sep in name \
+        else (shutil.which(name) or name)
+    real = os.path.realpath(resolved)
+    return "{} -> {}".format(name, real) if real != resolved else name
 
 
 def collect_resolved_paths() -> List[Tuple[str, str]]:

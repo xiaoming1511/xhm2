@@ -103,17 +103,30 @@ def normalize_paramvalue(value: str) -> Tuple[str, str]:
     return value, "STR"
 
 
+def _sanitize_col(col_expr: str, sep_literal: str) -> str:
+    """把输出列中出现的分隔符替换成空格，防止数据本身含 SEP 时列错位。
+
+    OCR 批次二十七：值/描述里合法地含 SEP（默认 ``|~|``）时，CONCAT 输出
+    会被 parse_rows 拆出超过 3 列——print_table 静默截掉多余单元格，
+    JSON 消费方拿到错位数据。写出前统一清洗。
+    """
+    return "REPLACE({}, {}, ' ')".format(col_expr, sep_literal)
+
+
 def build_query_sql(paramname: str) -> str:
     """build query sql"""
     from modules.sql.config import SEP, TABLE
     pn = sql_quote(paramname)
+    sep_lit = sql_quote(SEP)
     return (
-        "SELECT CONCAT(IFNULL(PARAMNAME, ''), '{}', IFNULL(PARAMDESC, ''), "
-        "'{}', IFNULL(PARAMVALUE, '')) FROM {} WHERE PARAMNAME = {};".format(
-            SEP,
-            SEP,
-            TABLE,
-            pn,
+        "SELECT CONCAT({name_col}, '{sep}', {desc_col}, "
+        "'{sep}', {value_col}) FROM {table} WHERE PARAMNAME = {pn};".format(
+            name_col=_sanitize_col("IFNULL(PARAMNAME, '')", sep_lit),
+            desc_col=_sanitize_col("IFNULL(PARAMDESC, '')", sep_lit),
+            value_col=_sanitize_col("IFNULL(PARAMVALUE, '')", sep_lit),
+            sep=SEP,
+            table=TABLE,
+            pn=pn,
         )
     )
 
@@ -129,13 +142,17 @@ def build_update_sql(paramname: str, value_raw: str) -> str:
     # parse_rows 静默丢弃，已有参数显示成 (无数据)、update 看起来空转。
     val_expr = sql_quote(value_norm)
     pn = sql_quote(paramname)
+    sep_lit = sql_quote(SEP)
     return (
         "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "
         "COMMIT; "
-        "SELECT CONCAT(IFNULL(PARAMNAME, ''), '{sep}', IFNULL(PARAMDESC, ''), "
-        "'{sep}', IFNULL(PARAMVALUE, '')) "
+        "SELECT CONCAT({name_col}, '{sep}', {desc_col}, "
+        "'{sep}', {value_col}) "
         "FROM {table} WHERE PARAMNAME = {param};"
-    ).format(table=TABLE, value=val_expr, param=pn, sep=SEP)
+    ).format(table=TABLE, value=val_expr, param=pn, sep=SEP,
+             name_col=_sanitize_col("IFNULL(PARAMNAME, '')", sep_lit),
+             desc_col=_sanitize_col("IFNULL(PARAMDESC, '')", sep_lit),
+             value_col=_sanitize_col("IFNULL(PARAMVALUE, '')", sep_lit))
 
 
 def _pad(text: str, width: int) -> str:

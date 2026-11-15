@@ -22,8 +22,14 @@ from common.utils import read_text_auto, safe_print
 
 
 def load_config(config_path: str) -> configparser.ConfigParser:
-    """加载 config.ini（GBK 优先，自动回退其他编码）。"""
-    config = configparser.ConfigParser()
+    """加载 config.ini（GBK 优先，自动回退其他编码）。
+
+    OCR 批次二十七：关闭 BasicInterpolation——默认插值下 [PUSH]/[OUTPUT]
+    等段里含 ``%`` 的值（路径/URL）会让 ``config.items(...)`` 抛
+    InterpolationSyntaxError。与 dpzs_collect._load_collect_profiles 的
+    interpolation=None 保持一致。
+    """
+    config = configparser.ConfigParser(interpolation=None)
     config.read_string(read_text_auto(
         config_path, encodings=("gbk", "utf-8", "gb18030", "latin-1")))
     return config
@@ -46,10 +52,12 @@ def get_host_info():
     if configured:
         return hostname, str(configured)
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.connect(('8.8.8.8', 80))
-        ip_addr = sock.getsockname()[0]
-        sock.close()
+        # OCR 批次二十七：改用 with 上下文管理——connect 抛 OSError（如内网
+        # 无法路由到 8.8.8.8，正是本回退针对的场景）时原实现不关闭 socket，
+        # 每次调用泄漏一个文件描述符。
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(('8.8.8.8', 80))
+            ip_addr = sock.getsockname()[0]
     except OSError:
         ip_addr = "127.0.0.1"
     return hostname, ip_addr

@@ -354,7 +354,18 @@ def _prepare_dump(index: int, task: Dict[str, Any], time_params: Dict[str, str],
                   label: str) -> Optional[Dict[str, Any]]:
     """准备 dump 任务：校验表名、输出路径。"""
     _, final_output_path = _render_task_values(index, task, time_params)
-    tables = task.get("tables", [])
+    # OCR 批次二十七：tables 先规范化并强制校验为字符串数组——裸字符串
+    # "t1,t2" 会被逐字符迭代（validate_table_names 按元素正则匹配、
+    # ", ".join("t1") 得到 "t, 1"），int/None 元素则直接抛 TypeError 且
+    # 报错里没有任务号。配置写错时在准备阶段给出明确错误。
+    tables = task.get("tables") or []
+    if isinstance(tables, str):
+        tables = [tables]
+    if not isinstance(tables, (list, tuple)) or not all(
+            isinstance(t, str) for t in tables):
+        safe_print("[!] {} 配置错误: tables 必须是字符串数组（当前: {!r}）".format(
+            label, task.get("tables")))
+        return None
     if not validate_table_names(tables, label):
         return None
     # 库名会作为位置参数传给 mysqldump，必须先于执行校验（评审 P1-2）

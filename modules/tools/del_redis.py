@@ -164,18 +164,20 @@ def get_password(ip_num: str = "") -> str:
 
 
 def _resolve_cli_candidates(deploy_base: str) -> str:
-    """按顺序探测 redis-cli 路径并回退（_get_redis_config 辅助）。
+    """派生 redis-cli 路径（_get_redis_config 辅助）。
+
+    OCR 批次二十七：删除本地 ``os.path.exists`` 探测——被探测的是**控制机**
+    文件系统，而该路径最终在**远端 Redis 节点**上执行，探测结果只取决于
+    运维本机是否恰好有该目录，毫无意义还引入遍历风险。改为直接派生约定
+    路径（bin 优先语义保留为固定顺序），路径是否存在由远端 ``sh -s`` 执行
+    时判定，失败会作为 redis-cli 调用错误显式暴露。
 
     Args:
         deploy_base: Redis 部署根目录
 
     Returns:
-        探测到的路径或回退路径
+        派生的远端 redis-cli 路径
     """
-    for sub in ("bin", "src"):
-        candidate = "{}/{}/redis-cli".format(deploy_base.rstrip("/"), sub)
-        if os.path.exists(candidate):
-            return candidate
     return "{}/bin/redis-cli".format(deploy_base.rstrip("/"))
 
 
@@ -184,9 +186,9 @@ def _get_redis_config() -> Tuple[int, str]:
     从 Ansible inventory 的 redis group_vars 读取端口和 redis-cli 路径。
 
     读取 redis group_vars 的 ports 列表第一个端口。
-    redis-cli 路径优先使用 redis_cli_path（若配置），否则按以下顺序探测：
-      {deploy_base}/bin/redis-cli → {deploy_base}/src/redis-cli
-    都不存在时回退到 _DEFAULT_REDIS_CLI_PATH。
+    redis-cli 路径优先使用 redis_cli_path（若配置），否则按
+    {deploy_base}/bin/redis-cli 派生（OCR 批次二十七：不再做本地探测——
+    路径有效性由远端节点执行时判定）。
 
     Returns:
         (端口, redis-cli 完整路径) 二元组。
@@ -473,7 +475,7 @@ def _process_single_node(ip_num: str, idx: int, total: int,
         safe_print(
             "[!] 节点 {0}({1}) Redis 认证失败：当前口令与该节点不匹配。\n"
             "    排查：1) 用 XHM_REDIS_PASSWORD_{0}='<该节点明文口令>' 单独覆盖后重跑；\n"
-            "         2) 与节点 1({2}) 对比上面的口令指纹，确认是否两节点口令不同。".format(
+            "         2) 与节点 1({2}) 对比上面打印的「口令来源/长度」，确认是否两节点口令不同。".format(
                 ip_num, node_ip, IP_MAP.get("1", "?"))
         )
         return False

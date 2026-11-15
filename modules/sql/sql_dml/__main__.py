@@ -490,8 +490,11 @@ def main() -> None:
     if not files:
         raise ValidationError("未找到 SQL 文件")
 
-    # 进程锁（以第一个路径为资源标识）
-    lock_resource = args.paths[0]
+    # 进程锁（OCR 批次二十七：以审计日志所在目录为锁资源）——原实现按
+    # args.paths[0] 的 realpath 加锁，但审计日志按第一个采集文件的目录
+    # 落盘：`dir/` 与 `dir/a.sql` 两次调用会拿到不同的锁却写同一个
+    # sql_dml.log，可能并发执行同一 DML 文件。锁与共享资源对齐。
+    lock_resource = os.path.dirname(os.path.abspath(files[0]))
     lock_file = acquire_lock(lock_resource, lock_prefix="sql_dml_")
     if lock_file is None:
         raise ValidationError("无法获取进程锁，另一进程正在执行")
@@ -503,8 +506,10 @@ def main() -> None:
         "charset": args.charset,
     }
 
-    # 审计日志路径（与第一个 SQL 文件同目录，或当前目录）
-    log_dir = os.path.dirname(os.path.abspath(files[0])) if files else os.getcwd()
+    # 审计日志路径（与第一个 SQL 文件同目录）
+    # OCR 批次二十七：删除不可达的 else os.getcwd() 分支——files 上面已
+    # 校验非空（否则已 raise ValidationError），保留死分支会掩盖真实 bug。
+    log_dir = os.path.dirname(os.path.abspath(files[0]))
     log_path = os.path.join(log_dir, "sql_dml.log")
     batch_id = uuid.uuid4().hex[:12]
 

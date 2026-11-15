@@ -21,8 +21,15 @@ import os
 import sys
 
 # 仓库根（xhm/ 的父目录），业务目录所在位置
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# OCR 批次二十七：realpath 归一化——abspath 不解析软链，经符号链接导入
+# （bin/xhm 软链到发布目录 / venv editable install）时 _ROOT 是链接路径，
+# `from common.X import ...` 可能失败，且仓库根会以两种拼写重复进 sys.path
+# （下面的字符串比较守卫抓不住这种情况）。
+_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _ROOT not in sys.path:
-    sys.path.insert(0, _ROOT)
+    # OCR 批次二十七：append 而非 insert(0)——插在最前会让仓库根目录里的
+    # modules/、common/ 等遮蔽同名标准库/第三方包；common 不是标准库名，
+    # append 同样保证绝对导入生效且无遮蔽风险。
+    sys.path.append(_ROOT)
 
 __all__ = ["_ROOT"]

@@ -122,10 +122,16 @@ def _get_user_choice() -> Optional[str]:
     safe_print("         统一服务管理工具")
     safe_print("=" * 45)
     safe_print("1. 启动 (start) | 2. 停止 (stop) | 3. 状态 (status) | 4. 退出")
-    choice = input("请选择 (1-4): ").strip()
-    if choice == "4":
-        return None
-    return {"1": "start", "2": "stop", "3": "status"}.get(choice)
+    # OCR 批次二十七：无效选项（如误输 5）原先返回 None，调用方把 None
+    # 当作「退出」而终止整个交互会话。循环重试，只有显式选 4 才退出。
+    actions = {"1": "start", "2": "stop", "3": "status"}
+    while True:
+        choice = input("请选择 (1-4): ").strip()
+        if choice == "4":
+            return None
+        if choice in actions:
+            return actions[choice]
+        safe_print("[!] 无效选项，请输入 1-4")
 
 
 def _get_service_input() -> str:
@@ -226,23 +232,30 @@ def _run_batch_mode(args: argparse.Namespace, formatter: Any,
         args.cluster,
         batch_mode=True,
     )
-    formatter.success(
-        "执行结果",
-        data={
-            "service": args.service,
-            "action": args.action,
-            "target": target or args.cluster or "all",
-            "success": ok,
-            "output": output[:500] if output else "",
-        },
-    )
-    # 启停失败必须非零退出：原实现无论 ok 都走 success()，退出码恒为 0，
-    # 批量脚本 `xhm manage-service ... && 下一步` 会在服务没起来的情况下继续。
+    # OCR 批次二十七：失败分支不再调用 formatter.success()——原实现无论
+    # ok 都先走 success()（文本模式打 "[+] 执行结果" 的成功标记），且
+    # data 载荷只在 JSON 模式可见，文本模式没有任何诊断。失败改走
+    # error 通道并在文本模式显式输出 ansible 输出。
+    payload = {
+        "service": args.service,
+        "action": args.action,
+        "target": target or args.cluster or "all",
+        "success": ok,
+        "output": output[:500] if output else "",
+    }
     if not ok:
         message = "{} {} 执行失败".format(args.service, args.action)
         formatter.add_error(message)
         if not getattr(formatter, "json_mode", False):
             _sys.stderr.write("[-] {}\n".format(message))
+            if output:
+                _sys.stderr.write("{}\n".format(output[:500]))
+        else:
+            formatter.set_data(payload)
+    else:
+        formatter.success("执行结果", data=payload)
+    # 启停失败必须非零退出：原实现无论 ok 都走 success()，退出码恒为 0，
+    # 批量脚本 `xhm manage-service ... && 下一步` 会在服务没起来的情况下继续。
     exit_code = formatter.output_result()
     if exit_code:
         _sys.exit(exit_code)
@@ -266,7 +279,14 @@ def _run_interactive_mode(inventory_data: dict) -> None:
             normalized_target = (
                 parse_target_input(target, inventory_data) if target else None
             )
-            _execute_ansible(service, action, normalized_target)
+            # OCR 批次二十七：交互模式下 _execute_ansible 不打 ansible 的
+            # stdout/stderr，结果被丢弃后运维什么都看不到、启停失败完全静默。
+            # 显式呈现输出并标记失败。
+            ok, output = _execute_ansible(service, action, normalized_target)
+            if output:
+                safe_print(output)
+            if not ok:
+                safe_print("[!] {} {} 执行失败".format(service, action))
 
             if input("\n回车继续，输入 q 退出: ").strip().lower() == "q":
                 break

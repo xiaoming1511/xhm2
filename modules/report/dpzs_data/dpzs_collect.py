@@ -137,14 +137,17 @@ def _parse_field_time(raw: str) -> Optional[str]:
     text = _strip_quotes(str(raw or "").strip())
     if not text:
         return None
+    # OCR 批次二十七：14 位数字快路径放在 strptime 循环之前——正常化的
+    # YYYYMMDDHHMMSS 列原先要先经历 5 次抛异常的解析尝试，大监控导出文件
+    # 上这是逐行的主要开销。
+    if len(text) == 14 and text.isdigit():
+        return text
     for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y/%m/%d %H:%M:%S',
                 '%Y/%m/%d %H:%M', '%Y-%m-%d'):
         try:
             return datetime.datetime.strptime(text, fmt).strftime('%Y%m%d%H%M%S')
         except ValueError:
             continue
-    if len(text) == 14 and text.isdigit():
-        return text
     return None
 
 
@@ -187,8 +190,14 @@ def _load_collect_profiles(path: str) -> Tuple[Dict[str, str], Dict[str, Dict[st
 
     collect_cfg: Dict[str, str] = {}
     if parser.has_section("COLLECT"):
+        # OCR 批次二十七：parser.items("COLLECT") 已合并 [DEFAULT]，但原过滤
+        # 会把「在 [COLLECT] 里显式覆盖过的同名键」也丢掉——共享 filename/enabled
+        # 在 [DEFAULT] 定义、[COLLECT] 重新赋值时，覆盖值被静默丢弃（collect_cfg
+        # 变空/全局 filename 失效）。只排除未被段内覆盖的 DEFAULT 继承键。
+        section_own = parser._sections.get("COLLECT", {})
         collect_cfg = {k: (v or "").strip()
-                       for k, v in parser.items("COLLECT") if k not in parser.defaults()}
+                       for k, v in parser.items("COLLECT")
+                       if k not in parser.defaults() or k in section_own}
 
     jobs: Dict[str, Dict[str, str]] = {}
     renames: Dict[str, Dict[str, str]] = {}
@@ -383,11 +392,22 @@ def _build_collect_filename(template: str, h_name: str, h_ip: str, ts_min: str, 
 
 
 def _write_format_collect(rows: List[str], file_name: str, output_dir: str = "") -> str:
-    """写出采集指标文件（``file_name`` 由 ``_build_collect_filename`` 按模板拼装），返回文件路径。"""
+    """写出采集指标文件（``file_name`` 由 ``_build_collect_filename`` 按模板拼装），返回文件路径。
+
+    OCR 批次二十七：编码不再写死 gbk，改用 write_text 默认的项目可配置编码
+    （common.utils._output_encoding，读 framework.yaml logging.output_encoding）。
+    采集内容来自任意源文件，GBK 之外的字符原先会在这里抛裸的
+    UnicodeEncodeError 且已写盘的任务文件不推送；现在统一转成
+    ValidationError，与其他数据异常的报错契约一致。
+    """
     file_path = os.path.join(output_dir, file_name) if output_dir else file_name
     if output_dir:
         ensure_dir(output_dir)
-    write_text(file_path, "".join(rows), encoding="gbk")
+    try:
+        write_text(file_path, "".join(rows))
+    except UnicodeEncodeError as exc:
+        from common.exceptions import ValidationError
+        raise ValidationError("生成采集文件失败（{}）: {}".format(file_path, exc)) from exc
     safe_print("已生成采集指标文件: " + file_path)
     return file_path
 
@@ -420,12 +440,17 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
         safe_print("[!] 警告: 未找到采集配置文件 {}，按命令行参数执行单次采集".format(prof_path))
         jobs = {"cli": {}}
     else:
-        safe_print("[!] 错误: 未找到采集配置文件 {}，且未通过命令行指定 --src-file/--fields".format(prof_path))
-        return
+        # OCR 批次二十七：配置/选择类失败原先只打一行就 return，脚本 exit 0、
+        # 无文件无推送——cron 无法与成功采集区分，且与同流程其他失败路径
+        # （源文件缺失、行数据异常抛 ValidationError）的报错契约不一致。
+        # 统一改为抛 ValidationError，让调度器立刻感知失败。
+        from common.exceptions import ValidationError
+        raise ValidationError(
+            "未找到采集配置文件 {}，且未通过命令行指定 --src-file/--fields".format(prof_path))
 
     if not jobs:
-        safe_print("[!] 错误: 采集配置文件中没有任何任务段（[任务名]）")
-        return
+        from common.exceptions import ValidationError
+        raise ValidationError("采集配置文件中没有任何任务段（[任务名]）: {}".format(located))
 
     enabled = [s.strip() for s in (collect_cfg.get("enabled") or "").split(",") if s.strip()]
 
@@ -437,8 +462,9 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
     # 选择要执行的任务
     if profile:
         if profile not in jobs:
-            safe_print("[!] 错误: 任务不存在: {}（可选: {}）".format(profile, ", ".join(jobs.keys())))
-            return
+            # OCR 批次二十七：选择失败不再静默 return（exit 0），见上方说明
+            from common.exceptions import ValidationError
+            raise ValidationError("任务不存在: {}（可选: {}）".format(profile, ", ".join(jobs.keys())))
         selected = [profile]
     elif enabled:
         selected = [n for n in enabled if n in jobs]
@@ -448,8 +474,9 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
     else:
         selected = list(jobs.keys())
     if not selected:
-        safe_print("[!] 错误: 没有可执行的任务")
-        return
+        # OCR 批次二十七：无可执行任务同样明确失败（exit 0 会让 cron 误判成功）
+        from common.exceptions import ValidationError
+        raise ValidationError("没有可执行的任务（enabled 配置与任务段不匹配或全部为空）")
 
     # 文件名时间戳取「脚本实际执行时间」（与旧 --csv 行为一致）；
     # 行内末段的时间戳仍取自源数据的时间列，两者用途不同。
@@ -508,8 +535,9 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
         generated.append(_write_format_collect(rows, file_name, output_dir=out_dir))
 
     if not generated:
-        safe_print("[!] 警告: 所选任务均未产出数据，未生成文件")
-        return
+        # OCR 批次二十七：零产出原先静默返回 exit 0，cron 无法区分失败
+        from common.exceptions import ValidationError
+        raise ValidationError("所选任务均未产出数据，未生成任何采集文件")
 
     safe_print("[*] 采集汇总: 任务 {} / {} 个文件 / {} 行".format(
         ",".join(selected), len(generated), total_rows))

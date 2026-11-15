@@ -82,16 +82,24 @@ _AFFECTED_PATTERN_2 = re.compile(r'Records:\s+(\d+)', re.IGNORECASE)
 # [EXTENSION]: 新增数据库客户端输出格式时，添加新的 _AFFECTED_PATTERN 正则
 # 使用方式: 定义新的 _AFFECTED_PATTERN_N 并在 parse_affected_rows 中添加匹配逻辑
 def parse_affected_rows(stdout: str, stderr: str) -> int:
-    """从 mysql 客户端输出解析受影响行数。"""
+    """从 mysql 客户端输出解析受影响行数。
+
+    OCR 批次二十七：按行决定格式——混合输出（如 INSERT 的 ``rows affected``
+    + LOAD DATA 的 ``Records: N``）原先走「总数为 0 才用 Records: 兜底」，
+    混合格式下 Records: 值被静默丢弃、审计日志少报。逐行累加互不吞并。
+    """
     total = 0
     text = stdout + "\n" + stderr
-    for m in _AFFECTED_PATTERN_1.finditer(text):
-        with contextlib.suppress(ValueError):
-            total += int(m.group(1))
-    if total == 0:
-        for m in _AFFECTED_PATTERN_2.finditer(text):
-            with contextlib.suppress(ValueError):
-                total += int(m.group(1))
+    for line in text.splitlines():
+        if _AFFECTED_PATTERN_2.search(line):
+            # Records: N  Duplicates: ... 行（LOAD DATA），只按该格式计一次
+            for m in _AFFECTED_PATTERN_2.finditer(line):
+                with contextlib.suppress(ValueError):
+                    total += int(m.group(1))
+        else:
+            for m in _AFFECTED_PATTERN_1.finditer(line):
+                with contextlib.suppress(ValueError):
+                    total += int(m.group(1))
     return total
 
 
@@ -132,8 +140,12 @@ def _prepare_sql_and_cmd(task, sql_content, use_transaction, verbose):
     return (executor, cmd, final_sql, codec), None
 
 
-def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout, verbose):
-    """启动 mysql 子进程，返回 (ok, stdout_text, stderr_text, elapsed)。"""
+def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
+    """启动 mysql 子进程，返回 (ok, stdout_text, stderr_text, elapsed)。
+
+    OCR 批次二十七：删除从未被读取的 ``verbose`` 形参——所有 verbose 输出
+    都发生在调用方/_prepare_sql_and_cmd，本函数并不打日志。
+    """
     try:
         proc, timer, stderr_thread, stderr_buffer = executor._start_proc(
             cmd, timeout, stdin_data=sql_bytes)
@@ -195,7 +207,7 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str,
         return False, stmt_count, 0, "SQL 含无法用 {} 编码的字符: {}".format(
             codec, exc), use_transaction
     ok, stdout_text, stderr_text, _elapsed = _run_mysql_subprocess(
-        executor, cmd, sql_bytes, timeout, verbose)
+        executor, cmd, sql_bytes, timeout)
 
     if not ok:
         error = stderr_text or "mysql 退出码"
@@ -232,10 +244,11 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
     need_header = True
     if os.path.exists(log_path):
         try:
+            # OCR 批次二十七：表头存在性只看文件**头部**——原先读尾部 2KB，
+            # 当天日志一旦超过 2KB，当天表头就不再出现在窗口里，导致每次
+            # 追加前都重复写入表头，破坏「每天一个表头」的约定并撑爆文件。
             with open(log_path, "rb") as f:
-                f.seek(0, 2)
-                f.seek(max(0, f.tell() - 2048))
-                need_header = header.encode("utf-8") not in f.read()
+                need_header = header.encode("utf-8") not in f.read(4096)
         except Exception:
             pass
 
@@ -249,10 +262,14 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
         timestamp, batch_id, idx, total, file_name, risk_level, status,
         stmt_count, affected_rows, elapsed))
     if error:
-        lines.append("  error: {}".format(error[:300]))
+        # OCR 批次二十七：压平换行——error/sql 预览里多行 INSERT/UPDATE 是
+        # 常态，直接内插会破坏一行一条记录的审计格式，后续无法 grep/解析。
+        lines.append("  error: {}".format(
+            error[:300].replace("\r", " ").replace("\n", " ")))
     if rolled_back:
         lines.append("  事务已回滚，数据库状态 = 执行前")
-    lines.append("  sql: {}".format(sql_preview[:200]))
+    lines.append("  sql: {}".format(
+        sql_preview[:200].replace("\r", " ").replace("\n", " ")))
     lines.append("-" * 40)
 
     try:
@@ -283,8 +300,13 @@ def ensure_audit_writable(log_path: str) -> Tuple[bool, str]:
     except OSError as exc:
         return False, "审计目录不可创建: {}".format(exc)
 
-    if os.path.exists(log_path) and not os.access(log_path, os.W_OK):
-        return False, "审计日志不可写: {}".format(log_path)
+    # OCR 批次二十七：log_path 已存在时必须是可写的**普通文件**——目录或
+    # 其他非普通文件 os.access(W_OK) 同样可能通过（目录可写），而试写探针
+    # 探的是 log_path+'.probe' 这个不同路径，预检会放行、真正的失败拖到
+    # write_audit_log 才暴露（此时 DML 已执行并提交，fail-closed 失效）。
+    if os.path.exists(log_path) and (not os.path.isfile(log_path)
+                                     or not os.access(log_path, os.W_OK)):
+        return False, "审计日志不是可写普通文件: {}".format(log_path)
     if not os.path.exists(log_path) and not os.access(parent, os.W_OK):
         return False, "审计目录不可写: {}".format(parent)
 

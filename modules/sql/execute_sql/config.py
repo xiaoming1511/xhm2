@@ -26,6 +26,12 @@ def _abs_dirs(dirs: Any) -> List[str]:
     from common.paths import get_repo_root
 
     root = get_repo_root()
+    # OCR 批次二十七：配置误写成 YAML 标量（如 allowed_output_dirs: dpzs_data）
+    # 时直接迭代会逐字符展开，白名单变成 <root>/d、<root>/p…，所有合法输出
+    # 路径被静默拒绝。先归一化成单元素列表，误配退化为「只放行一个目录」
+    # 的清晰白名单而不是垃圾白名单。
+    if isinstance(dirs, str):
+        dirs = [dirs]
     resolved: List[str] = []
     for item in dirs or []:
         text = str(item).strip()
@@ -49,7 +55,11 @@ _SPEC = {
     "ALLOWED_OUTPUT_DIRS": ("sql", "allowed_output_dirs", [], _abs_dirs),
     "DEFAULT_TIMEOUT": ("sql", "default_timeout", 1800),
     "DEFAULT_DATABASE": ("sql", "default_database", "default"),
-    # hint 元数据查询缺省无库名（沿用历史行为，与任务执行侧的 "default" 不同）
+    # OCR 批次二十七：如实修正注释——本条与 DEFAULT_DATABASE 读同一个配置键
+    # sql.default_database，二者只在键缺失时回退值不同（"" vs "default"）。
+    # framework.yaml 已显式配置该键，因此运行时两常量取值相同，hint 侧元数据
+    # 查询同样会用配置库限定未带库名的表（并非下方旧注释声称的「无库名」
+    # 历史行为）。若需恢复 hint 侧无库名语义，须引入独立配置键。
     "DEFAULT_DATABASE_HINT": ("sql", "default_database", ""),
     "MAX_TASKS": ("sql", "max_tasks", 100),
     "DEFAULT_CHARACTER_SET": ("sql", "default_character_set", "utf8mb4"),
@@ -65,5 +75,8 @@ def disallow_functions(config_section: str) -> List[str]:
 
     ``config_section`` 由调用方动态传入（``sql`` / ``clickhouse``），无法写成
     常量表条目，故以函数形式收敛在本模块，业务侧仍不出现裸键读取。
+
+    OCR 批次二十七：返回副本——load_config() 是进程级缓存且直接外借同一
+    dict，返回原列表的话任何调用方 append/remove 都会永久污染全局配置。
     """
-    return _fc_get(config_section, "disallow_functions", []) or []
+    return list(_fc_get(config_section, "disallow_functions", []) or [])

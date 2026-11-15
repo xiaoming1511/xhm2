@@ -87,13 +87,19 @@ def run_monitor_task(module_flag: str, cluster_name: str, json_mode: bool = Fals
 
 def build_tasks_by_suffixes(suffixes: List[str]) -> List[Tuple[str, str]]:
     """根据后缀列表生成监控任务"""
+    # OCR 批次二十七：组件清单对同一批后缀是不变量，原推导式每个 suffix 都
+    # 重新执行一次 get_components()（重读配置模块并重建列表），提升到循环外。
+    components = get_components()
     return [(flag, "{}_{}".format(prefix, suffix))
             for suffix in suffixes
-            for flag, prefix in get_components()]
+            for flag, prefix in components]
 
 
+# OCR 批次二十七：build_tasks_by_cluster 为死代码（仓库内无任何调用方，
+# main 的 --cluster 路径走 build_tasks_by_suffixes，二者等价）。
+# 为避免两套实现漂移，本函数待下线（deprecated）；确认无外部依赖后删除。
 def build_tasks_by_cluster(cluster: str) -> List[Tuple[str, str]]:
-    """根据集群标识（如 'a'）生成监控任务"""
+    """根据集群标识（如 'a'）生成监控任务（待下线：无调用方）"""
     return [(flag, "{}_{}".format(prefix, cluster))
             for flag, prefix in get_components()]
 
@@ -105,8 +111,14 @@ def _collect_task_results(futures: Dict[Future, Tuple[str, str]],
     for future in as_completed(futures):
         task = futures[future]
         try:
-            ok, _ = future.result()
-            results.append({"task": task[1], "status": "success" if ok else "failed"})
+            # OCR 批次二十七：失败任务附带回传（截断的）CLI 输出，否则聚合
+            # 结果只有集群名，实际报错信息丢失难以排障。
+            ok, output = future.result()
+            results.append({
+                "task": task[1],
+                "status": "success" if ok else "failed",
+                "output": None if ok else str(output)[-2000:],
+            })
             if not ok:
                 fmt.error("任务执行失败: {}".format(task[1]))
         except Exception as e:
@@ -138,7 +150,15 @@ def main() -> None:
 
     if args.cluster:
         # 指定了集群标识，直接构建该集群的任务
-        suffixes = [args.cluster.lower().strip()]
+        # OCR 批次二十七：纯空白（如 --cluster "  "）会生成 jar_/redis_ 这类
+        # 不存在的任务名全部失败；非法字符同样只会得到无意义的失败任务。
+        # 构建任务前先校验后缀非空且为合法标识。
+        import re as _re
+        cluster = args.cluster.lower().strip()
+        if not cluster or not _re.match(r"^[a-z0-9_]+$", cluster):
+            fmt.error("指定的集群标识无效: {!r}（应为非空字母/数字/下划线）".format(args.cluster))
+            sys.exit(fmt.output_result())
+        suffixes = [cluster]
         fmt.info("指定集群: {}".format(suffixes))
     else:
         # 自动探测活跃集群

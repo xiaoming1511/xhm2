@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from common.importer import import_sibling
 from common.utils import (
+    XhmError,
     ensure_dir,
     read_text_auto,
     safe_main,
@@ -199,6 +200,9 @@ def _scan_csv_files(src_dir: str) -> List[str]:
     return csv_files
 
 
+_CSV_SKIP_COUNT = 0  # OCR 批次二十七：CSV 解析失败被跳过的行数（计入汇总）
+
+
 def _parse_csv_line(line: str) -> Optional[dict]:
     """解析CSV单行数据，提取 capability_code, success_count, chenggonglv, time_bucket_end"""
     parts = line.strip().split(',')
@@ -228,6 +232,12 @@ def _parse_csv_line(line: str) -> Optional[dict]:
             'sysfail_count': int(_strip_quotes(parts[6].strip())) if len(parts) > 6 and parts[6].strip() else 0
         }
     except (ValueError, IndexError):
+        # OCR 批次二十七：畸形数字字段（杂引号/千分位/截断列）整行被静默丢弃，
+        # 报表总数悄悄少报且下游看不出异常。至少记录一条警告并计数，
+        # 最终在汇总里体现跳过行数。
+        global _CSV_SKIP_COUNT
+        _CSV_SKIP_COUNT += 1
+        safe_print("警告：CSV 行解析失败已跳过: {}".format(line.strip()[:200]))
         return None
 
 
@@ -272,7 +282,10 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
     """扫描目录下所有 *.csv，直接提取字段生成指标文件"""
     csv_files = _scan_csv_files(src_dir)
     if not csv_files:
-        return
+        # OCR 批次二十七：输入缺失/为空不能按成功处理——此处直接 return
+        # 会让 main 仍打印「报表生成完成」并 exit 0，cron 无法区分空跑与失败。
+        # 抛 XhmError 由 safe_main 统一记为业务错误（exit 2）。
+        raise XhmError("未找到可处理的输入：目录 {} 下没有 *.csv".format(src_dir))
 
     config = load_config(config_path)
 
@@ -283,6 +296,8 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
             dict(config.items('OUTPUT')).get('output_dir', '').strip())
 
     csv_data = []
+    global _CSV_SKIP_COUNT
+    _CSV_SKIP_COUNT = 0
     for f in csv_files:
         safe_print("正在解析CSV: " + os.path.basename(f))
         content = read_text_auto(f)
@@ -291,8 +306,14 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
             if parsed:
                 csv_data.append(parsed)
 
-    safe_print("共解析 {} 个CSV文件，提取 {} 条记录".format(
-        len(csv_files), len(csv_data)))
+    safe_print("共解析 {} 个CSV文件，提取 {} 条记录，跳过畸形行 {} 行".format(
+        len(csv_files), len(csv_data), _CSV_SKIP_COUNT))
+
+    # OCR 批次二十七：所有行都是表头/非法行导致 csv_data 为空时，不再照常
+    # 生成并推送一个零指标 .tok 文件（下游会当成合法空报表），明确失败。
+    if not csv_data:
+        raise XhmError(
+            "CSV 中未解析出任何有效记录（跳过畸形行 {}），中止生成与推送".format(_CSV_SKIP_COUNT))
 
     now = datetime.datetime.now()
     ts_min = now.strftime("%Y%m%d%H%M")
@@ -309,7 +330,9 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     """扫描目录下所有 *_result.txt，按大类进行全局汇总，并生成报表"""
     result_files = _scan_result_files(src_dir)
     if not result_files:
-        return
+        # OCR 批次二十七：输入缺失/为空不能按成功处理（同 process_data_by_csv），
+        # 抛 XhmError 让 cron 与真实失败区分开。
+        raise XhmError("未找到可处理的输入：目录 {} 下没有 *_result.txt".format(src_dir))
 
     config = load_config(config_path)
     city_map = dict(config.items('CITY_MAP'))
@@ -342,11 +365,23 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     h_name, h_ip = get_host_info()
 
     files_v1 = _write_format_v1(stats_city, city_map, cat_map, biz_name_map, ts_min, output_dir=output_dir)
-    file_v2 = _write_format_v2(stats_category, cat_map, suffix_map, prefix_map, ts_min, ts_long, h_name, h_ip, output_dir=output_dir)
+    # OCR 批次二十七：大类汇总为空（源目录只有 4/5 列地市明细、没有任何
+    # 3 列行）时不再 write_text 一个空的 .tok 指标文件——下游会当成合法的
+    # 零指标报表。跳过并记录错误；若连地市明细文件也没有则明确失败。
+    file_v2 = None
+    if stats_category:
+        file_v2 = _write_format_v2(stats_category, cat_map, suffix_map, prefix_map, ts_min, ts_long, h_name, h_ip, output_dir=output_dir)
+    else:
+        safe_print("错误：大类汇总为空（源目录可能只有 4/5 列地市明细、没有 3 列行），跳过指标文件生成")
 
+    # OCR 批次二十七：只推送真实生成的文件，不把 _write_format_v1 可能的
+    # 空列表/未生成路径交给 PushManager。
+    pushable = [*files_v1] + ([file_v2] if file_v2 else [])
+    if not pushable:
+        raise XhmError("本次运行未生成任何报表文件，中止推送")
     # 配置权限并推送到指定目录（通过 PushManager 多渠道分发）
     push_mgr = _build_push_manager(config)
-    _push_report_files(push_mgr, [*files_v1, file_v2])
+    _push_report_files(push_mgr, pushable)
 
 @safe_main
 def main():

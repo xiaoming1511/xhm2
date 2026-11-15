@@ -260,6 +260,21 @@ def split_statements(sql_content: str) -> List[str]:
     return stmts
 
 
+def _is_infra_error(message: str) -> bool:
+    """判断 EXPLAIN 失败是否为连接/环境类基础设施异常（OCR 批次二十七）。
+
+    这类失败不代表 SQL 语法有问题，不应像真实语法错误一样阻断整个脚本。
+    """
+    markers = (
+        "can't connect", "connection refused", "lost connection",
+        "access denied", "unknown mysql server host", "timed out",
+        "timeout", "command not found", "no such file",
+        "error 2003", "error 1045", "error 1049",
+    )
+    text = str(message or "").lower()
+    return any(marker in text for marker in markers)
+
+
 def validate_syntax(task: Dict[str, Any], sql_content: str,
                     timeout: int = 30) -> Tuple[bool, str]:
     """通过 EXPLAIN 校验 SQL 语法（仅校验首条语句）。
@@ -281,10 +296,13 @@ def validate_syntax(task: Dict[str, Any], sql_content: str,
     if _DDL_PATTERN.search(first):
         return True, "DDL 语句跳过 EXPLAIN 校验"
 
-    # EXPLAIN 仅对 SELECT/INSERT/UPDATE/DELETE 有效
-    # 非 DML/DDL 语句跳过
-    keyword = first.split()[0].upper() if first.split() else ""
-    if keyword not in ("SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE"):
+    # EXPLAIN 仅对 SELECT/INSERT/UPDATE/DELETE/REPLACE 有效
+    # OCR 批次二十七：白名单原先按「首词」取关键字——CTE 前缀（WITH cte AS
+    # (...) DELETE ...）取到 WITH、括号开头的语句取到 (，都被当成「非 DML」
+    # 跳过 EXPLAIN 校验且不做任何语法检查。改用正则识别（允许前导括号），
+    # 命中仍把整条语句送 EXPLAIN。
+    if not re.match(r"^\s*\(?\s*(WITH|SELECT|INSERT|UPDATE|DELETE|REPLACE)\b",
+                    first, re.IGNORECASE):
         return True, "非 DML 语句跳过 EXPLAIN 校验"
 
     try:
@@ -298,6 +316,14 @@ def validate_syntax(task: Dict[str, Any], sql_content: str,
         explain_sql = "EXPLAIN {}".format(first)
         ok, _, stderr = executor.run_mysql_query(task, explain_sql, timeout=timeout)
         if not ok:
+            # OCR 批次二十七：区分基础设施异常与真实语法错误——连不上主机、
+            # 认证失败、超时等瞬时问题不再判定为「语法校验失败」硬阻断，
+            # 改为「无法校验」放行并留下说明（fail-open 但有日志）。
+            if _is_infra_error(stderr):
+                safe_print("[i] EXPLAIN 无法执行（基础设施异常，跳过校验）: {}".format(
+                    str(stderr or "")[:150]))
+                return True, "无法校验（连接/环境异常）: {}".format(
+                    str(stderr or "")[:120])
             return False, stderr or "EXPLAIN 失败"
         return True, "OK"
     except ImportError:

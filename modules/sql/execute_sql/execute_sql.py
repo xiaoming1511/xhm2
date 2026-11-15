@@ -263,9 +263,18 @@ def main() -> None:
             json_mode = True
         elif arg == "--auto-hint":
             auto_hint = True
-        elif arg == "--date" and i + 1 < len(sys.argv):
+        elif arg == "--date":
+            # OCR 批次二十七：--date 缺值或未知/拼错的旗标（如 --jsno）原先被
+            # 静默吞掉或塞进 args 当配置文件路径，用户只看到「任务配置文件不存在」
+            # 或运行用了今天的日期。显式报错，给出用法。
+            if i + 1 >= len(sys.argv):
+                raise ValidationError(
+                    "--date 需要 YYYY-MM-DD 参数（用法: {}）".format(_EXECUTE_SQL_USAGE))
             target_date = sys.argv[i + 1]
             i += 1
+        elif arg.startswith("-"):
+            raise ValidationError(
+                "未知参数: {}（用法: {}）".format(arg, _EXECUTE_SQL_USAGE))
         else:
             args.append(arg)
         i += 1
@@ -349,7 +358,10 @@ def _process_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
         包含执行结果的字典：ok/rows/elapsed/start/end/label/output_path/stderr/skipped。
     """
     label = _build_task_label(index, task)
-    task_key = task.get("_comment", "").strip() or "task_{}".format(index + 1)
+    # OCR 批次二十七：_comment 配成 null/数字时原写法直接 AttributeError，
+    # 且发生在 _prepare_task 校验之前，报错变成 worker 线程的「执行异常」。
+    # 与 _build_task_label 的容错口径对齐，非字符串一律转空串处理。
+    task_key = str(task.get("_comment") or "").strip() or "task_{}".format(index + 1)
 
     # 定时调度检查（非法值告警后按 0 处理，避免单任务模式下报「未知异常」）
     cron_minutes = _to_int_setting(task.get("cron_minutes"), 0, "cron_minutes", label)
@@ -442,14 +454,22 @@ def _run_parallel_tasks(tasks: List[Dict[str, Any]], time_params: Dict[str, str]
                     failed_indices.append(idx + 1)
             except Exception as exc:
                 safe_print("[!] 任务 #{} 执行异常: {}".format(idx + 1, exc))
-                results.append({"task": idx + 1, "status": "failed", "error": str(exc)})
+                results.append({"task": idx + 1, "status": "failed",
+                                "label": "", "start_time": "", "error": str(exc)})
                 failed_indices.append(idx + 1)
+    # OCR 批次二十七：as_completed 完成序 ≠ 配置任务序，JSON 里的 tasks 数组
+    # 原先与任务序号错位，按位置映射任务的消费方会张冠李戴。循环结束后
+    # 统一按任务号排序，并给异常条目补齐 label/start_time 字段保持对称。
+    results.sort(key=lambda entry: entry.get("task", 0))
     return results, failed_indices
 
 
-def _guard_export_run(lock_file, file_path, max_workers, fmt,
+def _guard_export_run(lock_file, file_path, max_workers,
                       target_date) -> Tuple:
     """执行前守卫检查：锁/任务加载/任务数上限（run_mysql_export 辅助）。
+
+    OCR 批次二十七：删除从未使用的 ``fmt`` 形参（本函数所有输出走
+    safe_print / 抛 ValidationError，并不经由 formatter）。
 
     Returns:
         (tasks, time_params, semaphore)
@@ -487,10 +507,12 @@ def run_mysql_export(file_path: str, fmt=None, max_workers: Optional[int] = None
     max_workers = max(1, max_workers)
 
     lock_file = acquire_lock(file_path, lock_prefix="execute_sql_")
-    guarded = _guard_export_run(lock_file, file_path, max_workers, fmt, target_date)
-    if guarded is None:
-        return
-    tasks, time_params, semaphore = guarded
+    # OCR 批次二十七：删除「guarded is None 则静默 return」的不可达分支——
+    # _guard_export_run 要么返回 3 元组、要么抛 ValidationError（其 docstring
+    # 已明确），静默 return 会让 cron 把「什么都没导出」当成成功，恰是该
+    # 守卫刻意移除的失效路径。
+    tasks, time_params, semaphore = _guard_export_run(
+        lock_file, file_path, max_workers, target_date)
 
     if auto_hint:
         safe_print("[i] 自动优化模式已启用，将分析 SQL 并查询表元数据")

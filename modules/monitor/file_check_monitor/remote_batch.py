@@ -22,6 +22,7 @@ from common.ansible_ops import run_command_on
 _RULE_MARK = "@@XHM_RULE_{}@@"
 _FILE_MARK = "@@XHM_FILE@@"
 _NODIR_MARK = "@@XHM_NODIR@@"
+_ERR_MARK = "@@XHM_ERR@@"
 _RULE_RE = re.compile(r"^@@XHM_RULE_(\d+)@@$")
 
 
@@ -40,10 +41,17 @@ def remote_rule_cmd(index: int, check_dir: str, pattern: str) -> str:
     Returns:
         一段可直接拼接的 shell 命令
     """
+    # OCR 批次二十七：不再用 2>/dev/null 吞掉 find 的权限/IO 错误——目录
+    # [ -d ] 判定通过但不可读时 stdout 为空、stderr 被丢弃，上层会把
+    # 「目录不可达」误判成「文件数 0 == 期望 N」的业务失败。这里合并捕获
+    # find 的 stdout/stderr 并检查退出码：失败时输出 @XHM_ERR@ 标记 +
+    # 原始错误信息，由 parse_batch_output 映射为错误结果。
     return (
         "echo '{rule}';"
         " if [ -d {dir} ]; then"
-        " find {dir} -maxdepth 1 -name {pat} -print 2>/dev/null | sed 's|^|{file}|';"
+        " _xhm_fco=$(find {dir} -maxdepth 1 -name {pat} 2>&1);"
+        " if [ $? -ne 0 ]; then echo '{err}'\"$_xhm_fco\";"
+        " else printf '%s\\n' \"$_xhm_fco\" | sed 's|^|{file}|'; fi;"
         " else echo '{nodir}'; fi"
     ).format(
         rule=_RULE_MARK.format(index),
@@ -51,6 +59,7 @@ def remote_rule_cmd(index: int, check_dir: str, pattern: str) -> str:
         pat=shlex.quote(pattern),
         file=_FILE_MARK,
         nodir=_NODIR_MARK,
+        err=_ERR_MARK,
     )
 
 
@@ -60,11 +69,17 @@ def build_batch_cmd(entries: List[Tuple[int, str, str]]) -> str:
 
 
 def _clean_output_line(raw_line: str) -> str:
-    """去掉 Ansible 回调给输出行加的 YAML/JSON 修饰（缩进、引号、逗号）。"""
+    """去掉 Ansible 回调给输出行加的 YAML/JSON 修饰（缩进、引号、逗号）。
+
+    OCR 批次二十七：先去逗号再剥引号——原顺序（先引号后逗号）遇到
+    ``"@@XHM_FILE@@/tmp/a",`` 这类行时首尾字符是逗号/引号交错，导致
+    ``strip('"')`` 不生效、末尾引号残留，marker 正则失配整条规则被丢弃。
+    """
     line = raw_line.strip()
     if line.startswith("- "):
         line = line[2:].strip()
-    return line.strip('"').rstrip(",").strip()
+    line = line.rstrip(",").strip()
+    return line.strip('"').strip()
 
 
 def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
@@ -76,7 +91,14 @@ def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
     Returns:
         按规则下标归类的结果；未出现的下标不在返回值中
     """
-    text = out.replace("\\n", "\n").replace('\\"', '"')
+    # OCR 批次二十七：按正确顺序还原转义——先保护转义的反斜杠（\\\\），
+    # 再还原 \n 与 \"，最后把占位符还原为单个反斜杠。原实现先替换 \n 再
+    # 替换 \" 且从不还原 \\\\，远端合法路径含反斜杠（如 /data/foo\name.log，
+    # debug 输出为 \\n）会被误拆成换行，路径截断或整行落到错误分段。
+    text = (out.replace("\\\\", "\x00")
+               .replace("\\n", "\n")
+               .replace('\\"', '"')
+               .replace("\x00", "\\"))
     sections: Dict[int, Dict[str, Any]] = {}
     current: Optional[int] = None
 
@@ -91,6 +113,9 @@ def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
             continue
         if line == _NODIR_MARK:
             sections[current]["nodir"] = True
+        elif line.startswith(_ERR_MARK):
+            # OCR 批次二十七：远程 find 执行失败的错误标记（见 remote_rule_cmd）
+            sections[current]["error"] = line[len(_ERR_MARK):].strip()
         elif line.startswith(_FILE_MARK):
             path = line[len(_FILE_MARK):].strip()
             if path:
@@ -133,6 +158,10 @@ def check_remote_batch(target: str, items: List[Tuple[int, Dict[str, Any]]],
         section = sections.get(index)
         if section is None:
             results[index] = ([], "该规则未获取到远程输出（命令拼接或分段标记异常）")
+        elif section.get("error"):
+            # OCR 批次二十七：find 失败（权限/IO 等）映射为环境错误，
+            # 不再伪装成「文件数 0」的业务结果，避免误导排障。
+            results[index] = ([], "远程 find 执行失败: {}".format(section["error"]))
         elif section["nodir"]:
             results[index] = ([], "目录不可达")
         else:

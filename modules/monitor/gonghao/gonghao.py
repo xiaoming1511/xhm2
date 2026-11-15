@@ -207,8 +207,12 @@ def _safe_component(name: str) -> str:
     return cleaned or "_"
 
 
+# OCR 批次二十七：save_anomaly_logs 为死代码——仓库内无任何调用方（唯一
+# 使用方走 save_anomaly_logs_multi），且其 output_path 形参未经过
+# _safe_component 净化，保留一个不净化的归档写入变体容易被误用重新引入
+# 路径穿越问题。待下线（deprecated）；确认无外部依赖后删除。
 def save_anomaly_logs(all_log: str, target_gonghao: str, output_path: str) -> int:
-    """从汇总日志中提取指定工号的日志（精确匹配第10字段）。
+    """从汇总日志中提取指定工号的日志（精确匹配第10字段）。待下线：无调用方。
 
     流式过滤 + 分块写盘，内存占用与单行长度相关，与日志总量无关。
     返回写入行数。
@@ -420,8 +424,12 @@ def fetch_historical_logs(host: str, file_patterns: list) -> str:
     return "\n".join(all_results)
 
 
-def _step_get_hosts(start_date: str, end_date: str):
-    """STEP 1: 获取备份主机列表。"""
+def _step_get_hosts():
+    """STEP 1: 获取备份主机列表。
+
+    OCR 批次二十七：删除从未被读取的 ``start_date``/``end_date`` 死参数
+    （本步骤并不按日期过滤），避免误导维护者。
+    """
     safe_print("[STEP 1/5] 获取日志备份主机列表...")
     try:
         hosts = get_log_backup_hosts()
@@ -447,15 +455,19 @@ def _step_build_patterns(start_date: str, end_date: str):
 def _step_fetch_logs(hosts, file_patterns):
     """STEP 3: 从备份主机拉取日志。"""
     safe_print("[STEP 3/5] 开始从备份主机拉取日志...")
-    all_log = ""
+    # OCR 批次二十七：改用列表累积 + 一次性 join。原 ``all_log += ...`` 在
+    # 历史模式下每台主机都要复制整段累积缓冲，N 台主机是 O(N²) 字节拷贝
+    # （可达数百 MB 级），与 main() 的 _fetch_all_parallel 模式保持一致。
+    chunks: List[str] = []
     for host in hosts:
         safe_print("[INFO] [STEP 3/5] 处理主机: {}".format(host))
         log_content = fetch_historical_logs(host, file_patterns)
         if log_content:
-            all_log += log_content + "\n"
+            chunks.append(log_content)
             safe_print("[OK] [STEP 3/5] 主机 {} 采集成功".format(host))
         else:
             safe_print("[WARN] [STEP 3/5] 主机 {} 未采集到数据".format(host))
+    all_log = "\n".join(chunks)
     if not all_log.strip():
         safe_print("[INFO] 未获取到任何历史日志，分析终止")
         return None
@@ -500,7 +512,7 @@ def run_historical(start_date: str, end_date: str):
     from modules.monitor.gonghao.config import THRESHOLD
     safe_print("[INFO] 历史高频分析: {} ~ {}".format(start_date, end_date))
 
-    hosts = _step_get_hosts(start_date, end_date)
+    hosts = _step_get_hosts()
     if not hosts:
         return
     patterns = _step_build_patterns(start_date, end_date)
@@ -510,6 +522,12 @@ def run_historical(start_date: str, end_date: str):
     if not all_log:
         return
     results = _step_analyze(all_log)
+    if results is None:
+        # OCR 批次二十七：区分「分析失败（None，_step_analyze 已打错误日志）」
+        # 与「分析完成但无异常条目（空列表）」——失败不能被包装成干净的
+        # 无异常运行，那会掩盖监控任务的真实故障。
+        safe_print("[ERROR] 日志分析失败，历史高频分析终止")
+        return
     if not results:
         safe_print("[INFO] 分析完成 - 未发现超过阈值 {} 的高频条目".format(THRESHOLD))
         return

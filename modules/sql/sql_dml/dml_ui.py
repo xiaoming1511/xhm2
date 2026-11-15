@@ -71,7 +71,10 @@ def confirm_high_risk(file_name: str, risk_hits: List[str],
 
     try:
         answer = input("[?] 确认执行？输入 YES 继续: ").strip()
-    except EOFError:
+    except (EOFError, OSError, RuntimeError):
+        # OCR 批次二十七：cron/supervisor 下 stdin 关闭会抛 OSError，
+        # pythonw/嵌入式环境 sys.stdin 为 None 会抛 RuntimeError——
+        # 与 EOFError 一样按「非交互式 → 默认拒绝」处理，不再向上冒泡。
         safe_print("[!] 非交互式终端，默认拒绝")
         return False
 
@@ -104,7 +107,11 @@ def print_result(idx: int, total: int, file_name: str, ok: bool,
             detail += " | 已回滚"
         if error:
             detail += " | " + error[:120]
-    safe_print("[结果] {} | {}".format(status, detail))
+    # OCR 批次二十七：结果行带上序号与文件名——批量执行（尤其交错输出/
+    # --stop-on-error 场景）下原先的 `[结果] OK/FAILED ...` 无法区分归属
+    # 文件，idx/total/file_name 三个死参数也一并生效。
+    safe_print("[结果] [{}/{}] {} | {} | {}".format(
+        idx, total, file_name, status, detail))
 
 
 def print_summary(total: int, success: int, failed: int, skipped: int,

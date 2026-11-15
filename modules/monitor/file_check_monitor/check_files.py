@@ -323,9 +323,12 @@ def _prepare_context(rule: Dict[str, Any], now: datetime) -> Dict[str, Any]:
 # ============================================================
 
 
-def _collect_local(rule: Dict[str, Any],
-                   context: Dict[str, Any]) -> Tuple[List[str], Optional[str], str, str]:
-    """本地规则：先判目录可达性，再 glob。"""
+def _collect_local(context: Dict[str, Any]) -> Tuple[List[str], Optional[str], str, str]:
+    """本地规则：先判目录可达性，再 glob。
+
+    OCR 批次二十七：删除从未被读取的 ``rule`` 参数（存储上下文已由
+    ``context`` 提供），避免调用方误以为本函数会用到规则字段。
+    """
     check_dir = context["check_dir"]
     if not os.path.isdir(check_dir):
         return [], "目录不可达: {}".format(check_dir), context["label"], context["check_date"]
@@ -412,7 +415,7 @@ def _collect_results(rules: List[Dict[str, Any]], now: datetime,
         context["label"] = host_label
 
         if target is None:
-            collected[index] = _collect_local(rule, context)
+            collected[index] = _collect_local(context)
         else:
             remote_groups.setdefault(target, []).append((index, context))
 
@@ -430,7 +433,12 @@ def _build_row(rule: Dict[str, Any], now: datetime, now_str: str,
                                  "规则配置错误: {}".format(error), check_date)
 
     status, message = _evaluate(rule, len(files))
-    deferred = status != STATUS_OK and _is_deferred(rule, now)
+    # OCR 批次二十七：延后判定只对「文件数不足」生效（文档承诺的语义）。
+    # 原实现把所有比较失败都吞掉延后——重复分片（22+）、`!=`/`<=` 规则失败
+    # 也会被静默降级；且 `!=` 语义上永远不该延后。补充方向判断：
+    # 仅实际数量少于期望（`>`/`>=` 语义下即「尚未生成」）才延后。
+    deferred = (status != STATUS_OK and _is_deferred(rule, now)
+                and len(files) < _norm_expected(rule))
     if deferred:
         # 未到判定时刻：不告警，但把当前数量写进 message，便于回溯
         message = "未到判定时刻（{} 前不判定）；当前文件数 {}，期望 {} {}".format(

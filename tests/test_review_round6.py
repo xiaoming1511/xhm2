@@ -127,9 +127,15 @@ class ShellScriptHardeningTest(unittest.TestCase):
                 handle.read().decode("utf-8")   # 抛 UnicodeDecodeError 即失败
 
     def test_upload_guards_empty_output(self):
-        """cpLog4week：7 天全缺时不许上传空文件。"""
+        """cpLog4week：7 天全缺时不许上传空文件。
+
+        OCR 批次二十七：批次二十六把聚合改为临时文件 + mv 原子替换，
+        空文件守卫相应从 output_file 前移到 tmp_file（语义等价：上传
+        前聚合结果为空即 exit 1），断言同步更新。
+        """
         text = _read("modules/monitor/gonghao/cpLog4week.sh")
-        self.assertIn('[ ! -s "${output_file}" ]', text)
+        self.assertIn('[ ! -s "${tmp_file}" ]', text)
+        self.assertIn("exit 1", text)
         self.assertIn("BatchMode=yes", text)
 
     def test_cpftp_fails_when_source_missing(self):
@@ -959,12 +965,12 @@ class ExportGuardTest(unittest.TestCase):
 
     def test_lock_unavailable_raises(self):
         with self.assertRaises(self.error):
-            self.module._guard_export_run(None, "/tmp/x.json", 4, None, None)
+            self.module._guard_export_run(None, "/tmp/x.json", 4, None)
 
     def test_empty_tasks_raises(self):
         with mock.patch.object(self.module, "_load_tasks", return_value=[]):
             with self.assertRaises(self.error):
-                self.module._guard_export_run("/tmp/lock", "/tmp/x.json", 4, None, None)
+                self.module._guard_export_run("/tmp/lock", "/tmp/x.json", 4, None)
 
     def test_too_many_tasks_raises(self):
         from modules.sql.execute_sql import config as sql_config
@@ -972,7 +978,7 @@ class ExportGuardTest(unittest.TestCase):
         with mock.patch.object(self.module, "_load_tasks",
                                return_value=[{"sql": "SELECT 1"}] * 5), \
                 mock.patch.object(sql_config, "MAX_TASKS", 2), self.assertRaises(self.error):
-            self.module._guard_export_run("/tmp/lock", "/tmp/x.json", 4, None, None)
+            self.module._guard_export_run("/tmp/lock", "/tmp/x.json", 4, None)
 
 
 class AnsibleBatchExitCodeTest(unittest.TestCase):

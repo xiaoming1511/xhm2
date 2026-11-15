@@ -176,7 +176,12 @@ def _probe_hosts(items: List[Tuple[str, Dict[str, str]]], probe_fn,
 
     评审 P2-6：``--all`` 时 6 个服务组原本各建一个线程池、组间串行，
     墙钟时间等于各组耗时之和。传入 ``executor`` 后所有组共用一个池，
-    总并发仍由池大小（``_MAX_PROBE_WORKERS``）封顶，但组间不再排队。
+    省掉了每组建池的开销。
+
+    OCR 批次二十七：如实修正注释——共享池只省建池开销，并不会让组间
+    真正并行：``list(executor.map(...))`` 会阻塞到当前组全部完成，
+    ``_monitor_all_services`` 又逐组调用本函数，各组探测实际仍串行。
+    总墙钟时间仍约等于各组耗时之和。
 
     Args:
         items: [(ip, inventory_item), ...]
@@ -286,7 +291,11 @@ def _monitor_jar_service(ip: str, service_name: str, port: Any,
             "{}:{}".format(item, "监听" if result else "未监听")
             for item, result in port_results
         )
-    extra = "进程: 运行中, 端口: {}".format(port_text)
+    # OCR 批次二十七：进程文案跟随真实探测结果——原实现无论 ok 与否都写
+    # 「进程: 运行中」，探测无 PID 时记录自相矛盾，误导看日志的人与下游
+    # 解析 extra_info 的告警启发式。
+    proc_text = "进程: 运行中" if ok else "进程: 未运行"
+    extra = "{}, 端口: {}".format(proc_text, port_text)
     final = ok and port_ok
     log_cluster_status(module_type, cluster_name, ip, service_name,
                        final, pid_msg, port, extra)
@@ -489,7 +498,12 @@ def _select_finest_groups(group_names: List[str],
     keep = [
         name for name in group_names
         if host_sets[name] and not any(
-            other != name
+            # OCR 批次二十七：子集测试必须跳过空集合——空集是任何非空集合的
+            # 真子集，只要存在一个匹配前缀的空组，所有非空候选都会被误判成
+            # 「父组」而被剔除，回退分支又按清单顺序把聚合父组（如 jar）加回，
+            # 重新引入本函数要消除的重复监控。
+            host_sets[other]
+            and other != name
             and (
                 host_sets[other] < host_sets[name]                      # 真子集：name 是父组
                 or (host_sets[other] == host_sets[name] and other < name)  # 同集合：按名字留一个
@@ -685,11 +699,14 @@ def _collect_results() -> List[Dict]:
     return all_results
 
 
-def _prepare_monitor_context(args: argparse.Namespace, services: Dict,
-                             service_names: List[str], utils: Any,
-                             fmt: Any) -> Tuple[Dict[str, Any], Dict[str, Any],
-                                                str, bool, bool, Dict[str, Any]]:
-    """解析参数并准备监控上下文（main 辅助）。"""
+def _prepare_monitor_context(args: argparse.Namespace) -> Tuple[Dict[str, Any], Dict[str, Any],
+                                                               str, bool, bool, Dict[str, Any]]:
+    """解析参数并准备监控上下文（main 辅助）。
+
+    OCR 批次二十七：删除从未被读取的 ``services`` / ``service_names`` / ``fmt``
+    形参（函数体内只读 ``args`` 与模块级 ``utils``），避免调用方误以为
+    这些参数会生效。
+    """
     if args.inventory:
         utils.set_inventory_base(args.inventory)
     cfg = utils.get_monitoring_config()
@@ -725,8 +742,7 @@ def main() -> None:
     fmt = create_formatter(json_mode=args.json_mode, command="monitor")
 
     (cfg, logging_config, default_user,
-     enable_console, enable_file, hosts_by_group) = _prepare_monitor_context(
-        args, services, service_names, utils, fmt)
+     enable_console, enable_file, hosts_by_group) = _prepare_monitor_context(args)
 
     fmt.info("开始监控，时间：{}".format(utils.format_timestamp("%Y-%m-%d %H:%M:%S")))
 
@@ -735,7 +751,9 @@ def main() -> None:
 
     # 评审 P2-6：整个监控过程共用一个线程池。原实现每组各建一个、组间串行，
     # --all 的墙钟时间等于各组探测耗时之和；共用后总并发仍由
-    # _MAX_PROBE_WORKERS 封顶，但组与组之间不再排队。
+    # _MAX_PROBE_WORKERS 封顶。
+    # OCR 批次二十七：如实修正注释——executor.map 按组阻塞，组与组之间
+    # 实际仍是串行执行，共享池只省掉每组建池的开销，不提供组间并行。
     from concurrent.futures import ThreadPoolExecutor
 
     nothing_selected = ""

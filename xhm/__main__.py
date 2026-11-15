@@ -206,8 +206,11 @@ def _cmd_config(argv: Sequence[str]) -> int:
                     sort_keys=False, default_flow_style=False))
             except ImportError:
                 print(json.dumps(redact_config(config), ensure_ascii=False, indent=2))
-        from xhm.diagnostics import print_resolved_paths
-        print_resolved_paths()
+            # OCR 批次二十七：生效路径明细只在人类可读分支输出——原先无条件
+            # 追加在 stdout，`xhm config --json` 的输出不再是合法 JSON，
+            # 无法直接进 jq/json.loads。
+            from xhm.diagnostics import print_resolved_paths
+            print_resolved_paths()
 
     from common.config_validator import (
         format_validation_errors,
@@ -269,7 +272,12 @@ def _cmd_search(argv: Sequence[str]) -> int:
     index = 0
     while index < len(argv):
         arg = argv[index]
-        if arg == "--host" and index + 1 < len(argv):
+        if arg == "--host" and index + 1 < len(argv) \
+                and not argv[index + 1].startswith("-"):
+            # OCR 批次二十七：解析器原先无条件吞掉下一个 token 当值——
+            # `xhm search foo --host --json` 会把 hosts 设成 ['--json'] 并
+            # 丢掉 --json 开关，随后对假主机发起检索。下一个 token 是
+            # 旗标时按缺值处理，交由后续的未知旗标/缺值检查报错。
             hosts.extend(part.strip() for part in argv[index + 1].split(",") if part.strip())
             index += 2
             continue

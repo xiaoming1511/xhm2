@@ -52,7 +52,9 @@ class TableInfo:
         self.alias = alias
         self.join_column: str = ""        # JOIN 使用的列
         self.in_where: bool = False       # 是否出现在 WHERE 条件中
-        self.rows: int = 0                # 表估算行数
+        self.rows: int = -1               # 表估算行数；-1 = 未知（OCR 批次二十七：
+        # 与 0 区分——行数查询失败/表不在 information_schema 时原先落 0，
+        # 被规则引擎当成真实的 0 行估计，矛盾地输出「小表(0行)→leading+use_nl」）
         self.has_join_index: bool = False # JOIN 列是否有索引
         self.shard_key: Optional[str] = None  # 分片键（查不到为 None）
 
@@ -93,8 +95,11 @@ def _parse_from_clause(sql_clean: str, tables: List[TableInfo]) -> None:
     from_clause_no_joins = join_pattern.sub('', from_clause)
 
     # 移除 ON 条件
+    # OCR 批次二十七：原 `on\s+.*$` 把第一个 ON 到行尾全部删掉——逗号连接
+    # 的表在 ON 之后时被整表丢弃，多段 JOIN 链中第二段起的表也全部丢失。
+    # 改为只删除 ON 的比较表达式本身（可重复匹配）。
     from_clause_no_joins = re.sub(
-        r'\bon\s+.*$', '', from_clause_no_joins, flags=re.IGNORECASE)
+        r'\bon\s+[\w.]+\s*=\s*[\w.]+', '', from_clause_no_joins, flags=re.IGNORECASE)
 
     # 按逗号切分旧式连接表，逐段解析（别名可选，缺省用表名末段）。
     # OCR 批次五：原 findall 正则要求每张表后面**必须**再跟一个词当别名，
@@ -240,7 +245,7 @@ def _query_index_batch(task: Dict[str, Any], pairs: List[Tuple[str, str]]
     """
     if not pairs:
         return True, {}
-    sql = ("SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, INDEX_NAME "
+    sql = ("SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, INDEX_NAME, SEQ_IN_INDEX "
            "FROM information_schema.STATISTICS WHERE " + _or_conditions(pairs))
     ok, out, _err = run_mysql_query(task, sql, timeout=_METADATA_QUERY_TIMEOUT)
     if not ok:
@@ -250,13 +255,22 @@ def _query_index_batch(task: Dict[str, Any], pairs: List[Tuple[str, str]]
     for cols in _parse_tsv(out):
         if len(cols) < 4:
             continue
+        # OCR 批次二十七：只把「索引前导列」（SEQ_IN_INDEX=1）计入可用索引列
+        # ——STATISTICS 会返回复合索引的每一列，JOIN 列若是第 2/3 列并不是
+        # 可用左前缀，按列名集合判断会误判有索引并推荐 leading+use_nl。
+        # 兼容旧输出（无 SEQ_IN_INDEX 列）按 1 处理。
+        try:
+            seq = int(cols[4]) if len(cols) >= 5 else 1
+        except ValueError:
+            seq = 1
         entry = result.setdefault(
             (cols[0].lower(), cols[1].lower()),
             {"columns": set(), "primary": None})
         column = cols[2].lower()
-        entry["columns"].add(column)
-        if cols[3].upper() == "PRIMARY" and entry["primary"] is None:
-            entry["primary"] = column
+        if seq == 1:
+            entry["columns"].add(column)
+            if cols[3].upper() == "PRIMARY" and entry["primary"] is None:
+                entry["primary"] = column
     return True, result
 
 
@@ -316,8 +330,11 @@ def _ensure_cached(task: Dict[str, Any], pairs: List[Tuple[str, str]]) -> None:
             "rows": rows_map.get(key),
             "columns": index_info.get("columns", set()),
             "primary": index_info.get("primary"),
-            # SHARD BY 优先；查不到时用主键近似（与原逻辑一致）
-            "shard": _query_shard_by(task, schema, table_name) or index_info.get("primary"),
+            # OCR 批次二十七：删除「查不到 SHARD BY 时回退主键」的近似——
+            # 主键不是真实分布键，规则3据其抑制 hint 会把真正的坏计划
+            # 静默放行（理由还是「优化器已最优」）。SHARD BY 缺失时保持
+            # shard_key=None，规则3不生效。
+            "shard": _query_shard_by(task, schema, table_name),
         }
         with _METADATA_CACHE_LOCK:
             _METADATA_CACHE[key] = info
@@ -356,13 +373,19 @@ def query_table_metadata(task: Dict[str, Any], tables: List[TableInfo]) -> None:
 # 阈值常量集中在 framework.yaml 的 hint_analyzer 节（modules.sql.execute_sql.config）
 
 
+def _rows_unknown(t: TableInfo) -> bool:
+    """表行数是否未知（元数据查询失败或表不存在）。OCR 批次二十七新增。"""
+    return t.rows < 0
+
+
 def _estimate_join_resultset(driver: TableInfo) -> int:
     """估算 JOIN 结果集大小（粗略估算）。
 
     保守估算：平均每行驱动匹配 JOIN_ESTIMATION_MULTIPLIER 行被驱动表。
+    行数未知（<0）时无法估算，返回 0（不会触发规则5）。
     """
     from modules.sql.execute_sql.config import JOIN_ESTIMATION_MULTIPLIER
-    if driver.rows == 0:
+    if driver.rows <= 0:
         return 0
     return int(driver.rows * JOIN_ESTIMATION_MULTIPLIER)
 
@@ -375,6 +398,14 @@ def decide_hint(tables: List[TableInfo]) -> Tuple[str, str]:
     """
     if len(tables) < 2:
         return "", "单表查询，无需 JOIN hint"
+
+    # OCR 批次二十七：任一表行数未知（元数据缺失）时不做行数驱动的决策，
+    # 与模块 docstring 规则 6「元数据缺失 → 不加 hint」保持一致——
+    # 不再把未知行数当成真实的 0 行估计参与规则判断。
+    unknown = [t.alias for t in tables if _rows_unknown(t)]
+    if unknown:
+        return "", "表行数未知（元数据缺失: {}），不加 hint，交给优化器".format(
+            ", ".join(unknown))
 
     if len(tables) > 2:
         # 三表及以上：取被过滤的最小表做驱动，最大的表做被驱动

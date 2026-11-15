@@ -298,10 +298,15 @@ def _query_one_app(active_nacos: str, token: str, app_name: str) -> Tuple[str, L
     full_service_name = "{}@@{}".format(_get_nacos_group(), app_name)
     # 评审 M4：accessToken 不再拼入 URL 查询串，改经 Authorization header 传递，
     # 避免 token 落入 URL/访问日志
-    det_url = (
-        "{0}://{1}/nacos/v1/ns/instance/list?serviceName={2}"
-        "&namespaceId={3}"
-    ).format(scheme, active_nacos, full_service_name, _nacos_namespace())
+    # OCR 批次二十七：serviceName（形如 GROUP@@app）与 namespaceId 直接拼 URL
+    # 未做 URL 编码，含空格/#/&/% 等保留字符时会把请求 URL 拆坏（如 # 后内容
+    # 被当作 fragment 丢弃），导致查询失败被误判为环境异常。统一 urlencode。
+    from urllib.parse import urlencode
+    det_url = "{0}://{1}/nacos/v1/ns/instance/list?{2}".format(
+        scheme, active_nacos,
+        urlencode({"serviceName": full_service_name,
+                   "namespaceId": _nacos_namespace()}),
+    )
 
     ok, d_out = _http_get_json(det_url, token)
 

@@ -20,10 +20,10 @@ _SQL_LITERAL_PATTERN = re.compile(
 )
 
 # 表名合法字符校验：字母/数字/下划线，首字符必须为字母或下划线
-_TABLE_NAME_PATTERN = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+_TABLE_NAME_PATTERN = re.compile(r'\A[a-zA-Z_][a-zA-Z0-9_]*\Z')
 
 # 库名合法字符校验：MySQL 允许字母/数字/下划线/$（与 mysql_client._safe_positional 口径一致）
-_DATABASE_NAME_PATTERN = re.compile(r'^[a-zA-Z0-9_$]+$')
+_DATABASE_NAME_PATTERN = re.compile(r'\A[a-zA-Z0-9_$]+\Z')
 
 
 def mask_sql(sql: str) -> str:

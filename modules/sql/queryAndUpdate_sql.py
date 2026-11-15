@@ -61,7 +61,9 @@ _PARAMVALUE_MAX_LEN = 200
 
 def validate_paramname(paramname: str) -> None:
     """validate paramname"""
-    if not re.match(r"^[A-Za-z0-9_-]+$", paramname):
+    # OCR：^...$ 的 $ 会匹配结尾换行前的位置，"users\n" 能通过白名单、
+    # 换行被写进 SQL 字面量。re.fullmatch 严格锚定整个字符串。
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", paramname):
         raise ValidationError("无效的 PARAMNAME: {}".format(paramname))
 
 
@@ -105,24 +107,33 @@ def build_query_sql(paramname: str) -> str:
     """build query sql"""
     from modules.sql.config import SEP, TABLE
     pn = sql_quote(paramname)
-    return "SELECT CONCAT(PARAMNAME, '{}', PARAMDESC, '{}', PARAMVALUE) FROM {} WHERE PARAMNAME = {};".format(
-        SEP,
-        SEP,
-        TABLE,
-        pn,
+    return (
+        "SELECT CONCAT(IFNULL(PARAMNAME, ''), '{}', IFNULL(PARAMDESC, ''), "
+        "'{}', IFNULL(PARAMVALUE, '')) FROM {} WHERE PARAMNAME = {};".format(
+            SEP,
+            SEP,
+            TABLE,
+            pn,
+        )
     )
 
 
 def build_update_sql(paramname: str, value_raw: str) -> str:
     """build update sql"""
     from modules.sql.config import SEP, TABLE
-    value_norm, kind = normalize_paramvalue(value_raw)
-    val_expr = value_norm if kind == "NUM" and ("|" not in value_norm) else sql_quote(value_norm)
+    value_norm = normalize_paramvalue(value_raw)[0]
+    # OCR：PARAMVALUE 是字符串列，纯数字不再发裸字面量——MySQL 隐式
+    # 转换把 007 存成 7、超长数字串经 DECIMAL/DOUBLE 丢位（与批次十三
+    # yuan 副本口径一致）。IFNULL 包住 CONCAT 各列：任一列为 NULL 时
+    # CONCAT 整体返回 NULL，mysql -N -s 打出无分隔符的 "NULL"，行被
+    # parse_rows 静默丢弃，已有参数显示成 (无数据)、update 看起来空转。
+    val_expr = sql_quote(value_norm)
     pn = sql_quote(paramname)
     return (
         "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "
         "COMMIT; "
-        "SELECT CONCAT(PARAMNAME, '{sep}', PARAMDESC, '{sep}', PARAMVALUE) "
+        "SELECT CONCAT(IFNULL(PARAMNAME, ''), '{sep}', IFNULL(PARAMDESC, ''), "
+        "'{sep}', IFNULL(PARAMVALUE, '')) "
         "FROM {table} WHERE PARAMNAME = {param};"
     ).format(table=TABLE, value=val_expr, param=pn, sep=SEP)
 
@@ -198,6 +209,11 @@ def main() -> None:
             usage()
             raise ValidationError("update 操作需要 3 个参数")
         rows = parse_rows(run_mysql(build_update_sql(paramname, args[2])))
+        if not rows:
+            # OCR：UPDATE 用 -N -s 无输出，尾部 SELECT 空结果是「PARAMNAME
+            # 不存在」的唯一信号——空表仍报「更新完成」易被误读为写成功。
+            raise ValidationError(
+                "更新失败: PARAMNAME [{}] 不存在（UPDATE 后回读无数据）".format(paramname))
         if json_mode:
             fmt.success("更新完成", data={"rows": rows, "headers": headers})
         else:

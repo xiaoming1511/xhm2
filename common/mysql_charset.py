@@ -5,6 +5,7 @@
 负责数据库字符集自动探测、MySQL 字符集 → Python codec 映射、缓存管理。
 """
 
+import contextlib
 import os
 import subprocess
 import threading
@@ -68,16 +69,44 @@ def _mysql_charset_to_codec(charset: str) -> str:
     return mapping.get(charset.lower(), "utf-8")
 
 
+def _terminate_process_tree(proc: subprocess.Popen) -> None:
+    """升级式终止整棵探测子进程并收割（OCR 批次七）。
+
+    communicate(timeout)/kill() 只作用于直接子进程；探测命令经过 ssh 时，
+    孙进程会继续持有管道甚至运行。start_new_session 使子进程独立成组，
+    这里按进程组 terminate → kill 升级，并保证收割完成。
+    """
+    import signal
+    with contextlib.suppress(Exception):
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        with contextlib.suppress(Exception):
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=3)
+
+
 def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_charset: str) -> str:
-    """执行字符集探测命令，返回探测到的字符集名称。"""
+    """执行字符集探测命令，返回探测到的字符集名称。
+
+    OCR 批次七：超时必须终止**整棵**进程树并完成收割，而不是只杀直接
+    子进程；未收割前不判定 returncode，避免信号打到已复用的 PID。
+    """
+    proc = None
     try:
         proc = subprocess.Popen(
             probe_cmd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=False,
+            start_new_session=True,
             env={"PATH": os.environ.get("PATH", ""),
                  "HOME": os.environ.get("HOME", "")},
         )
+    except Exception:
+        return default_charset
+    try:
         stdout_bytes, _stderr_bytes = proc.communicate(input=sql_bytes, timeout=15)
         if proc.returncode != 0:
             return default_charset
@@ -87,8 +116,13 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
             "utf8mb3", "ascii", "binary",
         ):
             return "utf8" if charset_name == "utf8mb3" else charset_name
+    except subprocess.TimeoutExpired:
+        _terminate_process_tree(proc)
+        return default_charset
     except Exception:
-        pass
+        if proc.poll() is None:
+            _terminate_process_tree(proc)
+        return default_charset
     return default_charset
 
 

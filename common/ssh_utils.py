@@ -52,6 +52,24 @@ def _ssh_supports_accept_new() -> bool:
     return _SSH_ACCEPT_NEW
 
 
+_SCP_SFTP: Optional[bool] = None
+
+
+def _scp_uses_sftp() -> bool:
+    """本机 scp 是否默认走 SFTP 协议（OpenSSH >= 9.0），结果模块级缓存。
+
+    OCR 批次七：SFTP 模式下远程路径**原样**传递，shlex.quote 的引号会成为
+    文件名字面量；legacy scp 的远程侧才由 shell 解析、需要引号。
+    """
+    global _SCP_SFTP
+    if _SCP_SFTP is None:
+        _ok, out, err = run_command(["ssh", "-V"], timeout=10)
+        text = "{} {}".format(out, err)
+        m = re.search(r"OpenSSH(?:_[A-Za-z]+)*_(\d+)\.(\d+)", text)
+        _SCP_SFTP = bool(m) and (int(m.group(1)), int(m.group(2))) >= (9, 0)
+    return _SCP_SFTP
+
+
 def _host_key_checking_mode() -> str:
     """返回默认主机密钥校验模式（评审 P1-5 严格策略）。
 
@@ -234,9 +252,13 @@ def run_scp_command(
     user = _resolve_user(user)
     remote_target = remote_path
     if host:
-        # 评审 H7：scp 的远程侧路径由**远程 shell** 解析，必须加引号，
-        # 否则路径中的空格/`;`/`$()` 会在目标主机被拆分或执行。
-        remote_target = "{}@{}:{}".format(user, host, shlex.quote(remote_path))
+        # 评审 H7：legacy scp 协议下远程侧路径由**远程 shell** 解析，必须加
+        # 引号，否则路径中的空格/`;`/`$()` 会在目标主机被拆分或执行。
+        # OCR 批次七：OpenSSH >= 9.0 默认走 SFTP 子系统，路径**原样**传给
+        # SFTP 服务器——引号会被当成文件名字面量，拷贝出错误命名或失败。
+        # 按本机 OpenSSH 版本决定是否 quote。
+        quoted_path = shlex.quote(remote_path) if not _scp_uses_sftp() else remote_path
+        remote_target = "{}@{}:{}".format(user, host, quoted_path)
     cmd = ["scp"]
     if recursive:
         cmd.append("-r")

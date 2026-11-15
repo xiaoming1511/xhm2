@@ -159,15 +159,21 @@ def load_ansible_aliases(file_path: Optional[str] = None) -> Dict[str, List[str]
     global _aliases_cache
     utils = _lazy_import_utils()
     target_file = file_path or ANSIBLE_INVENTORY_FILE
-    if file_path is None and _aliases_cache is not None:
-        return _aliases_cache
+    # OCR 批次七：缓存读写与 clear_config_cache 的重置共用 _inventory_lock，
+    # 否则并发刷新可能发布新路径却带着旧缓存，或旧缓存无限存活。
+    # 返回拷贝，避免调用方原地修改污染缓存。
+    if file_path is None:
+        with _inventory_lock:
+            if _aliases_cache is not None:
+                return dict(_aliases_cache)
     hosts_by_group, _, _ = load_inventory_file(target_file, warn=utils.safe_print)
     aliases = {
         group: [item.get("name") or item.get("ansible_host") for item in hosts]
         for group, hosts in hosts_by_group.items()
     }
     if file_path is None:
-        _aliases_cache = aliases
+        with _inventory_lock:
+            _aliases_cache = aliases
     return aliases
 
 def _parse_group_header(line: str) -> Optional[str]:

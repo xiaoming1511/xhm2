@@ -290,15 +290,24 @@ def _open_file_with_encoding(file_path: str) -> Optional[Any]:
 
 
 def _parse_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Dict[str, Any]:
-    """解析单行数据"""
-    data_context: Dict[str, Any] = {}
+    """解析单行数据。
+
+    OCR 批次八：合法 JSON 但不是对象（数组/数字/字符串/null）时不能直接
+    当 dict 用——``data_context["raw_line"]`` 会 TypeError 一路冒出解析链路。
+    """
+    parsed = None
     try:
-        data_context = json.loads(line)
+        parsed = json.loads(line)
     except Exception:
+        parsed = None
+    if isinstance(parsed, dict):
+        data_context: Dict[str, Any] = parsed
+    elif parsed is None:
         fields = config.get("fields", [])
         sep = rule.get("separator", "|")
-        parts = line.split(sep)
-        data_context = dict(zip(fields, parts))
+        data_context = dict(zip(fields, line.split(sep)))
+    else:
+        data_context = {"value": parsed}
     data_context["raw_line"] = line
     return data_context
 

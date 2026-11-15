@@ -33,9 +33,12 @@ def _load_state(config_path):
         return {}
     try:
         with open(state_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
     except (json.JSONDecodeError, ValueError, IOError):
         return {}
+    # OCR 批次八：文件被手改/覆盖成 []、"text"、123 等合法 JSON 时
+    # json.load 成功但不是对象，docstring 承诺「损坏时返回空 dict」，统一口径。
+    return state if isinstance(state, dict) else {}
 
 
 def _save_state(config_path, state):

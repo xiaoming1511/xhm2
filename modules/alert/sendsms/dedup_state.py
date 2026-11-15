@@ -55,6 +55,26 @@ def load_state(path: str) -> Dict[str, Any]:
         return {}
 
 
+def _load_state_strict(path: str) -> Optional[Dict[str, Any]]:
+    """严格版加载：区分「可安全合并」与「读取失败」（OCR 批次八）。
+
+    Returns:
+        {} 表示文件缺失/损坏（可恢复，可当空基线合并）；
+        None 表示读取失败（权限/瞬时 IO）——此时若仍以空 dict 为基线
+        合并写回，会把磁盘上其他规则进程的状态整体抹掉（去重全部失效）。
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError:
+        return {}
+    except OSError:
+        return None
+    return loaded if isinstance(loaded, dict) else {}
+
+
 class _StateLock:
     """状态文件的排他 advisory 锁（独立的 ``<state>.lock`` 侧文件）。
 
@@ -148,8 +168,15 @@ def save_state(path: str, state: Dict[str, Any],
         if parent:
             os.makedirs(parent, exist_ok=True)
         with _PROCESS_LOCK, _StateLock(path):
-            payload = state if touched is None else _merge_state(
-                load_state(path), state, touched, dropped or ())
+            if touched is None:
+                payload = state
+            else:
+                # OCR 批次八：读取失败时放弃合并写并如实返回失败——
+                # 以空基线继续写会把磁盘上其他规则的状态整体抹掉。
+                baseline = _load_state_strict(path)
+                if baseline is None:
+                    return False
+                payload = _merge_state(baseline, state, touched, dropped or ())
             # mkstemp：同进程多线程/多进程各拿各的唯一文件名，绝不互相截断。
             # （用 pid 命名不够：线程池里同一进程的多个写者会撞名）
             fd, tmp = tempfile.mkstemp(

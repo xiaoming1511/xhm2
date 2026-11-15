@@ -186,7 +186,14 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str,
     executor, cmd, final_sql, codec = result
 
     # 执行子进程
-    sql_bytes = final_sql.encode(codec)
+    # OCR 批次八：encode 必须兜底——SQL 含目标编码表示不了的字符
+    # （如 GBK 里没有的生僻字）时 UnicodeEncodeError 会裸抛，
+    # 调用方拿不到 (ok, stmt_count, affected, error, rolled_back) 契约。
+    try:
+        sql_bytes = final_sql.encode(codec)
+    except UnicodeEncodeError as exc:
+        return False, stmt_count, 0, "SQL 含无法用 {} 编码的字符: {}".format(
+            codec, exc), use_transaction
     ok, stdout_text, stderr_text, _elapsed = _run_mysql_subprocess(
         executor, cmd, sql_bytes, timeout, verbose)
 

@@ -51,6 +51,19 @@ def close_http_client() -> None:
             _http_client = None
 
 
+def _split_http_code(out: str) -> Tuple[bool, str]:
+    """拆分 curl ``-w`` 追加的 HTTP 状态码，非 2xx 判失败（OCR 批次八）。
+
+    ``curl -s`` 对 401/403/500 仍以 0 退出——鉴权失败/网关错误的响应体
+    会被当成正常数据继续解析。
+    """
+    body, _sep, code = out.rstrip("\n").rpartition("\n")
+    code = code.strip()
+    if code.isdigit():
+        return code.startswith("2"), body
+    return True, out
+
+
 def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[bool, str]:
     """curl 回退：POST 表单。
 
@@ -77,10 +90,11 @@ def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[
                 os.chmod(tmp.name, 0o600)
             tmp.write(body)
         cmd = ["curl", "-s", "--max-time", str(timeout), "-X", "POST",
+               "-w", "\n%{http_code}",
                "-H", "Content-Type: application/x-www-form-urlencoded",
                "-d", "@{}".format(tmp_name), url]
         ok, out, _err = run_command(cmd, timeout=timeout)
-        return ok, out
+        return _split_http_code(out) if ok else (False, out)
     finally:
         if tmp_name:
             with contextlib.suppress(OSError):
@@ -91,10 +105,11 @@ def _curl_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
     """curl 回退：GET，token 经 Authorization 头（不入 URL）。"""
     ok, out, _err = run_command([
         "curl", "-s", "--max-time", str(timeout),
+        "-w", "\n%{http_code}",
         "-H", "Authorization: Bearer {}".format(token),
         url,
     ], timeout=timeout)
-    return ok, out
+    return _split_http_code(out) if ok else (False, out)
 
 
 def _http_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[bool, str]:
@@ -376,7 +391,9 @@ def main() -> None:
     label = detect_env()
     if not label:
         fmt.error("未发现运行中的 Nginx 环境。")
-        return
+        # OCR 批次八：早退必须交出退出码——原先 return 跳过了结尾的
+        # output_result()，cron 看到的永远是 0。
+        sys.exit(fmt.output_result())
 
     expected_map = get_expected_map_for_env(label)
     nacos_group_inv = "nacos_{}".format(label)
@@ -385,7 +402,7 @@ def main() -> None:
     token, active_nacos = _login_nacos(nacos_ips)
     if not token or not active_nacos:
         fmt.error("无法连接到 Nacos 或登录失败。")
-        return
+        sys.exit(fmt.output_result())
 
     current_time = format_timestamp("%Y-%m-%d %H:%M:%S")
 

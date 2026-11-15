@@ -179,13 +179,23 @@ def print_summary(*args, **kwargs) -> Any:
 def collect_sql_files(args: argparse.Namespace) -> List[str]:
     """收集 SQL 文件列表，按文件名排序。"""
     files: List[str] = []
+    seen: set = set()
+    files: List[str] = []
     for path in args.paths:
+        # OCR 批次八：规范化 + 去重——同一路径传两次、或目录与目录内文件
+        # 混传时，同一 DML 文件会被重复执行（对生产数据是双重变更）。
         if os.path.isdir(path):
             for name in sorted(os.listdir(path)):
                 if name.lower().endswith(".sql"):
-                    files.append(os.path.join(path, name))
+                    candidate = os.path.abspath(os.path.join(path, name))
+                    if candidate not in seen:
+                        seen.add(candidate)
+                        files.append(candidate)
         elif os.path.isfile(path):
-            files.append(path)
+            candidate = os.path.abspath(path)
+            if candidate not in seen:
+                seen.add(candidate)
+                files.append(candidate)
         else:
             raise ValidationError("路径不存在: {}".format(path))
     return files
@@ -247,6 +257,7 @@ def _read_and_validate(file_path: str, log_path: str, batch_id: str,
     except Exception as exc:
         print_step("校验", "失败", "读取文件异常: {}".format(exc))
         result = _init_result(idx, total, file_name)
+        result["status"] = "failed"
         result["error"] = "读取失败: {}".format(exc)
         write_audit_log(log_path, batch_id, idx, total, file_name,
                         "UNKNOWN", False, 0, 0, 0.0, result["error"],
@@ -257,6 +268,7 @@ def _read_and_validate(file_path: str, log_path: str, batch_id: str,
     if not ok:
         print_step("校验", "失败", reason)
         result = _init_result(idx, total, file_name)
+        result["status"] = "failed"
         result["error"] = reason
         write_audit_log(log_path, batch_id, idx, total, file_name,
                         "UNKNOWN", False, 0, 0, 0.0, reason,

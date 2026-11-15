@@ -7,6 +7,8 @@ import os
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
+from common.utils import safe_print
+
 _EXCLUDED_DIRS = {
     "__pycache__",
     ".git",
@@ -65,7 +67,11 @@ _ANNOTATION_CORE_FILES = {
 }
 
 # 函数节点（普通函数 + 异步函数）
+# OCR：isinstance 第二参必须是类元组——typing.Union 别名在
+# Python<3.10 上抛 TypeError（本模块仍带 pre-3.8 fallback，不能假设
+# 3.10+）。保留 Union 别名供类型标注，另备 tuple 供 isinstance。
 _FuncNode = Union[ast.FunctionDef, ast.AsyncFunctionDef]
+_FUNC_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 @dataclass
@@ -95,6 +101,12 @@ class CodeQualityChecker:
     def _iter_python_files(self, path: Optional[str] = None) -> Iterable[str]:
         """Yield Python source files that belong to the active quality scope."""
         target = os.path.abspath(path or self._project_dir)
+        # OCR：os.walk 对单文件路径产出为空——传单个 .py 文件会静默得到
+        # 空报告（看起来像"全部通过"）。显式处理文件目标（非 .py 跳过）。
+        if os.path.isfile(target):
+            if target.endswith(".py") and not self._should_exclude_file(target):
+                yield target
+            return
         for root, dirs, files in os.walk(target):
             dirs[:] = [d for d in dirs if d not in _EXCLUDED_DIRS]
             for filename in files:
@@ -116,8 +128,11 @@ class CodeQualityChecker:
         try:
             with open(filepath, "r", encoding="utf-8") as handle:
                 tree = ast.parse(handle.read(), filename=filepath)
-        except Exception:
+        except (SyntaxError, OSError) as exc:
+            # OCR：质量门不能对解析失败/不可读文件静默放行——
+            # tree=None 会让所有检查"无话可说"。至少留下痕迹。
             tree = None
+            safe_print("[!] 代码质量检查跳过无法解析的文件 {}: {}".format(filepath, exc))
         self._tree_cache[key] = tree
         return tree
 
@@ -361,7 +376,7 @@ class CodeQualityChecker:
             if tree is None:
                 continue
             for node in ast.walk(tree):
-                if not isinstance(node, _FuncNode):
+                if not isinstance(node, _FUNC_TYPES):
                     continue
                 if node.returns is None:
                     issues.append(QualityIssue(
@@ -420,6 +435,16 @@ class CodeQualityChecker:
             if tree is None:
                 continue
             for node in ast.walk(tree):
+                # OCR：`import modules.foo` 与 `from modules.foo import x`
+                # 有完全相同的脚本模式 sys.path 依赖，只查 ImportFrom
+                # 会让前者逃过规则。
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if self._is_banned_module(alias.name) and self._is_at_module_scope(tree, node):
+                            issues.append(QualityIssue(
+                                filepath, node.lineno, "module_import",
+                                "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(alias.name)))
+                    continue
                 if not isinstance(node, ast.ImportFrom) or not node.module:
                     continue
                 if not self._is_banned_module(node.module):
@@ -451,7 +476,7 @@ class CodeQualityChecker:
         current = node
         while current in parent_map:
             parent = parent_map[current]
-            if isinstance(parent, _FuncNode):
+            if isinstance(parent, _FUNC_TYPES):
                 return False
             current = parent
         return True
@@ -503,7 +528,13 @@ def get_checker(project_dir: Optional[str] = None) -> CodeQualityChecker:
 
 def check_code_quality(path: Optional[str] = None) -> Dict[str, Any]:
     """Run code quality checks."""
-    checker = get_checker()
+    # OCR：get_checker 以 cwd 为根——传入 cwd 之外的目录时 _relpath 产出
+    # ../ 前缀，白名单/tests 过滤/排除目录全部失效。以 path 推导项目根。
+    if path:
+        base = path if os.path.isdir(path) else os.path.dirname(os.path.abspath(path))
+        checker = get_checker(base)
+    else:
+        checker = get_checker()
     return checker.run_all_checks(path)
 
 

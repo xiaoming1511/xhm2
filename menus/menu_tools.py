@@ -149,7 +149,10 @@ def build_cmd(task: Task, dyn_args: List[str]) -> List[str]:
     if task.ttype == "python":
         if not task.script:
             raise ValueError("task.type=python 必须提供 script")
-        script_path = str(Path(task.script).expanduser())
+        # OCR：只 expanduser 不 resolve——相对 script 会被子进程的 cwd
+        # （task.cwd）解析，解释器报 No such file or directory。启动前
+        # 解析成绝对路径。
+        script_path = str(Path(task.script).expanduser().resolve())
         return [sys.executable, script_path, *task.fixed_args, *dyn_args]
 
     if task.ttype == "cmd":
@@ -162,9 +165,17 @@ def build_cmd(task: Task, dyn_args: List[str]) -> List[str]:
 
 def _collect_int(p: Prompt, out: List[str]) -> bool:
     """收集 int 类型参数（collect_task_args 辅助）。返回 False 表示取消。"""
+    # OCR：int(p.default) 急切求值且未校验——default 为 ""/非数字时
+    # ValueError 直接冲出 collect_task_args 中断整个任务。解析失败回退
+    # None（交给交互输入兜底）。
+    default: Optional[int]
+    try:
+        default = int(p.default) if p.default not in (None, "") else None
+    except (TypeError, ValueError):
+        default = None
     v = ask_int(
         p.label,
-        int(p.default) if p.default is not None else None,
+        default,
         example=p.example,
         required=p.required,
     )
@@ -203,7 +214,9 @@ def collect_task_args(prompts: List[Prompt]) -> Optional[List[str]]:
             if not _collect_choice(p, out):
                 return None
         elif p.ptype == "line":
-            line = ask_str(p.label, p.default, example=p.example, required=False)
+            # OCR：line 分支此前写死 required=False，配置里 required: true
+            # 仍接受空答案且不产出参数——与其他分支口径一致化
+            line = ask_str(p.label, p.default, example=p.example, required=p.required)
             if line.strip():
                 out.extend(shlex.split(line))
         else:

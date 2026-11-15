@@ -6,12 +6,13 @@ import glob
 import sys
 
 from common.audit import log_audit
-from common.utils import XhmError, dispatch_files, parallel_sync, parse_ips, safe_main
+from common.exit_codes import EXIT_CONFIG, EXIT_RUNTIME
+from common.utils import dispatch_files, parallel_sync, parse_ips, safe_main
 
 
-def _report_sync(src_host: str, src_path: str, target_input: str,
-                 dest_path: str, data: dict) -> None:
-    """输出同步结果、写入审计，并在存在失败时抛业务异常。
+def _audit_sync(src_host: str, src_path: str, target_input: str,
+                dest_path: str, data: dict) -> None:
+    """写入审计日志（成败均写，失败口径由调用方处理并输出）。
 
     Args:
         src_host: 源主机（local 为本地）
@@ -19,18 +20,13 @@ def _report_sync(src_host: str, src_path: str, target_input: str,
         target_input: 目标主机标识
         dest_path: 目标路径
         data: 结果数据字典（含 success/fail/统计）
-
-    Raises:
-        XhmError: 存在失败主机时
     """
     log_audit(
         "deploy.sync", target_input,
         "{} {} -> {}".format(src_host, src_path, dest_path),
-        data.get("success", False) and not data.get("fail", 0),
+        bool(data.get("success", False)) and not data.get("fail", 0),
         detail=str(data)[:200],
     )
-    if not data.get("success", True) or data.get("fail", 0):
-        raise XhmError("同步存在失败主机，请检查上述日志")
 
 
 @safe_main
@@ -57,6 +53,13 @@ def main() -> None:
         fmt.info("模式：本地分发 | 源路径: {}".format(src_path))
         ips = parse_ips(target_input)
         local_files = glob.glob(src_path)
+        # 评审：本地模式 glob 空匹配时 dispatch_files 短路返回「全成功」，
+        # 写错的源路径被报成全部同步成功；远程分支空匹配是显式失败，两模式
+        # 口径不一致。先校验，空匹配按配置错误退出。
+        if not local_files:
+            fmt.error("源路径 [{}] 下未匹配到任何文件".format(src_path),
+                      code=EXIT_CONFIG)
+            sys.exit(fmt.output_result())
         success_count, failed = dispatch_files(local_files, ips, dest_path)
         data = {
             "source": src_path,
@@ -68,6 +71,9 @@ def main() -> None:
     else:
         fmt.info("模式：远程中转 | 源主机: {}".format(src_host))
         rc = parallel_sync(src_host, src_path, target_input, dest_path)
+        if rc != 0:
+            fmt.error("远程中转同步失败（rc={}）".format(rc), code=EXIT_RUNTIME)
+            sys.exit(fmt.output_result())
         data = {
             "source": src_host,
             "target": target_input,
@@ -75,9 +81,18 @@ def main() -> None:
             "fail": rc != 0,
         }
 
+    # 审计无论成败都写（原 _report_sync 的前半段）
+    _audit_sync(src_host, src_path, target_input, dest_path, data)
+
+    # 评审：失败必须先于成功摘要输出。原实现先 fmt.success + output_result
+    # （--json 下打出 success:true, code:0），随后 _report_sync 才抛
+    # XhmError——JSON 声称成功、退出码却是 2，自相矛盾。
+    if (not data.get("success", True)) or data.get("fail", 0):
+        fmt.error("同步存在失败主机，请检查上述日志")
+        sys.exit(fmt.output_result())
+
     fmt.success("同步完成", data=data)
     fmt.output_result()
-    _report_sync(src_host, src_path, target_input, dest_path, data)
 
 
 if __name__ == "__main__":

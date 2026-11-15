@@ -511,16 +511,25 @@ def _select_finest_groups(group_names: List[str],
     return [name for name in group_names if name in keep]
 
 
-def _monitor_specified_services(specified_services: Dict[str, str], services: Dict, hosts_by_group: Dict, cfg: Dict, default_user: str, logging_config: Dict, enable_console: bool, enable_file: bool, executor: Any = None) -> None:
-    """监控指定的服务"""
+def _monitor_specified_services(specified_services: Dict[str, str], services: Dict, hosts_by_group: Dict, cfg: Dict, default_user: str, logging_config: Dict, enable_console: bool, enable_file: bool, executor: Any = None) -> List[str]:
+    """监控指定的服务；返回清单里不存在的集群名（由调用方收尾后统一报错）。
+
+    评审：无效显式目标（``-jar typo``）此前被静默跳过，``nothing_selected``
+    保持为空，命令 exit 0 但什么都没监控——与 ``--all`` 分支修过的静默失败
+    同类。这里不再吞掉，交由 ``main()`` 在临时文件落盘、logger 关闭后抛出。
+    """
     jar_clusters = cfg.get("jar_clusters", {}) or {}
+    missing: List[str] = []
     for svc_name, cluster_name in specified_services.items():
-        if cluster_name in hosts_by_group:
-            strategy = services[svc_name].get("strategy", "layered_config")
-            if strategy == "service_port_map":
-                monitor_jar_cluster(cluster_name, hosts_by_group[cluster_name], jar_clusters, default_user, logging_config, enable_console, enable_file, svc_name, executor=executor)
-            else:
-                monitor_generic_cluster(svc_name, cluster_name, hosts_by_group[cluster_name], default_user, logging_config, enable_console, enable_file, executor=executor)
+        if cluster_name not in hosts_by_group:
+            missing.append("{}:{}".format(svc_name, cluster_name))
+            continue
+        strategy = services[svc_name].get("strategy", "layered_config")
+        if strategy == "service_port_map":
+            monitor_jar_cluster(cluster_name, hosts_by_group[cluster_name], jar_clusters, default_user, logging_config, enable_console, enable_file, svc_name, executor=executor)
+        else:
+            monitor_generic_cluster(svc_name, cluster_name, hosts_by_group[cluster_name], default_user, logging_config, enable_console, enable_file, executor=executor)
+    return missing
 
 
 def _monitor_all_services(services: Dict, hosts_by_group: Dict, cfg: Dict, default_user: str, logging_config: Dict, enable_console: bool, enable_file: bool, executor: Any = None) -> None:
@@ -558,13 +567,18 @@ def _monitor_all_services(services: Dict, hosts_by_group: Dict, cfg: Dict, defau
             monitor_generic_cluster(matched_svc, g, hosts, default_user, logging_config, enable_console, enable_file, skip_ips, executor=executor)
 
 
-def _write_temp_results(logging_config: Dict) -> None:
+def _write_temp_results(logging_config: Dict, enable_console: bool = True) -> None:
     """写入临时结果
 
     评审 P2-3：``alert`` 的规则 glob 是 ``jar_*/jar_*.txt``，会同时命中本函数
     写出的 ``<module>_temp.txt``。原实现用 ``write_lines``（先截断再写），
     告警恰好在写入窗口扫描时会读到半行 JSON → 解析失败 → 该条漏报。
     与 ``output_store.write_results`` 口径统一，改走 ``atomic_write_lines``。
+
+    评审：``--json`` 模式下控制台被禁用（``enable_console = args.console and
+    not args.json_mode``），机器可读 payload 由 ``fmt.output_result()`` 统一
+    输出；本函数若无条件 ``safe_print`` 会在 payload 前混入原始文本行，破坏
+    下游 JSON 解析，因此按 ``enable_console`` 门控。
     """
     output_root = logging_config["output_dir"]
     # 评审 P2-12：输出编码统一走配置（原 gbk 写死，与同模块 utf-8 日志混用）
@@ -579,7 +593,8 @@ def _write_temp_results(logging_config: Dict) -> None:
         temp_path = os.path.join(cluster_dir, "{}_temp.txt".format(module_name))
         utils.atomic_write_lines(temp_path, [line + "\n" for line in lines],
                                  encoding=encoding)
-        safe_print("{}/{} 实时结果已写入: {}".format(module_name, cluster_name, temp_path))
+        if enable_console:
+            safe_print("{}/{} 实时结果已写入: {}".format(module_name, cluster_name, temp_path))
 
 
 def _close_cluster_loggers() -> None:
@@ -699,6 +714,13 @@ def main() -> None:
     services = SERVICES
     service_names = list(services.keys())
 
+    # 评审：同进程二次调用 main()（测试/调度器内联/重入）时，上一轮的
+    # JSON 行必须清空，否则 _write_temp_results 会把旧结果重写进本轮的
+    # <module>_temp.txt，_collect_results 也会把陈旧记录交给 fmt.success。
+    # 注意不能在 _close_cluster_loggers() 里清——收尾后 _collect_results
+    # 与 fmt.success 仍依赖这份数据。
+    _cluster_temp_lines.clear()
+
     args = _setup_parser(service_names)
     fmt = create_formatter(json_mode=args.json_mode, command="monitor")
 
@@ -717,24 +739,29 @@ def main() -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     nothing_selected = ""
+    missing_targets: List[str] = []
     with ThreadPoolExecutor(max_workers=_MAX_PROBE_WORKERS) as executor:
         if args.all and not specified_services:
             _monitor_all_services(services, hosts_by_group, cfg, default_user,
                                   logging_config, enable_console, enable_file,
                                   executor=executor)
         elif specified_services:
-            _monitor_specified_services(
+            missing_targets = _monitor_specified_services(
                 specified_services, services, hosts_by_group, cfg, default_user,
                 logging_config, enable_console, enable_file, executor=executor)
         else:
             nothing_selected = _warn_nothing_selected(fmt, args)
 
-    _write_temp_results(logging_config)
+    _write_temp_results(logging_config, enable_console=enable_console)
     _close_cluster_loggers()
 
     # 收尾之后再抛：保证 logger 已关闭、临时结果已落盘，同时让退出码非零
     if nothing_selected:
         raise utils.ValidationError(nothing_selected)
+    if missing_targets:
+        raise utils.ValidationError(
+            "以下显式指定的集群在清单中不存在（未监控任何目标）: {}".format(
+                ", ".join(missing_targets)))
 
     # 收集所有监控结果（依赖 _cluster_temp_lines，与 logger 无关）
     all_results = _collect_results()

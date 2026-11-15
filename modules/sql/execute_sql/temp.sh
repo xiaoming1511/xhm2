@@ -8,14 +8,20 @@
 #
 # [安全] 历史版本曾把口令明文写在本文件中（提交 22a4976），该口令必须轮换，
 # 并用 git filter-repo 清理历史。本文件只保证「工作树与后续提交不再泄露」。
+# [安全] 口令只经 CLICKHOUSE_PASSWORD 环境变量传给客户端，不再用 --password
+# 命令行参数（同机其他用户的 ps aux 会看到完整 argv）。
 
 set -uo pipefail
+
+# 路径按脚本位置派生：xhm / xhm2 两套部署各写各的目录，不随部署名漂移
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+XHM_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 
 CLICKHOUSE_CLIENT="${XHM_CLICKHOUSE_CLIENT:-/home/wasadmin/bin/clickhouse-client}"
 CH_HOST="${XHM_CH_HOST:-10.108.240.164}"
 CH_PORT="${XHM_CH_PORT:-9000}"
 CH_USER="${XHM_CH_USER:-produser}"
-OUTPUT_FILE="${XHM_CH_OUTPUT:-/projects/xhm/temp/nk/temp.csv}"
+OUTPUT_FILE="${XHM_CH_OUTPUT:-${XHM_ROOT}/temp/nk/temp.csv}"
 CH_PASSWORD="${XHM_CLICKHOUSE_PASSWORD:-}"
 
 if [ -z "${CH_PASSWORD}" ]; then
@@ -25,11 +31,15 @@ fi
 
 mkdir -p "$(dirname "${OUTPUT_FILE}")" || exit 1
 
-"${CLICKHOUSE_CLIENT}" \
+# 先写临时文件，两条 SQL 都成功后再原子替换：
+# 原实现直接 TRUNCATE 目标文件，第二条失败时下游会读到「只有前半份」的 CSV。
+TMP_OUT="${OUTPUT_FILE}.tmp.$$"
+trap 'rm -f "${TMP_OUT}"' EXIT
+
+CLICKHOUSE_PASSWORD="${CH_PASSWORD}" "${CLICKHOUSE_CLIENT}" \
   -h "${CH_HOST}" \
   --port "${CH_PORT}" \
   -u "${CH_USER}" \
-  --password "${CH_PASSWORD}" \
   --database=nginx_logs \
   --multiquery \
   --query="
@@ -50,7 +60,7 @@ WHERE
     AND merchant_id = 'ECOP_ZNZD'
 GROUP BY time_bucket_end, capability_code
 ORDER BY time_bucket_end DESC
-INTO OUTFILE '${OUTPUT_FILE}' TRUNCATE
+INTO OUTFILE '${TMP_OUT}' TRUNCATE
 FORMAT CSVWithNames;
 "
 rc=$?
@@ -59,11 +69,10 @@ if [ "${rc}" -ne 0 ]; then
     exit 1
 fi
 
-"${CLICKHOUSE_CLIENT}" \
+CLICKHOUSE_PASSWORD="${CH_PASSWORD}" "${CLICKHOUSE_CLIENT}" \
   -h "${CH_HOST}" \
   --port "${CH_PORT}" \
   -u "${CH_USER}" \
-  --password "${CH_PASSWORD}" \
   --database=nginx_logs \
   --multiquery \
   --query="
@@ -85,7 +94,7 @@ GROUP BY
 ORDER BY
     time_bucket_end,
     capability_code
-INTO OUTFILE '${OUTPUT_FILE}' APPEND
+INTO OUTFILE '${TMP_OUT}' APPEND
 FORMAT CSV;
 "
 rc=$?
@@ -94,10 +103,17 @@ if [ "${rc}" -ne 0 ]; then
     exit 1
 fi
 
+# 两条 SQL 都成功才落盘：任何一条失败都保留上一轮的完整结果，不留半份 CSV
+mv -f "${TMP_OUT}" "${OUTPUT_FILE}" || {
+    echo "[!] 结果落盘失败: ${OUTPUT_FILE}" >&2
+    exit 1
+}
+trap - EXIT
+
 echo "$(date '+%Y-%m-%d %H:%M:%S') - SQL 执行完成，结果已写入 ${OUTPUT_FILE}"
 
 if [ -f "${OUTPUT_FILE}" ]; then
-    bak_dir="/projects/xhm/dpzs_data/bak"
+    bak_dir="${XHM_ROOT}/dpzs_data/bak"
     mkdir -p "${bak_dir}" || exit 1
     cp -f "${OUTPUT_FILE}" "${bak_dir}/temp_$(date +%Y%m%d_%H%M%S).csv" || exit 1
 fi

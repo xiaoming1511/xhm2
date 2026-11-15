@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import os
@@ -113,10 +114,8 @@ def _align_stdio_encoding() -> None:
     if not encoding or encoding.lower().replace("_", "-") in ("utf-8", "utf8"):
         return
     for stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(AttributeError, ValueError, OSError):
             stream.reconfigure(encoding=encoding, errors="replace")
-        except (AttributeError, ValueError, OSError):
-            pass
 
 
 def _cmd_help(argv: Sequence[str]) -> int:
@@ -208,7 +207,8 @@ def _cmd_config(argv: Sequence[str]) -> int:
         print_resolved_paths()
 
     from common.config_validator import (
-        format_validation_errors, validate_config_dict,
+        format_validation_errors,
+        validate_config_dict,
     )
 
     ok, errors = validate_config_dict(config)

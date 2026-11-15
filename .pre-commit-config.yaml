@@ -1,0 +1,41 @@
+# 提交前自动检查（pre-commit 框架）
+#
+# 安装（每个开发者一次）：
+#   pip install pre-commit
+#   pre-commit install
+#
+# 手动跑全仓：
+#   pre-commit run --all-files
+#
+# 只做「检查」与「安全的自动修复」，不做全量格式化 —— 存量代码的行长/换行
+# 收敛另走 `ruff format` 的独立提交，避免每次改代码都产生无关 diff。
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # 与 pyproject.toml 中验证过的版本保持一致，升级时同步改这里
+    rev: v0.17.5
+    hooks:
+      # 规则以 pyproject.toml 的 [tool.ruff.lint] 为准，这里不重复声明
+      - id: ruff-check
+        args: [--fix]
+        types_or: [python, pyi]
+      - id: ruff-format
+        # 只对本次改动的文件格式化；全仓格式化另行单独提交
+        types_or: [python, pyi]
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      # 与 .editorconfig 呼应：行尾空格、文件末尾换行、混合换行符
+      - id: trailing-whitespace
+        exclude: '\.md$'
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      # 防止把大文件/私钥误提交
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: detect-private-key
+      # JSON/YAML 语法错误在提交前就拦住（本仓配置几乎都是 JSON）
+      - id: check-json
+      - id: check-yaml
+      - id: check-merge-conflict

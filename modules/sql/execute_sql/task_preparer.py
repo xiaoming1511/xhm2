@@ -7,16 +7,23 @@
 
 import os
 import re
+
+# 确保当前目录在 sys.path 中（解决脚本模式下的导入问题）。
+# 先去重再前置：本目录已可能被 execute_sql._prepare_sys_path 插入过，
+# 无脑 insert 会留下多份副本，长驻进程里 sys.path 越来越长，
+# 模块查找要逐条比对（也把仓库根挤到后面，脚本模式反而更容易命中旧副本）。
+import sys
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-# 确保当前目录在 sys.path 中（解决脚本模式下的导入问题）
-import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+while _HERE in sys.path:
+    sys.path.remove(_HERE)
+sys.path.insert(0, _HERE)
 
-from common.utils import safe_print, write_text, ensure_dir
-from common.path_validator import validate_path_whitelist
-from common.importer import import_sibling, lazy_module
+from common.importer import import_sibling, lazy_module  # noqa: E402  (sys.path 就绪后再导入)
+from common.path_validator import validate_path_whitelist  # noqa: E402  (sys.path 就绪后再导入)
+from common.utils import ensure_dir, safe_print, write_text  # noqa: E402  (sys.path 就绪后再导入)
 
 # ================================================
 # 动态导入模块（统一处理脚本模式和包模式，评审 P2-8 样板收敛）
@@ -223,7 +230,8 @@ def _log_task_to_file(label: str, start_str: str, end_str: str, elapsed: float,
     if os.path.exists(log_path):
         try:
             with open(log_path, "rb") as f:
-                f.seek(0, 2); f.seek(max(0, f.tell() - 2048))
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 2048))
                 need_header = header_tag.encode("utf-8") not in f.read()
         except Exception:
             pass
@@ -256,7 +264,7 @@ def _inject_hint(final_sql: str, task: Dict[str, Any], auto_hint: bool,
     if auto_hint:
         # 使用动态导入获取 hint_analyzer 模块
         hint_analyzer = _get_hint_analyzer()
-        final_sql, reason = hint_analyzer.auto_optimize(task, final_sql)
+        final_sql, _reason = hint_analyzer.auto_optimize(task, final_sql)
         if hint and not final_sql.strip().lower().startswith("select /*+"):
             final_sql = apply_hint(final_sql, hint)
             safe_print("[i] 已注入配置 hint: {}".format(hint))
@@ -418,7 +426,8 @@ def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
     final_output_path = _render_output_path(index, task, time_params)
     separator = task.get("separator", "|")
     from modules.sql.execute_sql.config import (
-        DEFAULT_CHARACTER_SET, DEFAULT_TIMEOUT,
+        DEFAULT_CHARACTER_SET,
+        DEFAULT_TIMEOUT,
     )
     timeout = to_int_setting(task.get("timeout"), DEFAULT_TIMEOUT, "timeout", label)
     hint = task.get("hint", "")
@@ -446,7 +455,15 @@ def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
             return None
         if not validate_sql_functions(stmt, stmt_label):
             return None
-        validated.append(_inject_hint(stmt, task, auto_hint, hint, stmt_label))
+        # hint 注入后必须再校验一次：上面两条 validate_* 校验的是注入前的
+        # 语句，真正下发执行的是 _inject_hint 的结果。hint 来自任务配置，
+        # 注入后若带出危险模式（非注释形式的 SQL 片段），此前无人拦截。
+        hinted = _inject_hint(stmt, task, auto_hint, hint, stmt_label)
+        if not validate_sql_safety(hinted, stmt_label):
+            return None
+        if not validate_sql_functions(hinted, stmt_label):
+            return None
+        validated.append(hinted)
 
     final_sql = _join_statements(validated)
     prepared = _finish_select_prepare(final_sql, final_output_path, separator,

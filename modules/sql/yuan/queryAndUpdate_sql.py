@@ -19,7 +19,7 @@ import sys
 from typing import Dict, List, Tuple
 
 from common.importer import lazy_module
-from common.utils import safe_print, run_command, safe_main, MySQLQueryError, ValidationError
+from common.utils import MySQLQueryError, ValidationError, run_command, safe_main, safe_print
 
 # 配置源：脚本**同目录**的 config.py（而非框架内的 modules.sql.config）。
 # 使本脚本可复制到任意演练/灰度目录（如 modules/sql/yuan/）并携带该目录的
@@ -278,14 +278,8 @@ if __name__ == "__main__":
 
 
 # ============================================================
-# cli.py 唯一路由自注册（评审 #2）：import 时注册；
-# 脚本模式（python3 xxx.py）运行时由 __main__ guard 跳过
+# 本文件是演练/灰度副本（见文件头），只支持脚本模式独立运行：
+#   python modules/sql/yuan/queryAndUpdate_sql.py
+# 包模式下**不注册路由**——否则会与 modules/sql/queryAndUpdate_sql.py 的
+# "sql-query" 重复注册，且原 module_import 指向父目录模块，属张冠李戴。
 # ============================================================
-if __name__ != "__main__":
-    from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="sql-query",
-        module_import="modules.sql.queryAndUpdate_sql",
-    aliases=["query"],
-        help_text="业务参数查询/修改",
-    )

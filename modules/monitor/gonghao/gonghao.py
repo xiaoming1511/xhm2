@@ -7,16 +7,17 @@
 兼容 Python 3.13+
 """
 
+import contextlib
 import os
 import re
-from datetime import datetime, timedelta
 from collections import Counter
+from datetime import datetime, timedelta
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from common.utils import run_remote_command, safe_print, safe_main, read_text_auto
-from common.settings import get_output_encoding
 from common.config import COMMAND_TIMEOUT, DEFAULT_REMOTE_USER
 from common.inventory_monitoring import get_active_cluster_jar_hosts
+from common.settings import get_output_encoding
+from common.utils import read_text_auto, run_remote_command, safe_main, safe_print
 
 # 同时打开的工号结果文件上限（评审 P3-10）：异常工号可能上百个，
 # 每个工号常开一个句柄会逼近 ulimit -n，按此值分块扫描。
@@ -34,6 +35,7 @@ def fetch_remote_logs(host: str, start_ts: str, end_ts: str) -> str:
     复核一遍（防止 awk 缺失/格式差异导致误收）。
     """
     import shlex
+
     from modules.monitor.gonghao.config import REMOTE_LOG_PATH
 
     start_int, end_int = int(start_ts), int(end_ts)
@@ -73,6 +75,7 @@ def _fetch_all_parallel(hosts: List[str], start_ts: str, end_ts: str) -> List[st
         return []
 
     from concurrent.futures import ThreadPoolExecutor
+
     from common.framework_config import get as get_config
 
     try:
@@ -136,13 +139,13 @@ def _parse_minute_window(time_str: str) -> Optional[Tuple[str, int]]:
 
 def parse_and_count_by_window(all_log: str, threshold: int) -> list:
     """解析日志，按 (工号, 接口, 10分钟窗口) 统计调用次数，返回超过阈值的结果。
-    
+
     与历史awk脚本保持一致的逻辑：
     1. 提取第12字段作为时间戳
     2. 将分钟归入10分钟窗口（0,10,20,30,40,50）
     3. 按 (工号, 接口, 窗口) 聚合计数
     4. 返回超过阈值的记录
-    
+
     Returns:
         [(count, jiekou, gonghao, window), ...]
     """
@@ -154,11 +157,11 @@ def parse_and_count_by_window(all_log: str, threshold: int) -> list:
         fields = line.split("|")
         if len(fields) < 12:
             continue
-        
+
         jiekou = fields[5].strip()
         gonghao = fields[9].strip()
         time_str = fields[11].strip()
-        
+
         if not jiekou or not gonghao or not time_str:
             continue
 
@@ -171,7 +174,7 @@ def parse_and_count_by_window(all_log: str, threshold: int) -> list:
         window = "{}{:02d}".format(hour_key, window_minute)
 
         counter[(gonghao, jiekou, window)] += 1
-    
+
     # 返回超过阈值的记录
     results = [(cnt, jk, gh, wd) for (gh, jk, wd), cnt in counter.most_common() if cnt >= threshold]
     return results
@@ -239,7 +242,7 @@ def save_anomaly_logs_multi(all_log: str, targets: List[str], base_dir: str,
     Returns:
         {工号: 写入行数}
     """
-    counts: Dict[str, int] = {target: 0 for target in targets}
+    counts: Dict[str, int] = dict.fromkeys(targets, 0)
     unique_targets = list(dict.fromkeys(targets))
     for start in range(0, len(unique_targets), _MAX_OPEN_TARGETS):
         chunk = unique_targets[start:start + _MAX_OPEN_TARGETS]
@@ -262,15 +265,16 @@ def _scan_chunk_to_files(all_log: str, targets: List[str], base_dir: str,
     Returns:
         {工号: 本批写入行数}
     """
-    counts: Dict[str, int] = {target: 0 for target in targets}
-    handles: Dict[str, Any] = {}
-    try:
+    counts: Dict[str, int] = dict.fromkeys(targets, 0)
+    # ExitStack 统一托管句柄：正常结束与异常退出都会关闭，避免句柄泄漏
+    with contextlib.ExitStack() as stack:
+        handles: Dict[str, Any] = {}
         for target in targets:
             path = os.path.join(base_dir, "logs", period,
                                 _safe_component(target), "item.txt")
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            handles[target] = open(path, "w", encoding=get_output_encoding(),
-                                   newline="\n")
+            handles[target] = stack.enter_context(
+                open(path, "w", encoding=get_output_encoding(), newline="\n"))
         for line in _iter_lines(all_log):
             fields = line.split("|")
             if len(fields) < 10:
@@ -281,27 +285,21 @@ def _scan_chunk_to_files(all_log: str, targets: List[str], base_dir: str,
                 continue
             handle.write(line + "\n")
             counts[key] += 1
-    finally:
-        for handle in handles.values():
-            handle.close()
     return counts
 
 
 def check_special_rules(jiekou: str, count: int) -> bool:
     """检查特殊接口规则，返回是否应跳过该记录。"""
     from modules.monitor.gonghao.config import SPECIAL_RULES
-    for rule in SPECIAL_RULES:
-        if rule["pattern"] in jiekou and count < rule["min_count"]:
-            return True  # 跳过
-    return False  # 不跳过
+    return any(rule["pattern"] in jiekou and count < rule["min_count"] for rule in SPECIAL_RULES)  # 不跳过
 
 
 # ==================== 历史高频功能 ====================
 
 def get_log_backup_hosts() -> list:
     """获取日志备份主机列表（Ansible inventory 中的 log 组）。"""
+    from common.inventory_utils import expand_target_hosts, get_raw_inventory
     from modules.monitor.gonghao.config import LOG_BACKUP_GROUP
-    from common.inventory_utils import get_raw_inventory, expand_target_hosts
     raw = get_raw_inventory()
     hosts = expand_target_hosts(LOG_BACKUP_GROUP, raw)
     if not hosts:
@@ -337,8 +335,7 @@ def build_mpaasend_file_patterns(start_date: str, end_date: str) -> list:
 def _read_file_batch(host: str, batch: List[str],
                      timeout_per_batch: Optional[int] = None) -> str:
     """分批读取远程文件（支持 .gz 解压）。"""
-    from modules.monitor.gonghao.config import (
-        LOG_BACKUP_USER, READ_BATCH_TIMEOUT)
+    from modules.monitor.gonghao.config import LOG_BACKUP_USER, READ_BATCH_TIMEOUT
     if timeout_per_batch is None:
         timeout_per_batch = READ_BATCH_TIMEOUT
     files_str = "\n".join(batch)
@@ -364,8 +361,7 @@ def _extract_date_patterns(file_patterns: list) -> List[str]:
 
 def _build_historical_find_command(date_patterns: List[str]) -> str:
     """Build a bounded remote find command for historical log files."""
-    from modules.monitor.gonghao.config import (
-        LOG_BACKUP_BASE_DIR, LOG_BACKUP_FILE_PREFIX)
+    from modules.monitor.gonghao.config import LOG_BACKUP_BASE_DIR, LOG_BACKUP_FILE_PREFIX
     if not date_patterns:
         return 'find {} -name "{}*" -type f 2>/dev/null'.format(
             LOG_BACKUP_BASE_DIR, LOG_BACKUP_FILE_PREFIX)
@@ -401,13 +397,13 @@ def fetch_historical_logs(host: str, file_patterns: list) -> str:
         所有匹配日志的拼接结果
     """
     date_patterns = _extract_date_patterns(file_patterns)
-    from modules.monitor.gonghao.config import LOG_BACKUP_USER, FIND_TIMEOUT
+    from modules.monitor.gonghao.config import FIND_TIMEOUT, LOG_BACKUP_USER
     find_cmd = _build_historical_find_command(date_patterns)
     ok, result = run_remote_command(host, find_cmd, user=LOG_BACKUP_USER, timeout=FIND_TIMEOUT)
     if not ok:
         safe_print("[ERROR] [{}] 无法查找日志文件".format(host))
         return ""
-    
+
     file_list = [f.strip() for f in result.splitlines() if f.strip()]
     if not file_list:
         safe_print("[WARN] [{}] 未找到任何匹配的日志文件".format(host))
@@ -555,7 +551,6 @@ def main():
         for count, jiekou, gonghao in results:
             f.write("{}|{}|{}|{}\n".format(count, jiekou, gonghao, period))
 
-    from glob import glob
     _build_summary(tongji_dir, day_dir, today)
     _save_anomaly_details(day_dir, period, results, all_log)
     safe_print("[INFO] 所有异常日志提取完成")
@@ -593,8 +588,11 @@ def _save_anomaly_details(day_dir: str, period: str, results, all_log: str) -> N
 
 if __name__ == "__main__":
     import sys
-    if len(sys.argv) >= 3 and sys.argv[1] == "--history":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--history":
         # 历史高频: python gonghao.py --history 20260721 20260723
+        if len(sys.argv) < 4:
+            safe_print("用法: python gonghao.py --history <开始日期> <结束日期>")
+            sys.exit(2)
         run_historical(sys.argv[2], sys.argv[3])
     elif len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help"):
         # 统一走 safe_print：避免 GBK/ASCII 终端下 UnicodeEncodeError

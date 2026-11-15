@@ -39,13 +39,20 @@
 
   vars:
     cleanup: true
-    _tmp_dir: "/tmp/xhm_transfer_{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}"
     _cleanup: "{{ cleanup | default(true) | bool }}"
     # 比较表达式本身即布尔值；2.19+ 模板不再做隐式真值转换，必须保持原生 bool
     _is_src_local: "{{ src is defined and src == 'local' }}"
     _is_dest_local: "{{ dest is defined and dest == 'local' }}"
 
   tasks:
+    # 中转目录名必须在本 play 内只求值一次。写在 vars 里会被每个引用它的
+    # task 重新模板化，lookup('pipe','date ...') 随之重跑一次；一旦跨秒，
+    # 「创建 / 拉取 / 推送 / 清理」四处就得到不同目录，传输必然失败。
+    - name: "固化中转目录名"
+      ansible.builtin.set_fact:
+        _tmp_dir: "/tmp/xhm_transfer_{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}"
+      run_once: true
+
     # --- 模式一：控制机 → 远程主机 ---
     - name: "检查控制机源文件"
       ansible.builtin.stat:

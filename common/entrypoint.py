@@ -56,7 +56,7 @@ def _make_entry(module_import: str) -> Callable[[List[str]], None]:
             sys.stderr.write("[!] 模块 {} 缺少 main() 函数\n".format(module_import))
             sys.exit(1)
         old_argv = sys.argv
-        sys.argv = [module.__file__] + list(remaining_args)
+        sys.argv = [module.__file__, *list(remaining_args)]
         try:
             module.main()
         finally:

@@ -54,9 +54,9 @@ import sys
 from datetime import datetime, time, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from common.utils import safe_print, safe_main
 from common.config_path import resolve_config_path
 from common.status import STATUS_BIZ_FAIL, STATUS_ENV_FAIL, STATUS_OK, label
+from common.utils import safe_main, safe_print
 
 # 比较运算符映射
 _OPS = {
@@ -78,7 +78,20 @@ _PREVIEW_LIMIT = 5
 
 
 def _load_rules(config_path: Optional[str]) -> List[Dict[str, Any]]:
-    """加载 config.json 中的检查规则，过滤 enabled=true 的项并做字段体检。"""
+    """加载 config.json 中的检查规则，过滤 enabled=true 的项并做字段体检。
+
+    Raises:
+        FileNotFoundError: 配置文件不存在
+        ValueError: 内容不是数组
+        ValidationError: **一条启用规则都没有**
+
+    关于最后一条：0 条规则在巡检场景下没有正当用途，只有两种来源——配置被
+    清空，或所有规则被改成 enabled=false。原来的行为是继续往下走：写出一个
+    0 行的结果文件（**覆盖掉当天的真实巡检结果**），然后异常数 0 → 退出码 0
+    → cron 认为「巡检通过」。两者叠加的结果是：文件缺失不再被发现，而告警
+    读到的还是一份空文件。宁可报错，也不能假装检查过。
+    """
+    from common.exceptions import ValidationError
     from modules.monitor.file_check_monitor.config import CONFIG_JSON
     path = config_path or str(CONFIG_JSON)
     if not os.path.exists(path):
@@ -88,6 +101,10 @@ def _load_rules(config_path: Optional[str]) -> List[Dict[str, Any]]:
     if not isinstance(rules, list):
         raise ValueError("配置文件必须是 JSON 数组: {}".format(path))
     enabled = [r for r in rules if r.get("enabled", True)]
+    if not enabled:
+        raise ValidationError(
+            "配置 {} 未启用任何规则（数组为空或全部 enabled=false）。"
+            "已中止，未覆盖已有巡检结果；请检查配置。".format(path))
     _warn_rule_fields(enabled)
     return enabled
 
@@ -341,6 +358,7 @@ def _collect_remote(remote_groups: Dict[str, List[Tuple[int, Dict[str, Any]]]],
         return
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
+
     from common.utils import get_dynamic_parallel_count
 
     workers = max(1, min(len(remote_groups), get_dynamic_parallel_count()))
@@ -472,9 +490,8 @@ def main() -> None:
                         help="以 JSON 格式输出结果")
     args = parser.parse_args()
 
-    from modules.monitor.file_check_monitor.config import OUTPUT_RETENTION_DAYS
-
     from common.output import create_formatter
+    from modules.monitor.file_check_monitor.config import OUTPUT_RETENTION_DAYS
     fmt = create_formatter(json_mode=args.json_mode, command="check-files")
 
     # 入口取一次时间，全程复用（避免跨午夜不一致）
@@ -498,7 +515,8 @@ def main() -> None:
 
     rows = _run_rules(rules, now, now_str, args.json_mode)
     from modules.monitor.file_check_monitor.output_store import (
-        prune_outputs, write_results,
+        prune_outputs,
+        write_results,
     )
     out_path = write_results(rows, date_str)
     prune_outputs(OUTPUT_RETENTION_DAYS)

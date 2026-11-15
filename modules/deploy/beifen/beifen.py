@@ -17,9 +17,9 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from common.exit_codes import EXIT_CONFIG
+from common.file_lock import acquire_lock, release_lock
 from common.inventory_utils import parse_ips
 from common.output import create_formatter
-from common.file_lock import acquire_lock, release_lock
 from common.utils import (
     format_timestamp,
     get_raw_inventory,
@@ -39,7 +39,7 @@ def _default_update_dir() -> str:
 # ---------------------------------------------------------------------------
 # 动态导入（兼容包模式 + 脚本模式，评审 P2-8 样板收敛）
 # ---------------------------------------------------------------------------
-from common.importer import lazy_module
+from common.importer import lazy_module  # noqa: E402  (sys.path 就绪后再导入)
 
 _checksum_mod = lazy_module("beifen_checksum")
 _deploy_mod = lazy_module("beifen_deploy")
@@ -191,7 +191,12 @@ def _log_distribution_plan(formatter: Any, jar_hosts_map: Dict[str, List[str]],
 def _output_deploy_result(formatter: Any, counts: Tuple[int, int, int],
                           start_time: datetime.datetime,
                           jar_hosts_map: Dict[str, List[str]]) -> None:
-    """Write the final deployment counters and affected hosts."""
+    """Write the final deployment counters and affected hosts.
+
+    有失败项时退出码必须非 0：原实现 ``success()`` 之后直接 ``output_result()``
+    并丢弃返回值，于是「10 个 JAR 里 3 个上传失败」和「全部成功」对 CI/批量
+    脚本完全一样，回滚决策拿不到任何信号。
+    """
     success_count, skip_count, fail_count = counts
     duration = (datetime.datetime.now() - start_time).total_seconds()
     all_hosts = sorted({ip for ips in jar_hosts_map.values() for ip in ips})
@@ -202,7 +207,15 @@ def _output_deploy_result(formatter: Any, counts: Tuple[int, int, int],
         "duration": round(duration, 2),
         "hosts": all_hosts,
     })
-    formatter.output_result()
+    if fail_count:
+        message = "部署存在 {} 项失败，请核对".format(fail_count)
+        formatter.add_error(message)
+        if not getattr(formatter, "json_mode", False):
+            # 非 JSON 模式下 add_error 不打印，补一行给人看
+            sys.stdout.write("[-] {}\n".format(message))
+    exit_code = formatter.output_result()
+    if exit_code:
+        sys.exit(exit_code)
 
 
 def _run_deploy_phase(deploy_mod: Any, jar_hosts_map: Dict[str, List[str]],
@@ -277,37 +290,59 @@ def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -
 # 回滚流程
 # ---------------------------------------------------------------------------
 def _main_rollback(target: str, json_mode: bool, list_only: bool, timestamp_val: Optional[str]) -> None:
-    """回滚流程。"""
+    """回滚流程。
+
+    统一收尾：**任何**分支（配置缺失 / 目标解析失败 / 无主机 / 抢锁失败 /
+    回滚失败）都要走 ``output_result()``，否则 ``_exit_code`` 永远不会被读出来，
+    JSON 模式下连错误都不输出，退出码恒为 0 —— 自动化会把这些失败当成功。
+    """
     formatter = create_formatter(json_mode=json_mode, command="beifen")
 
-    raw_inventory = get_raw_inventory()
-    if not raw_inventory.get("group_vars", {}).get("jar"):
-        formatter.error("未加载到 jar 组配置，请检查 inventory 和 group_vars")
-        return
+    def _run() -> None:
+        raw_inventory = get_raw_inventory()
+        if not raw_inventory.get("group_vars", {}).get("jar"):
+            formatter.error("未加载到 jar 组配置，请检查 inventory 和 group_vars")
+            return
+
+        try:
+            target_ips = _resolve_target_ips(target, raw_inventory)
+        except Exception as exc:
+            formatter.error("目标解析失败 {}: {}".format(target, exc))
+            return
+
+        if not target_ips:
+            formatter.error("未找到可回滚主机")
+            return
+
+        remote_user = _remote_user()
+        # 评审 P1-10：回滚入口同样加锁（回复是可恢复性关键路径）
+        lock_file = acquire_lock("rollback:{}".format(target), lock_prefix="beifen_")
+        if lock_file is None:
+            formatter.error("无法获取进程锁，另一部署/回滚正在进行")
+            return
+        try:
+            restored, fail = _get_rollback().rollback_execute(
+                target_ips, raw_inventory, remote_user,
+                list_only=list_only, timestamp_val=timestamp_val)
+        finally:
+            release_lock(lock_file)
+            formatter.info("回滚锁已释放")
+
+        if list_only:
+            return
+        # 回滚结果必须体现在退出码上：部分失败、以及「一个都没恢复」都不算成功
+        if fail:
+            formatter.add_error("回滚未全部成功: {} 项失败，请人工核对".format(fail))
+        elif restored == 0:
+            formatter.add_error(
+                "未恢复任何 JAR（目标主机不可达 / 无可用备份 / target 与实际主机不匹配）")
 
     try:
-        target_ips = _resolve_target_ips(target, raw_inventory)
-    except Exception as exc:
-        formatter.error("目标解析失败 {}: {}".format(target, exc))
-        return
-
-    if not target_ips:
-        formatter.error("未找到可回滚主机")
-        return
-
-    remote_user = _remote_user()
-    # 评审 P1-10：回滚入口同样加锁（回复是可恢复性关键路径）
-    lock_file = acquire_lock("rollback:{}".format(target), lock_prefix="beifen_")
-    if lock_file is None:
-        formatter.error("无法获取进程锁，另一部署/回滚正在进行")
-        return
-    try:
-        _get_rollback().rollback_execute(
-            target_ips, raw_inventory, remote_user,
-            list_only=list_only, timestamp_val=timestamp_val)
+        _run()
     finally:
-        release_lock(lock_file)
-        formatter.info("回滚锁已释放")
+        exit_code = formatter.output_result()
+        if exit_code:
+            sys.exit(exit_code)
 
 
 # ---------------------------------------------------------------------------

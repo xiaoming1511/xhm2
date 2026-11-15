@@ -9,18 +9,13 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import os
 import sys
 import time
 import uuid
 from typing import Any, Dict, List, NamedTuple, Tuple
 
-from common.utils import safe_print, safe_main, ValidationError
 from common.file_lock import acquire_lock, release_lock
-from common.text import read_text_auto
-from common.output import create_formatter
-
 
 # [EXTENSION]: 新增 SQL 数据源（如 PostgreSQL、Oracle）时，
 # 参考本模块结构创建新的 sql_xxx/ 模块，复用 _get_dml_safety/_get_dml_runner 模式
@@ -28,6 +23,9 @@ from common.output import create_formatter
 # 动态导入（兼容包模式 + 脚本/crontab 模式，评审 P2-8 样板收敛）
 # ============================================================
 from common.importer import lazy_module
+from common.output import create_formatter
+from common.text import read_text_auto
+from common.utils import ValidationError, safe_main, safe_print
 
 _dml_safety_mod = lazy_module("dml_safety")
 _dml_runner_mod = lazy_module("dml_runner")
@@ -52,6 +50,11 @@ def _get_dml_ui() -> Any:
 def _get_risk_high() -> str:
     """惰性读取高风险级别常量（兼容脚本模式，评审 P2-14，避免重复定义漂移）。"""
     return _get_dml_safety().RISK_HIGH
+
+
+def ensure_audit_writable(log_path: str) -> Any:
+    """执行前确认审计日志可写（fail-closed，见 dml_runner.ensure_audit_writable）。"""
+    return _get_dml_runner().ensure_audit_writable(log_path)
 
 
 # 便捷引用（保持调用处代码简洁）
@@ -447,12 +450,21 @@ def _output_summary(results: List[Dict[str, Any]], elapsed: float,
         len(results), counts["success"], counts["failed"], counts["skipped"],
         elapsed, failed_list, skipped_list, log_path,
     )
+    # 有失败项必须非零退出：原实现无论成败都走 fmt.success() 且丢弃
+    # output_result() 返回值，于是「10 个文件里 3 个执行失败」与「全部成功」
+    # 对 cron / 流水线完全一致 —— DML 改的是生产数据，不能静默。
+    if counts["failed"]:
+        fmt.add_error("{} 个 SQL 文件执行失败".format(counts["failed"]))
     if args.json:
         fmt.success("SQL DML 执行完成", data={
             "batch_id": batch_id, "total": len(results), **counts,
             "elapsed_sec": round(elapsed, 2), "results": results,
         })
-        fmt.output_result()
+        exit_code = fmt.output_result()
+    else:
+        exit_code = 1 if counts["failed"] else 0
+    if exit_code:
+        sys.exit(exit_code)
 
 
 @safe_main
@@ -483,6 +495,14 @@ def main() -> None:
     log_dir = os.path.dirname(os.path.abspath(files[0])) if files else os.getcwd()
     log_path = os.path.join(log_dir, "sql_dml.log")
     batch_id = uuid.uuid4().hex[:12]
+
+    # 执行前预检审计可写（fail-closed）：DML 会删改生产数据，审计日志是唯一
+    # 留痕。原来写失败只打一句警告就继续，等于允许「无记录地改数据」。
+    audit_ok, audit_err = ensure_audit_writable(log_path)
+    if not audit_ok:
+        raise ValidationError(
+            "审计日志不可用，已拒绝执行（不做无留痕的数据变更）: {}。"
+            "请检查目录权限/磁盘空间，或把 SQL 文件移到可写目录再执行。".format(audit_err))
 
     print_header(len(files), args.paths[0], args.login_path,
                  args.database, args.charset, not args.no_transaction)

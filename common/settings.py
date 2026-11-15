@@ -84,7 +84,7 @@ def make_lazy_attrs(spec: SpecTable) -> Any:
         可直接赋值给模块 ``__getattr__`` 的函数
     """
 
-    def __getattr__(name: str) -> Any:
+    def __getattr__(name: str) -> Any:  # noqa: N807  (PEP 562 模块级钩子)
         """按规范表惰性读取模块配置属性。"""
         return lazy_get(spec, name)
 

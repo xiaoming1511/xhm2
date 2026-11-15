@@ -12,9 +12,8 @@
 import re
 from typing import Any, Dict, List, Tuple
 
-from common.utils import safe_print
 from common.importer import import_sibling
-
+from common.utils import safe_print
 
 # ============================================================
 # 风险级别常量
@@ -56,6 +55,20 @@ _PRIVILEGE_PATTERN = re.compile(
 
 # 评审 M6：CALL 可能执行存储过程里的任意 DDL/DML，文本级检查看不到内部逻辑
 _CALL_STMT_PATTERN = re.compile(r'^\s*CALL\b', re.IGNORECASE)
+
+# MySQL「隐式提交」语句（手册 Statements That Cause an Implicit Commit）。
+# 它们执行时会把**当前事务先提交掉**，之后的语句再失败也无法整体回滚。
+# 原实现只认 DDL，于是 `LOCK TABLES ...; DELETE ...; <出错>` 这类脚本仍被
+# 事务包裹，失败后报告「事务已回滚，数据库状态 = 执行前」—— 而 LOCK 那一步
+# 之后的删除可能已经落库。删数据的工具给出错误的安全承诺，比不承诺更危险。
+_IMPLICIT_COMMIT_PATTERN = re.compile(
+    r'\b(?:LOCK\s+TABLES|UNLOCK\s+TABLES|'
+    r'SET\s+AUTOCOMMIT\s*=\s*(?:1|ON|TRUE)|'
+    r'ANALYZE\s+TABLE|OPTIMIZE\s+TABLE|REPAIR\s+TABLE|'
+    r'FLUSH\b|RESET\b|'
+    r'START\s+TRANSACTION|BEGIN)\b',
+    re.IGNORECASE
+)
 
 # DELETE / UPDATE 语句识别（按语句切分后逐条判断 WHERE，不再依赖结尾分号）
 _DELETE_STMT_PATTERN = re.compile(r'^\s*DELETE\s+FROM\b', re.IGNORECASE)
@@ -185,6 +198,24 @@ def classify_risk(sql_content: str) -> Tuple[str, List[str]]:
 def contains_ddl(sql_content: str) -> bool:
     """检测 SQL 是否包含 DDL 语句（隐式提交，事务不可回滚）。"""
     return bool(_DDL_PATTERN.search(_prepare_for_scan(sql_content)))
+
+
+def has_implicit_commit(sql_content: str) -> bool:
+    """检测是否含**任何**会提前提交事务的语句（DDL + 隐式提交类）。
+
+    与 :func:`contains_ddl` 的区别：后者用于「必须显式 --allow-ddl」的硬拦截，
+    这里用于「还能不能承诺回滚」的判定。锁表、改 autocommit、ANALYZE/FLUSH
+    这类语句不会改表结构，不该被 DDL 闸门拦住，但一旦出现就必须放弃事务包裹，
+    否则失败时会谎报「已回滚」。
+
+    Args:
+        sql_content: SQL 文本
+
+    Returns:
+        True 表示存在隐式提交语句，调用方不应再承诺整体回滚
+    """
+    scanned = _prepare_for_scan(sql_content)
+    return bool(_DDL_PATTERN.search(scanned) or _IMPLICIT_COMMIT_PATTERN.search(scanned))
 
 
 def split_statements(sql_content: str) -> List[str]:

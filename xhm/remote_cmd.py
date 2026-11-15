@@ -125,8 +125,8 @@ def _run_playbook(sub: str, extra_vars: Dict[str, object]) -> int:
 
     # 输出要经管道转码（ansible 出 UTF-8，终端是 GBK），ansible 会因此认为
     # 自己不在 TTY 上而关掉颜色；终端场景显式打开，保持可读性。
-    from common.utils import run_command_streaming
     from common.framework_config import get as get_config
+    from common.utils import run_command_streaming
 
     env = get_ansible_env()
     if sys.stdout.isatty():
@@ -235,7 +235,9 @@ def _apply_archive_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> 
     from common.ansible_ops import validate_clean_args
 
     remove_source = str(extra_vars.get("remove_source", "")).strip().lower()
-    if remove_source not in ("1", "true", "yes", "on"):
+    # 与 Ansible 的 bool 过滤器同一口径（含 y/t 简写）：否则 `-e remove_source=t`
+    # 在这里被当成「不用删」直接放行，而 playbook 侧仍按 true 递归删除源。
+    if remove_source not in ("1", "true", "yes", "on", "y", "t"):
         return None
 
     src = str(extra_vars.get("src") or "")
@@ -244,13 +246,15 @@ def _apply_archive_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> 
         sys.stderr.write("[!] remove_source=true 时源路径校验失败: {}\n".format(rejection))
         return 2
 
-    # 评审 H4：系统/顶层目录一律拒绝（即使给了 --yes），避免 "打包 /etc 再删掉"
-    normalized = src.rstrip("/") or "/"
+    # 评审 H4：系统/顶层目录一律拒绝（即使给了 --yes），避免 "打包 /etc 再删掉"。
+    # 先按原样拒绝 '..'，再归一化比对黑名单：rstrip("/") 处理不了结尾的 "."
+    # （/etc/. 与 /etc 字面不等），会被当作普通目录放行。
+    if not src.startswith("/") or ".." in src.split("/"):
+        sys.stderr.write("[!] 源路径必须是绝对路径且不含 '..': {}\n".format(src))
+        return 2
+    normalized = os.path.normpath(src).replace("\\", "/")
     if normalized in _DENY_EXACT_PATHS:
         sys.stderr.write("[!] 拒绝删除系统/顶层目录: {}\n".format(src))
-        return 2
-    if not normalized.startswith("/") or ".." in normalized.split("/"):
-        sys.stderr.write("[!] 源路径必须是绝对路径且不含 '..': {}\n".format(src))
         return 2
 
     if "--yes" in argv or "-y" in argv:

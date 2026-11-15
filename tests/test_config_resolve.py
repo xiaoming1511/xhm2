@@ -20,10 +20,12 @@ from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from common.config_path import (  # noqa: E402
-    config_search_dirs, find_repo_root, resolve_config_path,
+from common.config_path import (
+    config_search_dirs,
+    find_repo_root,
+    resolve_config_path,
 )
-from common.exceptions import FileOperationError, ValidationError  # noqa: E402
+from common.exceptions import FileOperationError, ValidationError
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -211,7 +213,7 @@ class EntrySmokeTest(unittest.TestCase):
         env["PYTHONPATH"] = REPO_ROOT
         env["XHM_PYTHONIO_ENCODING"] = "utf-8"
         return subprocess.run(
-            [sys.executable, "-m", "xhm"] + args,
+            [sys.executable, "-m", "xhm", *args],
             cwd=self.tmp, env=env, capture_output=True, timeout=120,
         )
 

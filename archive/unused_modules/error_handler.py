@@ -18,19 +18,25 @@ error_handler.py - 统一错误处理模块
 import os
 import time
 import traceback
-from enum import IntEnum
-from typing import Any, Callable, Dict, List, Optional, Tuple, Type
-from datetime import datetime
 from dataclasses import dataclass, field
+from datetime import datetime
+from enum import IntEnum
+from typing import Any, Callable, ClassVar, Dict, List, Optional, Tuple, Type
 
 # 重试策略：优先使用 tenacity（带指数退避/停止条件/保留异常），
 # 缺失时回退到下方手写循环，行为与 tenacity 路径等价。
 try:
     from tenacity import (
         Retrying as _TenacityRetrying,
-        stop_after_attempt as _stop_after_attempt,
-        wait_exponential as _wait_exponential,
+    )
+    from tenacity import (
         retry_if_exception_type as _retry_if_exception_type,
+    )
+    from tenacity import (
+        stop_after_attempt as _stop_after_attempt,
+    )
+    from tenacity import (
+        wait_exponential as _wait_exponential,
     )
 except ImportError:  # pragma: no cover - tenacity 为可选依赖
     _TenacityRetrying = None
@@ -40,14 +46,14 @@ class ErrorCode(IntEnum):
     """错误码定义"""
     # 成功
     SUCCESS = 0
-    
+
     # 业务错误 (1xxx)
     BUSINESS_ERROR = 1000
     CONFIG_ERROR = 1100
     VALIDATION_ERROR = 1200
     NOT_FOUND = 1300
     PERMISSION_DENIED = 1400
-    
+
     # 系统错误 (2xxx)
     SYSTEM_ERROR = 2000
     SSH_ERROR = 2100
@@ -55,7 +61,7 @@ class ErrorCode(IntEnum):
     FILE_ERROR = 2300
     DATABASE_ERROR = 2400
     TIMEOUT_ERROR = 2500
-    
+
     # 外部服务错误 (3xxx)
     EXTERNAL_ERROR = 3000
     ANSIBLE_ERROR = 3100
@@ -75,17 +81,17 @@ class ErrorInfo:
 
 class ErrorHandler:
     """统一错误处理器"""
-    
+
     _instance = None
-    _errors: List[ErrorInfo] = []
+    _errors: ClassVar[List[ErrorInfo]] = []
     _max_errors = 1000
-    
+
     def __new__(cls):
         """单例模式"""
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
-    
+
     def record_error(
         self,
         code: ErrorCode,
@@ -94,13 +100,13 @@ class ErrorHandler:
         exc: Optional[Exception] = None,
     ) -> ErrorInfo:
         """记录错误
-        
+
         Args:
             code: 错误码
             message: 错误消息
             details: 错误详情
             exc: 异常对象
-            
+
         Returns:
             错误信息
         """
@@ -110,43 +116,41 @@ class ErrorHandler:
             details=details,
             traceback=traceback.format_exc() if exc else None,
         )
-        
+
         self._errors.append(error_info)
-        
+
         # 限制错误记录数量
         if len(self._errors) > self._max_errors:
             self._errors = self._errors[-self._max_errors:]
-        
+
         return error_info
-    
+
     def get_errors(
         self,
         code: Optional[ErrorCode] = None,
         limit: int = 100,
     ) -> List[ErrorInfo]:
         """获取错误记录
-        
+
         Args:
             code: 过滤错误码
             limit: 返回数量限制
-            
+
         Returns:
             错误记录列表
         """
-        if code:
-            errors = [e for e in self._errors if e.code == code]
-        else:
-            errors = self._errors.copy()
-        
+        errors = ([e for e in self._errors if e.code == code]
+                  if code else self._errors.copy())
+
         return errors[-limit:]
-    
+
     def clear_errors(self) -> None:
         """清空错误记录"""
         self._errors.clear()
-    
+
     def get_error_stats(self) -> Dict[str, int]:
         """获取错误统计
-        
+
         Returns:
             错误统计字典
         """
@@ -155,13 +159,13 @@ class ErrorHandler:
             key = error.code.name
             stats[key] = stats.get(key, 0) + 1
         return stats
-    
+
     def generate_report(self, output_path: Optional[str] = None) -> str:
         """生成错误报告
-        
+
         Args:
             output_path: 报告输出路径
-            
+
         Returns:
             报告内容
         """
@@ -173,7 +177,7 @@ class ErrorHandler:
             f"错误总数: {len(self._errors)}",
             "",
         ]
-        
+
         # 错误统计
         stats = self.get_error_stats()
         if stats:
@@ -181,7 +185,7 @@ class ErrorHandler:
             for code_name, count in sorted(stats.items()):
                 lines.append(f"  {code_name}: {count}")
             lines.append("")
-        
+
         # 最近的错误
         recent_errors = self.get_errors(limit=20)
         if recent_errors:
@@ -192,9 +196,9 @@ class ErrorHandler:
                 if error.details:
                     lines.append(f"    详情: {error.details}")
                 lines.append("")
-        
+
         report = "\n".join(lines)
-        
+
         # 输出到文件
         if output_path:
             # 评审：dirname("report.txt") == ""，os.makedirs("") 会抛 FileNotFoundError，
@@ -207,7 +211,7 @@ class ErrorHandler:
             with open(output_path, "w", encoding=get_output_encoding(),
                       newline="\n") as f:
                 f.write(report)
-        
+
         return report
 
 
@@ -222,13 +226,13 @@ def record_error(
     exc: Optional[Exception] = None,
 ) -> ErrorInfo:
     """记录错误
-    
+
     Args:
         code: 错误码
         message: 错误消息
         details: 错误详情
         exc: 异常对象
-        
+
     Returns:
         错误信息
     """
@@ -358,12 +362,12 @@ def safe_execute(
     error_code: ErrorCode = ErrorCode.SYSTEM_ERROR,
 ) -> Tuple[bool, Any]:
     """安全执行函数
-    
+
     Args:
         func: 要执行的函数
         default_value: 失败时的默认值
         error_code: 错误码
-        
+
     Returns:
         (是否成功, 返回值)
     """
@@ -373,7 +377,7 @@ def safe_execute(
     except Exception as e:
         record_error(
             error_code,
-            f"执行失败: {str(e)}",
+            f"执行失败: {e!s}",
             details={"function": func.__name__},
             exc=e,
         )

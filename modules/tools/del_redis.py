@@ -13,21 +13,20 @@
 1. 环境变量 ``XHM_REDIS_PASSWORD_<ip_num>`` / ``XHM_REDIS_PASSWORD``（明文）
 2. 环境变量 ``XHM_REDIS_ENC_PASS_<ip_num>`` / ``XHM_REDIS_ENC_PASS``（密文，
    经 framework.yaml ``redis.decrypt_tool`` 解密）—— 生产默认方式
-每次使用都会打印「来源 + 长度 + sha256[:8] 指纹」（不打印明文），
-报 WRONGPASS 时可直接对指纹判断是不是口令取错了。
+每次使用都会打印「来源 + 长度」（不打印明文，也不打印哈希指纹 ——
+哈希前缀是可离线验证的猜测 oracle），报 WRONGPASS 时据此判断是否取错口令。
 """
 
-import hashlib
 import os
 import sys
 import time
 from typing import Any, List, Tuple
 
-from common.exceptions import XhmError, ValidationError
 from common.config import DEFAULT_REMOTE_USER
+from common.exceptions import ValidationError, XhmError
 from common.inventory_utils import get_raw_inventory, is_valid_ip
 from common.ssh_utils import run_remote_command, shell_quote
-from common.utils import safe_main, safe_print, run_command
+from common.utils import run_command, safe_main, safe_print
 
 
 def __getattr__(name: str) -> Any:
@@ -48,14 +47,14 @@ def __getattr__(name: str) -> Any:
     """
     from modules.tools.config import (
         DECRYPT_TOOL,
-        KEY_PREFIX,
-        IP_MAP,
-        IP_LABELS,
-        DEFAULT_REDIS_PORT,
-        DEFAULT_REDIS_CLI_PATH,
-        RELOAD_WAIT_SEC,
-        RELOAD_MAX_RETRIES,
         DEFAULT_IP_NUM,
+        DEFAULT_REDIS_CLI_PATH,
+        DEFAULT_REDIS_PORT,
+        IP_LABELS,
+        IP_MAP,
+        KEY_PREFIX,
+        RELOAD_MAX_RETRIES,
+        RELOAD_WAIT_SEC,
     )
     _exports = {
         "_DECRYPT_TOOL": DECRYPT_TOOL,
@@ -74,7 +73,12 @@ def __getattr__(name: str) -> Any:
 
 
 def _log_password_source(ip_num: str, source: str, password: str) -> None:
-    """打印口令来源、长度与指纹（不打印明文），用于 WRONGPASS 自查。
+    """打印口令来源与长度（不打印明文/指纹），用于 WRONGPASS 自查。
+
+    评审 P3-9：原实现还打印 ``sha256[:8]``。口令的哈希前缀是一个可离线验证
+    的 oracle —— 拿到日志的人可以用字典逐个比对，把「8 位十六进制」变成
+    「口令是否正确」的判定器。长度足以排查「是否取到空口令/是否被截断」，
+    又不足以缩小搜索空间。
 
     Args:
         ip_num: 节点编号（空串表示未绑定节点）
@@ -82,10 +86,9 @@ def _log_password_source(ip_num: str, source: str, password: str) -> None:
         password: 实际使用的明文口令
     """
     node = ip_num or "-"
-    fingerprint = hashlib.sha256(password.encode("utf-8")).hexdigest()[:8]
     safe_print(
-        "[i] 节点 {0} 口令来源: {1} 长度={2} sha256[:8]={3}".format(
-            node, source, len(password), fingerprint
+        "[i] 节点 {0} 口令来源: {1} 长度={2}".format(
+            node, source, len(password)
         )
     )
 
@@ -193,8 +196,10 @@ def _get_redis_config() -> Tuple[int, str]:
         保持向后兼容。
     """
     from modules.tools.config import (
-        DEFAULT_REDIS_PORT as _DEFAULT_REDIS_PORT,
         DEFAULT_REDIS_CLI_PATH as _DEFAULT_REDIS_CLI_PATH,
+    )
+    from modules.tools.config import (
+        DEFAULT_REDIS_PORT as _DEFAULT_REDIS_PORT,
     )
     port = _DEFAULT_REDIS_PORT
     cli_path = _DEFAULT_REDIS_CLI_PATH
@@ -428,10 +433,14 @@ def _process_single_node(ip_num: str, idx: int, total: int,
                           cache_key: str, port: int, cli_path: str) -> bool:
     """处理单个 Redis 节点：取口令→GET→DEL→等待重载。返回 False 表示失败。"""
     from modules.tools.config import (
-        IP_MAP,
         IP_LABELS,
-        RELOAD_WAIT_SEC as _RELOAD_WAIT_SEC,
+        IP_MAP,
+    )
+    from modules.tools.config import (
         RELOAD_MAX_RETRIES as _RELOAD_MAX_RETRIES,
+    )
+    from modules.tools.config import (
+        RELOAD_WAIT_SEC as _RELOAD_WAIT_SEC,
     )
     node_host = IP_MAP[ip_num]
     node_ip = _resolve_host(node_host)

@@ -22,7 +22,6 @@ import shutil
 import sys
 import tempfile
 import threading
-import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -32,8 +31,7 @@ class DedupIdentityTest(unittest.TestCase):
     """P1-1：同一规则下不同应用各自独立告警。"""
 
     def setUp(self):
-        from modules.alert.sendsms import dedup_state
-        from modules.alert.sendsms import alert
+        from modules.alert.sendsms import alert, dedup_state
         self.ds = dedup_state
         self.alert = alert
 
@@ -325,6 +323,7 @@ class CheckFilesFormatterTest(unittest.TestCase):
 
     def test_add_error_used(self):
         import inspect
+
         from modules.monitor.file_check_monitor import check_files
         source = inspect.getsource(check_files._finalize_results)
         self.assertIn("fmt.add_error", source)

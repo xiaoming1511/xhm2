@@ -7,7 +7,6 @@ import os
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
-
 _EXCLUDED_DIRS = {
     "__pycache__",
     ".git",
@@ -31,20 +30,16 @@ _EXCLUDED_FILE_NAMES = {
 
 _ANNOTATION_CORE_FILES = {
     "__main__.py",
-    "common/alerting.py",
     "common/ansible_ops.py",
     "common/audit.py",
     "common/clickhouse_client.py",
     "common/cli.py",
     "common/file_lock.py",
     "common/framework_config.py",
-    "common/monitoring.py",
     "common/mysql_client.py",
     "common/output.py",
     "common/parallel_utils.py",
     "common/path_validator.py",
-    "common/performance.py",
-    "common/profiler.py",
     "common/ssh_utils.py",
     "jiekou/tongji.py",
     "luopan/luopan.py",

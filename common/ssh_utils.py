@@ -9,12 +9,10 @@ ssh_utils.py - SSH/SCP 操作工具
 import os
 import re
 import shlex
-import subprocess
 from typing import List, Optional, Tuple, cast
 
 from common.framework_config import get_ssh_user
-from common.text import decode_bytes
-from common.utils import safe_print, run_command, format_timestamp
+from common.utils import run_command, safe_print
 
 # 默认 SSH 用户
 DEFAULT_USER = get_ssh_user()
@@ -39,7 +37,7 @@ def _ssh_supports_accept_new() -> bool:
     """
     global _SSH_ACCEPT_NEW
     if _SSH_ACCEPT_NEW is None:
-        ok, out, err = run_command(["ssh", "-V"], timeout=10)
+        _ok, out, err = run_command(["ssh", "-V"], timeout=10)
         text = "{} {}".format(out, err)
         # 兼容 "OpenSSH_8.9p1" 与 Windows "OpenSSH_for_Windows_8.1p1" 格式
         m = re.search(r"OpenSSH(?:_[A-Za-z]+)*_(\d+)\.(\d+)", text)

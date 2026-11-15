@@ -27,6 +27,11 @@ modules/**/alerting.txt
 dpzs_data/*.txt
 dpzs_data/*.csv
 
+# 监控/导出产物：内容含真实业务数据（工号、接口名、成功率、日志行）
+# 且每个周期被覆盖，入库等于把上一轮生产数据带进仓库
+modules/monitor/ato_monitor/ato.txt
+modules/monitor/gonghao/**/gaopin*.txt
+
 # 已废弃的 ansible 转接脚本目录（bin/setup.sh 已删除，生产上可能残留）
 bin/ansible-bin/
 
@@ -76,3 +81,10 @@ id_ed25519*
 .aws/
 .azure/
 .ssh/
+
+# 代码规范工具缓存
+.ruff_cache/
+.pytest_cache/
+
+# Open Code Review 全量扫描产物（本地查阅，不入库）
+ocr-report*.txt

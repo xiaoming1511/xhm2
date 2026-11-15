@@ -36,10 +36,14 @@ def check_remote_process(
     utils = inv_utils._lazy_import_utils()
     if not host or not process_name:
         return False, []
-    safe_name = re.sub(r"[;'\"|&$()]", "", process_name).strip()
-    ok, out = utils.run_remote_command(
+    # 用 shlex.quote 取代黑名单过滤（评审 P3-8）：原来的
+    # re.sub(r"[;'\"|&$()]", "", ...) 只挡了这几个字符，漏掉反引号、换行、
+    # 重定向符与通配符；其中换行能直接逃出单引号，把后面的内容变成新命令。
+    # quote 后整段作为单个 shell 词传入，引号/换行/空白都会被安全包裹。
+    quoted_name = shlex.quote(str(process_name).strip())
+    _ok, out = utils.run_remote_command(
         host,
-        "pgrep {} '{}'".format("-x" if exact else "-f", safe_name),
+        "pgrep {} {}".format("-x" if exact else "-f", quoted_name),
         inv_utils._resolve_user(user),
     )
     pids = [x for x in out.splitlines() if x.strip().isdigit()]
@@ -325,7 +329,7 @@ def detect_active_env_suffixes(
     else:
         nginx_subgroups = [
             group
-            for group in hosts_by_group.keys()
+            for group in hosts_by_group
             if "_" in group and group.lower().startswith("nginx_")
         ]
 

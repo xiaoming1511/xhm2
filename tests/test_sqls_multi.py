@@ -10,6 +10,7 @@
 
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -156,9 +157,25 @@ class RepoRootBootstrapTest(unittest.TestCase):
         root = entry._bootstrap_repo_root()
         self.assertTrue(os.path.isdir(os.path.join(root, "common")))
         self.assertTrue(os.path.isdir(os.path.join(root, "modules")))
-        # 仓库根必须在 sys.path 靠前位置，先于任何外部同名目录
-        normalized = [p.replace("\\", "/") for p in sys.path[:3]]
-        self.assertIn(root.replace("\\", "/"), normalized)
+
+        # 断言「优先级」而不是「位置索引」：多个模块都会把自己所在的目录
+        # 前置到 sys.path[0]，仓库根的绝对下标会随导入顺序漂移（曾因此在
+        # 全量跑时随机失败）。这里要防的实质是「加载到别的 xhm 副本」，
+        # 所以只要求本仓库根排在其它 xhm 目录之前。
+        normalized = [p.replace("\\", "/").rstrip("/") for p in sys.path]
+        root_norm = root.replace("\\", "/").rstrip("/")
+        self.assertIn(root_norm, normalized, "仓库根应在 sys.path 中")
+
+        root_index = normalized.index(root_norm)
+        for index, path_entry in enumerate(normalized):
+            if index == root_index or not path_entry:
+                continue
+            if path_entry == root_norm or path_entry.startswith(root_norm + "/"):
+                continue
+            if re.search(r"/xhm\d*(?:/|$)", path_entry):
+                self.assertLess(
+                    root_index, index,
+                    "仓库根应排在其它 xhm 副本之前，实际排在 {} 之后".format(entry))
 
     def test_config_resolves_to_this_repo(self):
         import modules.sql.execute_sql.config as config

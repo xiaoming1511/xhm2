@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ============================================================================
-# °²×°È«¾Ö ansible °ü×°½Å±¾µ½ ~/bin
+# å®‰è£…å…¨å±€ ansible åŒ…è£…è„šæœ¬åˆ° ~/bin
 #
-# Ö»°²×°Èı¸ö *221 ÃüÁî£¬²»¸²¸ÇÏµÍ³ /usr/bin/ansible*£¨¾É°æ 2.5.5 ±£³ÖÔ­Ñù£©¡£
-# ¸²¸ÇÒÑ´æÔÚµÄÍ¬Ãû½Å±¾Ç°»á×Ô¶¯±¸·İÎª <name>.bak.<Ê±¼ä´Á>£¬±ãÓÚ»Ø¹ö¡£
+# åªå®‰è£…ä¸‰ä¸ª *221 å‘½ä»¤ï¼Œä¸è¦†ç›–ç³»ç»Ÿ /usr/bin/ansible*ï¼ˆæ—§ç‰ˆ 2.5.5 ä¿æŒåŸæ ·ï¼‰ã€‚
+# è¦†ç›–å·²å­˜åœ¨çš„åŒåè„šæœ¬å‰ä¼šè‡ªåŠ¨å¤‡ä»½ä¸º <name>.bak.<æ—¶é—´æˆ³>ï¼Œä¾¿äºå›æ»šã€‚
 #
-# ÓÃ·¨£º
-#   bash bin/ansible-global/install.sh                  # ×°µ½ ~/bin
-#   bash bin/ansible-global/install.sh /usr/local/bin   # ×Ô¶¨ÒåÄ¿Â¼£¨ĞèÈ¨ÏŞ£©
+# ç”¨æ³•ï¼š
+#   bash bin/ansible-global/install.sh                  # è£…åˆ° ~/bin
+#   bash bin/ansible-global/install.sh /usr/local/bin   # è‡ªå®šä¹‰ç›®å½•ï¼ˆéœ€æƒé™ï¼‰
 # ============================================================================
 set -euo pipefail
 
@@ -19,7 +19,7 @@ mkdir -p "$DEST"
 for name in ansible221 ansible-playbook221 ansible-inventory221; do
   if [ -f "$DEST/$name" ] && ! cmp -s "$HERE/$name" "$DEST/$name"; then
     cp -a "$DEST/$name" "$DEST/$name.bak.$STAMP"
-    echo "[±¸·İ] $DEST/$name -> $DEST/$name.bak.$STAMP"
+    echo "[å¤‡ä»½] $DEST/$name -> $DEST/$name.bak.$STAMP"
   fi
   cp "$HERE/$name" "$DEST/$name"
   chmod 755 "$DEST/$name"
@@ -27,11 +27,11 @@ for name in ansible221 ansible-playbook221 ansible-inventory221; do
 done
 
 case ":$PATH:" in
-  *":$DEST:"*) echo "[OK] $DEST ÒÑÔÚ PATH ÖĞ" ;;
-  *) echo "[!] $DEST ²»ÔÚ PATH ÖĞ£¬ÇëÔÚ ~/.bashrc ×·¼Ó¸ÃÄ¿Â¼µ½ PATH" ;;
+  *":$DEST:"*) echo "[OK] $DEST å·²åœ¨ PATH ä¸­" ;;
+  *) echo "[!] $DEST ä¸åœ¨ PATH ä¸­ï¼Œè¯·åœ¨ ~/.bashrc è¿½åŠ è¯¥ç›®å½•åˆ° PATH" ;;
 esac
 
 echo
-echo "ÑéÖ¤£º"
+echo "éªŒè¯ï¼š"
 echo "  ansible-playbook221 --version | head -2"
 echo "  ansible-inventory221 --host jara1"

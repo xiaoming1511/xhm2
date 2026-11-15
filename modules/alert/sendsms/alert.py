@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """短信告警入口：日志扫描/规则触发/发送编排。"""
 
-from common.text import read_text_auto, decode_bytes
 import argparse
+import contextlib
 import glob
 import json
 import os
@@ -11,12 +11,11 @@ import shutil
 import sys
 import time
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 
-from common.utils import safe_print, format_timestamp, run_command, safe_main, ConfigParseError
 from common.config_path import resolve_config_path
-from common.text import open_file_with_encoding
-
+from common.text import decode_bytes, open_file_with_encoding, read_text_auto
+from common.utils import ConfigParseError, format_timestamp, safe_main, safe_print
 
 _ALERT_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "alerting.txt")
 
@@ -40,8 +39,10 @@ def _log_alert(message: str) -> None:
     try:
         with open(_ALERT_LOG_FILE, "a", encoding="utf-8", newline="\n") as f:
             f.write(line)
-    except Exception:
-        pass
+    except Exception as exc:
+        # 告警已经发出，日志失败不回滚发送；但必须让人看见 ——
+        # 少了这一行，事后无法证明「这条告警确实发过」。
+        safe_print("[!] 告警日志写入失败（不影响本次发送）: {}".format(exc))
 
 
 # 告警去重与限流（评审 P1-12）：同一 (规则, 对象, 异常值) 在窗口内最多发送 N 次
@@ -52,6 +53,24 @@ _cycle_token: float = 0.0  # 本轮监控周期号 = 最新鲜监控文件的 mt
 # 合并 —— 只覆盖自己碰过的键，不回滚同分钟其他规则进程刚写入的状态。
 _dirty_keys: set = set()
 _dropped_keys: set = set()
+# 本轮「本该发但没发出去」的条目：通道返回失败、模板渲染失败。
+# 原实现只在控制台打一行，退出码仍为 0 —— 短信通道挂了之后整条告警链
+# 末端静默失效，cron 显示正常，与「没有告警」完全无法区分。
+_send_failures: List[str] = []
+
+
+def _record_send_failure(dedup_key: str, reason: str) -> None:
+    """记录一次发送失败，并把去重键从状态里撤掉以便下一轮重试。
+
+    撤键的必要性：``edge_decision`` 在放行时就已把键写进状态，若发送失败
+    仍保留该键，同一周期内后续扫描会全部抑制 → 这条告警永久丢失。撤键后
+    下一分钟会重试，失败持续则每分钟告警一次（响亮 > 静默）。
+    """
+    _send_failures.append("{}: {}".format(dedup_key, reason))
+    state = _open_state()
+    if dedup_key in state:
+        state.pop(dedup_key, None)
+        _dropped_keys.add(dedup_key)
 
 
 def _ds() -> Any:
@@ -97,9 +116,9 @@ def _get_sendsms_command() -> str:
     configured = SENDSMS_COMMAND
 
     # 如果配置的是绝对路径且存在，直接使用
-    if os.path.isabs(configured):
-        if os.path.isfile(configured) and os.access(configured, os.X_OK):
-            return str(configured)
+    if (os.path.isabs(configured) and os.path.isfile(configured)
+            and os.access(configured, os.X_OK)):
+        return str(configured)
 
     # 在 PATH 中查找
     found = shutil.which(configured)
@@ -350,10 +369,8 @@ def _process_line(
     # CSV/TSV 按位置解析出的均为字符串，模板里 '{字段:.2f}' 的 'f' 格式码
     # 只接受数值，转换失败（缺失/非数值）时跳过原值。
     for fk in (config.get("float_fields") or []):
-        try:
+        with contextlib.suppress(KeyError, TypeError, ValueError):
             data_context[fk] = float(data_context[fk])
-        except (KeyError, TypeError, ValueError):
-            pass
 
     # 当前规则阈值注入模板上下文：单条件规则模板可用 {threshold} 动态引用
     # rule.threshold；多条件规则另按条件注入 "<字段名>_threshold"（见下）。
@@ -407,10 +424,13 @@ def _process_line(
             ok, out = call_send_sms(alert_msg, config.get("channel", ""), config.get("code", ""))
             if not ok:
                 safe_print("    [-] 发送失败: {}".format(out))
+                _record_send_failure(dedup_key, "短信通道返回失败: {}".format(out))
         except KeyError as e:
             safe_print("    [-] 模板渲染失败，缺失字段: {}".format(e))
+            _record_send_failure(dedup_key, "模板渲染失败，缺失字段 {}".format(e))
         except Exception as e:
             safe_print("    [-] 执行告警逻辑异常: {}".format(e))
+            _record_send_failure(dedup_key, "执行异常: {}".format(e))
 
     return cached_dt_fmt
 
@@ -502,8 +522,11 @@ def mode_file_parsing(args: argparse.Namespace, config: Dict[str, Any]) -> None:
     templates = config.get("templates", {})
     template = templates.get(rule_name)
     if not template:
-        safe_print("警告: 未找到规则 '{}' 对应的告警模板。".format(rule_name))
-        return
+        # 不能只打一行警告就 exit 0：cron 会认为「这条规则正常跑过」，
+        # 而实际上整条告警链没发出任何东西。配置缺模板属于配置错误。
+        raise ConfigParseError(
+            "未找到规则 '{}' 对应的告警模板（config.json 的 templates 节）。"
+            "该规则不会发送任何告警，请补齐模板后重试。".format(rule_name))
 
     cached_dt_fmt = None
 
@@ -537,8 +560,9 @@ def mode_direct_trigger(args: argparse.Namespace, config: Dict[str, Any]) -> Non
     templates = config.get("templates", {})
     template = templates.get(args.rule)
     if not template:
-        safe_print("错误: 模板 '{}' 未定义。".format(args.rule))
-        return
+        raise ConfigParseError(
+            "模板 '{}' 未定义（config.json 的 templates 节），无法生成告警内容。".format(
+                args.rule))
 
     data_context: Dict[str, str] = {}
     if args.params:
@@ -555,8 +579,11 @@ def mode_direct_trigger(args: argparse.Namespace, config: Dict[str, Any]) -> Non
         safe_print("直接触发告警: {}".format(args.rule))
         ok, out = call_send_sms(alert_msg, config.get("channel", ""), config.get("code", ""))
         safe_print(" -> 结果: {}".format("成功" if ok else "失败 {}".format(out)))
+        if not ok:
+            _send_failures.append("直接触发 {}: 短信通道返回失败 {}".format(args.rule, out))
     except Exception as exc:
         safe_print("执行异常: {}".format(exc))
+        _send_failures.append("直接触发 {}: 执行异常 {}".format(args.rule, exc))
 
 
 @safe_main
@@ -564,6 +591,8 @@ def main() -> None:
     """main"""
     from common.output import create_formatter
 
+    # 每次运行清空（同进程内被当模块复用时不继承上一轮失败）
+    _send_failures.clear()
     parser = argparse.ArgumentParser(description="通用告警下发工具")
     # 2026-09-05：单横线为主（兼容历史用法），双横线为别名（防横线数量混淆）
     parser.add_argument("-rule", "--rule", required=True, help="规则或模板标识")
@@ -600,8 +629,18 @@ def main() -> None:
     _flush_state()  # 评审 P1-12：兜底保存去重状态（覆盖提前返回路径）
 
     _log_alert("[END] rule={}".format(args.rule))
+    # 发送失败必须非零退出：否则「短信通道挂了一天」和「今天没有异常」对
+    # cron/监控自身的巡检完全等价，末端静默是最难发现的一类失效。
+    if _send_failures:
+        fmt.add_error("{} 条告警未送达（短信通道或模板异常）".format(len(_send_failures)))
+        for item in _send_failures[:5]:
+            safe_print("[!] 未送达: {}".format(item))
+        if len(_send_failures) > 5:
+            safe_print("[!] 另有 {} 条未送达".format(len(_send_failures) - 5))
     fmt.success("告警处理完成", data={"rule": args.rule})
-    fmt.output_result()
+    exit_code = fmt.output_result()
+    if exit_code:
+        sys.exit(exit_code)
 
 
 if __name__ == "__main__":

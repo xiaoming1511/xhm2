@@ -10,8 +10,8 @@ import subprocess
 import threading
 from typing import Any, Dict, List, Tuple
 
-from common.utils import safe_print
 from common.framework_config import get as get_config
+from common.utils import safe_print
 
 # 按 (login_path, database) 缓存自动探测到的数据库字符集，避免重复探测
 _charset_cache: Dict[Tuple[str, str], str] = {}
@@ -78,7 +78,7 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
             env={"PATH": os.environ.get("PATH", ""),
                  "HOME": os.environ.get("HOME", "")},
         )
-        stdout_bytes, stderr_bytes = proc.communicate(input=sql_bytes, timeout=15)
+        stdout_bytes, _stderr_bytes = proc.communicate(input=sql_bytes, timeout=15)
         if proc.returncode != 0:
             return default_charset
         charset_name = stdout_bytes.decode("ascii", errors="ignore").strip().lower()
@@ -101,7 +101,7 @@ def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> str:
     探测失败时回退到配置默认值（utf8mb4）。
     """
     # 延迟导入避免循环依赖
-    from common.mysql_client import get_mysql_cmd, _DB_IDENT_PATTERN
+    from common.mysql_client import _DB_IDENT_PATTERN, get_mysql_cmd
 
     database = str(task.get("database") or get_config("sql", "default_database", "default"))
     login_path = task.get("login_path") or get_config("sql", "default_login_path", "default")

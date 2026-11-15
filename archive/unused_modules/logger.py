@@ -15,12 +15,13 @@ logger.py - 统一日志管理模块
 - 需要文件输出时：configure_logging(file_output=True)
 """
 
+import contextlib
+import logging
 import os
 import sys
-import logging
 import threading
 from logging.handlers import RotatingFileHandler
-from typing import Dict, List, Optional
+from typing import ClassVar, Dict, List, Optional
 
 # 日志级别映射
 LOG_LEVELS = {
@@ -39,16 +40,16 @@ DEFAULT_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 class XhmLogger:
     """xhm 统一日志管理器"""
-    
+
     _instance = None
-    _loggers: Dict[str, logging.Logger] = {}
-    
+    _loggers: ClassVar[Dict[str, logging.Logger]] = {}
+
     def __new__(cls):
         """单例模式"""
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
-    
+
     def __init__(self):
         """初始化日志管理器"""
         if not hasattr(self, '_initialized'):
@@ -62,7 +63,7 @@ class XhmLogger:
             self._file_output = False
             self._max_bytes = 10 * 1024 * 1024  # 10MB
             self._backup_count = 5
-    
+
     def configure(
         self,
         log_dir: Optional[str] = None,
@@ -75,7 +76,7 @@ class XhmLogger:
         backup_count: int = 5,
     ) -> None:
         """配置日志管理器
-        
+
         Args:
             log_dir: 日志文件目录
             log_level: 日志级别（DEBUG, INFO, WARNING, ERROR, CRITICAL）
@@ -89,15 +90,15 @@ class XhmLogger:
         if log_dir:
             self._log_dir = log_dir
             os.makedirs(log_dir, exist_ok=True)
-        
+
         self._log_level = LOG_LEVELS.get(log_level.upper(), logging.INFO)
-        
+
         if log_format:
             self._log_format = log_format
-        
+
         if date_format:
             self._date_format = date_format
-        
+
         self._console_output = console_output
         self._file_output = file_output
         self._max_bytes = max_bytes
@@ -113,10 +114,8 @@ class XhmLogger:
             for logger in list(self._loggers.values()):
                 for handler in list(logger.handlers):
                     logger.removeHandler(handler)
-                    try:
+                    with contextlib.suppress(Exception):
                         handler.close()
-                    except Exception:
-                        pass
             self._loggers.clear()
 
     def _build_handlers(self, name: str) -> List[logging.Handler]:
@@ -170,23 +169,23 @@ class XhmLogger:
             for handler in self._build_handlers(name):
                 logger.addHandler(handler)
             return logger
-    
+
     def debug(self, message: str, name: str = "xhm") -> None:
         """输出 DEBUG 级别日志"""
         self.get_logger(name).debug(message)
-    
+
     def info(self, message: str, name: str = "xhm") -> None:
         """输出 INFO 级别日志"""
         self.get_logger(name).info(message)
-    
+
     def warning(self, message: str, name: str = "xhm") -> None:
         """输出 WARNING 级别日志"""
         self.get_logger(name).warning(message)
-    
+
     def error(self, message: str, name: str = "xhm") -> None:
         """输出 ERROR 级别日志"""
         self.get_logger(name).error(message)
-    
+
     def critical(self, message: str, name: str = "xhm") -> None:
         """输出 CRITICAL 级别日志"""
         self.get_logger(name).critical(message)
@@ -198,10 +197,10 @@ _logger_manager = XhmLogger()
 
 def get_logger(name: str = "xhm") -> logging.Logger:
     """获取 logger 实例
-    
+
     Args:
         name: logger 名称
-        
+
     Returns:
         配置好的 logger 实例
     """
@@ -219,7 +218,7 @@ def configure_logging(
     backup_count: int = 5,
 ) -> None:
     """配置日志系统
-    
+
     Args:
         log_dir: 日志文件目录
         log_level: 日志级别（DEBUG, INFO, WARNING, ERROR, CRITICAL）

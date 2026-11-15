@@ -63,7 +63,12 @@ def parse_ini(path):
             if m:
                 header = m.group(1).strip()
                 if ":" in header:
-                    current, kind = header.split(":", 1)[0].strip(), "children"
+                    name, suffix = header.split(":", 1)
+                    current = name.strip()
+                    kind = suffix.strip().lower()
+                    # 只认 :children / :vars；未知后缀按主机段处理
+                    if kind not in ("children", "vars"):
+                        kind = "hosts"
                 else:
                     current, kind = header, "hosts"
                 groups.setdefault(current, [])
@@ -74,6 +79,11 @@ def parse_ini(path):
             if kind == "children":
                 children[current].append(line.split()[0])
                 continue
+            if kind == "vars":
+                # 组变量段：本工具只比对主机行的行内变量（COMPARE_VARS），
+                # 不解析组变量继承。直接跳过——否则 key=value 会被当成子组名
+                # 塞进 children，resolve 后变成「幽灵主机」造成假告警。
+                continue
             parts = line.split()
             for name in expand(parts[0]):
                 groups[current].append(name)
@@ -83,7 +93,9 @@ def parse_ini(path):
                         k, v = item.split("=", 1)
                         inline[k] = v
                 if inline:
-                    host_vars[name] = inline
+                    # 同一主机可能出现在多个组，行内变量必须合并而非覆盖，
+                    # 否则后出现的组会把先前组的变量整体抹掉。
+                    host_vars.setdefault(name, {}).update(inline)
     return groups, children, host_vars
 
 
@@ -135,7 +147,7 @@ def resolve(groups, children):
             return set()
         acc = set(groups.get(g) or [])
         for child in children.get(g) or []:
-            acc |= walk(child, stack + (g,))
+            acc |= walk(child, (*stack, g))
         memo[g] = acc
         return acc
 
@@ -192,7 +204,7 @@ def main(argv):
             print("文件不存在: %s" % path)
             return 2
 
-    problems, ini_res, yml_res = compare(ini, yml)
+    problems, ini_res, _yml_res = compare(ini, yml)
     hosts = set()
     for g in ini_res.values():
         hosts |= g

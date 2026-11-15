@@ -6,7 +6,12 @@ import os
 import sys
 from typing import Tuple
 
-from common.utils import safe_print, read_text_auto, run_remote_command, safe_main, ValidationError, NetworkError
+from common.utils import (
+    ValidationError,
+    read_text_auto,
+    run_remote_command,
+    safe_main,
+)
 
 
 def _get_remote_cmd_prefix() -> str:
@@ -67,17 +72,16 @@ def main() -> None:
     user_channel = args[1]
     user_code = args[2] if len(args) > 2 else "10086120"
 
-    if os.path.exists(input_source):
-        msg_content = read_file_content(input_source)
-    else:
-        msg_content = input_source
+    msg_content = read_file_content(input_source) if os.path.exists(input_source) else input_source
 
     success, output = send_sms(msg_content, user_channel, user_code)
     if success:
         fmt.success("发送成功", data={"code": user_code, "channel": user_channel})
     else:
         fmt.error("发送失败: {}".format(output))
-    fmt.output_result()
+    # 必须把 code 交回去：告警链路上游（alert.py / nginx_max.sh）要靠退出码
+    # 判断「这条短信到底发出去没有」，原实现丢弃返回值 → 发送失败也 exit 0。
+    sys.exit(fmt.output_result())
 
 
 if __name__ == "__main__":

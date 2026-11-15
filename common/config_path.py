@@ -88,6 +88,53 @@ def _not_found_message(name: str, dirs: List[str], label: str) -> Tuple[str, str
     return ("找不到{} {}，已尝试: {}".format(label, name, tried), name)
 
 
+def _trust_by_mode(dir_mode: int, file_mode: int,
+                   file_uid: int, my_uid: int) -> bool:
+    """按权限位判断候选配置是否可信（纯函数，便于跨平台测试）。
+
+    Args:
+        dir_mode: 候选所在目录的 st_mode
+        file_mode: 候选文件的 st_mode
+        file_uid: 候选文件属主 uid
+        my_uid: 当前进程 uid
+
+    Returns:
+        True 表示可以使用该候选
+    """
+    if not (dir_mode & 0o002):
+        return True          # 目录不可被他人写，无需进一步校验
+    if file_uid != my_uid:
+        return False         # 他人放在共享目录里的同名文件
+    return not (file_mode & 0o002)
+
+
+def _candidate_is_trusted(base_dir: str, candidate: str) -> bool:
+    """判断「在可被他人写入的目录里找到的配置」是否可以信任（评审 P3-14）。
+
+    裸文件名优先「执行时所在目录」是既定行为（在配置目录里执行就命中眼前这份），
+    但该目录若**对其他用户可写**（典型是 /tmp 的 1777），他人可以预置同名
+    ``gongdan.json``，把任务劫持到自己的 SQL 与输出路径。
+
+    这里不改候选顺序，只加一道「这份文件是不是我放的」判定：
+
+    - 目录不可被他人写 → 直接信任（绝大多数正常场景，一次 stat）
+    - 目录可被他人写 → 要求文件属主是当前用户，且文件本身不可被他人改写
+
+    Windows 无 uid 语义，一律信任（与锁目录校验同口径）。
+
+    Returns:
+        True 表示可以使用该候选
+    """
+    if os.name == "nt":
+        return True
+    try:
+        dir_mode = os.stat(base_dir).st_mode
+        st = os.stat(candidate)
+    except OSError:
+        return False
+    return _trust_by_mode(dir_mode, st.st_mode, st.st_uid, os.getuid())
+
+
 def resolve_config_path(
     raw: Optional[str],
     module_file: Optional[str] = None,
@@ -125,12 +172,24 @@ def resolve_config_path(
         return path
 
     dirs = config_search_dirs(module_file)
+    rejected: List[str] = []
     for base in dirs:
         candidate = os.path.join(base, name)
-        if os.path.isfile(candidate):
-            # 命中即静默使用：回退是本模块的既定行为，不必每次提示
-            # （要知道实际用了哪份，看错误信息或 running.txt 里的绝对路径）
-            return os.path.abspath(candidate)
+        if not os.path.isfile(candidate):
+            continue
+        if not _candidate_is_trusted(base, candidate):
+            rejected.append(candidate)
+            continue
+        # 命中即静默使用：回退是本模块的既定行为，不必每次提示
+        # （要知道实际用了哪份，看错误信息或 running.txt 里的绝对路径）
+        return os.path.abspath(candidate)
+
+    if rejected:
+        # 只在「候选确实存在于某个可被他人写入的目录、但不是你的文件」时提示，
+        # 属于安全拒绝而非路径提示，与「命中不打印」的约定不冲突。
+        from common.utils import safe_print
+        safe_print("[!] 已跳过可能被他人放置的配置: {}（目录对他人可写且文件"
+                   "不属于当前用户）".format(", ".join(rejected)))
 
     message, path_hint = _not_found_message(name, dirs, label)
     raise FileOperationError(message, path=path_hint)

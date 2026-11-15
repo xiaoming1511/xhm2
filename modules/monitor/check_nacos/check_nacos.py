@@ -3,12 +3,23 @@
 """Nacos 巡检：实例/配置一致性核查与结果输出。"""
 
 import argparse
+import contextlib
 import json
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from common.utils import safe_print, format_timestamp, get_raw_inventory, run_command, write_text, check_remote_process, detect_active_env_suffixes, safe_main, ConfigParseError
+from common.utils import (
+    ConfigParseError,
+    atomic_write_lines,
+    detect_active_env_suffixes,
+    format_timestamp,
+    get_raw_inventory,
+    run_command,
+    safe_main,
+    safe_print,
+)
 
 # HTTP 后端：优先 httpx（连接池复用，避免每次请求 fork 一个 curl 进程），
 # httpx 缺失或请求异常（如 https 证书不被 certifi 信任）时自动回退 curl。
@@ -53,25 +64,27 @@ def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[
     from urllib.parse import urlencode
 
     body = urlencode(data)
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w", delete=False, encoding="utf-8", suffix=".form")
+    # delete=False：with 结束即关闭，但文件要留给 curl -d @file 读取。
+    # 清理必须包住「创建 + 写入」全过程：原先 try/finally 从 with 之后才开始，
+    # 一旦 chmod 抛非 OSError 或 write 失败（磁盘满/编码错误），文件就会带着
+    # 明文口令残留在 /tmp。
+    tmp_name = None
     try:
-        os.chmod(tmp.name, 0o600)
-    except OSError:
-        pass
-    tmp.write(body)
-    tmp.close()
-    try:
+        with tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8", suffix=".form") as tmp:
+            tmp_name = tmp.name
+            with contextlib.suppress(OSError):
+                os.chmod(tmp.name, 0o600)
+            tmp.write(body)
         cmd = ["curl", "-s", "--max-time", str(timeout), "-X", "POST",
                "-H", "Content-Type: application/x-www-form-urlencoded",
-               "-d", "@{}".format(tmp.name), url]
+               "-d", "@{}".format(tmp_name), url]
         ok, out, _err = run_command(cmd, timeout=timeout)
         return ok, out
     finally:
-        try:
-            os.unlink(tmp.name)
-        except OSError:
-            pass
+        if tmp_name:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 def _curl_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
@@ -196,6 +209,14 @@ def detect_env() -> Optional[str]:
 def write_results(results: List[Tuple[str, str, str, int]]) -> None:
     """
     仅输出最新的实时结果文件，并采用 JSON 格式以解决字段偏移问题。
+
+    写入方式与 process_monitor / file_check_monitor 对齐：先写同目录临时文件
+    再 os.replace。原实现用 write_text（先截断再写），下游若在本进程写入途中
+    读取，会拿到半截 JSON —— 行被截断后解析失败，该条巡检结果静默丢失。
+
+    说明：仓库内没有读取方（告警的 nacos_server_fail 读的是
+    process_monitor/output/nacos/...），此处保留文件名与路径不变，仅为兼容
+    仓库外的消费方（FTP 抓取 / 人工查看）。
     """
     temp_file = os.path.join(LOG_DIR, "check_nacos_server_temp.txt")
 
@@ -211,7 +232,7 @@ def write_results(results: List[Tuple[str, str, str, int]]) -> None:
         json_lines.append(json.dumps(data_entry, ensure_ascii=False) + "\n")
 
     try:
-        write_text(temp_file, "".join(json_lines))
+        atomic_write_lines(temp_file, json_lines)
         safe_print(f"[+] 巡检结果已更新: {temp_file}")
     except Exception as e:
         safe_print(f"[-] 写入结果失败: {e}")
@@ -294,7 +315,7 @@ def _query_app_instances(active_nacos: str, token: str, expected_map: Dict[str, 
     with ThreadPoolExecutor(max_workers=8) as executor:
         futures = {
             executor.submit(_query_one_app, active_nacos, token, app): app
-            for app in expected_map.keys()
+            for app in expected_map
         }
         for future in as_completed(futures):
             try:
@@ -330,8 +351,10 @@ def _compare_results(expected_map: Dict[str, List[str]],
         for target_ip in target_ips:
             if failed:
                 status_code = 2
+            elif target_ip in actual_ips:
+                status_code = 1
             else:
-                status_code = 1 if target_ip in actual_ips else 0
+                status_code = 0
             all_results.append((current_time, app_name, target_ip, status_code))
     return all_results
 
@@ -386,7 +409,9 @@ def main() -> None:
         "results": [{"app": r[1], "ip": r[2], "status": r[3]} for r in all_results],
     }
     fmt.success("Nacos 巡检完成", data=result_data)
-    fmt.output_result()
+    # 登录失败 / 无活跃环境时 fmt.error 已置 code=1，这里必须把它交出去：
+    # 原实现丢弃返回值，cron 看到的永远是 0，巡检失败也不会重试或告警。
+    sys.exit(fmt.output_result())
 
 
 if __name__ == "__main__":

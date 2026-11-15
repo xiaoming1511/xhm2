@@ -22,9 +22,9 @@ import posixpath
 import shutil
 from typing import Any, Dict, List, Optional, Tuple
 
-from common.utils import safe_print, run_command
-from common.paths import get_playbook_path
 from common.framework_config import get as get_config
+from common.paths import get_playbook_path
+from common.utils import run_command_rc, safe_print
 
 # Playbook 目录
 _PLAYBOOK_DIR = get_playbook_path("")
@@ -141,8 +141,8 @@ def get_inventory_file() -> str:
     最终会退到 ``/etc/ansible/hosts`` 并报 ``no hosts matched``。清单路径统一由
     framework.yaml ``inventory.base_path`` 派生，保证新旧项目各自读自己的清单。
     """
-    from common.paths import get_inventory_base
     from common.inventory_parser import resolve_inventory_file
+    from common.paths import get_inventory_base
 
     return resolve_inventory_file(get_inventory_base())
 
@@ -219,7 +219,7 @@ def _display_cmd(cmd: List[str], extra_vars: Dict[str, Any]) -> str:
     评审：``XHM_VERBOSE=1`` 时原实现整条命令原样回显，``config_block`` 等
     可能含口令/密钥的内容会被打到终端并镜像进日志文件。
     """
-    masked = cmd
+    masked = list(cmd)
     try:
         from common.framework_config import redact_config
         # 配置内容本身可能含口令（如 datasource.password=xxx），键名又不像
@@ -230,13 +230,17 @@ def _display_cmd(cmd: List[str], extra_vars: Dict[str, Any]) -> str:
         }
         masked_json = json.dumps(
             redact_config(_extra_for_display), ensure_ascii=False)
-        masked = list(cmd)
         for idx, token in enumerate(masked[:-1]):
             if token == "-e":
                 masked[idx + 1] = masked_json
                 break
     except Exception:
-        pass
+        # 兜底必须保持脱敏：脱敏本身失败时若回落原始 cmd，extra_vars 里的
+        # 口令/密钥会被 safe_print 打到终端并镜像进日志——正是本函数要防的。
+        for idx, token in enumerate(masked[:-1]):
+            if token == "-e":
+                masked[idx + 1] = "***"
+                break
     return " ".join(masked)
 
 
@@ -277,9 +281,12 @@ def _run_playbook(playbook: str, extra_vars: Dict[str, Any],
         # 评审：extra_vars 里可能带 config_line/config_block 等敏感内容，
         # 原实现直接 `" ".join(cmd)` 会把它打进终端和 XHM_LOG_FILE。
         safe_print("[执行] {}".format(_display_cmd(cmd, extra_vars)))
-    ok, out, err = run_command(cmd, timeout=_playbook_timeout(timeout),
-                               env=get_ansible_env())
-    return 0 if ok else 1, out, err
+    rc, out, err = run_command_rc(cmd, timeout=_playbook_timeout(timeout),
+                                  env=get_ansible_env())
+    # 透传真实退出码（评审 P3-10）：原实现 `0 if ok else 1` 把 ansible 的
+    # 2(主机任务失败) / 3(主机不可达) / 4(剧本解析错误) 压成同一个 1，
+    # 运维无法判断该查代码还是查网络。
+    return rc, out, err
 
 
 def run_command_on(target: str, cmd: str, workdir: str = "/",
@@ -324,14 +331,14 @@ def modify_config(target: str, config_path: str,
     if regexp:
         extra_vars["config_regexp"] = regexp
 
-    rc, out, err = _run_playbook("config", extra_vars)
+    rc, out, _err = _run_playbook("config", extra_vars)
     return rc == 0, out
 
 
 def fetch_file(target: str, remote_path: str, local_dir: str) -> Tuple[bool, str]:
     """从远程主机拉取文件到本地控制机。"""
     os.makedirs(local_dir, exist_ok=True)
-    rc, out, err = _run_playbook("fetch", {
+    rc, out, _err = _run_playbook("fetch", {
         "src_host": target,
         "src_path": remote_path,
         "dest": "local",
@@ -344,7 +351,7 @@ def transfer_file(src_host: str, src_path: str,
                   dest_host: str, dest_path: str,
                   cleanup: bool = True) -> Tuple[bool, str]:
     """在远程主机之间传输文件。"""
-    rc, out, err = _run_playbook("copy", {
+    rc, out, _err = _run_playbook("copy", {
         "src_host": src_host,
         "src_path": src_path,
         "dest_host": dest_host,
@@ -499,7 +506,7 @@ def clean_files(target: str,
         path, directory, pattern, older_than_days))
     # 评审 P2-④：此前从不传 confirm，playbook 的 pause 在自动化场景必然阻塞
     extra_vars["confirm"] = "true" if confirm else "false"
-    rc, out, err = _run_playbook("clean", extra_vars, limit=limit)
+    rc, out, _err = _run_playbook("clean", extra_vars, limit=limit)
     return rc == 0, out
 
 
@@ -520,9 +527,12 @@ def archive_files(target: str, src: str, dest: str,
         extra_vars["transfer_to"] = transfer_to
         extra_vars["transfer_dest"] = transfer_dest
 
-    rc, out, err = _run_playbook("archive", extra_vars)
+    rc, out, _err = _run_playbook("archive", extra_vars)
     return rc == 0, out
 
 
 # Re-export from log_search for backward compatibility
-from common.log_search import search_logs, search_logs_parallel  # noqa: E402, F401
+from common.log_search import (  # noqa: E402,F401  再导出，勿删
+    search_logs,
+    search_logs_parallel,
+)

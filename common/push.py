@@ -81,15 +81,17 @@ import datetime
 import os
 import shlex
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from dataclasses import dataclass
+from typing import List, Optional
 
-from common.utils import (
-    safe_print, ensure_dir, run_command, write_text,
-)
-from common.ssh_utils import run_scp_command, run_remote_command
 from common.framework_config import get_ssh_user
-
+from common.ssh_utils import run_remote_command, run_scp_command
+from common.utils import (
+    ensure_dir,
+    run_command,
+    safe_print,
+    write_text,
+)
 
 # ---------------------------------------------------------------------------
 # 数据结构
@@ -202,7 +204,7 @@ class LocalCopyChannel(PushChannel):
         dest_path = os.path.join(self.dest_dir, os.path.basename(local_path))
         copy_flags = ["-p"] if "-p" not in self.copy_flags else []
         copy_flags += [f for f in self.copy_flags if f != "-p"]
-        cmd = ["cp"] + copy_flags + [local_path, dest_path]
+        cmd = ["cp", *copy_flags, local_path, dest_path]
         ok, _, err = run_command(cmd)
         if not ok:
             return PushResult(False, self.name, "复制失败: {}".format(err))
@@ -409,7 +411,7 @@ class PushManager:
                 self._log("FAIL", channel.name, msg)
                 return PushResult(False, channel.name, msg)
             result = channel.push(local_path, file_mode)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             result = PushResult(False, channel.name, "异常: {}".format(exc))
 
         status = "OK" if result.success else "FAIL"

@@ -1,0 +1,69 @@
+# =============================================================================
+# Python 代码规范统一配置（xhm 运维框架）
+#
+# 工具链：ruff —— 当前 Python 生态的事实标准，Lint 与 Format 一体，
+#         覆盖 pycodestyle(PEP 8) / pyflakes / isort / pep8-naming /
+#         flake8-bugbear / flake8-comprehensions / flake8-simplify。
+#
+# 常用命令：
+#   ruff check .              静态检查（CI 门禁用这条）
+#   ruff check --fix .        自动修复安全项
+#   ruff format .             统一格式化（本仓暂未全量执行，见 docs/CODE_STYLE.md）
+#
+# 说明：本文件只承载工具配置，不声明 [project] 打包元数据 —— 本项目以
+# `python -m xhm` 方式运行，不发布到 PyPI，加元数据反而会引入误安装。
+# =============================================================================
+
+[tool.ruff]
+# 现有代码 99.9% 的行不超过 100 字符，取 100 可避免大规模重排；
+# 比 black 默认的 88 宽松，但仍是主流取值（Django/Ansible 等均用 100+）。
+line-length = 100
+# requirements.txt 声明支持 Python 3.8+，规则集按最低版本判定可用语法。
+target-version = "py38"
+extend-exclude = ["archive", ".venv", "build", "dist", ".tools"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle error（PEP 8）
+    "W",    # pycodestyle warning
+    "F",    # pyflakes：未使用导入/变量、重复定义
+    "I",    # isort：导入分组与排序
+    "N",    # pep8-naming：命名规范
+    "B",    # flake8-bugbear：常见逻辑陷阱
+    "C4",   # flake8-comprehensions：推导式写法
+    "SIM",  # flake8-simplify：可简化写法
+    "RUF",  # ruff 自有规则
+]
+ignore = [
+    # 本项目注释与告警文案是中文，全角标点（，。：（））是预期写法，
+    # 不是「易混淆 Unicode 字符」，三条规则全量关闭（否则 5798 条噪声）。
+    "RUF001",
+    "RUF002",
+    "RUF003",
+    # 行长交给 formatter：ruff 官方明确 E501 与 `ruff format` 重复，格式化后
+    # 代码行由工具负责；剩下的超长行基本都是不可拆分的中文字符串与注释。
+    # 现状 83 行超 100 字符，随后续 `ruff format` 分批收敛，不用 noqa 堆砌。
+    "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 测试代码：允许函数内常量大小写不严格；测试需要在 sys.path 布置后再导入被
+# 测模块（E402）；用类属性存放用例数据（RUF012，测试不做原地修改）；
+# 嵌套 with 便于分段断言（SIM117）。
+"tests/**" = ["N806", "N812", "N803", "E402", "RUF012", "SIM117"]
+# 包入口按惯例用 __all__ / 显式导入做重导出，不算未使用
+"**/__init__.py" = ["F401"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["common", "modules", "xhm", "menus"]
+
+[tool.ruff.lint.flake8-bugbear]
+# 允许 `except Exception as exc` 这类宽捕获（框架需要兜底），
+# 但保留 B904（raise 必须带 from）以保留异常链。
+extend-immutable-calls = []
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+docstring-code-format = false

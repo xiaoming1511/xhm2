@@ -6,6 +6,7 @@
 使用方式: 在 _rollback_execute 中新增回滚模式分支
 """
 
+import os
 import re
 import shlex
 from typing import Any, Dict, List, Optional, Tuple
@@ -55,7 +56,10 @@ def _list_backups(
             continue
         *name_parts, backup_ts = line.rsplit("_", 1)
         backups.append({
-            "jar": "_".join(name_parts),
+            # ls 对 glob 展开后输出的是完整路径，这里只保留文件名：
+            # _restore_single 会再用 remote_dir 拼一次，留着路径会变成
+            # "<dir>/<dir>/x.jar" 而恢复失败。
+            "jar": os.path.basename("_".join(name_parts)),
             "timestamp": backup_ts,
             "file": line,
         })
@@ -126,8 +130,16 @@ def rollback_execute(
     remote_user: str,
     list_only: bool = False,
     timestamp_val: Optional[str] = None,
-) -> None:
-    """回滚入口：列出备份或恢复最新备份。"""
+) -> Tuple[int, int]:
+    """回滚入口：列出备份或恢复最新备份。
+
+    Returns:
+        (restored, fail) 恢复成功 / 失败的 JAR 数。``list_only`` 时返回 (0, 0)。
+
+    为什么要有返回值：原实现只打印「回滚完成: 成功 0 / 失败 N」就返回 None，
+    调用方无从判断这批回滚到底成没成 —— 退出码恒为 0，自动化脚本会把
+    「一个 JAR 都没恢复」当成成功。
+    """
     hosts_addr_map = raw_inventory.get("hosts_addr_map", {}) or {}
     ip_to_name = {v: k for k, v in hosts_addr_map.items()}
     jar_group_vars = raw_inventory.get("group_vars", {}).get("jar", {}) or {}
@@ -141,13 +153,14 @@ def rollback_execute(
     reachable = _deploy_mod._check_ssh_batch(target_ips, remote_user)
     active_hosts = [ip for ip in target_ips if reachable.get(ip)]
     if not active_hosts:
-        safe_print("[!] 无可用主机，退出")
-        return
+        safe_print("[!] 无可用主机（SSH 全部不可达），回滚未执行")
+        return 0, 0
 
     if list_only:
         _list_only(active_hosts, ip_to_name, remote_target_dir, remote_user, timestamp_val)
-        return
+        return 0, 0
 
     restored, fail = _restore_all(
         active_hosts, ip_to_name, remote_target_dir, remote_user, timestamp_val)
     safe_print("\n回滚完成: 成功 {} / 失败 {}".format(restored, fail))
+    return restored, fail

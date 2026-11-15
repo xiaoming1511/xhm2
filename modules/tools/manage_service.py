@@ -16,8 +16,8 @@ _sys.path.insert(
 )
 
 import common.utils as utils
-from common.output import create_formatter
 from common.audit import log_audit
+from common.output import create_formatter
 
 safe_main = utils.safe_main
 safe_print = utils.safe_print
@@ -221,7 +221,16 @@ def _run_batch_mode(args: argparse.Namespace, formatter: Any,
             "output": output[:500] if output else "",
         },
     )
-    formatter.output_result()
+    # 启停失败必须非零退出：原实现无论 ok 都走 success()，退出码恒为 0，
+    # 批量脚本 `xhm manage-service ... && 下一步` 会在服务没起来的情况下继续。
+    if not ok:
+        message = "{} {} 执行失败".format(args.service, args.action)
+        formatter.add_error(message)
+        if not getattr(formatter, "json_mode", False):
+            _sys.stderr.write("[-] {}\n".format(message))
+    exit_code = formatter.output_result()
+    if exit_code:
+        _sys.exit(exit_code)
 
 
 def _run_interactive_mode(inventory_data: dict) -> None:

@@ -2,10 +2,12 @@
 # -*- coding: utf-8 -*-
 """并发监控调度：分批分发监控任务并汇总结果。"""
 
+import sys
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Tuple
 
 import common.utils as utils
+
 safe_print = utils.safe_print
 safe_main = utils.safe_main
 
@@ -23,7 +25,9 @@ def get_python_bin() -> str:
 
 def get_components() -> List[Tuple[str, str]]:
     """返回服务组件清单（评审 P2-*：配置化，新增服务类型无需改代码）。"""
-    from modules.monitor.dispatch_monitor.config import COMPONENTS as raw
+    from modules.monitor.dispatch_monitor import config as dispatch_config
+
+    raw = dispatch_config.COMPONENTS
     if isinstance(raw, list) and raw:
         comps = []
         for item in raw:
@@ -120,6 +124,7 @@ def main() -> None:
     3. 使用线程池 (ThreadPoolExecutor) 并发执行所有检查任务。
     """
     import argparse
+
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="并发监控调度")
@@ -141,8 +146,7 @@ def main() -> None:
         if not suffixes:
             fmt.error("未检测到活跃集群，退出。")
             # JSON 模式下结果由 formatter 缓冲，早退前必须落盘，否则一行都不输出
-            fmt.output_result()
-            return
+            sys.exit(fmt.output_result())
         fmt.info("检测到活跃集群后缀: {}".format(suffixes))
 
     tasks = build_tasks_by_suffixes(suffixes)
@@ -156,7 +160,8 @@ def main() -> None:
         results = _collect_task_results(futures, fmt)
 
     fmt.success("并发调度检查完成", data={"results": results})
-    fmt.output_result()
+    # 子任务失败时 _collect_task_results 已 fmt.error，这里把 code 交出去
+    sys.exit(fmt.output_result())
 
 
 if __name__ == "__main__":

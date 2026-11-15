@@ -101,7 +101,7 @@ def safe_input(prompt: str) -> str:
         return input(prompt)
     except (KeyboardInterrupt, EOFError):
         _safe_print("\n{}收到中断信号，退出。{}".format(YELLOW, RESET))
-        raise SystemExit(0)
+        raise SystemExit(0) from None
 
 
 def ask_str(

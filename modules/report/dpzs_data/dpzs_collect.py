@@ -226,9 +226,9 @@ def _merged_job_settings(job: Dict[str, Any], overrides: Dict[str, Any]) -> Dict
     """合并单个任务的最终取值，优先级：命令行覆盖 > 任务段 > 内置默认。"""
     def _get(key: str, builtin: Any) -> Any:
         """按优先级取单个键的值。"""
-        value = overrides.get(key, None)
+        value = overrides.get(key)
         if value in (None, ""):
-            value = job.get(key, None)
+            value = job.get(key)
         return builtin if value in (None, "") else value
 
     try:

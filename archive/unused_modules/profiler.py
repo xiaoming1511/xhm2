@@ -6,13 +6,10 @@ profiler.py - 性能分析工具
 提供系统性能分析、进程分析、网络分析、性能报告生成等功能。
 """
 
-import os
-import time
-import socket
 from collections import deque
-from typing import Any, Dict, List, Optional, Tuple
-from datetime import datetime
 from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 from common.utils import safe_print
 
@@ -20,7 +17,7 @@ from common.utils import safe_print
 # 缺失时置 None 并显式告警，避免函数内 `import psutil` 失败后
 # except 元组引用未绑定名称抛 NameError、以及指标被静默记 0。
 try:
-    import psutil  # type: ignore  # noqa: F401
+    import psutil  # type: ignore
 except ImportError:
     psutil = None  # type: ignore
 _PSUTIL_WARNED = False
@@ -74,12 +71,12 @@ class NetworkMetrics:
 
 class SystemProfiler:
     """系统性能分析器"""
-    
+
     def __init__(self) -> None:
         """init"""
         # 评审 L1：限长，避免长驻进程内存只增不减
         self._history: deque = deque(maxlen=1000)
-    
+
     def collect_metrics(self) -> SystemMetrics:
         """收集系统指标
 
@@ -108,31 +105,31 @@ class SystemProfiler:
 
         self._history.append(metrics)
         return metrics
-    
+
     def get_history(self, limit: int = 100) -> List[SystemMetrics]:
         """获取历史指标
-        
+
         Args:
             limit: 返回数量限制
-            
+
         Returns:
             历史指标列表
         """
         return self._history[-limit:]
-    
+
     def get_average_metrics(self, last_n: int = 10) -> SystemMetrics:
         """获取平均指标
-        
+
         Args:
             last_n: 最近 N 个数据点
-            
+
         Returns:
             平均指标
         """
         history = self._history[-last_n:]
         if not history:
             return SystemMetrics()
-        
+
         return SystemMetrics(
             cpu_percent=sum(m.cpu_percent for m in history) / len(history),
             memory_percent=sum(m.memory_percent for m in history) / len(history),
@@ -146,11 +143,11 @@ class SystemProfiler:
 
 class ProcessProfiler:
     """进程性能分析器"""
-    
+
     def __init__(self) -> None:
         """init"""
         self._processes: Dict[int, ProcessMetrics] = {}
-    
+
     def get_process_metrics(self, pid: int) -> Optional[ProcessMetrics]:
         """获取进程指标
 
@@ -199,35 +196,35 @@ class ProcessProfiler:
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
         return processes
-    
+
     def get_top_processes(self, n: int = 10, sort_by: str = "cpu") -> List[ProcessMetrics]:
         """获取 top N 进程
-        
+
         Args:
             n: 返回数量
             sort_by: 排序字段（cpu 或 memory）
-            
+
         Returns:
             进程指标列表
         """
         processes = self.get_all_processes()
-        
+
         if sort_by == "cpu":
             processes.sort(key=lambda p: p.cpu_percent, reverse=True)
         elif sort_by == "memory":
             processes.sort(key=lambda p: p.memory_percent, reverse=True)
-        
+
         return processes[:n]
 
 
 class NetworkProfiler:
     """网络性能分析器"""
-    
+
     def __init__(self) -> None:
         """init"""
         # 评审 L1：限长，避免长驻进程内存只增不减
         self._history: deque = deque(maxlen=1000)
-    
+
     def collect_metrics(self) -> NetworkMetrics:
         """收集网络指标
 
@@ -251,13 +248,13 @@ class NetworkProfiler:
 
         self._history.append(metrics)
         return metrics
-    
+
     def get_history(self, limit: int = 100) -> List[NetworkMetrics]:
         """获取历史指标
-        
+
         Args:
             limit: 返回数量限制
-            
+
         Returns:
             历史指标列表
         """
@@ -266,31 +263,31 @@ class NetworkProfiler:
 
 class PerformanceProfiler:
     """性能分析器"""
-    
+
     def __init__(self) -> None:
         """init"""
         self._system = SystemProfiler()
         self._process = ProcessProfiler()
         self._network = NetworkProfiler()
-    
+
     @property
     def system(self) -> SystemProfiler:
         """系统分析器"""
         return self._system
-    
+
     @property
     def process(self) -> ProcessProfiler:
         """进程分析器"""
         return self._process
-    
+
     @property
     def network(self) -> NetworkProfiler:
         """网络分析器"""
         return self._network
-    
+
     def collect_all_metrics(self) -> Dict[str, Any]:
         """收集所有指标
-        
+
         Returns:
             所有指标字典
         """
@@ -299,7 +296,7 @@ class PerformanceProfiler:
             "network": self._network.collect_metrics(),
             "timestamp": datetime.now().isoformat(),
         }
-    
+
     def generate_report(self) -> str:
         """生成性能报告
 
@@ -372,7 +369,7 @@ _profiler: Optional[PerformanceProfiler] = None
 
 def get_profiler() -> PerformanceProfiler:
     """获取性能分析器
-    
+
     Returns:
         性能分析器实例
     """

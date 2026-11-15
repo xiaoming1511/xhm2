@@ -24,7 +24,7 @@ class ValidationError:
 
 class ConfigSchema:
     """配置 Schema 定义"""
-    
+
     def __init__(
         self,
         required_fields: Optional[Dict[str, type]] = None,
@@ -32,7 +32,7 @@ class ConfigSchema:
         nested_schemas: Optional[Dict[str, "ConfigSchema"]] = None,
     ):
         """初始化 Schema
-        
+
         Args:
             required_fields: 必填字段及其类型
             optional_fields: 可选字段及其类型
@@ -41,19 +41,19 @@ class ConfigSchema:
         self.required_fields = required_fields or {}
         self.optional_fields = optional_fields or {}
         self.nested_schemas = nested_schemas or {}
-    
+
     def validate(self, config: Dict[str, Any], path: str = "") -> List[ValidationError]:
         """验证配置
-        
+
         Args:
             config: 配置字典
             path: 配置路径（用于错误定位）
-            
+
         Returns:
             验证错误列表
         """
         errors: List[ValidationError] = []
-        
+
         # 验证必填字段
         for field_name, expected_type in self.required_fields.items():
             if field_name not in config:
@@ -69,7 +69,7 @@ class ConfigSchema:
                     expected_type=expected_type.__name__,
                     actual_value=type(config[field_name]).__name__,
                 ))
-        
+
         # 验证可选字段
         for field_name, expected_type in self.optional_fields.items():
             if field_name in config and not isinstance(config[field_name], expected_type):
@@ -79,13 +79,13 @@ class ConfigSchema:
                     expected_type=expected_type.__name__,
                     actual_value=type(config[field_name]).__name__,
                 ))
-        
+
         # 验证嵌套 Schema
         for field_name, schema in self.nested_schemas.items():
             if field_name in config:
                 nested_path = f"{path}.{field_name}" if path else field_name
                 errors.extend(schema.validate(config[field_name], nested_path))
-        
+
         return errors
 
 
@@ -278,11 +278,11 @@ def validate_config_file(
     schema: Optional[ConfigSchema] = None,
 ) -> Tuple[bool, List[ValidationError]]:
     """验证配置文件
-    
+
     Args:
         config_path: 配置文件路径
         schema: 配置 Schema
-        
+
     Returns:
         (是否验证通过, 错误列表)
     """
@@ -291,19 +291,19 @@ def validate_config_file(
             path=config_path,
             message=f"配置文件不存在: {config_path}",
         )]
-    
+
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f) or {}
     except Exception as e:
         return False, [ValidationError(
             path=config_path,
-            message=f"配置文件解析失败: {str(e)}",
+            message=f"配置文件解析失败: {e!s}",
         )]
-    
+
     if schema is None:
         schema = FRAMEWORK_SCHEMA
-    
+
     errors = schema.validate(config)
     return len(errors) == 0, errors
 
@@ -313,33 +313,33 @@ def validate_config_dict(
     schema: Optional[ConfigSchema] = None,
 ) -> Tuple[bool, List[ValidationError]]:
     """验证配置字典
-    
+
     Args:
         config: 配置字典
         schema: 配置 Schema
-        
+
     Returns:
         (是否验证通过, 错误列表)
     """
     if schema is None:
         schema = FRAMEWORK_SCHEMA
-    
+
     errors = schema.validate(config)
     return len(errors) == 0, errors
 
 
 def format_validation_errors(errors: List[ValidationError]) -> str:
     """格式化验证错误
-    
+
     Args:
         errors: 错误列表
-        
+
     Returns:
         格式化的错误信息
     """
     if not errors:
         return "验证通过"
-    
+
     lines = ["配置验证失败:"]
     for error in errors:
         lines.append(f"  - {error.path}: {error.message}")
@@ -347,5 +347,5 @@ def format_validation_errors(errors: List[ValidationError]) -> str:
             lines.append(f"    期望类型: {error.expected_type}")
         if error.actual_value is not None:
             lines.append(f"    实际类型: {error.actual_value}")
-    
+
     return "\n".join(lines)

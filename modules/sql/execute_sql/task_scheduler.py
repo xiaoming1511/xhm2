@@ -6,6 +6,7 @@
 实现任务级定时步长控制（如某些任务每 5 分钟执行一次）。
 """
 
+import contextlib
 import json
 import os
 import tempfile
@@ -51,20 +52,16 @@ def _save_state(config_path, state):
             prefix=".runtime_", suffix=".tmp", dir=directory)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(tmp_path, 0o600)
-        except OSError:
-            pass
         os.replace(tmp_path, state_path)
         tmp_path = None
     except IOError as e:
         safe_print("[!] 无法写入调度状态文件 {}: {}".format(state_path, e))
     finally:
         if tmp_path and os.path.exists(tmp_path):
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp_path)
-            except OSError:
-                pass
 
 
 def should_run_task(config_path, task_key, cron_minutes):

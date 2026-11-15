@@ -15,8 +15,8 @@ from typing import Any, Dict, Optional
 # 管道、重定向、JSON 模式、或 rich 缺失时回退到下方手写的 \r 文本进度条。
 try:
     from rich.progress import (
-        Progress,
         BarColumn,
+        Progress,
         TextColumn,
         TimeElapsedColumn,
         TimeRemainingColumn,
@@ -36,7 +36,7 @@ def _stdout_is_tty() -> bool:
 
 class ProgressReporter:
     """统一进度报告器"""
-    
+
     def __init__(
         self,
         total: int,
@@ -45,7 +45,7 @@ class ProgressReporter:
     ):
         """
         初始化进度报告器
-        
+
         Args:
             total: 总任务数
             json_mode: 是否使用 JSON 输出模式
@@ -145,11 +145,11 @@ class ProgressReporter:
         # 交互终端优先用 rich 渲染；失败则降级到手写文本进度条
         if not self._update_rich(increment, message):
             self._update_text(message)
-    
+
     def finish(self, message: str = "完成") -> None:
         """
         完成进度
-        
+
         Args:
             message: 完成消息
         """
@@ -171,11 +171,11 @@ class ProgressReporter:
                     message, self.total, elapsed
                 )
             )
-    
+
     def error(self, message: str) -> None:
         """
         报告错误
-        
+
         Args:
             message: 错误消息
         """
@@ -191,7 +191,7 @@ class ProgressReporter:
             sys.stderr.write(json.dumps(error_data, ensure_ascii=False) + "\n")
         else:
             sys.stderr.write("\n[错误] {}\n".format(message))
-    
+
     def get_stats(self) -> Dict[str, Any]:
         """获取统计信息"""
         elapsed = time.time() - self.start_time
@@ -211,12 +211,12 @@ def create_progress_reporter(
 ) -> ProgressReporter:
     """
     创建进度报告器
-    
+
     Args:
         total: 总任务数
         json_mode: 是否使用 JSON 输出模式
         description: 进度描述
-    
+
     Returns:
         ProgressReporter 实例
     """

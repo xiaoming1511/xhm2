@@ -1,0 +1,25 @@
+# 编辑器统一配置（EditorConfig 标准，主流编辑器/IDE 原生支持）
+# 作用：让不同人、不同编辑器产出的文件在编码、缩进、换行上保持一致，
+# 从源头消除 ruff 里 W191/E101/W291 这类「换行/缩进/行尾空格」噪声。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,json,toml,cfg,ini}]
+indent_size = 2
+
+[*.md]
+# Markdown 行尾两个空格表示硬换行，不能被清理
+trim_trailing_whitespace = false
+
+[*.sh]
+indent_size = 4
+
+[Makefile]
+indent_style = tab

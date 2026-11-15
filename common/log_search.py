@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 """Remote log search helpers."""
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import shlex
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, List, Optional, Tuple
 
 from common.framework_config import get_ssh_user
-from common.utils import DEFAULT_USER, run_remote_command, safe_print
+from common.utils import run_remote_command, safe_print
 
 
 def refresh_runtime_config() -> None:

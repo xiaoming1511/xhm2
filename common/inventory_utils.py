@@ -23,7 +23,11 @@ def _lazy_import_utils():
 try:
     from common.framework_config import (
         get as _fc_get,
+    )
+    from common.framework_config import (
         get_encodings as _fc_enc,
+    )
+    from common.framework_config import (
         get_ssh_user as _fc_ssh,
     )
 except ImportError:
@@ -324,7 +328,7 @@ def _build_host_roles(role_group_names: Sequence[str]) -> Dict[str, List[str]]:
     """Build host-to-role mappings from inventory aliases."""
     aliases = load_ansible_aliases()
     host_roles: Dict[str, List[str]] = {}
-    
+
     for role_group in role_group_names:
         for group_name, hosts in aliases.items():
             if group_name == role_group or group_name.startswith(role_group + "_"):

@@ -15,17 +15,17 @@ import os
 import shutil
 from typing import Any, Dict, List, Tuple
 
-from common.utils import safe_print, ensure_dir
+from common import mysql_client
 from common.framework_config import get as get_config
 from common.framework_config import resolve_env_placeholder
-from common import mysql_client
 from common.mysql_client import (
+    _cleanup_on_exception,
+    _finalize_mysql_proc,
     _start_proc,
     _stream_output_to_file,
-    _finalize_mysql_proc,
     create_secure_tmp,
-    _cleanup_on_exception,
 )
+from common.utils import ensure_dir, safe_print
 
 _ch_cmd_cache = None
 
@@ -98,8 +98,6 @@ def build_ch_cmd(task: Dict[str, Any]) -> List[str]:
                                "default_port", 9000)
     user = _resolve_conn_value(task, "user", "clickhouse",
                                "default_user", "default")
-    password = _resolve_conn_value(task, "password", "clickhouse",
-                                   "default_password", "")
 
     cmd = [
         get_ch_cmd(),

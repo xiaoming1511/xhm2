@@ -136,6 +136,9 @@ sql:
     - /home/wasadmin/output
     - dpzs_data
     - temp
+    # ato.txt 的落地目录：告警规则 ato_fail 按仓库根读同一个相对路径
+    # （modules/monitor/ato_monitor/ato.txt），两侧必须指向同一处
+    - modules/monitor/ato_monitor
   # DB 最大并发连接数（默认与 parallel_workers 相同）
   max_db_connections: 8
   # 单次执行的任务数量上限，防止配置错误导致 DoS

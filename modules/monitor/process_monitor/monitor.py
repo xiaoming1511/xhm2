@@ -9,14 +9,16 @@ monitor_new.py
 - NACOS:  按 nacos* 分组监控，group_vars 公共，host_vars 可追加 nacos_extra
 """
 
-import os
-import json
 import argparse
+import contextlib
+import json
 import logging
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import common.utils as utils
 from common.settings import get_output_encoding
+
 safe_print = utils.safe_print
 safe_main = utils.safe_main
 ConfigParseError = utils.ConfigParseError
@@ -113,7 +115,7 @@ def log_cluster_status(module_name: str, cluster_name: str,
 
     ts = utils.format_timestamp("%Y-%m-%d %H:%M:%S")
     status_flag = "1" if status else "0"
-    
+
     # --- 核心修改：构建结构化字典 ---
     record_data = {
         "event_time": ts,
@@ -128,7 +130,7 @@ def log_cluster_status(module_name: str, cluster_name: str,
     }
     # 将字典转为单行 JSON 字符串
     json_line = json.dumps(record_data, ensure_ascii=False)
-    
+
     # 文件日志记录 JSON 串
     logger.info(json_line, extra={"output_type": "file"})
 
@@ -533,6 +535,15 @@ def _monitor_all_services(services: Dict, hosts_by_group: Dict, cfg: Dict, defau
         for group_name in _select_finest_groups(candidates, hosts_by_group):
             selected.setdefault(group_name, svc_name)
 
+    if not selected:
+        # --all 但清单里没有任何分组能对上 monitor.services 的 prefix。
+        # 原实现这里直接走完循环、输出空结果、exit 0 —— 清单分组改名或
+        # framework.yaml 服务表写错后，cron 永远显示「监控正常」。
+        raise utils.ValidationError(
+            "清单中没有任何分组与 monitor.services 声明的服务匹配；本次未监控"
+            "任何主机。请检查 hosts.yml 的分组名（形如 jar_<集群>）与"
+            "framework.yaml 的 monitor.services.prefix。")
+
     seen_ips: Dict[str, set] = {}
     for g, hosts in hosts_by_group.items():
         matched_svc = selected.get(g)
@@ -631,15 +642,22 @@ def _resolve_requested_services(
     return specified_services
 
 
-def _warn_nothing_selected(fmt: Any, args: argparse.Namespace) -> None:
-    """未匹配到任何监控目标时明确告警，避免输出空结果却显示成功。"""
+def _warn_nothing_selected(fmt: Any, args: argparse.Namespace) -> str:
+    """未匹配到任何监控目标时明确告警，并返回用于中止的错误信息。
+
+    只 warning 不返回错误的话，cron 看到的仍然是 exit 0 —— 「清单分组改名后
+    一台主机都没监控」与「全部主机正常」在退出码上完全一样，这属于监控静默
+    失效。调用方负责在收尾（写临时结果、关闭 logger）之后抛出。
+    """
     if args.cluster:
-        fmt.warning(
-            "inventory 中未找到集群 {} 对应的分组（形如 jar_{}）；本次未监控任何主机，"
-            "请检查清单格式（hosts.ini / hosts.yml）与分组名。".format(
-                args.cluster, args.cluster))
+        message = ("inventory 中未找到集群 {} 对应的分组（形如 jar_{}）；"
+                   "本次未监控任何主机，请检查清单格式（hosts.ini / hosts.yml）"
+                   "与分组名。".format(args.cluster, args.cluster))
     else:
-        fmt.warning("未指定监控目标（--all / -jar xxx / --cluster x）；本次未监控任何主机。")
+        message = ("未指定监控目标（--all / -jar xxx / --cluster x）；"
+                   "本次未监控任何主机。")
+    fmt.warning(message)
+    return message
 
 
 def _collect_results() -> List[Dict]:
@@ -647,10 +665,8 @@ def _collect_results() -> List[Dict]:
     all_results = []
     for lines in _cluster_temp_lines.values():
         for line in lines:
-            try:
+            with contextlib.suppress(json.JSONDecodeError):
                 all_results.append(json.loads(line))
-            except json.JSONDecodeError:
-                pass
     return all_results
 
 
@@ -700,6 +716,7 @@ def main() -> None:
     # _MAX_PROBE_WORKERS 封顶，但组与组之间不再排队。
     from concurrent.futures import ThreadPoolExecutor
 
+    nothing_selected = ""
     with ThreadPoolExecutor(max_workers=_MAX_PROBE_WORKERS) as executor:
         if args.all and not specified_services:
             _monitor_all_services(services, hosts_by_group, cfg, default_user,
@@ -710,10 +727,14 @@ def main() -> None:
                 specified_services, services, hosts_by_group, cfg, default_user,
                 logging_config, enable_console, enable_file, executor=executor)
         else:
-            _warn_nothing_selected(fmt, args)
+            nothing_selected = _warn_nothing_selected(fmt, args)
 
     _write_temp_results(logging_config)
     _close_cluster_loggers()
+
+    # 收尾之后再抛：保证 logger 已关闭、临时结果已落盘，同时让退出码非零
+    if nothing_selected:
+        raise utils.ValidationError(nothing_selected)
 
     # 收集所有监控结果（依赖 _cluster_temp_lines，与 logger 无关）
     all_results = _collect_results()

@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import common.terminal_ui as tui
 import common.utils as utils
+
 safe_print = utils.safe_print
 
 # ============================================================
@@ -90,9 +91,9 @@ def parse_prompt(d: Dict[str, Any]) -> Prompt:
         ptype=str(d.get("type", "str")),
         label=str(d.get("label", "请输入参数")),
         required=bool(d.get("required", False)),
-        default=d.get("default", None),
-        example=d.get("example", None),
-        choices=list(d.get("choices", [])) if d.get("choices", None) else [],
+        default=d.get("default"),
+        example=d.get("example"),
+        choices=list(d.get("choices", [])) if d.get("choices") else [],
     )
 
 
@@ -100,13 +101,13 @@ def parse_task(d: Dict[str, Any]) -> Task:
     """parse task"""
     return Task(
         ttype=str(d.get("type", "python")),
-        script=d.get("script", None),
-        cmd=list(d.get("cmd", [])) if d.get("cmd", None) else None,
-        fixed_args=list(d.get("fixed_args", [])) if d.get("fixed_args", None) else [],
+        script=d.get("script"),
+        cmd=list(d.get("cmd", [])) if d.get("cmd") else None,
+        fixed_args=list(d.get("fixed_args", [])) if d.get("fixed_args") else [],
         prompts=[parse_prompt(x) for x in d.get("prompts", [])],
-        confirm=d.get("confirm", None),
+        confirm=d.get("confirm"),
         check=bool(d.get("check", True)),
-        cwd=d.get("cwd", None),
+        cwd=d.get("cwd"),
     )
 
 
@@ -149,7 +150,7 @@ def build_cmd(task: Task, dyn_args: List[str]) -> List[str]:
         if not task.script:
             raise ValueError("task.type=python 必须提供 script")
         script_path = str(Path(task.script).expanduser())
-        return [sys.executable, script_path] + task.fixed_args + dyn_args
+        return [sys.executable, script_path, *task.fixed_args, *dyn_args]
 
     if task.ttype == "cmd":
         if not task.cmd:
@@ -336,7 +337,7 @@ def _exec_picked(picked: MenuItem, stack: List[Tuple[str, List[MenuItem]]]) -> b
 
 def _handle_choice(choice: str, stack: List[Tuple[str, List[MenuItem]]]) -> bool:
     """处理用户选择"""
-    current_title, menu = stack[-1]
+    _current_title, menu = stack[-1]
 
     if choice == "Q":
         if len(stack) == 1:
@@ -398,6 +399,7 @@ def list_menu_json(items: List[MenuItem]) -> List[Dict[str, Any]]:
 
 if __name__ == "__main__":
     import argparse
+
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="通用终端菜单引擎")

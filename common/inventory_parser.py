@@ -10,12 +10,19 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
-
 
 HostGroups = Dict[str, List[Dict[str, str]]]
 
 INVENTORY_FILE_NAMES: Tuple[str, ...] = ("hosts.yml", "hosts.yaml")
+
+# `_yaml_group_nodes` 的文件级缓存：同一进程里 enabled 判定与分组解析各需要
+# 一次完整的 yaml.safe_load，原实现等于把整份清单解析两遍（实测 PyYAML 纯
+# Python 解析 6.4KB 约 15ms，两次 30ms；本机没装 libyaml 时无法更快）。
+# 键包含 (mtime_ns, size)，清单改写后自动失效；多线程下最坏只是重复解析一次。
+_YAML_NODES_CACHE: Dict[str, Tuple[Tuple[int, int], Dict[str, Any]]] = {}
+_YAML_NODES_LOCK = threading.Lock()
 
 
 def parse_group_header(line: str) -> Optional[str]:
@@ -145,7 +152,7 @@ def resolve_inventory_groups(
             return []
         resolved = list(direct_groups.get(group, []))
         for child in child_groups.get(group, []):
-            resolved.extend(resolve_group(child, stack + [group]))
+            resolved.extend(resolve_group(child, [*stack, group]))
         normalized = []
         for item in resolved:
             name = item.get("name", "")
@@ -182,12 +189,32 @@ def _as_dict(value: Any) -> Dict[str, Any]:
 
 
 def _yaml_group_nodes(file_path: str) -> Dict[str, Any]:
-    """读取 hosts.yml，返回 ``all.children`` 节点表（空文件返回空字典）。"""
+    """读取 hosts.yml，返回 ``all.children`` 节点表（空文件返回空字典）。
+
+    带 (mtime_ns, size) 缓存：一份清单在一次进程生命周期内只解析一次。
+    缓存内容是**只读**的解析结果，调用方只读取不修改（见 _enabled_flags_yaml
+    与 read_inventory_sections_yaml）。
+    """
     import yaml
+
+    try:
+        stat = os.stat(file_path)
+        cache_key = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return {}
+
+    with _YAML_NODES_LOCK:
+        hit = _YAML_NODES_CACHE.get(file_path)
+        if hit is not None and hit[0] == cache_key:
+            return hit[1]
 
     with open(file_path, "r", encoding="utf-8") as handle:
         data = _as_dict(yaml.safe_load(handle))
-    return _as_dict(_as_dict(data.get("all")).get("children"))
+    children = _as_dict(_as_dict(data.get("all")).get("children"))
+
+    with _YAML_NODES_LOCK:
+        _YAML_NODES_CACHE[file_path] = (cache_key, children)
+    return children
 
 
 def _yaml_host_entries(pattern: str, host_vars: Any,

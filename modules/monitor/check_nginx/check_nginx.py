@@ -15,10 +15,12 @@ check_nginx_active.py - Nginx 运行状态检测脚本（并行优化版）
     "2" 异常 —— 进程在跑但有端口未监听（对外不可用）
 """
 
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Set, Tuple
 
 import common.utils as utils
+
 safe_print = utils.safe_print
 safe_main = utils.safe_main
 
@@ -40,7 +42,7 @@ def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
     raw = utils.get_raw_inventory()
     hosts_by_group = raw.get("hosts_by_group", {})
 
-    all_groups = [g for g in hosts_by_group.keys() if g.lower().startswith("nginx")]
+    all_groups = [g for g in hosts_by_group if g.lower().startswith("nginx")]
     sorted_groups = sorted(all_groups, key=lambda x: (len(x), x), reverse=True)
 
     if not sorted_groups:
@@ -149,6 +151,7 @@ def _print_host_result(info: Dict[str, Any], emit: Callable[[str], None]) -> Non
 def main() -> None:
     """主检测逻辑"""
     import argparse
+
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="Nginx 运行状态检测")
@@ -162,8 +165,7 @@ def main() -> None:
     if not host_tasks:
         fmt.error("未在 inventory 中发现以 'nginx' 开头的组。")
         # JSON 模式下结果由 formatter 缓冲，早退前必须落盘，否则一行都不输出
-        fmt.output_result()
-        return
+        sys.exit(fmt.output_result())
 
     fmt.info("待检查主机: {} 台".format(len(host_tasks)))
 
@@ -195,7 +197,8 @@ def main() -> None:
         "abnormal_hosts": abnormal,
         "hosts": hosts,
     })
-    fmt.output_result()
+    # 主机检查异常（fmt.error）时必须非零退出，否则「一台都没查到」与「全部正常」同码
+    sys.exit(fmt.output_result())
 
 
 if __name__ == "__main__":

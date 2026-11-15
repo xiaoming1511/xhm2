@@ -10,10 +10,10 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from common.exceptions import ValidationError  # noqa: E402
-from common.mysql_client import build_mysql_cmd, build_mysqldump_cmd  # noqa: E402
-from common.path_validator import validate_path_whitelist  # noqa: E402
-from modules.sql.queryAndUpdate_sql import normalize_paramvalue  # noqa: E402
+from common.exceptions import ValidationError
+from common.mysql_client import build_mysql_cmd, build_mysqldump_cmd
+from common.path_validator import validate_path_whitelist
+from modules.sql.queryAndUpdate_sql import normalize_paramvalue
 
 
 class PathWhitelistTest(unittest.TestCase):
@@ -62,9 +62,8 @@ class ParamValueGuardTest(unittest.TestCase):
 
     def test_blocked(self):
         for value in self.BLOCKED:
-            with self.subTest(value=value):
-                with self.assertRaises(ValidationError):
-                    normalize_paramvalue(value)
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                normalize_paramvalue(value)
 
 
 class CommandArgumentGuardTest(unittest.TestCase):

@@ -9,7 +9,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from modules.sql.sql_dml import dml_safety  # noqa: E402
+from modules.sql.sql_dml import dml_safety
 
 
 class ClassifyRiskTest(unittest.TestCase):

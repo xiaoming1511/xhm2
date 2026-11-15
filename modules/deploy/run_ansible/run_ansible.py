@@ -7,13 +7,16 @@ Ansible JAR 服务管理工具 (全功能恢复版)
 3. 恢复：当前目标可用的 JAR 包星号 (*) 列表提示。
 4. 保持：过滤 Include 和 Verify 相关冗余任务摘要。
 """
-import os as _os, sys as _sys
+import os as _os
+import sys as _sys
+
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))))
 import json
 import re
 from typing import Dict, List, Optional, Tuple
 
 import common.utils as utils
+
 safe_print = utils.safe_print
 safe_main = utils.safe_main
 
@@ -45,7 +48,7 @@ def get_inventory_data():
         # 显式 -i + 固定可执行名：多版本 ansible 共存时避免版本漂移与 cwd 差异
         from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
         cmd = [get_ansible_bin("inventory"), "-i", get_inventory_file(), "--list"]
-        success, stdout, stderr = utils.run_command(
+        success, stdout, _stderr = utils.run_command(
             cmd, timeout=30, env=get_ansible_env())
         if success:
             return json.loads(stdout)
@@ -101,7 +104,7 @@ def parse_ip_input(ip_input, inventory_data):
         return target
 
     # 4. 检查是否是已知的主机组
-    if target in inventory_data.keys():
+    if target in inventory_data:
         return target
 
     # 5. 尝试补全 IP (如 151 -> 10.108.232.151)
@@ -112,10 +115,7 @@ def _should_skip_task(stripped: str, skip_keywords: List[str]) -> bool:
     """判断是否应该跳过该任务"""
     if "TASK [" not in stripped:
         return False
-    for sk in skip_keywords:
-        if sk in stripped:
-            return True
-    return False
+    return any(sk in stripped for sk in skip_keywords)
 
 
 def _skip_to_next_task(lines: List[str], start: int) -> int:
@@ -134,7 +134,7 @@ def extract_task_block(output: str, action: str) -> str:
     lines = output.splitlines()
     result_lines = []
     in_target_task = False
-    
+
     # 评审 M1：任务名以 playbook 实际中文名为准，英文名作为历史兼容兜底；
     # 原实现只认英文名，与 tasks/*.yml 的中文任务名不匹配，过滤恒不命中。
     task_keywords = {
@@ -158,7 +158,7 @@ def extract_task_block(output: str, action: str) -> str:
     def _is_target_task(text: str) -> bool:
         """任务行是否命中目标任务名。"""
         return "TASK [" in text and any(k in text for k in keyword)
-    
+
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -170,7 +170,7 @@ def extract_task_block(output: str, action: str) -> str:
         if in_target_task:
             if _should_skip_task(stripped, skip_keywords):
                 i = _skip_to_next_task(lines, i)
-                continue 
+                continue
             else:
                 result_lines.append(line)
 
@@ -217,9 +217,9 @@ def _extract_available_jars(target_alias: str, inventory_data: Dict) -> set:
         extract_from_dict(hostvars[first_target])
 
     for key, value in inventory_data.items():
-        if key not in ['_meta', 'all'] and isinstance(value, dict):
-            if first_target in value.get('hosts', []):
-                extract_from_dict(value.get('vars', {}))
+        if (key not in ['_meta', 'all'] and isinstance(value, dict)
+                and first_target in value.get('hosts', [])):
+            extract_from_dict(value.get('vars', {}))
 
     return available_jars
 
@@ -229,7 +229,7 @@ def _display_jars_list(available_jars: set) -> None:
     safe_print("\n" + "-" * 50)
     if available_jars:
         safe_print("当前目标可用的 JAR 包列表:")
-        for jar_name in sorted(list(available_jars)):
+        for jar_name in sorted(available_jars):
             safe_print("  * {}".format(jar_name))
     else:
         safe_print("提示: 未在变量中检测到 JAR 包定义。")
@@ -240,13 +240,13 @@ def get_jars_input(action: str, target_alias: str, inventory_data: Dict) -> List
     """获取 JAR 包输入"""
     if action not in ['start', 'stop']:
         return []
-    
+
     available_jars = _extract_available_jars(target_alias, inventory_data)
     _display_jars_list(available_jars)
 
     safe_print("\n请输入要操作的 JAR 包名 (空格分隔，直接回车则操作全部):")
     safe_print("示例: hsh-mini-common-service.jar hsh-mini-business-service.jar")
-    
+
     jar_input = input("\n> ").strip()
     return jar_input.split() if jar_input else []
 
@@ -337,6 +337,11 @@ def _run_batch_mode(args, inv_data, fmt):
             "（例: xhm ansible --batch --action stop --target {} --yes）".format(args.target))
 
     ok, output = _execute_ansible(args.action, target_alias, jars, batch_mode=True)
+    # 失败必须非零退出：原实现无论 ok 都走 success()，`xhm ansible --batch && 下一步`
+    # 会在剧本失败（主机不可达/任务报错）的情况下继续执行下一步。
+    if not ok:
+        fmt.add_error("ansible 执行失败: {}".format(
+            (output or "").strip().splitlines()[-1] if (output or "").strip() else "无输出"))
     fmt.success("Ansible 执行完成", data={
         "action": args.action,
         "target": target_alias,
@@ -344,11 +349,24 @@ def _run_batch_mode(args, inv_data, fmt):
         "success": ok,
         "output": output[:500] if output else "",
     })
-    fmt.output_result()
+    exit_code = fmt.output_result()
+    if exit_code:
+        _sys.exit(exit_code)
 
 
 def _run_interactive_mode(inv_data):
     """交互模式执行"""
+    # 评审 P3-11：非 TTY（cron、管道、CI、</dev/null）下 input() 抛 EOFError，
+    # 而循环里的 `except Exception` 只 print 不 break —— 结果是同一秒内无限
+    # 刷「运行时异常: EOFError」，直到被 timeout 杀掉，日志被打满。
+    # 交互模式本来就是给人用的，没有终端就直接拒绝并给出批处理写法。
+    if not _sys.stdin.isatty():
+        raise utils.ValidationError(
+            "交互模式需要终端（当前 stdin 不是 TTY）；"
+            "非交互环境请用参数形式，例如："
+            "xhm ansible --action status --target <集群|角色|别名> [--jars a.jar b.jar]"
+        )
+
     while True:
         try:
             action = _get_user_choice()
@@ -375,7 +393,7 @@ def _run_interactive_mode(inv_data):
 
             if input("\n回车继续，输入 q 退出: ").strip().lower() == 'q':
                 break
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, EOFError):
             break
         except Exception as e:
             safe_print("\n运行时异常: {}".format(e))
@@ -385,6 +403,7 @@ def _run_interactive_mode(inv_data):
 def main():
     """main"""
     import argparse
+
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="Ansible JAR 服务管理工具")

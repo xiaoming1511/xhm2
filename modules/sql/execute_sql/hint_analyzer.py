@@ -14,13 +14,13 @@ hint_analyzer.py - GoldenDB SQL 自动优化 hint 分析器
   6. 解析失败或元数据缺失 → 不加 hint（交给优化器）
 """
 
+import contextlib
 import re
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
-from common.utils import safe_print
 from common.mysql_client import run_mysql_query
-
+from common.utils import safe_print
 
 # 表名白名单：解析器用 [\w.]+ 提取表名，元数据查询前再校验一次（评审 M3）
 _TABLE_NAME_PATTERN = re.compile(r"^[\w.]+$")
@@ -315,10 +315,8 @@ def query_table_metadata(task: Dict[str, Any], tables: List[TableInfo]) -> None:
     for t, (schema, table_name) in resolved:
         info = _METADATA_CACHE.get((schema.lower(), table_name.lower())) or {}
         if info.get("rows") is not None:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 t.rows = int(info["rows"])
-            except (TypeError, ValueError):
-                pass
         if t.join_column:
             # columns 为 None 表示索引查询本轮失败（部分缓存），按「无索引」保守处理
             t.has_join_index = t.join_column.lower() in (info.get("columns") or set())
@@ -389,8 +387,7 @@ def _determine_driver_driven(t1: TableInfo, t2: TableInfo) -> Tuple[TableInfo, T
 
 def _apply_join_rules(driver: TableInfo, driven: TableInfo) -> Tuple[str, str]:
     """应用规则 2-6 决策 JOIN hint。"""
-    from modules.sql.execute_sql.config import (
-        SMALL_DRIVER_THRESHOLD, LARGE_RESULTSET_THRESHOLD)
+    from modules.sql.execute_sql.config import LARGE_RESULTSET_THRESHOLD, SMALL_DRIVER_THRESHOLD
     # 规则2：被驱动表无索引 → 不加 use_nl
     if not driven.has_join_index:
         return "", "被驱动表 {}.{} 无索引，use_nl 会全表扫描，建议先建索引".format(
@@ -436,7 +433,7 @@ def _decide_multi_table(tables: List[TableInfo]) -> Tuple[str, str]:
             driven.name, driven.join_column)
 
     # 构建中间表列表
-    middle = [t for t in sorted_tables[1:-1]]
+    middle = list(sorted_tables[1:-1])
     leading_chain = driver.alias
     for m in middle:
         leading_chain += ", " + m.alias

@@ -83,24 +83,25 @@
   changed_when: false
   failed_when: false
 
+# 与 stop.yml 保持同一口径：target_jars 是过滤器，给了就只启这几个，
+# 否则启本机全部。原来两个 loop 无条件串联，指定 target_jars 时会先把
+# 整机所有 jar 重启一遍、再重复启动指定项（影响范围失控 + 重复拉起）。
 - name: 通过 process_restart.sh 启动应用
   ansible.builtin.shell:
-    cmd: "./bin/process_restart.sh {{ item.jar }}"
-    chdir: "{{ jar_dir }}"
-    executable: /bin/bash
-  loop: "{{ all_apps }}"
-  when: all_apps | length > 0
-  register: start_result
-  failed_when: false
+    cmd: |
+      {% if target_jars is defined and target_jars | length > 0 %}
+      check_list="{{ target_jars | join(' ') }}"
+      {% else %}
+      check_list="{{ all_apps | map(attribute='jar') | list | join(' ') }}"
+      {% endif %}
 
-- name: 通过 process_restart.sh 启动指定应用
-  ansible.builtin.shell:
-    cmd: "./bin/process_restart.sh {{ item }}"
+      for jar in $check_list; do
+          ./bin/process_restart.sh "$jar"
+      done
     chdir: "{{ jar_dir }}"
     executable: /bin/bash
-  loop: "{{ target_jars }}"
-  when: target_jars is defined and (target_jars | length > 0)
-  register: start_individual_result
+  when: (target_jars is defined and target_jars | length > 0) or (all_apps | length > 0)
+  register: start_result
   failed_when: false
 
 - name: 验证进程是否启动成功

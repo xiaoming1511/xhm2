@@ -14,14 +14,19 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from typing import Any, Callable, List, Optional, Tuple
 
+from common.framework_config import get as get_config
+from common.ssh_utils import DEFAULT_USER, build_rsync_ssh_e_option, build_ssh_command
 from common.text import decode_bytes
 from common.utils import (
-    safe_print, run_command, ensure_dir, format_timestamp,
-    get_dynamic_parallel_count, _debug,
-    register_proc, unregister_proc,
+    _debug,
+    ensure_dir,
+    format_timestamp,
+    get_dynamic_parallel_count,
+    register_proc,
+    run_command,
+    safe_print,
+    unregister_proc,
 )
-from common.ssh_utils import build_ssh_command, build_rsync_ssh_e_option, DEFAULT_USER
-from common.framework_config import get as get_config
 
 
 def _get_rsync_timeout(default: int = 600) -> int:
@@ -282,10 +287,8 @@ def _sync_one(ip: str, local_src: str, dest_path: str, bak_suffix: str,
 def _collect_dispatch_results(futures: dict, failed: List[Tuple[str, str]]) -> None:
     """消费已完成的分发任务，打印逐项进度并累积失败项。"""
     total = len(futures)
-    done = 0
-    for future in as_completed(futures):
+    for done, future in enumerate(as_completed(futures), 1):
         local_src, ip = futures[future]
-        done += 1
         try:
             result = future.result()
         except Exception as exc:

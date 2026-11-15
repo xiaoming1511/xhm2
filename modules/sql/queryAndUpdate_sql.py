@@ -6,8 +6,8 @@ import re
 import sys
 from typing import List, Tuple
 
-from common.utils import safe_print, run_command, safe_main, MySQLQueryError, ValidationError
 from common.terminal_ui import display_width
+from common.utils import MySQLQueryError, ValidationError, run_command, safe_main, safe_print
 
 
 def usage() -> None:

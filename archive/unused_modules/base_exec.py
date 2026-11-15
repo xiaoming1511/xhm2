@@ -28,10 +28,7 @@ def has_glob(path: str) -> bool:
     """
     判断路径里是否包含常见通配符
     """
-    for ch in _GLOB_CHARS:
-        if ch in path:
-            return True
-    return False
+    return any(ch in path for ch in _GLOB_CHARS)
 
 
 def make_local_abs(path: str, base_dir: str) -> str:

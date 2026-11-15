@@ -6,14 +6,13 @@ hshsz.py - 宏盛上载菜单入口
 复用 menus/menu_tools.py 通用菜单引擎。
 """
 
-from datetime import date
 import os
+from datetime import date
 from typing import Any, Dict, List
 
-from menus import menu_tools
 from common.paths import get_repo_root
 from common.utils import safe_main
-
+from menus import menu_tools
 
 _today = date.today().strftime("%Y%m%d")
 
@@ -57,6 +56,7 @@ MENU_DEF: List[Dict[str, Any]] = [
 def main():
     """main"""
     import argparse
+
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="应用上载系统")

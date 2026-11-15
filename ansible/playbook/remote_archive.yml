@@ -37,6 +37,10 @@
     format: "gz"
     remove_source: false
     transfer_dest: "/tmp/"
+    # 删除守卫必须基于归一化路径：/tmp/、//etc、/etc/. 与 /tmp、/etc 字面不等，
+    # 原实现直接比字符串，加尾斜杠/重复斜杠/结尾点即可绕过黑名单。
+    # 用字符类 [.] 代替 \. ，避免 YAML 与 Jinja 两层转义。
+    _src_norm: '{{ (src | default("") | regex_replace("/+", "/") | regex_replace("/[.]/", "/") | regex_replace("/[.]$", "") | regex_replace("/$", "")) or "/" }}'
 
   tasks:
     - name: "检查源路径是否存在"
@@ -69,12 +73,12 @@
     - name: "删除源前置校验"
       ansible.builtin.assert:
         that:
-          - src is match('^/')
-          - "'..' not in src"
-          - src not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
-                        '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
-                        '/projects', '/app', '/data', '/opt']
-        fail_msg: "[安全拦截] remove_source=true 时源路径不合法: {{ src }}"
+          - _src_norm is match('^/')
+          - "'..' not in _src_norm"
+          - _src_norm not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
+                              '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
+                              '/projects', '/app', '/data', '/opt']
+        fail_msg: "[安全拦截] remove_source=true 时源路径不合法: {{ _src_norm }}"
         quiet: true
       when:
         - remove_source | default(false) | bool
@@ -106,7 +110,7 @@
 
     - name: "删除源文件/目录"
       ansible.builtin.file:
-        path: "{{ src }}"
+        path: "{{ _src_norm }}"
         state: absent
       when:
         - remove_source | default(false) | bool

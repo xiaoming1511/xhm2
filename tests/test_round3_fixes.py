@@ -97,8 +97,8 @@ class BatchProbeTest(unittest.TestCase):
     )
 
     def setUp(self):
-        import common.utils as utils
         import common.inventory_monitoring as monitoring
+        import common.utils as utils
         self.utils = utils
         self.monitoring = monitoring
         self._orig = utils.run_remote_command
@@ -212,7 +212,10 @@ class ExitCodeTest(unittest.TestCase):
 
     def test_constants(self):
         from common.exit_codes import (
-            EXIT_CONFIG, EXIT_INTERRUPTED, EXIT_OK, EXIT_RUNTIME,
+            EXIT_CONFIG,
+            EXIT_INTERRUPTED,
+            EXIT_OK,
+            EXIT_RUNTIME,
         )
         self.assertEqual(
             (EXIT_OK, EXIT_RUNTIME, EXIT_CONFIG, EXIT_INTERRUPTED),

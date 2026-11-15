@@ -60,21 +60,25 @@ def _prepare_sys_path() -> None:
 
 _prepare_sys_path()
 
-from common.importer import import_sibling  # noqa: E402
-
-from common.utils import (  # noqa: E402
-    safe_print, read_text_auto, safe_main,
-    format_timestamp,
-    ValidationError, FileOperationError, install_signal_handlers,
-)
-from common.output import create_formatter  # noqa: E402
-from common.config_path import resolve_config_path as resolve_config_path_shared  # noqa: E402
-
-from common.mysql_client import (  # noqa: E402
-    get_db_semaphore, run_mysql_streaming, run_mysql_streaming_multi,
+from common.clickhouse_client import run_ch_streaming  # noqa: E402  (sys.path 就绪后再导入)
+from common.config_path import resolve_config_path as resolve_config_path_shared  # noqa: E402  (sys.path 就绪后再导入)
+from common.importer import import_sibling  # noqa: E402  (sys.path 就绪后再导入)
+from common.mysql_client import (  # noqa: E402  (sys.path 就绪后再导入)
+    get_db_semaphore,
+    run_mysql_streaming,
+    run_mysql_streaming_multi,
     run_mysqldump,
 )
-from common.clickhouse_client import run_ch_streaming  # noqa: E402
+from common.output import create_formatter  # noqa: E402  (sys.path 就绪后再导入)
+from common.utils import (  # noqa: E402  (sys.path 就绪后再导入)
+    FileOperationError,
+    ValidationError,
+    format_timestamp,
+    install_signal_handlers,
+    read_text_auto,
+    safe_main,
+    safe_print,
+)
 
 # ================================================
 # 动态导入模块（统一处理脚本模式和包模式，评审 P2-8 样板收敛）
@@ -106,8 +110,7 @@ except Exception as e:
     safe_print("[!] 导入 task_scheduler 失败: {}".format(e))
     raise
 
-from common.file_lock import acquire_lock
-
+from common.file_lock import acquire_lock  # noqa: E402  (sys.path 就绪后再导入)
 
 # 使用指南文本（配置校验失败时输出）
 _USAGE_GUIDE = """
@@ -284,7 +287,8 @@ def _load_tasks(file_path: str) -> List[Dict[str, Any]]:
     try:
         content = read_text_auto(target_file)
     except Exception as e:
-        raise FileOperationError("无法识别文件编码", path=file_path, detail=str(e))
+        raise FileOperationError("无法识别文件编码", path=file_path,
+                                 detail=str(e)) from e
 
     try:
         data = json.loads(content)
@@ -444,24 +448,30 @@ def _run_parallel_tasks(tasks: List[Dict[str, Any]], time_params: Dict[str, str]
 
 
 def _guard_export_run(lock_file, file_path, max_workers, fmt,
-                      target_date) -> Optional[Tuple]:
+                      target_date) -> Tuple:
     """执行前守卫检查：锁/任务加载/任务数上限（run_mysql_export 辅助）。
 
     Returns:
-        (tasks, time_params, semaphore, max_workers) 或 None（中止）
+        (tasks, time_params, semaphore)
+
+    Raises:
+        ValidationError: 拿不到锁 / 任务为空 / 任务数超限 —— 三条都是「没有
+            导出任何数据」，必须以非零退出码上报，不能静默 return
     """
     if lock_file is None:
-        safe_print("[!] 无法获取锁，中止执行。请等待其他进程完成或手动清理锁文件")
-        return None
+        raise ValidationError(
+            "无法获取锁，中止执行。请等待其他进程完成或手动清理锁文件"
+            "（退出码非 0，避免 cron 把「没跑」当成「跑成功」）")
     tasks = _load_tasks(file_path)
     if not tasks:
-        return None
+        raise ValidationError(
+            "任务配置为空（{}），未导出任何数据".format(file_path))
     from modules.sql.execute_sql.config import MAX_TASKS
     max_tasks = int(MAX_TASKS)
     if max_tasks > 0 and len(tasks) > max_tasks:
-        safe_print("[!] 任务数量 {} 超过上限 {}，拒绝执行（可在 framework.yaml 调整 sql.max_tasks）".format(
-            len(tasks), max_tasks))
-        return None
+        raise ValidationError(
+            "任务数量 {} 超过上限 {}，拒绝执行（可在 framework.yaml 调整 sql.max_tasks）".format(
+                len(tasks), max_tasks))
     time_params = get_dynamic_params(target_date)
     return tasks, time_params, get_db_semaphore(max_workers)
 
@@ -495,6 +505,11 @@ def run_mysql_export(file_path: str, fmt=None, max_workers: Optional[int] = None
         results, failed_indices = _run_parallel_tasks(
             tasks, time_params, auto_hint, semaphore, max_workers, file_path)
 
+    # 失败任务先登记，再输出结果：原来只 sys.exit(2)，JSON 里却是
+    # success:true / code:0 —— 只看 JSON 的消费方（如管道里的 jq）会判定成功。
+    if failed_indices:
+        fmt.add_error("{} 个任务失败: #{}".format(
+            len(failed_indices), ", #".join(str(i) for i in failed_indices)), code=2)
     fmt.success("SQL 导出完成", data={"tasks": results, "file": file_path})
     fmt.output_result()
 

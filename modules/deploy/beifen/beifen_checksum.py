@@ -9,11 +9,14 @@
 import shlex
 from typing import Optional, Tuple
 
-from common.utils import run_remote_command, safe_print
 from common.checksum import (
-    MD5_ERROR, MD5_MISSING, compute_md5, compute_remote_md5,
+    MD5_ERROR,
+    MD5_MISSING,
+    compute_md5,
+    compute_remote_md5,
     compute_remote_md5_status,
 )
+from common.utils import run_remote_command, safe_print
 
 
 def get_local_md5(file_path: str) -> Optional[str]:

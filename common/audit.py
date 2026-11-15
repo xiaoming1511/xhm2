@@ -14,6 +14,7 @@ audit.py - 统一操作审计（评审 P1-1 合规红线）
 配置：framework.yaml ``audit.log_dir``（默认 ~/.xhm/audit）。
 """
 
+import contextlib
 import datetime
 import getpass
 import json
@@ -36,7 +37,12 @@ def _audit_file(dt: Optional[datetime.datetime] = None) -> str:
     """计算某天的审计文件路径（按日滚动）。"""
     day = (dt or datetime.datetime.now()).strftime("%Y%m%d")
     directory = os.path.expanduser(audit_dir())
-    os.makedirs(directory, exist_ok=True)
+    # 目录 0700（评审 P3-12）：文件本身是 0600，但目录若是 0755，同机其他
+    # 用户可 listdir 看到「谁在哪天做过什么」的文件清单与操作频率。
+    # 目录已存在时 makedirs 不改权限，因此再显式 chmod 一次（失败不致命）。
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(directory, 0o700)
     return os.path.join(directory, "audit-{}.jsonl".format(day))
 
 

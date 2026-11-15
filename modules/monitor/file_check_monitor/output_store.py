@@ -10,6 +10,7 @@
 ``framework.yaml check_files.output_retention_days``（默认 7 天）清理。
 """
 
+import contextlib
 import glob as glob_mod
 import json
 import os
@@ -70,7 +71,5 @@ def prune_outputs(keep_days: Any) -> None:
             continue
         if stamp >= cutoff:
             continue
-        try:
+        with contextlib.suppress(OSError):
             os.remove(path)
-        except OSError:
-            pass

@@ -11,8 +11,13 @@ from typing import List
 
 from common.utils import safe_print
 
-# 预置 SQL 脱敏正则：匹配字符串字面量（'xxx'）
-_SQL_LITERAL_PATTERN = re.compile(r"'(?:[^'\\]|\\.|'')*'")
+# 预置 SQL 脱敏正则：匹配字符串字面量（单引号与双引号两种）。
+# MySQL 默认 sql_mode 下双引号同样是字符串字面量，只掩码单引号会留下绕过口：
+# `SELECT "/*", load_file('/etc/passwd'), "*/"` 里的 "/*" "*/" 会被当成注释
+# 边界，把中间的调用整段吃掉，规范化结果只剩 `SELECT`，校验通过但实际会执行。
+_SQL_LITERAL_PATTERN = re.compile(
+    r"'(?:[^'\\]|\\.|'')*'" r'|"(?:[^"\\]|\\.|"")*"'
+)
 
 # 表名合法字符校验：字母/数字/下划线，首字符必须为字母或下划线
 _TABLE_NAME_PATTERN = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')

@@ -12,8 +12,8 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from common import framework_config  # noqa: E402
-from common.file_lock import acquire_lock, release_lock  # noqa: E402
+from common import framework_config
+from common.file_lock import acquire_lock, release_lock
 
 
 class FileLockTest(unittest.TestCase):

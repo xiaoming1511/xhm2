@@ -7,10 +7,10 @@ alerting.py - 告警框架模块
 """
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from datetime import datetime
-from dataclasses import dataclass, field
 
 from common.utils import safe_print
 
@@ -37,33 +37,33 @@ class AlertMessage:
 
 class BaseAlertSender(ABC):
     """告警发送器抽象基类"""
-    
+
     def __init__(self, name: str, channel: AlertChannel) -> None:
         """init"""
         self._name = name
         self._channel = channel
         self._enabled = True
-    
+
     @property
     def name(self) -> str:
         """name"""
         return self._name
-    
+
     @property
     def channel(self) -> AlertChannel:
         """channel"""
         return self._channel
-    
+
     @property
     def enabled(self) -> bool:
         """enabled"""
         return self._enabled
-    
+
     @enabled.setter
     def enabled(self, value: bool) -> None:
         """enabled"""
         self._enabled = value
-    
+
     @abstractmethod
     def send(self, message: AlertMessage) -> bool:
         """发送告警（子类实现）"""
@@ -72,11 +72,11 @@ class BaseAlertSender(ABC):
 
 class ConsoleAlertSender(BaseAlertSender):
     """控制台告警发送器"""
-    
+
     def __init__(self) -> None:
         """init"""
         super().__init__("console", AlertChannel.CONSOLE)
-    
+
     def send(self, message: AlertMessage) -> bool:
         """发送告警到控制台"""
         print(f"[{message.level.upper()}] {message.title}: {message.content}")
@@ -85,12 +85,12 @@ class ConsoleAlertSender(BaseAlertSender):
 
 class FileAlertSender(BaseAlertSender):
     """文件告警发送器"""
-    
+
     def __init__(self, log_file: str) -> None:
         """init"""
         super().__init__("file", AlertChannel.FILE)
         self._log_file = log_file
-    
+
     def send(self, message: AlertMessage) -> bool:
         """发送告警到文件"""
         try:
@@ -103,16 +103,16 @@ class FileAlertSender(BaseAlertSender):
 
 class AlertManager:
     """告警管理器"""
-    
+
     def __init__(self) -> None:
         """init"""
         self._senders: List[BaseAlertSender] = []
         self._history: List[AlertMessage] = []
-    
+
     def add_sender(self, sender: BaseAlertSender) -> None:
         """添加告警发送器"""
         self._senders.append(sender)
-    
+
     def remove_sender(self, name: str) -> bool:
         """移除告警发送器"""
         for i, sender in enumerate(self._senders):
@@ -120,21 +120,21 @@ class AlertManager:
                 self._senders.pop(i)
                 return True
         return False
-    
+
     def send_alert(self, title: str, content: str, level: str = "warning", **kwargs) -> bool:
         """发送告警
-        
+
         Args:
             title: 告警标题
             content: 告警内容
             level: 告警级别
             **kwargs: 其他参数
-            
+
         Returns:
             是否发送成功
         """
         message = AlertMessage(title=title, content=content, level=level, **kwargs)
-        
+
         success = True
         for sender in self._senders:
             if sender.enabled:
@@ -146,14 +146,14 @@ class AlertManager:
                     # 评审 P1-2：告警通道异常必须可见，不能静默吞掉
                     success = False
                     safe_print("[!] 告警发送器 {} 异常: {}".format(sender.name, exc))
-        
+
         self._history.append(message)
         return success
-    
+
     def get_history(self, limit: int = 100) -> List[AlertMessage]:
         """获取告警历史"""
         return self._history[-limit:]
-    
+
     def clear_history(self) -> None:
         """清空告警历史"""
         self._history.clear()

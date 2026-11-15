@@ -1,11 +1,18 @@
 #!/bin/bash
 #
-# NG��������ֵ��ֵ�澯�ű�
-# �߼���ͳ��ÿ̨��������һ���ӡ���ʵ�������������ܺ���ֵ��澯
-# ����crontab -e  ->  */1 * * * * /projects/xhm/nginx_max/nginx_peak_alert.sh
+# NG请求量峰值阈值告警脚本
+# 逻辑：统计每台主机【上一分钟】的实际请求数，汇总后超阈值则告警
 #
+# 部署（路径按脚本位置派生，xhm / xhm2 两套部署通用）：
+#   crontab -e ->  */1 * * * * /path/to/xhm2/modules/monitor/nginx_max/nginx_max.sh
+#
+# 错误处理取舍：本脚本**不用 set -e**。单台主机 ssh/grep 失败属于预期情况
+# （网络抖动、日志轮转中），必须继续汇总其余主机；若加 -e，一次 ssh 超时就会
+# 让整轮告警消失 —— 那才是真正危险的。只开 -u 与 pipefail 兜住变量拼写错误。
 
-# ===================== ������ =====================
+set -uo pipefail
+
+# ===================== 配置区 =====================
 HOSTS=(
   "10.108.232.213"
   "10.108.232.214"
@@ -15,53 +22,85 @@ HOSTS=(
   "10.108.232.218"
 )
 
-LOG_PATH="/logs/nginx1087/access.log"
-THRESHOLD=10000
-DAY=`date +%Y%m%d`
-LOG_FILE="/projects/xhm/modules/monitor/nginx_max/nginx_peak_alert_${DAY}.txt"
-SSH_USER="wasadmin"
+LOG_PATH="${NGINX_LOG_PATH:-/logs/nginx1087/access.log}"
+THRESHOLD="${NGINX_THRESHOLD:-10000}"
+DAY=$(date +%Y%m%d)
+SSH_USER="${NGINX_SSH_USER:-wasadmin}"
 SSH_OPTS="-o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes"
 
-ALERT_HOST="ftpuser@10.252.186.189"
+ALERT_HOST="${NGINX_ALERT_HOST:-ftpuser@10.252.186.189}"
 # ==================================================
+
+# 仓库根：<repo>/modules/monitor/nginx_max -> 上三级
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+XHM_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+LOG_DIR="${XHM_ROOT}/modules/monitor/nginx_max"
+LOG_FILE="${LOG_DIR}/nginx_peak_alert_${DAY}.txt"
+
+# 日志目录必须存在：原实现直接 >> 重定向，目录缺失时每分钟静默写失败，
+# 告警「没触发」和「触发了但没留痕」无法区分。
+mkdir -p "${LOG_DIR}" || {
+  echo "[!] 无法创建日志目录 ${LOG_DIR}" >&2
+  exit 1
+}
+
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/xhm_nginx_XXXXXX")" || exit 1
+trap 'rm -rf "${WORK_DIR}"' EXIT
 
 timestamp() {
   date '+%Y-%m-%d %H:%M:%S'
 }
 
 log() {
-  echo "[$(timestamp)] $*" >> "$LOG_FILE"
+  echo "[$(timestamp)] $*" >> "${LOG_FILE}"
 }
 
-# ��һ����ʱ����ؼ��֣����� 2026-05-19T17:39
+# 上一分钟时间戳关键字，例如 2026-11-15T17:39
+# 依赖 nginx log_format 使用 $time_iso8601（形如 2026-11-15T17:39:12+08:00）
 get_prev_minute_keyword() {
   date -d '1 minute ago' '+%Y-%m-%dT%H:%M'
 }
 
-# ͨ��sendsms���͸澯
+# 通过 sendsms 发送告警
+# message 会嵌进远端单引号字符串，先剔掉单引号与换行，避免提前闭合引号
 send_alert() {
-  local message="$1"
-  ssh -q ${ALERT_HOST} ". ~/.profile;perl /projects/tools/execute/sendsms '${message}' hsh 10086123"
-  if [[ $? -eq 0 ]]; then
-    log "INFO: �澯���ͳɹ�"
+  local message="${1//\'/}"
+  message="${message//$'\n'/ }"
+  # -q 不应替代 BatchMode：无 tty 环境下 host key 确认会挂住整个 cron
+  # shellcheck disable=SC2086
+  if ssh -q -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes \
+      ${ALERT_HOST} \
+      ". ~/.profile;perl /projects/tools/execute/sendsms '${message}' hsh 10086123"; then
+    log "INFO: 告警发送成功"
   else
-    log "ERROR: �澯����ʧ��"
+    log "ERROR: 告警发送失败"
   fi
 }
 
-# ��ȡ��̨������һ���ӵ�������
+# 获取单台主机上一分钟的请求量
 get_minute_count() {
   local host="$1"
   local keyword="$2"
-  ssh $SSH_OPTS "${SSH_USER}@${host}" \
+  # shellcheck disable=SC2086
+  ssh ${SSH_OPTS} "${SSH_USER}@${host}" \
     "grep '${keyword}' ${LOG_PATH} 2>/dev/null | wc -l" 2>/dev/null
 }
 
-# ==================== ���߼� ====================
-prev_keyword=$(get_prev_minute_keyword)
+# ==================== 主逻辑 ====================
+prev_keyword="$(get_prev_minute_keyword)"
 
-log "INFO: ========== ��ʼ��� =========="
-log "INFO: ���ʱ���: ${prev_keyword}"
+log "INFO: ========== 开始检测 =========="
+log "INFO: 监控时间段: ${prev_keyword}"
+
+# 6 台并发采集：串行时一轮要等 6 次 ssh 往返再加 6 次 grep，跑满一分钟周期
+# 就会和下一轮 cron 重叠（同一分钟内两个实例同时告警）
+for host in "${HOSTS[@]}"; do
+  (
+    get_minute_count "${host}" "${prev_keyword}" \
+      > "${WORK_DIR}/${host}.out" 2>"${WORK_DIR}/${host}.err"
+  ) &
+done
+wait
 
 total_count=0
 detail=""
@@ -69,32 +108,32 @@ host_ok=0
 host_fail=0
 
 for host in "${HOSTS[@]}"; do
-  count=$(get_minute_count "$host" "$prev_keyword")
+  count="$(tr -d '[:space:]' < "${WORK_DIR}/${host}.out" 2>/dev/null || true)"
 
-  if [[ -z "$count" || ! "$count" =~ ^[0-9]+$ ]]; then
-    log "WARN: ${host} ��ȡ����ʧ�ܣ�����"
-    ((host_fail++))
-    detail+="${host}:��ȡʧ��; "
+  if [[ -z "${count}" || ! "${count}" =~ ^[0-9]+$ ]]; then
+    log "WARN: ${host} 获取行数失败，跳过"
+    host_fail=$((host_fail + 1))
+    detail+="${host}:获取失败; "
     continue
   fi
 
   total_count=$((total_count + count))
-  ((host_ok++))
+  host_ok=$((host_ok + 1))
   detail+="${host}:${count}; "
 
-  log "INFO: ${host} ${prev_keyword} ������=${count}"
+  log "INFO: ${host} ${prev_keyword} 请求数=${count}"
 done
 
-log "INFO: ����: ��������=${total_count}, ��ֵ=${THRESHOLD}, �ɹ�=${host_ok}̨, ʧ��=${host_fail}̨"
+log "INFO: 汇总: 总请求数=${total_count}, 阈值=${THRESHOLD}, 成功=${host_ok}台, 失败=${host_fail}台"
 
 if (( total_count > THRESHOLD )); then
   now=$(timestamp)
-  alert_msg="���̻�Nginx��������ֵ�澯 ʱ��:${now} ����������:${total_count} ��ֵ:${THRESHOLD}"
+  alert_msg="和商汇Nginx请求量峰值告警 时间:${now} 汇总请求量:${total_count} 阈值:${THRESHOLD}"
 
-  send_alert "$alert_msg"
-  log "WARN: �����澯! ��������=${total_count} > ��ֵ=${THRESHOLD}"
+  send_alert "${alert_msg}"
+  log "WARN: 触发告警! 总请求量=${total_count} > 阈值=${THRESHOLD}"
 else
-  log "INFO: ��������������=${total_count} <= ��ֵ=${THRESHOLD}"
+  log "INFO: 正常，总请求量=${total_count} <= 阈值=${THRESHOLD}"
 fi
 
-log "INFO: ========== ������ =========="
+log "INFO: ========== 检测结束 =========="

@@ -52,6 +52,8 @@ def _check_python() -> _Result:
     if sys.version_info < (3, 8):
         return False, "解释器", "{}（需要 3.8+）".format(version)
     try:
+        # 真的导入一次，才能发现「装了 PyYAML 但 C 扩展损坏」这类半坏环境；
+        # importlib.util.find_spec 只查得到元数据，查不出加载失败。
         import yaml  # noqa: F401
     except ImportError:
         return False, "解释器", "{}（缺少 PyYAML，清单无法解析）".format(version)
@@ -125,7 +127,7 @@ def _check_inventory() -> _Result:
         raw = get_raw_inventory()
         groups = len(raw.get("hosts_by_group") or {})
         hosts = len(raw.get("hosts") or {})
-    except Exception as exc:  # noqa: BLE001 - 自检不应因解析异常中断
+    except Exception as exc:
         return False, "清单", "{}（解析失败: {}）".format(path, exc)
     if hosts == 0:
         return False, "清单", "{}（解析出 0 台主机）".format(path)

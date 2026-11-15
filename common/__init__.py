@@ -13,6 +13,7 @@ xhm.common 以下全部模块沿用 AGENTS.md 规定的顶层绝对导入
   与脚本模式补位对称，保证 ``from common.*`` 全部可解析。
 """
 
+import contextlib
 import os
 import sys
 
@@ -20,36 +21,36 @@ _XHM_PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _XHM_PKG_DIR not in sys.path:
     sys.path.insert(0, _XHM_PKG_DIR)
 
-from common.utils import (  # noqa: E402, F401
-    parse_ips,
+from common.utils import (  # noqa: E402  (sys.path 就绪后再导入)
+    ConfigParseError,
+    MySQLQueryError,
+    SCPTransferError,
+    SSHCommandError,
+    SSHConnectionError,
+    XhmError,
     expand_target_hosts,
+    parallel_batch_execute,
+    parse_ips,
     run_command,
     run_remote_command,
-    safe_print,
     safe_main,
-    XhmError,
-    SSHConnectionError,
-    SSHCommandError,
-    SCPTransferError,
-    MySQLQueryError,
-    ConfigParseError,
-    parallel_batch_execute,
+    safe_print,
 )
 
 __all__ = [
-    "parse_ips",
+    "ConfigParseError",
+    "MySQLQueryError",
+    "SCPTransferError",
+    "SSHCommandError",
+    "SSHConnectionError",
+    "XhmError",
     "expand_target_hosts",
+    "parallel_batch_execute",
+    "parse_ips",
     "run_command",
     "run_remote_command",
-    "safe_print",
     "safe_main",
-    "XhmError",
-    "SSHConnectionError",
-    "SSHCommandError",
-    "SCPTransferError",
-    "MySQLQueryError",
-    "ConfigParseError",
-    "parallel_batch_execute",
+    "safe_print",
 ]
 
 
@@ -69,10 +70,8 @@ def _align_stdio_encoding() -> None:
     if encoding.lower().replace("_", "-") in ("utf-8", "utf8"):
         return
     for stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(AttributeError, ValueError, OSError):
             stream.reconfigure(encoding=encoding, errors="replace")
-        except (AttributeError, ValueError, OSError):
-            pass
 
 
 _align_stdio_encoding()

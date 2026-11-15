@@ -3,17 +3,15 @@
 """核心工具函数库：命令执行、编码回退、并行与异常辅助。"""
 from __future__ import annotations
 
-import datetime
 import atexit
+import contextlib
+import datetime
 import os
-import re
-import shlex
 import subprocess
 import sys
 import threading
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 """
@@ -23,11 +21,22 @@ utils.py - 运维与日志工具通用库
 
 
 # --- 异常体系：从 exceptions.py 导入 ---
-from common.exceptions import (  # noqa: E402
-    XhmError, SSHConnectionError, SSHCommandError, SCPTransferError,
-    RemoteError, MySQLQueryError, SqlError,
-    ConfigParseError, ConfigError, AnsibleInventoryError,
-    FileOperationError, NetworkError, ValidationError,
+# F401：本模块是兼容门面，下列名字供 `from common.utils import X` 使用，
+# 不得当作「未使用导入」删除（ruff --fix 曾误删导致全仓 ImportError）。
+from common.exceptions import (  # noqa: E402,F401  门面再导出，勿删
+    AnsibleInventoryError,
+    ConfigError,
+    ConfigParseError,
+    FileOperationError,
+    MySQLQueryError,
+    NetworkError,
+    RemoteError,
+    SCPTransferError,
+    SqlError,
+    SSHCommandError,
+    SSHConnectionError,
+    ValidationError,
+    XhmError,
 )
 
 
@@ -69,12 +78,18 @@ def safe_main(func: Callable) -> Callable:
 
     return wrapper
 
-# --- 常量与配置：从 inventory_utils 导入 ---
-from common.inventory_utils import (  # noqa: E402
-    ANSIBLE_INVENTORY_BASE, ANSIBLE_INVENTORY_FILE,
-    ANSIBLE_GROUP_VARS_DIR, ANSIBLE_HOST_VARS_DIR,
-    ANSIBLE_ALL_GROUP_VARS_FILE, ANSIBLE_JAR_GROUP_VARS_FILE, ANSIBLE_LOG_GROUP_VARS_FILE,
-    DEFAULT_USER, DEFAULT_SUBNET, DEFAULT_TEXT_ENCODINGS,
+# --- 常量与配置：从 inventory_utils 导入（门面再导出，同上不得删除）---
+from common.inventory_utils import (  # noqa: E402,F401  门面再导出，勿删
+    ANSIBLE_ALL_GROUP_VARS_FILE,
+    ANSIBLE_GROUP_VARS_DIR,
+    ANSIBLE_HOST_VARS_DIR,
+    ANSIBLE_INVENTORY_BASE,
+    ANSIBLE_INVENTORY_FILE,
+    ANSIBLE_JAR_GROUP_VARS_FILE,
+    ANSIBLE_LOG_GROUP_VARS_FILE,
+    DEFAULT_SUBNET,
+    DEFAULT_TEXT_ENCODINGS,
+    DEFAULT_USER,
 )
 
 
@@ -90,8 +105,11 @@ def ensure_dir(path: str) -> None:
 
 
 # --- 文本处理：从 text.py 导入（保持向后兼容）---
-from common.text import decode_bytes, read_text_auto, open_file_with_encoding  # noqa: F401
-
+from common.text import (  # noqa: E402,F401  门面再导出，勿删
+    decode_bytes,
+    open_file_with_encoding,
+    read_text_auto,
+)
 
 # 日志文件句柄缓存（评审 P2-7）：原实现每次 safe_print 都 open/write/close，
 # 高频输出时每行 3 次 syscall。改为复用同一句柄；路径变更时自动切换。
@@ -112,10 +130,8 @@ def _close_log_file() -> None:
     global _log_file_handle, _log_file_path, _log_file_ident, _log_file_checked
     with _log_file_lock:
         if _log_file_handle is not None:
-            try:
+            with contextlib.suppress(OSError):
                 _log_file_handle.close()
-            except OSError:
-                pass
         _log_file_handle = None
         _log_file_path = None
         _log_file_ident = None
@@ -145,10 +161,8 @@ def _append_log_line(text: str, log_file: str) -> None:
                     need_reopen = True
             if need_reopen:
                 if _log_file_handle is not None:
-                    try:
+                    with contextlib.suppress(OSError):
                         _log_file_handle.close()
-                    except OSError:
-                        pass
                     _log_file_handle = None
                 log_dir = os.path.dirname(log_file)
                 if log_dir:
@@ -252,14 +266,10 @@ def install_signal_handlers() -> None:
         sys.exit(130)
 
     import signal
-    try:
+    # 非主线程无法注册信号：吞掉即可，不阻断主流程
+    with contextlib.suppress(ValueError, OSError):
         signal.signal(signal.SIGINT, _handler)
-    except (ValueError, OSError):
-        pass  # 非主线程无法注册信号
-    try:
         signal.signal(signal.SIGTERM, _handler)
-    except (ValueError, OSError):
-        pass
 
 
 def _output_encoding() -> str:
@@ -334,10 +344,8 @@ def atomic_write_lines(path: str, lines: Sequence[str],
                 time.sleep(0.05 * (attempt + 1))
         raise last_error  # type: ignore[misc]
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp_path)
-        except OSError:
-            pass
         raise
 
 
@@ -409,6 +417,55 @@ def run_command(
     out = decode_bytes(p.stdout or b"").strip()
     err = decode_bytes(p.stderr or b"").strip()
     return p.returncode == 0, out, err
+
+
+def run_command_rc(
+    cmd: Union[Iterable[str], str],
+    *,
+    shell: bool = False,
+    timeout: int = 30,
+    cwd: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+    stdin_data: Optional[Union[str, bytes]] = None,
+) -> Tuple[int, str, str]:
+    """执行系统命令并**透传真实退出码**。
+
+    与 :func:`run_command` 的区别只在返回值：``run_command`` 把一切非零压成
+    ``False``，调用方无法区分「任务失败(2)」「主机不可达(3)」「剧本语法错(4)」；
+    这里原样返回 ``returncode``，供 ansible 等需要区分失败原因的场景使用。
+
+    Args:
+        cmd: 命令（列表形式优先，避免 shell 解析）
+        shell: 是否经 shell 执行（默认 False）
+        timeout: 超时秒数
+        cwd: 工作目录
+        env: 环境变量
+        stdin_data: 写入子进程 stdin 的内容（口令等敏感数据经管道传递）
+
+    Returns:
+        ``(exit_code, stdout, stderr)``；进程无法启动（二进制不存在等）时
+        ``exit_code`` 为 ``-1``，便于与命令自身的非零退出区分。
+    """
+    cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
+    payload = stdin_data.encode("utf-8") if isinstance(stdin_data, str) else stdin_data
+    try:
+        p = subprocess.run(
+            cmd_arg,
+            shell=shell,
+            capture_output=True,
+            text=False,
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+            input=payload,
+            check=False,
+        )
+    except Exception as exc:
+        return -1, "", str(exc)
+
+    out = decode_bytes(p.stdout or b"").strip()
+    err = decode_bytes(p.stderr or b"").strip()
+    return p.returncode, out, err
 
 
 def run_foreground_command(
@@ -493,10 +550,8 @@ def run_command_streaming(
 
     def _on_timeout() -> None:
         timed_out["flag"] = True
-        try:
+        with contextlib.suppress(OSError):
             proc.kill()
-        except OSError:
-            pass
 
     if timeout and timeout > 0:
         timer = threading.Timer(timeout, _on_timeout)
@@ -524,7 +579,13 @@ def run_command_streaming(
 
 
 # --- SSH/SCP 操作：从 ssh_utils 导入（保持向后兼容）---
-from common.ssh_utils import build_ssh_command, run_remote_command, run_scp_command, shell_quote, cmd_to_str  # noqa: F401
+from common.ssh_utils import (  # noqa: E402,F401  门面再导出，勿删
+    build_ssh_command,
+    cmd_to_str,
+    run_remote_command,
+    run_scp_command,
+    shell_quote,
+)
 
 
 def backup_local_file(path: str) -> bool:
@@ -546,36 +607,47 @@ def get_dynamic_parallel_count() -> int:
         load_1, _, _ = os.getloadavg()
         available = int(cpu_count - load_1)
         return max(1, min(available, 10))
-    except Exception as e:
+    except Exception:
         return 2
 
 
 # --- 并行执行：从 parallel_utils 导入（保持向后兼容）---
-from common.parallel_utils import (  # noqa: F401
-    cancel_all, reset_cancel,
-    parallel_batch_execute, parallel_sync, dispatch_files,
-)
-
-
-
-
-
-# --- Re-exports from inventory_utils ---
-from common.inventory_utils import (  # noqa: E402, F401
-    _yaml_load, load_ansible_aliases,
-    _parse_group_header, _parse_host_entry, _load_inventory, _load_hosts_ini,
-    get_raw_inventory, expand_target_hosts,
-    discover_role_group_names,
-    _build_legacy_from_raw, get_monitoring_config, clear_config_cache,
-    set_inventory_base,
-    is_valid_ip, parse_ips,
-)
-
 # --- Re-exports from inventory_monitoring ---
-from common.inventory_monitoring import (  # noqa: E402, F401
-    check_remote_process, check_remote_port, normalize_ports,
+from common.inventory_monitoring import (  # noqa: E402,F401  门面再导出，勿删
+    _check_host_active,
     batch_probe_host,
     build_layered_service_config,
-    parse_compact_datetime, format_compact_minute,
-    validate_config, _check_host_active, detect_active_env_suffixes,
+    check_remote_port,
+    check_remote_process,
+    detect_active_env_suffixes,
+    format_compact_minute,
+    normalize_ports,
+    parse_compact_datetime,
+    validate_config,
+)
+
+# --- Re-exports from inventory_utils ---
+from common.inventory_utils import (  # noqa: E402,F401  门面再导出，勿删
+    _build_legacy_from_raw,
+    _load_hosts_ini,
+    _load_inventory,
+    _parse_group_header,
+    _parse_host_entry,
+    _yaml_load,
+    clear_config_cache,
+    discover_role_group_names,
+    expand_target_hosts,
+    get_monitoring_config,
+    get_raw_inventory,
+    is_valid_ip,
+    load_ansible_aliases,
+    parse_ips,
+    set_inventory_base,
+)
+from common.parallel_utils import (  # noqa: E402,F401  门面再导出，勿删
+    cancel_all,
+    dispatch_files,
+    parallel_batch_execute,
+    parallel_sync,
+    reset_cancel,
 )

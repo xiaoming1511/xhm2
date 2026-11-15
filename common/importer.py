@@ -30,6 +30,7 @@
     mod = import_sibling('dml_safety')          # 即时导入
 """
 
+import contextlib
 import importlib
 import importlib.util
 import os
@@ -124,10 +125,8 @@ def _import_with_dir(module_name: str, base_dir: str) -> Any:
         try:
             return importlib.import_module(module_name)
         finally:
-            try:
+            with contextlib.suppress(ValueError):
                 sys.path.remove(base_dir)
-            except ValueError:
-                pass
 
 
 def _default_loader(module_name: str, base_dir: str) -> Callable[[], Any]:

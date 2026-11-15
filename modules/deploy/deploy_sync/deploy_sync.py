@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 """文件同步分发：多主机并行 rsync 同步。"""
 
-import sys
 import glob
+import sys
 
-from common.utils import safe_print, parallel_sync, parse_ips, dispatch_files, safe_main, XhmError
 from common.audit import log_audit
+from common.utils import XhmError, dispatch_files, parallel_sync, parse_ips, safe_main
 
 
 def _report_sync(src_host: str, src_path: str, target_input: str,

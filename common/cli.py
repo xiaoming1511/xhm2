@@ -9,7 +9,6 @@ cli.py - 命令注册框架
 import sys
 from typing import Any, Callable, Dict, List, Optional
 
-
 # 全局命令注册表
 _COMMANDS: Dict[str, Callable] = {}
 _COMMAND_ALIASES: Dict[str, str] = {}
@@ -23,18 +22,18 @@ def register_command(
 ) -> Callable:
     """
     命令注册装饰器
-    
+
     用法::
-    
+
         @register_command("monitor", aliases=["mon"], help_text="运行监控")
         def cmd_monitor(args):
             ...
-    
+
     Args:
         name: 命令名称
         aliases: 命令别名列表
         help_text: 命令帮助文本
-    
+
     Returns:
         装饰器函数
     """
@@ -54,10 +53,10 @@ def register_command(
 def get_command(name: str) -> Optional[Callable]:
     """
     获取命令处理函数
-    
+
     Args:
         name: 命令名称或别名
-    
+
     Returns:
         命令处理函数，如果不存在则返回 None
     """
@@ -69,10 +68,10 @@ def get_command(name: str) -> Optional[Callable]:
 def resolve_command(name: str) -> str:
     """
     解析命令别名到真实命令名
-    
+
     Args:
         name: 命令名称或别名
-    
+
     Returns:
         真实命令名称
     """
@@ -82,7 +81,7 @@ def resolve_command(name: str) -> str:
 def list_commands() -> Dict[str, str]:
     """
     列出所有已注册的命令
-    
+
     Returns:
         {命令名: 帮助文本} 字典
     """
@@ -92,7 +91,7 @@ def list_commands() -> Dict[str, str]:
 def get_all_commands() -> Dict[str, Callable]:
     """
     获取所有已注册的命令
-    
+
     Returns:
         {命令名: 处理函数} 字典
     """
@@ -128,17 +127,17 @@ class ParsedArgs:
 
 class XhmParser:
     """命令行参数解析器"""
-    
+
     def __init__(self, description: str = "xhm 自动化运维框架") -> None:
         """
         初始化解析器
-        
+
         Args:
             description: 框架描述
         """
         self.description = description
         self._commands: Dict[str, Dict[str, Any]] = {}
-    
+
     def add_command(
         self,
         name: str,
@@ -149,7 +148,7 @@ class XhmParser:
     ) -> None:
         """
         添加命令
-        
+
         Args:
             name: 命令名称
             help_text: 命令帮助文本
@@ -163,10 +162,10 @@ class XhmParser:
             "arguments": arguments or [],
             "aliases": aliases or [],
         }
-        
+
         # 注册到全局命令表
         register_command(name, aliases=aliases, help_text=help_text)(handler)
-    
+
     def _build_short_to_long(self, arguments: List[Dict[str, Any]]) -> Dict[str, str]:
         """构建短选项到长选项的映射
 

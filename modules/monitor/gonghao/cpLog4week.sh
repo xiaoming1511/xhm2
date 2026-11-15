@@ -1,31 +1,59 @@
 #!/bin/bash
+# 汇总最近 7 天的高频工号日志并上传 FTP。
+#
+# 路径按脚本位置派生（<repo>/modules/monitor/gonghao 上三级即仓库根），
+# xhm / xhm2 两套部署各写各的目录，不再写死 /projects/xhm。
+#
+# 原实现的问题：先 `>` 截断目标文件再逐天 cat，7 天源文件全缺时照样上传**空文件**，
+# 且 scp 不检查退出码 —— 下游会把空文件/旧文件当成本周结果。现在空文件直接失败。
 
-source ~/.bashrc 
+set -euo pipefail
 
-BASE_DIR="/projects/xhm/modules/monitor/gonghao"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+XHM_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+BASE_DIR="${XHM_ROOT}/modules/monitor/gonghao"
+
+# 只在交互登录时 source bashrc：cron 下没有 PS1，且 bashrc 非零返回会打断 -e
+if [ -n "${PS1:-}" ] && [ -f "${HOME}/.bashrc" ]; then
+    # shellcheck disable=SC1090
+    source "${HOME}/.bashrc" || true
+fi
 
 start_date=$(date -d "7 days ago" "+%Y%m%d")
-end_date=$(date -d "1 day ago" "+%Y%m%d") 
+end_date=$(date -d "1 day ago" "+%Y%m%d")
 
-echo "Last week: $start_date to $end_date"
+echo "Last week: ${start_date} to ${end_date}"
 
-# ��������ļ���
-output_file="$BASE_DIR/gaopin_week.txt"
+output_file="${BASE_DIR}/gaopin_week.txt"
+mkdir -p "${BASE_DIR}"
+> "${output_file}"
 
-# ��ջ򴴽����ļ�
-> "$output_file"
-
-# ѭ��7��
+missing=0
 for i in {0..6}; do
-    target_date=$(date -d "$start_date +$i days" +"%Y%m%d")
-    file_path="$BASE_DIR/$target_date/gaopin${target_date}.txt"
-    
-    if [[ -f "$file_path" ]]; then
-        echo "Appending $file_path"
-        cat "$file_path" >> "$output_file"
+    target_date=$(date -d "${start_date} +${i} days" +"%Y%m%d")
+    file_path="${BASE_DIR}/${target_date}/gaopin${target_date}.txt"
+
+    if [ -f "${file_path}" ]; then
+        echo "Appending ${file_path}"
+        cat "${file_path}" >> "${output_file}"
     else
-        echo "Warning: $file_path not found, skipping."
+        echo "Warning: ${file_path} not found, skipping." >&2
+        missing=$((missing + 1))
     fi
 done
 
-scp ${output_file} ftpuser@10.252.186.191:/hsh/hzx/JH_zb
+# 全缺时上传空文件等于给下游一个"本周无异常"的假信号
+if [ ! -s "${output_file}" ]; then
+    echo "[!] ${output_file} 为空（缺 ${missing} 天源文件），中止上传。" >&2
+    exit 1
+fi
+
+if [ "${missing}" -gt 0 ]; then
+    echo "[!] 警告：缺 ${missing} 天源文件，本次仅汇总实际存在的天数。" >&2
+fi
+
+# BatchMode：cron 无 tty，首次连接不能卡在 host key 确认
+scp -o BatchMode=yes -o ConnectTimeout=10 "${output_file}" \
+    ftpuser@10.252.186.191:/hsh/hzx/JH_zb
+
+echo "已上传: ${output_file}"

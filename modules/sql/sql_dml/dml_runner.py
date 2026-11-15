@@ -14,15 +14,15 @@
   事务不可回滚，单独执行不包裹事务。
 """
 
+import contextlib
 import os
 import re
 import time
 from typing import Any, Dict, Tuple
 
-from common.utils import safe_print
+from common.importer import import_from_root, lazy_module
 from common.text import decode_bytes
-from common.importer import lazy_module, import_from_root
-
+from common.utils import safe_print
 
 # ============================================================
 # 动态导入（兼容包模式 + 脚本/crontab 模式，评审 P2-8 样板收敛）
@@ -37,6 +37,10 @@ def _get_dml_safety():
 def contains_ddl(sql_content: str) -> bool:
     """检测 SQL 是否包含 DDL 语句。"""
     return bool(_get_dml_safety().contains_ddl(sql_content))
+
+def has_implicit_commit(sql_content: str) -> bool:
+    """检测是否含会让事务提前提交的语句（决定还能不能承诺回滚）。"""
+    return bool(_get_dml_safety().has_implicit_commit(sql_content))
 
 def split_statements(sql_content: str):
     """切分 SQL 语句。"""
@@ -82,16 +86,12 @@ def parse_affected_rows(stdout: str, stderr: str) -> int:
     total = 0
     text = stdout + "\n" + stderr
     for m in _AFFECTED_PATTERN_1.finditer(text):
-        try:
+        with contextlib.suppress(ValueError):
             total += int(m.group(1))
-        except ValueError:
-            pass
     if total == 0:
         for m in _AFFECTED_PATTERN_2.finditer(text):
-            try:
+            with contextlib.suppress(ValueError):
                 total += int(m.group(1))
-            except ValueError:
-                pass
     return total
 
 
@@ -171,9 +171,12 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str,
     stmt_count = len(split_statements(sql_content))
     has_ddl = contains_ddl(sql_content)
 
-    # DDL 语句强制禁用事务（MySQL DDL 隐式提交，事务无效）
-    if has_ddl and use_transaction:
-        safe_print("[i] 检测到 DDL 语句，DDL 隐式提交不可回滚，禁用事务包裹")
+    # DDL / 锁表 / 改 autocommit 等语句在 MySQL 中都是隐式提交：
+    # 事务包裹对它们无效，继续包着只会在失败时谎报「已回滚」。
+    if use_transaction and has_implicit_commit(sql_content):
+        kind = "DDL 语句" if has_ddl else "隐式提交语句（LOCK TABLES / SET autocommit / ANALYZE 等）"
+        safe_print("[i] 检测到{}，MySQL 会隐式提交该语句之前的事务，"
+                   "故禁用事务包裹；本次失败**无法**整体回滚，请核对影响行数".format(kind))
         use_transaction = False
 
     # 准备 SQL 和命令
@@ -184,7 +187,7 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str,
 
     # 执行子进程
     sql_bytes = final_sql.encode(codec)
-    ok, stdout_text, stderr_text, elapsed = _run_mysql_subprocess(
+    ok, stdout_text, stderr_text, _elapsed = _run_mysql_subprocess(
         executor, cmd, sql_bytes, timeout, verbose)
 
     if not ok:
@@ -202,8 +205,19 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
                     file_name: str, risk_level: str, ok: bool,
                     stmt_count: int, affected_rows: int, elapsed: float,
                     error: str, skipped: bool, rolled_back: bool,
-                    sql_preview: str) -> None:
-    """追加写入审计日志（按天分段）。"""
+                    sql_preview: str) -> bool:
+    """追加写入审计日志（按天分段，文件权限 0600）。
+
+    Returns:
+        True 表示已落盘；False 表示写入失败（调用方决定是否中止）
+
+    为什么返回 bool：DML 是删改生产数据的操作，审计日志是唯一的留痕。原实现
+    写失败只 ``safe_print`` 一句警告就继续，于是「执行了但没留痕」和「正常
+    执行」在退出码上完全一样——事后追责时无法证明做过什么。
+
+    权限 0600：日志含 SQL 预览（可能带业务数据），与 common/audit.py 的
+    audit-*.jsonl 保持同一口径；原来走 umask 默认 0644，同机其他用户可读。
+    """
     from datetime import datetime
     today = datetime.now().strftime("%Y-%m-%d")
     header = "==== {} SQL DML 审计日志 ====".format(today)
@@ -235,7 +249,44 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
     lines.append("-" * 40)
 
     try:
+        existed = os.path.exists(log_path)
         with open(log_path, "a", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines) + "\n")
+        if not existed:
+            with contextlib.suppress(OSError):
+                os.chmod(log_path, 0o600)
+        return True
     except Exception as exc:
         safe_print("[!] 审计日志写入失败: {}".format(exc))
+        return False
+
+
+def ensure_audit_writable(log_path: str) -> Tuple[bool, str]:
+    """执行前的审计可写性预检（fail-closed）。
+
+    删改生产数据前先确认「这次操作能留下记录」。目录不可写、磁盘满、路径被
+    改成只读挂载时，宁可不执行这批 DML，也不要留下无从追溯的变更。
+
+    Returns:
+        (是否可写, 失败原因)
+    """
+    try:
+        parent = os.path.dirname(os.path.abspath(log_path))
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+    except OSError as exc:
+        return False, "审计目录不可创建: {}".format(exc)
+
+    if os.path.exists(log_path) and not os.access(log_path, os.W_OK):
+        return False, "审计日志不可写: {}".format(log_path)
+    if not os.path.exists(log_path) and not os.access(parent, os.W_OK):
+        return False, "审计目录不可写: {}".format(parent)
+
+    # 试探写入：os.access 在只读挂载/配额耗尽时不可靠
+    probe = "{}.probe".format(log_path)
+    try:
+        with open(probe, "a", encoding="utf-8") as handle:
+            handle.write("")
+        os.unlink(probe)
+    except OSError as exc:
+        return False, "审计日志试写失败: {}".format(exc)
+    return True, ""

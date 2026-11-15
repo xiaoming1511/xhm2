@@ -21,6 +21,7 @@
   重复发送）。
 """
 
+import contextlib
 import json
 import os
 import tempfile
@@ -93,14 +94,10 @@ class _StateLock:
         if self.fd is None:
             return
         if fcntl is not None:
-            try:
+            with contextlib.suppress(OSError):
                 fcntl.flock(self.fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-        try:
+        with contextlib.suppress(OSError):
             os.close(self.fd)
-        except OSError:
-            pass
         self.fd = None
 
 
@@ -124,9 +121,7 @@ def _merge_state(disk: Dict[str, Any], mine: Dict[str, Any],
     touched_set = set(touched)
     merged = dict(disk)
     for key, value in mine.items():
-        if key in touched_set:
-            merged[key] = value
-        elif key not in merged:
+        if key in touched_set or key not in merged:
             merged[key] = value
     for key in dropped:
         merged.pop(key, None)
@@ -163,19 +158,15 @@ def save_state(path: str, state: Dict[str, Any],
                 json.dump(payload, f, ensure_ascii=False)
             _replace_with_retry(tmp, path)
             tmp = ""
-            try:
+            with contextlib.suppress(OSError):
                 os.chmod(path, 0o600)
-            except OSError:
-                pass
         return True
     except OSError:
         return False
     finally:
         if tmp:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp)
-            except OSError:
-                pass
 
 
 def _replace_with_retry(src: str, dst: str, attempts: int = 5) -> None:

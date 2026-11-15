@@ -11,14 +11,15 @@
 """
 
 import atexit
+import contextlib
 import hashlib
 import json
 import os
 import re
 from typing import Optional
 
-from common.utils import safe_print, ensure_dir
 from common.framework_config import get as get_config
+from common.utils import ensure_dir, safe_print
 
 
 def get_lock_dir() -> str:
@@ -113,10 +114,8 @@ def _lock_payload() -> str:
 
 def _remove_stale_lock(lock_file: str) -> None:
     """清理残留锁文件（PID 已退出或文件损坏）。"""
-    try:
+    with contextlib.suppress(OSError):
         os.remove(lock_file)
-    except OSError:
-        pass
 
 
 def _handle_existing_lock(lock_file: str, resource_desc: str) -> bool:
@@ -204,9 +203,8 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]
         lock_dir, "{}{}_{}.lock".format(lock_prefix, resource_name, digest))
 
     # 检查残留锁文件
-    if os.path.exists(lock_file):
-        if not _handle_existing_lock(lock_file, resource_path):
-            return None
+    if os.path.exists(lock_file) and not _handle_existing_lock(lock_file, resource_path):
+        return None
 
     # 原子创建锁文件，避免 TOCTOU 竞态；0o600 防止其他用户读取 PID
     try:

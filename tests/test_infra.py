@@ -4,7 +4,6 @@
 import io
 import os
 import sys
-import tempfile
 import threading
 import unittest
 
@@ -12,10 +11,10 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from common import mysql_client  # noqa: E402
-from common.ansible_ops import _reject_log_path  # noqa: E402
-from common.importer import _import_with_dir  # noqa: E402
-from modules.monitor.gonghao.gonghao import _parse_minute_window  # noqa: E402
+from common import mysql_client
+from common.ansible_ops import _reject_log_path
+from common.importer import _import_with_dir
+from modules.monitor.gonghao.gonghao import _parse_minute_window
 
 
 class RejectLogPathTest(unittest.TestCase):

@@ -8,6 +8,7 @@ _start_proc, _stream_output_to_file, _finalize_mysql_proc, create_secure_tmp, _c
 """
 
 import codecs
+import contextlib
 import os
 import re
 import shutil
@@ -18,12 +19,15 @@ import time
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 
 from common.exceptions import ValidationError
-from common.utils import (
-    safe_print, ensure_dir, register_proc, unregister_proc,
-)
 from common.framework_config import get as get_config
-from common.text import decode_bytes
 from common.mysql_charset import _get_task_charset, _mysql_charset_to_codec
+from common.text import decode_bytes
+from common.utils import (
+    ensure_dir,
+    register_proc,
+    safe_print,
+    unregister_proc,
+)
 
 # 库名/表名合法字符：字母数字下划线美元符（MySQL 标识符子集）
 _DB_IDENT_PATTERN = re.compile(r"^[A-Za-z0-9_$]+$")
@@ -238,10 +242,8 @@ def _read_stream_to_bytes(stream: BinaryIO, buffer: dict, key: str) -> None:
     except Exception:
         buffer[key] = b""
     finally:
-        try:
+        with contextlib.suppress(Exception):
             stream.close()
-        except Exception:
-            pass
 
 
 def _make_timeout_handler(proc: subprocess.Popen, timeout: int) -> Optional[threading.Timer]:
@@ -468,17 +470,13 @@ def _cleanup_on_exception(proc: Optional[subprocess.Popen], tmp_path: str) -> No
             proc.terminate()
             proc.wait(timeout=5)
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 proc.kill()
-            except Exception:
-                pass
     if proc is not None:
         unregister_proc(proc)
     if os.path.exists(tmp_path):
-        try:
+        with contextlib.suppress(OSError):
             os.remove(tmp_path)
-        except OSError:
-            pass
 
 
 def run_mysql_streaming(task: Dict[str, Any], sql: str, output_path: str,

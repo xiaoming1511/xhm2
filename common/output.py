@@ -9,7 +9,7 @@ output.py - 统一输出格式化器
 import json
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
 
 class OutputFormatter:
@@ -51,12 +51,19 @@ class OutputFormatter:
         self._data["warnings"].append(message)
 
     def success(self, message: str, data: Any = None) -> None:
-        """输出成功消息"""
+        """输出成功消息。
+
+        已经有错误记录时**不再**把 ``success`` 翻回 True、也不清零 ``code`` ——
+        否则会出现 ``success: true`` 但 ``errors`` 非空、``code: 1`` 的自相矛盾
+        JSON（各命令普遍是「出错时 fmt.error(...) → 结尾统一 fmt.success(汇总)」）。
+        退出码仍由 ``output_result()`` 按 ``_exit_code`` 返回。
+        """
         if self.json_mode:
             if data is not None:
                 self.set_data(data)
-            self._data["success"] = True
-            self._data["code"] = 0
+            if not self._data["errors"]:
+                self._data["success"] = True
+                self._data["code"] = 0
         else:
             sys.stdout.write("[+] {}\n".format(message))
 
@@ -67,29 +74,29 @@ class OutputFormatter:
         else:
             sys.stderr.write("[-] {}\n".format(message))
             self._exit_code = code
-    
+
     def warning(self, message: str) -> None:
         """输出警告消息"""
         if self.json_mode:
             self.add_warning(message)
         else:
             sys.stdout.write("[!] {}\n".format(message))
-    
+
     def info(self, message: str) -> None:
         """输出信息消息"""
         if self.json_mode:
             pass  # JSON 模式下不输出 info 消息
         else:
             sys.stdout.write("[*] {}\n".format(message))
-    
+
     def print(self, message: str) -> None:
         """直接输出消息（不受 json_mode 影响）"""
         sys.stdout.write("{}\n".format(message))
-    
+
     def get_json(self) -> str:
         """获取 JSON 格式输出"""
         return json.dumps(self._data, ensure_ascii=False, indent=2)
-    
+
     def output_result(self) -> int:
         """
         输出最终结果并返回退出码
@@ -107,11 +114,11 @@ class OutputFormatter:
 def create_formatter(json_mode: bool = False, command: str = "") -> OutputFormatter:
     """
     创建输出格式化器
-    
+
     Args:
         json_mode: 是否使用 JSON 输出模式
         command: 当前命令名称
-    
+
     Returns:
         OutputFormatter 实例
     """
@@ -130,9 +137,9 @@ def print_version() -> None:
 def get_version_json() -> Dict[str, str]:
     """获取版本信息（JSON 格式）"""
     try:
-        from xhm.version import __version__, __author__, __description__
+        from xhm.version import __author__, __description__, __version__
     except ImportError:
-        from version import __version__, __author__, __description__
+        from version import __author__, __description__, __version__
     return {
         "version": __version__,
         "author": __author__,

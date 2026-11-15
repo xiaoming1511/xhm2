@@ -2,15 +2,20 @@
 # -*- coding: utf-8 -*-
 """DPZS 数据报表生成与结果推送。"""
 
-import os
-import glob
 import datetime
+import glob
 import importlib
+import os
+import sys
 from typing import Any, Dict, List, Optional
 
 from common.importer import import_sibling
 from common.utils import (
-    safe_print, read_text_auto, write_text, safe_main, ensure_dir,
+    ensure_dir,
+    read_text_auto,
+    safe_main,
+    safe_print,
+    write_text,
 )
 
 """
@@ -145,7 +150,7 @@ def _write_format_v1(stats_city: Dict, city_map: Dict, cat_map: Dict, biz_name_m
 def _write_format_v2(stats_category: Dict, cat_map: Dict, suffix_map: Dict, prefix_map: Dict, ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = "") -> str:
     """写入格式二（指标文件），按 (prefix, suffix) 去重，避免同一大类重复输出"""
     file_name = "{}_{}_{}.tok".format(h_name, h_ip, ts_min)
-    FILE_V2 = os.path.join(output_dir, file_name) if output_dir else file_name
+    file_v2 = os.path.join(output_dir, file_name) if output_dir else file_name
     if output_dir:
         ensure_dir(output_dir)
     seen = set()
@@ -167,9 +172,9 @@ def _write_format_v2(stats_category: Dict, cat_map: Dict, suffix_map: Dict, pref
         v2_content.append("YX*HSH*{}*{}|process_volume_table|{}|{}\n".format(
             prefix, sfx.upper(), t_cat, ts_long
         ))
-    write_text(FILE_V2, "".join(v2_content), encoding="gbk")
-    safe_print("已生成指标文件: " + FILE_V2)
-    return FILE_V2
+    write_text(file_v2, "".join(v2_content), encoding="gbk")
+    safe_print("已生成指标文件: " + file_v2)
+    return file_v2
 
 
 def _scan_result_files(src_dir: str) -> List[str]:
@@ -199,21 +204,19 @@ def _parse_csv_line(line: str) -> Optional[dict]:
     parts = line.strip().split(',')
     if len(parts) < 6:
         return None
-    
+
     # 检测是否为表头
     first = _strip_quotes(parts[0].strip())
     if first.lower() == 'time_bucket_end':
         return None
-    
+
     try:
         # 解析成功率，如果值小于 10 则认为是小数形式（如 0.99），需要乘以 100 转换为百分比
         raw_chenggonglv = float(_strip_quotes(parts[4].strip())) if parts[4].strip() else 0.0
         # 0.01 ~ 0.99 范围的值认为是小数形式，需要乘以 100
-        if 0.01 <= raw_chenggonglv < 10.0:
-            chenggonglv = raw_chenggonglv * 100
-        else:
-            chenggonglv = raw_chenggonglv
-        
+        chenggonglv = (raw_chenggonglv * 100
+                       if 0.01 <= raw_chenggonglv < 10.0 else raw_chenggonglv)
+
         return {
             'time_bucket_end': _format_datetime(parts[0]),
             'capability_code': _strip_quotes(parts[1].strip()),
@@ -230,10 +233,10 @@ def _parse_csv_line(line: str) -> Optional[dict]:
 def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = "") -> str:
     """写入格式三（CSV输入模式）：YX*HSH*{capability_code}|table|value|time"""
     file_name = "{}_nk_{}_{}.tok".format(h_name, h_ip, ts_min)
-    FILE_V3 = os.path.join(output_dir, file_name) if output_dir else file_name
+    file_v3 = os.path.join(output_dir, file_name) if output_dir else file_name
     if output_dir:
         ensure_dir(output_dir)
-    
+
     # 能力编码归一化：上游存在带 _echannel / _pre 后缀的变体编码，
     # 报表口径要求并入主编码（此处按旧版 dpzs_temp.py 行为保留映射）。
     capability_map = {
@@ -249,7 +252,7 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
         chenggonglv = row['chenggonglv']
         success_count = row['success_count']
         time_val = row['time_bucket_end']
-        
+
         # 成功率行 - 格式化为两位小数（如 99.00）
         v3_content.append("YX*HSH*{}|success_rate_table|{:.2f}|{}\n".format(
             capability_code, chenggonglv, time_val
@@ -258,10 +261,10 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
         v3_content.append("YX*HSH*{}|process_volume_table|{}|{}\n".format(
             capability_code, success_count, time_val
         ))
-    
-    write_text(FILE_V3, "".join(v3_content), encoding="gbk")
-    safe_print("已生成CSV模式指标文件: " + FILE_V3)
-    return FILE_V3
+
+    write_text(file_v3, "".join(v3_content), encoding="gbk")
+    safe_print("已生成CSV模式指标文件: " + file_v3)
+    return file_v3
 
 
 def process_data_by_csv(src_dir: str, config_path: str) -> None:
@@ -269,15 +272,15 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
     csv_files = _scan_csv_files(src_dir)
     if not csv_files:
         return
-    
+
     config = load_config(config_path)
-    
+
     # 读取输出目录配置
     output_dir = ""
     if config.has_section('OUTPUT'):
         output_dir = resolve_path(
             dict(config.items('OUTPUT')).get('output_dir', '').strip())
-    
+
     csv_data = []
     for f in csv_files:
         safe_print("正在解析CSV: " + os.path.basename(f))
@@ -286,17 +289,17 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
             parsed = _parse_csv_line(line)
             if parsed:
                 csv_data.append(parsed)
-    
+
     safe_print("共解析 {} 个CSV文件，提取 {} 条记录".format(
         len(csv_files), len(csv_data)))
-    
+
     now = datetime.datetime.now()
     ts_min = now.strftime("%Y%m%d%H%M")
     ts_long = now.strftime("%Y%m%d%H%M%S")
     h_name, h_ip = get_host_info()
-    
+
     file_v3 = _write_format_v3(csv_data, ts_min, ts_long, h_name, h_ip, output_dir=output_dir)
-    
+
     push_mgr = _build_push_manager(config)
     _push_report_files(push_mgr, [file_v3])
 
@@ -342,12 +345,13 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
 
     # 配置权限并推送到指定目录（通过 PushManager 多渠道分发）
     push_mgr = _build_push_manager(config)
-    _push_report_files(push_mgr, files_v1 + [file_v2])
+    _push_report_files(push_mgr, [*files_v1, file_v2])
 
 @safe_main
 def main():
     """main"""
     import argparse
+
     from common.output import create_formatter
     from modules.report.dpzs_data.config import DEFAULT_SRC_DIR
 
@@ -397,7 +401,8 @@ def main():
 
     fmt.success("报表生成完成", data={"src_dir": args.src_dir, "config": args.config,
                                       "csv_mode": args.csv_mode, "collect_mode": args.collect_mode})
-    fmt.output_result()
+    # 生成过程中若已 fmt.error，退出码要体现出来（cron 靠它判断是否要重跑）
+    sys.exit(fmt.output_result())
 
 
 if __name__ != "__main__":

@@ -11,16 +11,15 @@ import shlex
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from common.importer import lazy_module
 from common.utils import (
     ANSIBLE_GROUP_VARS_DIR,
     _yaml_load,
     discover_role_group_names,
-    get_raw_inventory,
     load_ansible_aliases,
     run_remote_command,
     safe_print,
 )
-from common.importer import lazy_module
 
 
 def _get_default_deploy_base() -> str:
@@ -251,8 +250,12 @@ def _check_ssh_batch(host_ips: List[str], remote_user: str) -> Dict[str, bool]:
 
 
 def _restore_from_backup(host_ip: str, backup_file: str, target_file: str,
-                         remote_user: str) -> bool:
-    """上传失败后从备份恢复目标文件（评审 P1-10）。
+                         remote_user: str) -> str:
+    """上传失败后从备份恢复目标文件（评审 P1-10 / 本轮 P2-7）。
+
+    上一版用 ``[ -f B ] && cp -f B T && echo OK || echo NO_BACKUP``，把
+    **备份存在但 cp 失败**（磁盘满、权限、只读挂载）也归到 NO_BACKUP，
+    于是日志让运维去「找备份」，而真实情况是备份还在、目标已被写坏。
 
     Args:
         host_ip: 目标主机
@@ -261,15 +264,24 @@ def _restore_from_backup(host_ip: str, backup_file: str, target_file: str,
         remote_user: SSH 用户
 
     Returns:
-        是否恢复成功（备份不存在视为失败）
+        "OK"             恢复成功
+        "NO_BACKUP"      备份文件确实不存在
+        "RESTORE_FAILED" 备份存在但恢复失败（或 SSH 不可达），需人工介入
     """
-    ssh_cmd = "[ -f {} ] && cp -f {} {} && echo 'OK' || echo 'NO_BACKUP'".format(
-        shlex.quote(backup_file),
-        shlex.quote(backup_file),
-        shlex.quote(target_file),
-    )
+    ssh_cmd = (
+        "if [ ! -f {b} ]; then echo NO_BACKUP; "
+        "elif cp -f {b} {t}; then echo OK; "
+        "else echo RESTORE_FAILED; fi"
+    ).format(b=shlex.quote(backup_file), t=shlex.quote(target_file))
     ok, output = run_remote_command(host_ip, ssh_cmd, user=remote_user, timeout=60)
-    return ok and "OK" in output
+    if not ok:
+        # 连不上时无法判断，按最坏情况报，避免掩盖损坏
+        return "RESTORE_FAILED"
+    if "NO_BACKUP" in output:
+        return "NO_BACKUP"
+    if "OK" in output:
+        return "OK"
+    return "RESTORE_FAILED"
 
 
 def _deploy_single_to_host(
@@ -298,7 +310,13 @@ def _deploy_single_to_host(
             backup_file = remote_file_path + "_" + timestamp
             restored = _restore_from_backup(
                 host_ip, backup_file, remote_file_path, remote_user)
-            note = "；已尝试回滚: {}".format("成功" if restored else "失败，需人工处理")
+            if restored == "OK":
+                note = "；已回滚到备份版本"
+            elif restored == "NO_BACKUP":
+                note = "；备份文件不存在，目标文件可能已被写坏，需人工核对"
+            else:
+                note = ("；备份存在但回滚失败（磁盘满/权限/只读挂载），"
+                        "jar 可能处于损坏状态，需立即人工处理")
         return ("FAIL", jar_name, (err or "") + note)
     except Exception as exc:
         return ("FAIL", jar_name, str(exc))
@@ -340,7 +358,10 @@ def _deploy_single_jar_distribution(
         return len(reachable_ips), 0, 0
 
     success = skip = fail = 0
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    # 并发度取配置（deploy.parallel_workers），与 _check_ssh_batch 同一口径。
+    # 原来硬编码 4：运维把 parallel_workers 调到 8 之后，SSH 预检按 8 跑、
+    # 真正的上传仍按 4 跑，配置项只在预检阶段生效 —— 属于"配置不生效"而非性能问题。
+    with ThreadPoolExecutor(max_workers=_get_parallel_max_workers()) as executor:
         futures = {
             executor.submit(_deploy_single_to_host, ip, remote_target_dir,
                             jar_name, local_path, remote_user, timestamp): ip
@@ -371,9 +392,9 @@ def deploy_by_jar(
     jar_group_vars = raw_inventory.get("group_vars", {}).get("jar", {}) or {}
     remote_target_dir = jar_group_vars.get("deploy_base", _get_default_deploy_base())
 
-    all_hosts = sorted(set(ip for ips in jar_hosts_map.values() for ip in ips))
+    all_hosts = sorted({ip for ips in jar_hosts_map.values() for ip in ips})
     if dry_run:
-        reachable = {h: True for h in all_hosts}
+        reachable = dict.fromkeys(all_hosts, True)
     else:
         reachable = _check_ssh_batch(all_hosts, remote_user)
 

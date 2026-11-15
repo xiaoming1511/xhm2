@@ -113,7 +113,7 @@ def _walk(node, name, groups, addr):
             return []
         out = list(direct.get(gname, []))
         for child in kids.get(gname, []):
-            out.extend(resolve(child, stack + (gname,)))
+            out.extend(resolve(child, (*stack, gname)))
         memo[gname] = out
         return out
 
@@ -250,10 +250,7 @@ def host_roles(host, groups, role_names):
 
 
 def is_app_host(host, groups):
-    for gname, hosts in groups.items():
-        if host in hosts and gname.startswith(APP_PREFIXES):
-            return True
-    return False
+    return any(host in hosts and gname.startswith(APP_PREFIXES) for gname, hosts in groups.items())
 
 
 def _fmt_port(port):
@@ -275,7 +272,7 @@ def main(argv=None):
         roles, multi = load_role_apps()
         assertions = load_subset_assertions()
         extras = load_host_extras()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         sys.stderr.write("读取失败: {}\n".format(exc))
         return 2
 

@@ -7,7 +7,6 @@ import os
 from functools import lru_cache
 from typing import Optional
 
-
 _PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _REPO_ROOT = os.path.dirname(_PACKAGE_ROOT)
 # 仓库根的判据文件：部署规范要求每个项目根下都有 framework.yaml

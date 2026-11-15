@@ -12,14 +12,15 @@ import os
 import sys
 from typing import Callable, Dict, List, Optional, Tuple
 
+import common.utils as utils
+from common.paths import get_repo_root
 from menus import menu_tools
 from menus.menu_tools import MenuItem
-from common.paths import get_repo_root
-import common.utils as utils
+
 safe_print = utils.safe_print
 safe_main = utils.safe_main
 FileOperationError = utils.FileOperationError
-import common.terminal_ui as tui
+import common.terminal_ui as tui  # noqa: E402  (sys.path 就绪后再导入)
 
 # ================== 脚本及配置路径 ==================
 # 按仓库根派生，不绑定项目名：软链切换或项目改名后仍指向本套代码。
@@ -181,6 +182,7 @@ def build_menus() -> List[MenuItem]:
 def main() -> None:
     """main"""
     import argparse
+
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="和商汇应急脚本")

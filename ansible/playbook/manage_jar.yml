@@ -87,6 +87,18 @@
              else (_ip_prefix ~ _target if _target is match('^[0-9]+$')
              else _target)) }}
 
+    # OCR 批次二十九：解析结果直接当 hosts 模式用却从未校验——拼错别名
+    # （jara99）或越界短 IP（999）只会得到 "Could not match supplied host
+    # pattern" 警告，Play 2 空跑、rc=0，看似执行成功；all/jar* 等通配模式
+    # 也会被原样透传到预期之外的主机。
+    - name: 校验解析结果能匹配到 inventory 主机
+      ansible.builtin.assert:
+        that:
+          - _target_host is not search('[*?\\[\\]]')
+          - query('ansible.builtin.inventory_hostnames', _target_host) | length > 0
+        fail_msg: "错误: 目标 '{{ _target }}' 未匹配到任何 inventory 主机（解析为 '{{ _target_host }}'），或包含通配符（不允许）"
+        quiet: true
+
     - name: 显示解析结果
       ansible.builtin.debug:
         msg: "目标 '{{ _target }}' -> Ansible 主机 '{{ _target_host }}'"
@@ -115,6 +127,14 @@
     _enabled: "{{ enabled | default(false) | bool }}"
 
   pre_tasks:
+    # OCR 批次二十九：把归一化后的列表写回 target_jars——tasks/start.yml、
+    # tasks/stop.yml 仍直接消费原始 target_jars：k=v 字符串形式下
+    # `loop: '{{ target_jars }}'` 会按字符迭代、`join(' ')` 拼成单字符序列、
+    # reject('match') 只校验单个字符，check_list 全坏且校验形同虚设。
+    - name: 归一化 target_jars 供后续任务使用
+      ansible.builtin.set_fact:
+        target_jars: "{{ _target_jars }}"
+
     - name: 合并应用列表（group_vars + host_vars）
       ansible.builtin.set_fact:
         all_apps: "{{ (apps_base | default([])) + (apps_extra | default([])) }}"

@@ -34,6 +34,10 @@
 # 说明：
 #   -l 参数会按 inventory 中的 ansible_host 字段匹配 IP，
 #   正确加载 group_vars 和 host_vars，比直接 -e target=IP 更可靠
+#   OCR 批次二十九：cmd 的值会再经过一次 Jinja 求值——命令体本身含
+#   `{{ ... }}`（如 docker ps --format '{{.Names}}'、awk '{{print $1}}'）
+#   会被意外展开或直接报模板错误。这类命令请用
+#   {% raw %}...{% endraw %} 包裹后传入。
 # ============================================================
 
 - name: "远程命令执行"
@@ -89,11 +93,29 @@
           - "主机: {{ inventory_hostname }} ({{ ansible_host | default(inventory_hostname) }})"
           - "命令: {{ _cmd }}"
           - "退出码: {{ cmd_result.rc | default('N/A') }}"
-          - "{{ cmd_result.stdout | default('(无输出)') }}"
+          # OCR 批次二十九：stdout 为空串时 default 不生效（只在 undefined
+          # 时替换），需要 `default(x, true)` 才能显示占位符而不是空白行
+          - "{{ cmd_result.stdout | default('(无输出)', true) }}"
       # 强制标记 changed：ansible.cfg 若启用 display_ok_hosts=no，
       # 状态为 ok 的 debug 结果会被回调隐藏，调用方（check-files 等）
       # 就解析不到远程输出；changed 结果始终显示。
       changed_when: true
+
+    # OCR 批次二十九：failed_when: false 同时吞掉模块级失败（workdir 不存在、
+    # /bin/bash 缺失、连接异常等）——此时 cmd_result 没有 rc/stdout，调用方
+    # 无法区分「命令没输出」和「命令根本没跑」。msg 存在时单独展示。
+    - name: "模块级失败详情"
+      ansible.builtin.debug:
+        msg: "模块级失败: {{ cmd_result.msg }}"
+      when: cmd_result.msg is defined
+
+    # OCR 批次二十九：命令写到 stderr 的错误（command not found、Permission
+    # denied 等）原先被整体丢弃。单独一条输出，不影响 stdout 行格式
+    # （remote_batch.py 依赖「执行结果」的行格式解析分段标记）。
+    - name: "标准错误输出"
+      ansible.builtin.debug:
+        msg: "stderr: {{ cmd_result.stderr | default('') }}"
+      when: cmd_result.stderr | default('') | trim | length > 0
 
     # 评审 H2：failed_when: false 会让失败在 playbook 层完全不可见。
     # 默认保持宽松（部分调用方依赖 grep 无匹配返回 1 的场景），

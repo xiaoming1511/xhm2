@@ -106,6 +106,27 @@
           （短IP 按 <190 落 a 集群、否则 b 集群）。
         quiet: true
 
+    # OCR 批次二十九：纯数字 target 一律按 <190 静默映射到 a/b 组——
+    # target=8848/999 这类 typo 会作用于整个组（非预期主机）。要求映射组
+    # 中确实存在 ansible_host 以 .<短IP> 结尾的主机，否则显式失败。
+    - name: 校验短 IP 在映射组内真实存在
+      ansible.builtin.assert:
+        that:
+          - groups[_resolved_host] | default([]) | length > 0
+          - groups[_resolved_host]
+            | map('extract', hostvars)
+            | selectattr('ansible_host', 'defined')
+            | map(attribute='ansible_host')
+            | select('search', '\\.' ~ _target ~ '$') | list | length > 0
+        fail_msg: >-
+          [安全拦截] 短 IP "{{ _target }}" 在映射组 "{{ _resolved_host }}"
+          中找不到对应主机（按 ansible_host 后缀匹配）。
+          请改用完整 IP（-e target=10.108.232.xxx）或主机别名。
+        quiet: true
+      when:
+        - _target is match('^[0-9]+$')
+        - _resolved_host != 'all'
+
 # ============================================================
 # Play 2: 执行服务管理操作
 # ============================================================
@@ -286,6 +307,13 @@
                 local raw_time="$1"
                 date -d "$raw_time" "+%Y-%m-%d %H:%M" 2>/dev/null || echo "N/A"
               }
+              # OCR 批次二十九：column 并非最小化镜像自带，缺失会让整个状态
+              # 任务失败（且无 failed_when 兜底）。不可用时退回原始分隔输出。
+              if command -v column >/dev/null 2>&1; then
+                fmt_table() { column -t -s '|' -o '   '; }
+              else
+                fmt_table() { cat; }
+              fi
 
               {
                 echo "Application|Port|PID|Status|StartTime"
@@ -320,7 +348,7 @@
                     echo "{{ svc.name_field }}|${PORT}|PID=${PID}|Running|${FORMATTED_TIME}"
                   fi
                 done
-              } | column -t -s '|' -o '   '
+              } | fmt_table
             executable: /bin/bash
           register: svc_status_ports
           changed_when: false
@@ -333,6 +361,12 @@
                 local raw_time="$1"
                 date -d "$raw_time" "+%Y-%m-%d %H:%M" 2>/dev/null || echo "N/A"
               }
+              # OCR 批次二十九：column 缺失时退回原始输出（与上同）
+              if command -v column >/dev/null 2>&1; then
+                fmt_table() { column -t -s '|' -o '   '; }
+              else
+                fmt_table() { cat; }
+              fi
 
               {
                 echo "Application|Port|PID|Status|StartTime"
@@ -344,7 +378,7 @@
                   FORMATTED_TIME=$(format_time "$RAW_START")
                   echo "{{ svc.name_field }}|N/A|PID=${PID}|Running|${FORMATTED_TIME}"
                 fi
-              } | column -t -s '|' -o '   '
+              } | fmt_table
             executable: /bin/bash
           register: svc_status_process
           changed_when: false

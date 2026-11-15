@@ -55,6 +55,23 @@
     _cfg_allow_re: "^({{ config_allow_prefixes | map('regex_escape') | join('|') }})($|/)"
 
   tasks:
+    # OCR 批次二十九：模式与参数前置校验——typo（如 config_mode=apend）会让
+    # 全部任务静默跳过而「修改完成提示」仍报成功；replace 缺 config_line、
+    # append 缺 config_block、absent/insert* 缺 config_regexp 也只能靠深层
+    # 报错或空跑暴露。insert* 的锚点为空串会误匹配任意行，同样拒绝。
+    - name: "操作模式与参数校验"
+      ansible.builtin.assert:
+        that:
+          - _mode in ['replace', 'append', 'insertbefore', 'insertafter', 'absent']
+          - (_mode != 'replace') or (config_line is defined)
+          - (_mode != 'append') or (config_block is defined)
+          - (_mode not in ['insertbefore', 'insertafter']) or (config_block is defined and config_regexp is defined and config_regexp | string | trim | length > 0)
+          - (_mode != 'absent') or (config_regexp is defined and config_regexp | string | trim | length > 0)
+        fail_msg: >-
+          config_mode={{ _mode }} 非法或缺少必要参数
+          （config_line / config_block / config_regexp），用法见文件头注释
+        quiet: true
+
     - name: "配置文件路径白名单校验"
       ansible.builtin.assert:
         that:
@@ -100,6 +117,7 @@
         regexp: "{{ config_regexp | default(omit) }}"
         line: "{{ config_line }}"
         backup: "{{ _backup }}"
+      register: replace_result
       when:
         - config_line is defined
         - _mode == 'replace'
@@ -113,6 +131,7 @@
         backup: "{{ _backup }}"
         marker: "{{ config_marker | default('# {mark} ANSIBLE MANAGED BLOCK') }}"
         insertafter: EOF
+      register: append_result
       when:
         - config_block is defined
         - _mode == 'append'
@@ -126,6 +145,7 @@
         backup: "{{ _backup }}"
         marker: "{{ config_marker | default('# {mark} ANSIBLE MANAGED BLOCK') }}"
         insertbefore: "{{ config_regexp | default('^$') }}"
+      register: insertbefore_result
       when:
         - config_block is defined
         - _mode == 'insertbefore'
@@ -139,6 +159,7 @@
         backup: "{{ _backup }}"
         marker: "{{ config_marker | default('# {mark} ANSIBLE MANAGED BLOCK') }}"
         insertafter: "{{ config_regexp | default('^$') }}"
+      register: insertafter_result
       when:
         - config_block is defined
         - _mode == 'insertafter'
@@ -151,11 +172,23 @@
         regexp: "{{ config_regexp }}"
         state: absent
         backup: "{{ _backup }}"
+      register: absent_result
       when:
         - _mode == 'absent'
         - cfg_check.stat.exists
 
+    # OCR 批次二十九：完成提示如实反映「是否真的执行/有变更」——原实现
+    # 无论模式是否命中都打印「已修改」，typo 模式下运维会误以为改成功。
     - name: "修改完成提示"
       ansible.builtin.debug:
-        msg: "[完成] {{ inventory_hostname }}: {{ config_path }} 已修改 (mode={{ _mode }})"
+        msg: >-
+          [完成] {{ inventory_hostname }}: {{ config_path }} (mode={{ _mode }})，
+          实际执行: {{ [replace_result | default(none), append_result | default(none),
+          insertbefore_result | default(none), insertafter_result | default(none),
+          absent_result | default(none)] | reject('none')
+          | rejectattr('skipped', 'defined') | list | length > 0 }},
+          有变更: {{ [replace_result | default(none), append_result | default(none),
+          insertbefore_result | default(none), insertafter_result | default(none),
+          absent_result | default(none)] | reject('none')
+          | selectattr('changed', 'defined') | selectattr('changed') | list | length > 0 }}
       when: cfg_check.stat.exists

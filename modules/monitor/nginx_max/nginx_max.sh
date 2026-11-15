@@ -26,7 +26,17 @@ LOG_PATH="${NGINX_LOG_PATH:-/logs/nginx1087/access.log}"
 THRESHOLD="${NGINX_THRESHOLD:-10000}"
 DAY=$(date +%Y%m%d)
 SSH_USER="${NGINX_SSH_USER:-wasadmin}"
-SSH_OPTS="-o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes"
+# OCR 批次二十九：主机密钥校验由 no 改为 accept-new——主机清单是静态的，
+# 首连后 known_hosts 即固定；no 会让 MITM 冒充被监控主机或短信网关，
+# 压制/伪造告警。首次连接前仍需预置 known_hosts 或接受一次 accept-new。
+# （如需恢复旧行为可 export NGINX_SSH_HOSTKEY=no）
+if [ "${NGINX_SSH_HOSTKEY:-accept-new}" = "no" ]; then
+  _HK="no"
+else
+  _HK="accept-new"
+fi
+SSH_OPTS="-o ConnectTimeout=5 -o StrictHostKeyChecking=${_HK} -o BatchMode=yes"
+unset _HK
 
 ALERT_HOST="${NGINX_ALERT_HOST:-ftpuser@10.252.186.189}"
 # ==================================================
@@ -43,6 +53,15 @@ mkdir -p "${LOG_DIR}" || {
   echo "[!] 无法创建日志目录 ${LOG_DIR}" >&2
   exit 1
 }
+
+# OCR 批次二十九：单实例守卫——cron 每分钟一跑，ssh 挂住（远端 grep 卡死、
+# 登录 shell 阻塞）时 wait 无限阻塞，下一个 cron 实例会并行扫描并写同一
+# LOG_FILE（重复告警、日志交错）。flock -n 抢不到锁即跳过本轮。
+exec 9>"${LOG_DIR}/.nginx_max.lock"
+if ! flock -n 9; then
+  echo "[!] 上一轮 nginx_max 检测仍在运行，本轮跳过（锁: ${LOG_DIR}/.nginx_max.lock）" >&2
+  exit 0
+fi
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/xhm_nginx_XXXXXX")" || exit 1
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -61,14 +80,21 @@ get_prev_minute_keyword() {
   date -d '1 minute ago' '+%Y-%m-%dT%H:%M'
 }
 
+# OCR 批次二十九（性能备注，未改行为）：当前每分钟对 6 台主机各自全文件
+# grep access.log（日志达 GB 级时 I/O 与 6 路并发 ssh 可能超过 1 分钟 cron
+# 周期）。若需优化，可在不改告警语义的前提下改为 tail -n N（N 远大于峰值
+# 每分钟请求数）或按主机记录字节偏移量增量读取——两种方案都会缩小匹配
+# 窗口，存在漏统计风险，实施前需确认峰值/分钟上限，故此处仅留建议。
+
 # 通过 sendsms 发送告警
 # message 会嵌进远端单引号字符串，先剔掉单引号与换行，避免提前闭合引号
 send_alert() {
   local message="${1//\'/}"
   message="${message//$'\n'/ }"
   # -q 不应替代 BatchMode：无 tty 环境下 host key 确认会挂住整个 cron
+  # OCR 批次二十九：StrictHostKeyChecking 同主通道改为 accept-new（原 no）
   # shellcheck disable=SC2086
-  if ssh -q -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes \
+  if ssh -q -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
       ${ALERT_HOST} \
       ". ~/.profile;perl /projects/tools/execute/sendsms '${message}' hsh 10086123"; then
     log "INFO: 告警发送成功"

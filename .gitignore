@@ -84,7 +84,16 @@ id_ed25519*
 !.env.example
 !.env.template
 !.env.sample
-*credentials*
+# OCR 批次二十九：*credentials* 过宽——文件名仅含该词的合法源码/测试
+# （aws_credentials_provider.py 等）会被静默忽略、永不出现在 untracked 里。
+# 收窄到真正可能存密钥的文件类型
+*credentials*.json
+*credentials*.yml
+*credentials*.yaml
+*credentials*.ini
+*credentials*.cfg
+*credentials*.cnf
+*credentials*.txt
 *secret*.yml
 *secret*.yaml
 *vault*.yml

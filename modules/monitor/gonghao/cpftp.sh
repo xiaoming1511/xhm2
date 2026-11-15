@@ -29,5 +29,11 @@ if [ ! -f "${src}" ]; then
 fi
 
 mkdir -p "${FTP_DIR}"
-cp -f "${src}" "${FTP_DIR}/"
+# OCR 批次二十九：先写同目录临时文件再 mv——同文件系统 rename 原子，
+# FTP 侧扫描/下载不会拿到半个文件；chmod 644 显式放开读权限，避免
+# cron 的 umask（如 077）让 cp 出来的 0600 文件 FTP 守护进程（不同用户）读不到。
+tmp="${FTP_DIR}/.gaopin${oneDayFile}.txt.part"
+cp -f "${src}" "${tmp}"
+chmod 644 "${tmp}" 2>/dev/null || true
+mv -f "${tmp}" "${FTP_DIR}/gaopin${oneDayFile}.txt"
 echo "已复制: ${src} -> ${FTP_DIR}/"

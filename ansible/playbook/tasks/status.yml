@@ -55,7 +55,11 @@
       cfg_port="{{ app.port | default('', true) }}"
       key="${jar_file}:${cfg_port}"
 
-      if echo " {{ existing_jar_files | default([]) | join(' ') }} " | grep -qw "$jar_file" && [[ -z "${seen[$key]+x}" ]]; then
+      # OCR 批次二十九：existing_jar_files 都是纯 basename，改为精确 token
+      # 匹配——原 grep -qw 把 jar 名当正则（含 + [ 等字符会崩/过配），且 -w
+      # 的词边界按 ./- 计算，app.jar 会误配 app.jar.bak
+      existing_list=" {{ existing_jar_files | default([]) | join(' ') }} "
+      if [[ "$existing_list" == *" $jar_file "* ]] && [[ -z "${seen[$key]+x}" ]]; then
         seen[$key]=1
 
         # 评审：port 为 null 时 cfg_port 渲染成空串，grep -F "port=" 会匹配
@@ -68,7 +72,10 @@
         fi
 
         if [ -z "$ps_line" ]; then
-          known_ports="{{ apps_sel | selectattr('jar', 'equalto', app.jar) | map(attribute='port') | reject('equalto', none) | unique | sort | list | join(',') }}"
+          # OCR 批次二十九：port 缺键（非 null，是整个键不存在）时
+          # map(attribute='port') 会抛 "dict object has no attribute port"，
+          # 加 default=none 与上方 `app.port | default('', true)` 口径一致
+          known_ports="{{ apps_sel | selectattr('jar', 'equalto', app.jar) | map(attribute='port', default=none) | reject('equalto', none) | unique | sort | list | join(',') }}"
           port_count=$(echo "$known_ports" | tr ',' '\n' | sed '/^$/d' | wc -l)
           if [ "$port_count" -le 1 ]; then
             ps_line=$(echo "$ps_snapshot" | grep -F "$jar_file" | head -n 1)
@@ -93,7 +100,9 @@
 - name: 格式化输出状态表
   ansible.builtin.shell:
     cmd: |
-      echo "{{ jar_status_raw.stdout }}" | column -t -s '|' -o '   '
+      # OCR 批次二十九：ps 原始输出经 | quote 再内插——JVM 参数常含
+      # -D...=$VAR、引号、反引号，裸内插在双引号 bash 串里会被展开/注入
+      echo {{ jar_status_raw.stdout | quote }} | column -t -s '|' -o '   '
     executable: /bin/bash
   register: jar_status
   changed_when: false
@@ -104,6 +113,9 @@
 - name: 显示运行状态
   ansible.builtin.debug:
     msg: "{{ jar_status.stdout_lines | default(['No output']) }}"
+  # OCR 批次二十九：保持 changed=true 是**有意为之**（OCR 408 曾建议改为
+  # false，但 ansible.cfg 的 display_ok_hosts=no 会隐藏 ok 任务——状态表
+  # 将对调用方完全不可见），不做改动；此处仅补注释说明该耦合。
   changed_when: true
   when:
     - jar_status is defined

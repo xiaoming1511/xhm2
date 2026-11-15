@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
-# �������������Դ������������������ߵ� shell ����
-# �÷���/projects/xhm2/bin/xhm <command> [args...]
+# xhm CLI 启动器（配套的 shell 入口）
+# 用法：/projects/xhm2/bin/xhm <command> [args...]
 set -e
-XHM_ROOT="$(readlink -f "$(dirname "${BASH_SOURCE[0]}")/..")"
+# OCR 批次二十九：改用 cd+pwd 解析仓库根——readlink -f 是 GNU 专有（BSD/macOS
+# 无），且对符号链接调用的结果与 bin/xhm-env 的推导不一致（后者会覆盖本值，
+# 实际以 xhm-env 导出的为准，这里仅为定位 source 目标文件）。
+XHM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck disable=SC1091
 . "$XHM_ROOT/bin/xhm-env"
-# ����xhm-env ��ȷҪ������ set -u �� source���ڲ���δ�ػ���
-# ${PYTHONPATH%%:*} ��չ����������δ�� PYTHONPATH ʱ������ֱ��
-# "PYTHONPATH: unbound variable" ��ֹ���� source���ٿ� nounset/pipefail��
+# 注：xhm-env 内部要求 set -u 可用（source 前不能开启，否则未初始化的
+# ${PYTHONPATH%%:*} 展开会以 "PYTHONPATH: unbound variable" 中止 source），
+# 因此这里在 source 之后再补 nounset/pipefail。
 set -uo pipefail
 
 if [ ! -x "$XHM_PY" ]; then
-  echo "�����Ҳ����½����� $XHM_PY" >&2
-  echo "      ��װ /projects/python3.13.17������ $XHM_ROOT/venv ���� venv" >&2
+  echo "解释器不可用或不存在：$XHM_PY" >&2
+  echo "      安装 /projects/python3.13.17，或在 $XHM_ROOT/venv 建立 venv" >&2
   exit 1
 fi
 
-cd "$XHM_ROOT"
+# OCR 批次二十九：不再 cd 到仓库根——bin/xhm-env 已 export
+# PYTHONPATH=$XHM_ROOT，`python -m xhm` 无需依赖 cwd 即可解析包；
+# 原先的 cd 会把用户传入的相对路径参数（如 ./framework.yaml）静默改按
+# 仓库根解析。保持调用方工作目录不变。
 exec "$XHM_PY" -m xhm "$@"

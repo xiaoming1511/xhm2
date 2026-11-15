@@ -1,29 +1,42 @@
 #!/usr/bin/env bash
 # ============================================================================
-# xhm ȫ�ְ�װ��ansible��ad-hoc��ansible-core 2.21��
+# xhm 全局包装（ansible ad-hoc，ansible-core 2.21）
 #
-# �� ansible-playbook221 ͬ����ע�� UTF-8 locale������ǰ��Ŀ����
-# ANSIBLE_CONFIG �� inventory���汾�� /projects/venvs/ansible-current ������
-# ��Ӱ��ϵͳ�Դ��� /usr/bin/ansible��
+# 与 ansible-playbook221 同源：locale 注入、项目根 ANSIBLE_CONFIG 与
+# inventory 挂载、版本走 /projects/venvs/ansible-current 软链。
+# 不影响系统自带的 /usr/bin/ansible
 #
-# �÷���
+# 用法：
 #   ansible221 jara1 -m shell -a "df -h"
 #   ansible221 jar_a -m shell -a "uptime" -f 10
-#   XHM_ANSIBLE_RAW=1 ansible221 ...   # ������ zm������ԭʼ UTF-8 ���
+#   XHM_ANSIBLE_RAW=1 ansible221 ...   # 跳过 zm，输出原始 UTF-8 流
 # ============================================================================
 set -u
 
-BIN=/projects/venvs/ansible-current/bin/ansible
+BIN="${XHM_ANSIBLE_BIN:-/projects/venvs/ansible-current/bin/ansible}"
 FALLBACK_ROOT=/projects/xhm-current
 
+# OCR 批次二十九：候选根的 ansible/ 目录必须属主为当前用户（防 CWD 种植劫持）
+_ansible_dir_trusted() {
+  local d="$1"
+  [ -d "$d" ] || return 1
+  local owner
+  owner="$(stat -c %u "$d" 2>/dev/null || true)"
+  if [ -n "$owner" ] && [ "$owner" != "$(id -u)" ]; then
+    return 1
+  fi
+  return 0
+}
+
 resolve_root() {
-  if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ]; then
+  if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ] \
+     && _ansible_dir_trusted "$XHM_ROOT/ansible"; then
     printf '%s\n' "$XHM_ROOT"
     return 0
   fi
   local dir="$PWD"
   while [ "$dir" != "/" ]; do
-    if [ -f "$dir/framework.yaml" ] && [ -d "$dir/ansible" ]; then
+    if [ -f "$dir/framework.yaml" ] && _ansible_dir_trusted "$dir/ansible"; then
       printf '%s\n' "$dir"
       return 0
     fi
@@ -36,19 +49,40 @@ resolve_root() {
   return 1
 }
 
-export LC_ALL=C.UTF-8
-export LANG=C.UTF-8
+# OCR 批次二十九：仅在当前 locale 非 UTF-8 时注入，并优先验证可用性
+case "${LC_ALL:-${LANG:-}}" in
+  *[Uu][Tt][Ff]-*8*|*[Uu][Tt][Ff]8*) ;;
+  *)
+    if locale -a 2>/dev/null | grep -qi '^c\.utf8$'; then
+      export LC_ALL=C.UTF-8
+      export LANG=C.UTF-8
+    else
+      _u="$(locale -a 2>/dev/null | grep -i 'utf-8\|utf8' | head -n 1)"
+      if [ -n "$_u" ]; then
+        export LC_ALL="$_u"
+        export LANG="$_u"
+      fi
+      unset _u
+    fi
+    ;;
+esac
 
 ROOT="$(resolve_root || true)"
+if [ -z "$ROOT" ]; then
+  # OCR 批次二十九：根解析失败时不再静默——否则 ansible 回落到
+  # ~/.ansible.cfg、/etc/ansible/hosts，ad-hoc 命令可能打到非预期主机
+  echo "[!] 无法解析项目根（framework.yaml + ansible/）；未注入 ANSIBLE_CONFIG/默认 inventory" >&2
+fi
 if [ -n "$ROOT" ]; then
-  # ���󣺵��÷���ʽ������ ANSIBLE_CONFIG ��ǰ����Ĭ���ǡ���ֻ��
-# XHM_ANSIBLE_CONFIG �����ȼ����û�ָ������/У�������ûᱻ������
-# ��׼����������Ϊ�ڶ����ȼ���
-export ANSIBLE_CONFIG="${XHM_ANSIBLE_CONFIG:-${ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}}"
+  # OCR 批次二十九：cfg 不存在时不导出，交还 Ansible 自身配置发现；
+  # 优先级：XHM_ANSIBLE_CONFIG > 调用方已导出的 ANSIBLE_CONFIG > 项目根
+  cfg="${XHM_ANSIBLE_CONFIG:-${ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}}"
+  [ -f "$cfg" ] && export ANSIBLE_CONFIG="$cfg"
+  unset cfg
 fi
 
 if [ ! -x "$BIN" ]; then
-  echo "[!] �Ҳ��� $BIN������ /projects/venvs/ansible-current ����" >&2
+  echo "[!] 找不到 $BIN（检查 /projects/venvs/ansible-current 是否存在，或用 XHM_ANSIBLE_BIN 覆盖）" >&2
   exit 127
 fi
 
@@ -56,7 +90,8 @@ INV="${ROOT:+$ROOT/ansible/inventory/hosts.yml}"
 has_inv=0
 for arg in "$@"; do
   case "$arg" in
-    -i|--inventory|--inventory-file|-i*|--inventory=*) has_inv=1 ;;
+    # OCR 批次二十九：补 --inventory-file=* 长选项形式
+    -i|--inventory|--inventory-file|-i*|--inventory=*|--inventory-file=*) has_inv=1 ;;
   esac
 done
 
@@ -65,10 +100,12 @@ if [ "$has_inv" -eq 0 ] && [ -n "$INV" ] && [ -f "$INV" ]; then
   args=(-i "$INV" "$@")
 fi
 
-# ����� zm ת GBK �����ն˲鿴���� PIPESTATUS ��ס ansible ����ʵ�˳���
-if [ "${XHM_ANSIBLE_RAW:-0}" != "1" ] && command -v zm >/dev/null 2>&1; then
-  "$BIN" "${args[@]}" 2>&1 | zm
+# 终端下经 zm 转 GBK 方便查看；OCR 批次二十九：仅 stdout 为 tty 时启用
+#（cron/CI/管道场景输出会被重编码破坏；2>&1 保留原行为，见下注）
+if [ "${XHM_ANSIBLE_RAW:-0}" != "1" ] && [ -t 1 ] && command -v zm >/dev/null 2>&1; then
+  "$BIN" ${args[@]+"${args[@]}"} 2>&1 | zm
   exit ${PIPESTATUS[0]}
 fi
 
-exec "$BIN" "${args[@]}"
+# OCR 批次二十九：${args[@]+...} 安全展开（bash 4.2 在 set -u 下空数组报错）
+exec "$BIN" ${args[@]+"${args[@]}"}

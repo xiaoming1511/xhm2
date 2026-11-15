@@ -24,5 +24,9 @@ trim_trailing_whitespace = false
 [*.sh]
 indent_size = 4
 
-[Makefile]
+# OCR 批次二十九：模式匹配区分大小写，只写 Makefile 会让 makefile/GNUmakefile
+# 变体继承 space 缩进（配方直接 "missing separator"）；indent_size = tab
+# 防止按 indent_size 推导缩进宽度的编辑器在配方里混入空格
+[{Makefile,makefile,GNUmakefile}]
 indent_style = tab
+indent_size = tab

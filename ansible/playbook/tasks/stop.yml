@@ -14,12 +14,13 @@
 # 评审 H3：target_jars 会被拼进 bash 的 `check_list="..."`，jar 名里的
 # `"` 可闭合引号、`$()`/反引号在双引号内仍会执行，等于命令注入。
 # jar 名语义上不需要任何 shell 元字符，这里做白名单校验（Python 入口同样校验）。
+# OCR 批次二十九：首字符必须字母/数字（与 start.yml 同口径，防 -rf 参数注入）。
 - name: 校验 target_jars 合法性
   ansible.builtin.assert:
     that:
-      - target_jars | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+      - target_jars | reject('match', '^[A-Za-z0-9][A-Za-z0-9._-]*$') | list | length == 0
     fail_msg: >-
-      [安全拦截] target_jars 只允许字母/数字/下划线/点/连字符，
+      [安全拦截] target_jars 只允许字母/数字开头的字母/数字/下划线/点/连字符，
       收到: {{ target_jars | join(', ') }}
     quiet: true
   when: target_jars is defined and target_jars | length > 0
@@ -38,13 +39,17 @@
       all_pids=""
 
       # 收集所有 PID，一次性并发停止
+      # OCR 批次二十九：进程匹配改为 `-jar <name>` 精确 token（grep -F 定长
+      # 匹配 + `--`），原 `grep "$jar_name"` 是无锚定子串/正则匹配，短名
+      # 误配长名（app.jar 命中 my-app.jar/app.jar.bak）会误杀无关 PID。
+      # 注意：若存在以 -cp 方式（非 -jar）启动的应用，此锚点需同步调整。
       for jar_name in $check_list; do
           if [ -n "${processed[$jar_name]+x}" ]; then
               continue
           fi
           processed[$jar_name]=1
 
-          pids=$(ps -ef | grep "[j]ava" | grep "$jar_name" | awk '{print $2}')
+          pids=$(ps -ef | grep "[j]ava" | grep -F -- "-jar $jar_name" | awk '{print $2}')
           for pid in $pids; do
               kill "$pid" > /dev/null 2>&1 &
               all_pids="$all_pids $pid"
@@ -57,8 +62,21 @@
       done
 
       if [ -n "$all_pids" ]; then
-          # 统一等待 8 秒（保持原版耐心）
-          sleep 8
+          # OCR 批次二十九：原实现无条件 sleep 8——进程立即退出（多数 JVM
+          # 场景）也要白等 8 秒，再叠加验证任务的 retry 轮询，停止操作固定
+          # 多出数秒延迟。改为 0.5s 间隔轮询剩余 PID，全部退出或满 8s 即继续。
+          waited=0
+          while [ "$waited" -lt 16 ]; do
+              alive=0
+              for pid in $all_pids; do
+                  if ps -p "$pid" > /dev/null 2>&1; then
+                      alive=$((alive + 1))
+                  fi
+              done
+              [ "$alive" -eq 0 ] && break
+              sleep 0.5
+              waited=$((waited + 1))
+          done
 
           # 一次性检查所有进程结果
           for pid in $all_pids; do
@@ -93,7 +111,8 @@
           fi
           processed[$jar_name]=1
 
-          pids=$(ps -ef | grep "[j]ava" | grep "$jar_name" | awk '{print $2}')
+          # OCR 批次二十九：与停止段同口径，`-jar <name>` 精确 token 匹配
+          pids=$(ps -ef | grep "[j]ava" | grep -F -- "-jar $jar_name" | awk '{print $2}')
           if [ -n "$pids" ]; then
               echo "$jar_name 仍在运行 (PID: $pids)"
               running="$running $jar_name"

@@ -155,6 +155,16 @@
                         | regex_replace('/[.]$', '')
                         | regex_replace('/$', ''))] }}
 
+        - name: "拒绝空路径条目"
+          ansible.builtin.fail:
+            msg: >-
+              [安全拦截] clean_path/clean_dir 存在空条目（如 'a,,b'、尾逗号或空串），
+              请修正输入。解析结果: {{ _clean_targets }}
+          # OCR 批次二十九：空条目原先被 `when: _p | length > 0` 静默跳过校验，
+          # clean_path='' 时 _has_single 仍为真，后续 file 模块收到 path=""
+          # 报出难懂的模块错误而不是 [安全拦截]。
+          when: _clean_targets | select('length') | list | length != _clean_targets | length
+
         - name: "校验清理路径白名单"
           ansible.builtin.assert:
             that:
@@ -222,19 +232,33 @@
               - /bin/bash
               - -c
               - |
-                # 评审：模式可能同时带通配符与逗号（/tmp/a,/tmp/*.tmp），
-                # 先对逗号分词再逐个展开，否则整串被当成一个不可分词的模式，
-                # 静默匹配不到任何文件。
-                for p in ${1//,/ }; do
-                  for f in $p; do
-                    [ -f "$f" ] && printf '%s\n' "$f"
-                  done
-                done
+                # OCR 批次二十九：改用 compgen -G 逐模式展开（按行读取）——
+                # 原实现 `for f in $p` 依赖无引号分词，含空格的合法路径会被
+                # 拆成多个候选、校验/删除目标错乱。目录匹配不再静默忽略，
+                # 报告到 stderr 提示「匹配到目录未清理」。
+                # 说明：路径含换行符的场景不支持（按行分隔）。
+                while IFS= read -r p; do
+                  [ -z "$p" ] && continue
+                  while IFS= read -r f; do
+                    if [ -f "$f" ]; then
+                      printf '%s\n' "$f"
+                    elif [ -d "$f" ]; then
+                      printf '[跳过-目录] %s\n' "$f" >&2
+                    fi
+                  done < <(compgen -G "$p" | sort -u)
+                done < <(printf '%s\n' "$1" | tr ',' '\n')
               - xhm-clean
               - "{{ _clean_path_raw }}"
           register: glob_files
           changed_when: false
           failed_when: false
+
+        # OCR 批次二十九：通配符查找的 stderr（目录提示/命令级错误）原被
+        # failed_when: false 整体吞掉，「部分执行失败」看起来像「无匹配」。
+        - name: "通配符查找诊断信息"
+          ansible.builtin.debug:
+            msg: "查找过程提示: {{ glob_files.stderr | default('') }}"
+          when: glob_files.stderr | default('') | trim | length > 0
 
         # OCR 批次二十八：与上方头部校验的 `| lower` 口径对齐——过滤改为
         # ignorecase=true，否则两层对「禁止关键字」的判断不一致。
@@ -322,6 +346,14 @@
           when: >-
             multi_files | select('search', forbidden_keyword, ignorecase=true) | list | length > 0
 
+        # OCR 批次二十九：与其他模式对齐——多文件模式过滤后为空（全部被
+        # 关键字过滤，或输入形如 /tmp/a,,）时原实现照样弹确认框并打印
+        # 「已清理 0 个文件」，看起来像删除成功。
+        - name: "无匹配文件"
+          ansible.builtin.debug:
+            msg: "过滤后无待清理文件（可能全部被禁止关键字过滤，或输入为空）。"
+          when: safe_multi_files | length == 0
+
         - name: "[确认] 即将清理以下文件"
           ansible.builtin.pause:
             prompt: |
@@ -334,13 +366,16 @@
               {% endfor %}
               ============================================
               请输入 YES 确认，其他内容取消:
-          when: not _skip_confirm
+          when:
+            - safe_multi_files | length > 0
+            - not _skip_confirm
           register: confirm_result
 
         - name: "检查确认结果"
           ansible.builtin.fail:
             msg: "用户取消操作。"
           when:
+            - safe_multi_files | length > 0
             - not _skip_confirm
             - confirm_result.user_input | default('') != 'YES'
 
@@ -349,6 +384,7 @@
             path: "{{ item }}"
             state: absent
           loop: "{{ safe_multi_files }}"
+          when: safe_multi_files | length > 0
 
         - name: "[完成]"
           ansible.builtin.debug:

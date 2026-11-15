@@ -26,31 +26,50 @@ echo "Last week: ${start_date} to ${end_date}"
 
 output_file="${BASE_DIR}/gaopin_week.txt"
 mkdir -p "${BASE_DIR}"
-> "${output_file}"
+# OCR 批次二十九：改为临时文件聚合、成功后才原子替换——原实现先 `>` 截断
+# 目标文件，中途失败（全缺/ cat 中断）会毁掉上一周的聚合结果，留下空/半截
+# 文件；两个并发实例（cron + 手工）也会互相覆盖同一路径。
+tmp_file="$(mktemp "${output_file}.XXXXXX")"
+trap 'rm -f "${tmp_file}"' EXIT
+> "${tmp_file}"
 
 missing=0
+empty_days=0
 for i in {0..6}; do
     target_date=$(date -d "${start_date} +${i} days" +"%Y%m%d")
     file_path="${BASE_DIR}/${target_date}/gaopin${target_date}.txt"
 
-    if [ -f "${file_path}" ]; then
+    # OCR 批次二十九：存在但为空的文件按缺失计——原实现只查 -f，空文件
+    # 照样「通过」检查，一周全空也照样上传，正是头部注释声称要防的场景。
+    # 逐天拼接后补一个换行，避免前一天的文件没有结尾换行时记录粘连。
+    if [ -s "${file_path}" ]; then
         echo "Appending ${file_path}"
-        cat "${file_path}" >> "${output_file}"
+        cat "${file_path}" >> "${tmp_file}"
+        echo >> "${tmp_file}"
     else
-        echo "Warning: ${file_path} not found, skipping." >&2
+        if [ -f "${file_path}" ]; then
+            echo "Warning: ${file_path} 存在但为空，按缺失计。" >&2
+            empty_days=$((empty_days + 1))
+        else
+            echo "Warning: ${file_path} not found, skipping." >&2
+        fi
         missing=$((missing + 1))
     fi
 done
 
 # 全缺时上传空文件等于给下游一个"本周无异常"的假信号
-if [ ! -s "${output_file}" ]; then
-    echo "[!] ${output_file} 为空（缺 ${missing} 天源文件），中止上传。" >&2
+if [ ! -s "${tmp_file}" ]; then
+    echo "[!] 聚合结果为空（缺 ${missing} 天源文件，其中 ${empty_days} 天文件存在但为空），中止上传。" >&2
     exit 1
 fi
 
 if [ "${missing}" -gt 0 ]; then
-    echo "[!] 警告：缺 ${missing} 天源文件，本次仅汇总实际存在的天数。" >&2
+    echo "[!] 警告：缺 ${missing} 天源文件（其中 ${empty_days} 天为空文件），本次仅汇总实际存在的天数。" >&2
 fi
+
+# 聚合成功后才替换正式文件，随后再上传（本地消费方永远看不到半截文件）
+mv -f "${tmp_file}" "${output_file}"
+trap - EXIT
 
 # 上传目标（用户@主机:路径）支持环境变量覆盖，默认值与原硬编码一致：
 # xhm / xhm2 等多套部署各自 export XHM_FTP_TARGET 即可，无需改脚本。

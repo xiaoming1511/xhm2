@@ -11,7 +11,21 @@
 # 注意：本文件会被 `source`，因此禁止 set -e / exit，避免污染调用方 shell。
 # ============================================================================
 
-XHM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
+# OCR 批次二十九：根目录解析加固——
+# 1) 经 readlink -f（可用时）解析符号链接：source 经 ~/bin/xhm-env 软链
+#    调用时，裸 cd+pwd 会把符号链接的父目录当仓库根，PYTHONPATH/
+#    ANSIBLE_CONFIG/venv 查找全部静默指向错误的树；
+# 2) 解析失败（cd 失败得到空串）显式报错——原实现静默让 XHM_ROOT=""，
+#    PYTHONPATH 首段变空串、XHM_PKG 变 /xhm，全部无声失效。
+_XHM_SELF="${BASH_SOURCE[0]:-$0}"
+if command -v readlink >/dev/null 2>&1; then
+  _XHM_SELF="$(readlink -f "$_XHM_SELF" 2>/dev/null || printf '%s' "$_XHM_SELF")"
+fi
+XHM_ROOT="$(cd "$(dirname "$_XHM_SELF")/.." 2>/dev/null && pwd -P)"
+if [ -z "$XHM_ROOT" ] || [ ! -d "$XHM_ROOT/xhm" ]; then
+  echo "xhm-env: 无法从 $_XHM_SELF 解析仓库根目录（未找到 <root>/xhm）" >&2
+fi
+unset _XHM_SELF
 XHM_PKG="$XHM_ROOT/xhm"
 
 # --- 解释器探测：用户预设优先，其次 venv，再次生产固定路径，最后退回 PATH ----
@@ -36,7 +50,15 @@ _pick_python() {
   return 1
 }
 
-XHM_PY="$(_pick_python || printf 'python3\n')"
+# OCR 批次二十九：探测全部失败时不再静默导出裸字符串 "python3"——
+# _pick_python 已经证明 command -v python3 失败，这个值对所有消费方都是
+# 「看似合法、必然不可用」。显式在 stderr 报错，错误在加载时即可见。
+if XHM_PY="$(_pick_python)"; then
+  :
+else
+  echo "xhm-env: 未找到可用的 Python 解释器（venv / python3 on PATH）" >&2
+  XHM_PY="${XHM_PY:-python3}"
+fi
 unset -f _pick_python
 export XHM_ROOT XHM_PKG XHM_PY
 

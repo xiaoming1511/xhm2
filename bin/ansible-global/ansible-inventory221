@@ -18,14 +18,30 @@ set -u
 BIN="${XHM_ANSIBLE_BIN:-/projects/venvs/ansible-current/bin/ansible-inventory}"
 FALLBACK_ROOT=/projects/xhm-current
 
+# OCR 批次二十九：候选根的 ansible/ 目录必须属主为当前用户（防 CWD 种植劫持）
+_ansible_dir_trusted() {
+  local d="$1"
+  [ -d "$d" ] || return 1
+  local owner
+  owner="$(stat -c %u "$d" 2>/dev/null || true)"
+  if [ -n "$owner" ] && [ "$owner" != "$(id -u)" ]; then
+    return 1
+  fi
+  return 0
+}
+
 resolve_root() {
-  if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ]; then
+  # OCR 批次二十九：XHM_ROOT 分支补 ansible/ 目录校验——原实现只查
+  # framework.yaml，指向无关目录时 ROOT 被采纳，ANSIBLE_CONFIG/-i 由
+  # 不存在的 $XHM_ROOT/ansible/... 拼出，Ansible 直接报错而不是继续回落。
+  if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ] \
+     && _ansible_dir_trusted "$XHM_ROOT/ansible"; then
     printf '%s\n' "$XHM_ROOT"
     return 0
   fi
   local dir="$PWD"
   while [ "$dir" != "/" ]; do
-    if [ -f "$dir/framework.yaml" ] && [ -d "$dir/ansible" ]; then
+    if [ -f "$dir/framework.yaml" ] && _ansible_dir_trusted "$dir/ansible"; then
       printf '%s\n' "$dir"
       return 0
     fi
@@ -38,12 +54,30 @@ resolve_root() {
   return 1
 }
 
-export LC_ALL=C.UTF-8
-export LANG=C.UTF-8
+# OCR 批次二十九：仅在当前 locale 非 UTF-8 时注入，并优先验证可用性
+case "${LC_ALL:-${LANG:-}}" in
+  *[Uu][Tt][Ff]-*8*|*[Uu][Tt][Ff]8*) ;;
+  *)
+    if locale -a 2>/dev/null | grep -qi '^c\.utf8$'; then
+      export LC_ALL=C.UTF-8
+      export LANG=C.UTF-8
+    else
+      _u="$(locale -a 2>/dev/null | grep -i 'utf-8\|utf8' | head -n 1)"
+      if [ -n "$_u" ]; then
+        export LC_ALL="$_u"
+        export LANG="$_u"
+      fi
+      unset _u
+    fi
+    ;;
+esac
 
 ROOT="$(resolve_root || true)"
 if [ -n "$ROOT" ]; then
-  export ANSIBLE_CONFIG="${XHM_ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}"
+  # OCR 批次二十九：cfg 不存在时不导出，交还 Ansible 自身配置发现
+  cfg="${XHM_ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}"
+  [ -f "$cfg" ] && export ANSIBLE_CONFIG="$cfg"
+  unset cfg
 fi
 
 if [ ! -x "$BIN" ]; then
@@ -55,13 +89,30 @@ INV="${ROOT:+$ROOT/ansible/inventory/hosts.yml}"
 has_inv=0
 for arg in "$@"; do
   case "$arg" in
-    -i|--inventory|--inventory-file|-i*|--inventory=*) has_inv=1 ;;
+    # OCR 批次二十九：补 --inventory-file=* 长选项形式
+    -i|--inventory|--inventory-file|-i*|--inventory=*|--inventory-file=*) has_inv=1 ;;
   esac
 done
 
 args=("$@")
-if [ "$has_inv" -eq 0 ] && [ -n "$INV" ] && [ -f "$INV" ]; then
-  args=(-i "$INV" "$@")
+# OCR 批次二十九：调用方已导出 ANSIBLE_INVENTORY 时不注入（原实现注入的
+# -i 优先级更高，会静默覆盖环境变量）；预期清单缺失时在 stderr 留提示，
+# 避免「回落到 ansible.cfg 里的清单却毫无线索」。
+if [ "$has_inv" -eq 0 ] && [ -z "${ANSIBLE_INVENTORY:-}" ] && [ -n "$INV" ]; then
+  if [ -f "$INV" ]; then
+    args=(-i "$INV" "$@")
+  else
+    echo "[!] 预期清单不存在: $INV（回落到 ansible.cfg 中的 inventory 配置）" >&2
+  fi
 fi
 
-exec "$BIN" "${args[@]}"
+# 终端下经 zm 转 GBK 方便查看；OCR 批次二十九：仅 stdout 为 tty 时启用
+if [ "${XHM_ANSIBLE_RAW:-0}" != "1" ] && [ -t 1 ] && command -v zm >/dev/null 2>&1; then
+  "$BIN" ${args[@]+"${args[@]}"} 2>&1 | zm
+  exit ${PIPESTATUS[0]}
+fi
+
+# OCR 批次二十九：${args[@]+...} 安全展开——bash < 4.4 在 set -u 下对空数组
+# 展开 "${args[@]}" 会报 unbound variable（CentOS 7 自带 bash 4.2，
+# ansible-inventory 无参数运行是合法用法）
+exec "$BIN" ${args[@]+"${args[@]}"}

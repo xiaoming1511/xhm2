@@ -13,7 +13,8 @@
 # 暂时注释掉该 hook，待独立的 `ruff format` 全量格式化提交完成后再启用。
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    # 与 pyproject.toml 中验证过的版本保持一致，升级时同步改这里
+    # OCR 批次二十九：pyproject.toml 未声明 ruff 版本，rev 需手动与本地/CI
+    # 使用的 ruff 版本保持一致，升级时同步改这里
     rev: v0.17.5
     hooks:
       # 规则以 pyproject.toml 的 [tool.ruff.lint] 为准，这里不重复声明

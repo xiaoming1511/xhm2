@@ -53,6 +53,37 @@
         path: "{{ src }}"
       register: src_check
 
+    # OCR 批次二十九：dest 不得位于 src 之内——归档模块会把 tarball 写进
+    # 自身正在遍历的树（不稳定/自包含归档）；remove_source=true 时新归档
+    # 会随源目录一起被删，结果静默丢失。
+    - name: "dest 不允许位于 src 内部"
+      ansible.builtin.assert:
+        that:
+          - dest is defined and dest | string | trim | length > 0
+          - dest is match('^/')
+          - not (dest | string) is match('^' ~ (_src_norm | regex_escape) ~ '/')
+        fail_msg: >-
+          [安全拦截] dest ({{ dest }}) 位于待压缩目录 ({{ src }}) 内部，
+          或不是绝对路径。归档会把压缩包写进自身遍历的树，
+          remove_source=true 时结果会被一并删除。
+        quiet: true
+      when: src_check.stat.exists
+
+    # --- 可选：压缩后传输到其他主机 ---
+    # OCR 批次二十九：transfer_to 为空串时 `is defined` 仍为真，
+    # delegate_to 渲染成空串直接报错；transfer_dest 归一化后不得退化为根。
+    - name: "传输参数校验"
+      ansible.builtin.assert:
+        that:
+          - transfer_to | string | trim | length > 0
+          - transfer_dest | string | trim | length > 0
+          - (transfer_dest | string | regex_replace('/+$', '')) | length > 1
+        fail_msg: >-
+          [参数校验失败] transfer_to 不能为空；transfer_dest 归一化后
+          必须是根目录以外的绝对路径（当前: {{ transfer_dest | default('') }}）
+        quiet: true
+      when: transfer_to is defined
+
     - name: "源不存在则跳过"
       ansible.builtin.debug:
         msg: "[跳过] {{ inventory_hostname }}: {{ src }} 不存在"

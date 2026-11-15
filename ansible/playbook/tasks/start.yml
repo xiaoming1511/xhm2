@@ -16,12 +16,14 @@
 # 评审 H3：target_jars 会被拼进 bash 的 `check_list="..."`，jar 名里的
 # `"` 可闭合引号、`$()`/反引号在双引号内仍会执行，等于命令注入。
 # jar 名语义上不需要任何 shell 元字符，这里做白名单校验（Python 入口同样校验）。
+# OCR 批次二十九：首字符必须是字母/数字——原白名单允许 `-` 开头，
+# `-rf`/`--foo` 会被 process_restart.sh 当成脚本选项（参数注入）。
 - name: 校验 target_jars 合法性
   ansible.builtin.assert:
     that:
-      - target_jars | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+      - target_jars | reject('match', '^[A-Za-z0-9][A-Za-z0-9._-]*$') | list | length == 0
     fail_msg: >-
-      [安全拦截] target_jars 只允许字母/数字/下划线/点/连字符，
+      [安全拦截] target_jars 只允许字母/数字开头的字母/数字/下划线/点/连字符，
       收到: {{ target_jars | join(', ') }}
     quiet: true
   when: target_jars is defined and target_jars | length > 0
@@ -33,7 +35,8 @@
 - name: 校验 all_apps 中 jar 名合法性
   ansible.builtin.assert:
     that:
-      - all_apps | map(attribute='jar') | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+      # OCR 批次二十九：与 target_jars 同口径——首字符必须字母/数字
+      - all_apps | map(attribute='jar') | reject('match', '^[A-Za-z0-9][A-Za-z0-9._-]*$') | list | length == 0
     fail_msg: >-
       [安全拦截] all_apps 中存在含非法字符的 jar 名（只允许字母/数字/下划线/点/连字符）:
       {{ all_apps | map(attribute='jar') | reject('match', '^[A-Za-z0-9._-]+$') | list | join(', ') }}
@@ -58,11 +61,16 @@
       check_list="{{ all_apps | map(attribute='jar') | list | join(' ') }}"
       {% endif %}
 
-      # 收集所有 PID，一次性并发停止
+      # OCR 批次二十九：进程匹配改为 `-jar <name>` 精确 token（grep -F 定长
+      # 匹配 + `--` 防 jar 名被解析为 grep 选项）——原 `grep "$jar"` 是对整条
+      # ps 行的无锚定子串/正则匹配：`.` 匹配任意字符、短名误配长名
+      # （app.jar 命中 my-app.jar、app.jar.bak），会误杀无关 PID；
+      # 一个 PID 命中多个 jar 时 pid_jar[$pid] 也会被后者覆盖。
+      # 注意：若存在以 -cp 方式（非 -jar）启动的应用，此锚点需同步调整。
       all_pids=""
       declare -A pid_jar
       for jar in $check_list; do
-          pids=$(ps -ef | grep "[j]ava" | grep "$jar" | awk '{print $2}')
+          pids=$(ps -ef | grep "[j]ava" | grep -F -- "-jar $jar" | awk '{print $2}')
           for pid in $pids; do
               kill "$pid" > /dev/null 2>&1 &
               all_pids="$all_pids $pid"
@@ -87,7 +95,7 @@
       fi
 
       for jar in $check_list; do
-          pids=$(ps -ef | grep "[j]ava" | grep "$jar" | awk '{print $2}')
+          pids=$(ps -ef | grep "[j]ava" | grep -F -- "-jar $jar" | awk '{print $2}')
           if [ -z "$pids" ]; then
               echo "$jar 未在运行，跳过"
           fi
@@ -132,11 +140,13 @@
       {% endif %}
 
       for jar in $check_list; do
-          # OCR 批次二十四：pgrep -f "$jar" 会匹配到本任务自身的
+          # OCR 批次二十六：pgrep -f "$jar" 会匹配到本任务自身的
           # /bin/bash -c 进程（脚本文本里含 check_list="... <jar> ..."），
           # JVM 根本没起来也判成功，until+retries 形同虚设。
           # 与上方 stop 段同一口径：java 作用域 + 固定串匹配。
-          if ! ps -ef | grep "[j]ava" | grep -qF -- "$jar"; then
+          # OCR 批次二十九：改为 `-jar <jar>` 精确 token，与 kill 段同口径，
+          # 避免短名误配长名（app.jar 命中 my-app.jar）导致验证假成功。
+          if ! ps -ef | grep "[j]ava" | grep -qF -- "-jar $jar"; then
               echo "错误: $jar 未运行"
               failed="$failed $jar"
           fi

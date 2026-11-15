@@ -258,19 +258,38 @@ def _check_task_enabled(index: int, task: Dict[str, Any]) -> bool:
     return True
 
 
+def _sql_has_optimizer_hint(sql: str) -> bool:
+    """SQL 的 SELECT 附近是否已带 optimizer hint（/*+ ... */）。"""
+    return re.search(r'/\*\+', sql[:120]) is not None
+
+
 def _inject_hint(final_sql: str, task: Dict[str, Any], auto_hint: bool,
                  hint: str, label: str) -> str:
-    """注入优化 hint 到 SQL（auto_hint 优先，未注入时回退到配置 hint）。"""
+    """注入优化 hint 到 SQL（auto_hint 优先，未注入时回退到配置 hint）。
+
+    OCR 批次五：注入是否发生以「文本真的变了」为准，并以「SQL 是否已含
+    optimizer hint」防重复——原来的 ``startswith("select /*+")`` 只对
+    SELECT 开头的语句有效，注释 / WITH / 括号开头时既判不了重复、
+    又会打出「已注入」的假日志。
+    """
     if auto_hint:
         # 使用动态导入获取 hint_analyzer 模块
         hint_analyzer = _get_hint_analyzer()
         final_sql, _reason = hint_analyzer.auto_optimize(task, final_sql)
-        if hint and not final_sql.strip().lower().startswith("select /*+"):
-            final_sql = apply_hint(final_sql, hint)
-            safe_print("[i] 已注入配置 hint: {}".format(hint))
+        if hint and not _sql_has_optimizer_hint(final_sql):
+            candidate = apply_hint(final_sql, hint)
+            if candidate != final_sql:
+                final_sql = candidate
+                safe_print("[i] 已注入配置 hint: {}".format(hint))
+    elif hint and not _sql_has_optimizer_hint(final_sql):
+        candidate = apply_hint(final_sql, hint)
+        if candidate != final_sql:
+            final_sql = candidate
+            safe_print("[i] 已注入优化 hint: {}".format(hint))
+        else:
+            safe_print("[i] 配置 hint 未注入（语句非 SELECT 开头）")
     elif hint:
-        final_sql = apply_hint(final_sql, hint)
-        safe_print("[i] 已注入优化 hint: {}".format(hint))
+        safe_print("[i] 配置 hint 未注入（SQL 已含 optimizer hint）")
     return final_sql
 
 

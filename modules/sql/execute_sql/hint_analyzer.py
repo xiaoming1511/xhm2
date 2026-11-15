@@ -78,22 +78,45 @@ def _parse_from_clause(sql_clean: str, tables: List[TableInfo]) -> None:
     from_clause = from_match.group(1)
 
     # 提取 JOIN 表
+    # OCR 批次五：别名必须可选并用关键字负向断言保护，否则
+    # `JOIN t2 ON t1.id = t2.id` 会把 `ON` 记成 t2 的别名，
+    # 后续按别名匹配 join 列/WHERE 引用时永远找不到 t2，
+    # 分析器因此误报「被驱动表无索引」。无别名时回退用表名末段。
     join_pattern = re.compile(
-        r'\b(?:inner\s+|left\s+|right\s+|cross\s+)?join\s+([\w.]+)\s+(?:as\s+)?(\w+)',
+        r'\b(?:inner\s+|left\s+|right\s+|cross\s+)?join\s+([\w.]+)'
+        r'(?:\s+(?:as\s+)?(?!on\b|using\b|where\b|group\b|order\b|limit\b)(\w+))?',
         re.IGNORECASE
     )
     for m in join_pattern.finditer(from_clause):
-        tables.append(TableInfo(m.group(1), m.group(2)))
+        name = m.group(1)
+        tables.append(TableInfo(name, m.group(2) or name.split('.')[-1]))
     from_clause_no_joins = join_pattern.sub('', from_clause)
 
     # 移除 ON 条件
     from_clause_no_joins = re.sub(
         r'\bon\s+.*$', '', from_clause_no_joins, flags=re.IGNORECASE)
 
-    # 按逗号切分旧式连接表
-    comma_pattern = re.compile(r'\b([\w.]+)\s+(?:as\s+)?(\w+)')
-    for name, alias in comma_pattern.findall(from_clause_no_joins):
-        tables.append(TableInfo(name, alias))
+    # 按逗号切分旧式连接表，逐段解析（别名可选，缺省用表名末段）。
+    # OCR 批次五：原 findall 正则要求每张表后面**必须**再跟一个词当别名，
+    # `FROM t1, t2 WHERE ...` 里 t1/t2 都会因为「后面没有词」而整表丢失；
+    # 且不区分大小写时 `a.t1 AS x` 会把字面量 "AS" 记成别名。
+    # 改为按逗号切段后逐段匹配，别名缺省回退表名末段。
+    for part in from_clause_no_joins.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.match(
+            r'([\w.]+)(?:\s+(?:as\s+)?(\w+))?$',
+            part, re.IGNORECASE
+        )
+        if not m:
+            continue
+        name = m.group(1)
+        alias = m.group(2)
+        if alias and alias.lower() in (
+                "on", "using", "where", "group", "order", "limit", "as", "join"):
+            alias = None
+        tables.append(TableInfo(name, alias or name.split(".")[-1]))
 
 
 def parse_sql(sql: str) -> List[TableInfo]:
@@ -271,7 +294,7 @@ def _resolve_table_key(t: TableInfo, db: str) -> Optional[Tuple[str, str]]:
 def _ensure_cached(task: Dict[str, Any], pairs: List[Tuple[str, str]]) -> None:
     """把尚未缓存的表一次性批量查询并写入缓存。
 
-    评审 P3-⑦：只有「至少一条查询成功」才写缓存。两条都失败时本轮按未知
+    评审 P3-⑦：只有「全部查询成功」才写缓存。任一维度失败时本轮按未知
     处理但**不缓存**，下次任务会重新尝试——否则一次瞬时失败会让整个进程
     后续任务一直按「无行数/无索引」做决策。
     """
@@ -280,16 +303,19 @@ def _ensure_cached(task: Dict[str, Any], pairs: List[Tuple[str, str]]) -> None:
         return
     rows_ok, rows_map = _query_rows_batch(task, missing)
     index_ok, index_map = _query_index_batch(task, missing)
-    if not (rows_ok or index_ok):
-        safe_print("[i] 表元数据查询全部失败，本轮不写缓存（下次重试）")
+    if not (rows_ok and index_ok):
+        # OCR 批次五：改为「全部成功才缓存」。原实现只要求一条成功，
+        # 失败维度会以 None 入缓存，而 missing 过滤只看键是否存在，
+        # 该维度在进程生命周期内永远不会再被查询。
+        safe_print("[i] 表元数据查询部分失败，本轮不写缓存（下次重试）")
         return
     for schema, table_name in missing:
         key = (schema.lower(), table_name.lower())
         index_info = index_map.get(key) or {}
         info = {
-            "rows": rows_map.get(key) if rows_ok else None,
-            "columns": index_info.get("columns", set()) if index_ok else None,
-            "primary": index_info.get("primary") if index_ok else None,
+            "rows": rows_map.get(key),
+            "columns": index_info.get("columns", set()),
+            "primary": index_info.get("primary"),
             # SHARD BY 优先；查不到时用主键近似（与原逻辑一致）
             "shard": _query_shard_by(task, schema, table_name) or index_info.get("primary"),
         }
@@ -473,13 +499,25 @@ def auto_optimize(task: Dict[str, Any], sql: str) -> Tuple[str, str]:
 
         hint, reason = decide_hint(tables)
 
-        # 先注入 hint（如有），得到 hint 后的 SQL
+        # 先注入 hint（如有），得到 hint 后的 SQL。
+        # OCR 批次五：日志必须以「实际注入成功」为准——语句以注释 / WITH /
+        # 括号开头时 select 前缀匹配不中，原实现仍打印「→ hint」并让调用方
+        # 把 reason 当作已生效，日志与去重判断双双失真。
         final_sql = sql
         if hint:
-            safe_print("[i] 自动决策: {} → {}".format(reason, hint))
             pattern = re.compile(r'^(\s*select\s+)', re.IGNORECASE)
-            if pattern.match(sql):
+            # OCR 批次五：语句已自带 optimizer hint 时跳过注入，
+            # 否则会产生 /*+ A */ /*+ B */ 这类重复/冲突 hint。
+            # 检查 select 后的一小段而不是全篇，避免误伤字符串里的 "/*+"。
+            already = re.search(r'/\*\+', sql[:120]) is not None
+            if already:
+                safe_print("[i] 自动决策: {}（SQL 已含 optimizer hint，跳过注入）".format(reason))
+            elif pattern.match(sql):
                 final_sql = pattern.sub(r'\1' + hint + ' ', sql, count=1)
+                safe_print("[i] 自动决策: {} → {}".format(reason, hint))
+            else:
+                safe_print("[i] 自动决策: {} → {}（语句非 SELECT 开头，未注入）".format(
+                    reason, hint))
         else:
             safe_print("[i] 自动决策: {}（不加 hint）".format(reason))
 

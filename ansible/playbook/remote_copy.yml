@@ -73,7 +73,7 @@
       ansible.builtin.file:
         path: "{{ dest_path }}"
         state: directory
-        mode: '0755'
+        mode: "{{ dest_mode | default('0755') }}"
       delegate_to: "{{ dest_host }}"
       when: _is_src_local
 
@@ -81,7 +81,10 @@
       ansible.builtin.copy:
         src: "{{ src_path }}"
         dest: "{{ dest_path }}/{{ src_path | basename }}"
-        mode: '0755'
+        # OCR：mode 硬编码 0755 会给任意被传输文件（jar/日志/csv）强加
+        # 可执行位并改写目标端已有权限，与模式三（不指定 mode）不一致。
+        # 未传 dest_mode 时 preserve（omit）沿用源权限。
+        mode: "{{ dest_mode | default(omit) }}"
         backup: true
       delegate_to: "{{ dest_host }}"
       when: _is_src_local
@@ -122,48 +125,78 @@
         - remote_src_stat.stat.exists
 
     # --- 模式三：远程主机A → 远程主机B ---
-    - name: "创建中转目录"
-      ansible.builtin.file:
-        path: "{{ _tmp_dir }}"
-        state: directory
-      delegate_to: localhost
+    # OCR：src_host 是主机组时 play 跑在多台上，fetch flat:true 会把各台
+    # 的同名文件平铺进同一 _tmp_dir 互相覆盖——最终推送的只是其中一台的
+    # 内容且无任何提示。模式三只允许单台源主机。
+    - name: "模式三源主机唯一性校验"
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | unique | list | length == 1
+        fail_msg: >-
+          [安全拦截] 模式三（远程→远程）的 src_host 只允许解析到单台主机
+          （当前 {{ ansible_play_hosts_all | unique | list | length }} 台）：
+          flat 中转目录会让组内同名文件互相覆盖。多源请分次执行。
+        quiet: true
       when:
         - not _is_src_local
         - not _is_dest_local
 
-    - name: "从源主机拉取到控制机"
-      ansible.builtin.fetch:
-        src: "{{ src_path }}"
-        dest: "{{ _tmp_dir }}/"
-        flat: true
-      register: relay_fetch
-      when:
-        - not _is_src_local
-        - not _is_dest_local
+    # OCR：拉取/推送/清理包进 block + always——原清理只挂正常路径末尾，
+    # fetch/copy 失败中止后 /tmp/xhm_transfer_* 不断残留。
+    - name: "模式三传输（异常也清理中转目录）"
+      block:
+        - name: "创建中转目录"
+          ansible.builtin.file:
+            path: "{{ _tmp_dir }}"
+            state: directory
+          delegate_to: localhost
+          when:
+            - not _is_src_local
+            - not _is_dest_local
 
-    - name: "从控制机推送到目标主机"
-      ansible.builtin.copy:
-        src: "{{ _tmp_dir }}/{{ src_path | basename }}"
-        dest: "{{ dest_path }}/"
-      delegate_to: "{{ dest_host }}"
-      when:
-        - not _is_src_local
-        - not _is_dest_local
-        - relay_fetch is succeeded
+        - name: "从源主机拉取到控制机"
+          ansible.builtin.fetch:
+            src: "{{ src_path }}"
+            dest: "{{ _tmp_dir }}/"
+            flat: true
+          register: relay_fetch
+          when:
+            - not _is_src_local
+            - not _is_dest_local
 
-    - name: "中转完成"
-      ansible.builtin.debug:
-        msg: "[完成] {{ src_host }}:{{ src_path }} -> {{ dest_host }}:{{ dest_path }}/"
-      when:
-        - not _is_src_local
-        - not _is_dest_local
+        - name: "推送前创建目标目录"
+          ansible.builtin.file:
+            path: "{{ dest_path }}"
+            state: directory
+          delegate_to: "{{ dest_host }}"
+          when:
+            - not _is_src_local
+            - not _is_dest_local
 
-    - name: "清理中转文件"
-      ansible.builtin.file:
-        path: "{{ _tmp_dir }}"
-        state: absent
-      delegate_to: localhost
-      when:
-        - not _is_src_local
-        - not _is_dest_local
-        - _cleanup
+        - name: "从控制机推送到目标主机"
+          ansible.builtin.copy:
+            src: "{{ _tmp_dir }}/{{ src_path | basename }}"
+            dest: "{{ dest_path }}/"
+            mode: "{{ dest_mode | default(omit) }}"
+          delegate_to: "{{ dest_host }}"
+          when:
+            - not _is_src_local
+            - not _is_dest_local
+            - relay_fetch is succeeded
+
+        - name: "中转完成"
+          ansible.builtin.debug:
+            msg: "[完成] {{ src_host }}:{{ src_path }} -> {{ dest_host }}:{{ dest_path }}/"
+          when:
+            - not _is_src_local
+            - not _is_dest_local
+      always:
+        - name: "清理中转文件"
+          ansible.builtin.file:
+            path: "{{ _tmp_dir }}"
+            state: absent
+          delegate_to: localhost
+          when:
+            - not _is_src_local
+            - not _is_dest_local
+            - _cleanup

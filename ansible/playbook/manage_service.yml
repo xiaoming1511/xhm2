@@ -90,6 +90,22 @@
       ansible.builtin.debug:
         msg: "服务={{ _service }} 操作={{ action }} 目标={{ _resolved_host }}"
 
+    # OCR：cluster 从不校验（拼错拼出不存在的组如 nacos_c，Play 2 报晦涩
+    # 的 "Could not match supplied host pattern"）；纯数字 target 一律
+    # 按 <190 静默映射到 a/b 集群（-e target=8848 会作用于意外主机）。
+    # 解析结果必须是清单中真实存在的组或主机。
+    - name: 校验目标主机解析结果
+      ansible.builtin.assert:
+        that:
+          - _resolved_host == 'all'
+            or (_resolved_host in groups)
+            or (hostvars[_resolved_host] is defined)
+        fail_msg: >-
+          [安全拦截] 解析出的目标 "{{ _resolved_host }}" 既不是清单中的组，
+          也不是清单中的主机。请检查 target/cluster/短IP 参数
+          （短IP 按 <190 落 a 集群、否则 b 集群）。
+        quiet: true
+
 # ============================================================
 # Play 2: 执行服务管理操作
 # ============================================================
@@ -152,12 +168,29 @@
     - name: 启动流程
       when: action | default('') | string == 'start'
       block:
+        # OCR：start 对端口型服务不幂等——每次 action=start 都无条件执行
+        # start_cmd，实例已在运行时 startup.sh/redis_allstart.sh 常以非零
+        # 退出中止整个 play，且 handler 被无谓通知。先短超时探测端口。
+        - name: "预检 {{ svc.name_field }} 端口是否已监听"
+          ansible.builtin.wait_for:
+            host: 127.0.0.1
+            port: "{{ item }}"
+            timeout: 2
+          register: port_precheck
+          failed_when: false
+          changed_when: false
+          loop: "{{ svc.ports }}"
+          when: svc.ports | length > 0
+
         - name: "启动 {{ svc.name_field }} 服务"
           ansible.builtin.command:
             cmd: "{{ svc.start_cmd }}"
             chdir: "{{ svc.bin_path }}"
           notify: "等待服务启动完成"
-          when: svc.ports | length > 0
+          when:
+            - svc.ports | length > 0
+            - port_precheck.results | selectattr('failed', 'defined')
+              | selectattr('failed') | list | length > 0
 
         - name: "检查 {{ svc.name_field }} 是否已运行"
           ansible.builtin.raw: "LANG=C pgrep -f '{{ svc.pgrep_pattern }}' || true"
@@ -256,15 +289,30 @@
                 echo "Application|Port|PID|Status|StartTime"
                 for PORT in {{ svc.ports | join(' ') }}; do
                   PID=$(pgrep -f "{{ svc.pgrep_pattern }}.*:$PORT" 2>/dev/null | head -1)
+                  PORT_PROVEN=0
+                  if [ -n "$PID" ]; then PORT_PROVEN=1; fi
                   if [ -z "$PID" ]; then
                     if [ "{{ svc.ports | length }}" -eq 1 ]; then
                       PID=$(pgrep -f "{{ svc.pgrep_pattern }}" 2>/dev/null | head -1)
+                      # OCR：配置文件启动的实例（redis-server /etc/redis/7006.conf）
+                      # 命令行不含端口，pgrep 带 .*:$PORT 永不匹配 → 运行中
+                      # 被报 Stopped；而单端口 fallback 又只凭进程存在就报
+                      # Running、并未证明端口真的在监听。fallback 命中进程
+                      # 后用 ss/netstat 验证端口确实监听，否则按 Stopped。
+                      if [ -n "$PID" ]; then
+                        if ss -lnt 2>/dev/null | grep -Eq "[:.]${PORT}[[:space:]]" \
+                           || netstat -lnt 2>/dev/null | grep -Eq "[:.]${PORT}[[:space:]]"; then
+                          PORT_PROVEN=1
+                        else
+                          PID=""
+                        fi
+                      fi
                     fi
                   fi
 
                   if [ -z "$PID" ]; then
                     echo "{{ svc.name_field }}|${PORT}|N/A|Stopped|N/A"
-                  else
+                  elif [ "$PORT_PROVEN" = "1" ]; then
                     RAW_START=$(ps -p "$PID" -o lstart= 2>/dev/null | xargs)
                     FORMATTED_TIME=$(format_time "$RAW_START")
                     echo "{{ svc.name_field }}|${PORT}|PID=${PID}|Running|${FORMATTED_TIME}"

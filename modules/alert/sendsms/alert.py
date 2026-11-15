@@ -44,10 +44,14 @@ def _log_alert(message: str) -> None:
         pass
 
 
-# 告警去重与限流（评审 P1-12）：同一 (规则, 异常值) 在窗口内最多发送 N 次
+# 告警去重与限流（评审 P1-12）：同一 (规则, 对象, 异常值) 在窗口内最多发送 N 次
 _state_cache: Optional[Dict[str, Any]] = None
 _state_path_cache: Optional[str] = None
 _cycle_token: float = 0.0  # 本轮监控周期号 = 最新鲜监控文件的 mtime
+# 评审 P2-4：记录本进程「判定过的键」与「prune 掉的键」，落盘时据此与磁盘
+# 合并 —— 只覆盖自己碰过的键，不回滚同分钟其他规则进程刚写入的状态。
+_dirty_keys: set = set()
+_dropped_keys: set = set()
 
 
 def _ds() -> Any:
@@ -71,17 +75,20 @@ def _open_state() -> Dict[str, Any]:
 
 
 def _flush_state() -> None:
-    """保存告警状态（原子写，0o600，由 dedup_state 实现）。"""
+    """保存告警状态（排他锁 + 唯一临时名 + 合并写，由 dedup_state 实现）。"""
     global _state_cache, _state_path_cache
     if _state_cache is None or not _state_path_cache:
         return
-    if not _ds().save_state(_state_path_cache, _state_cache):
+    if not _ds().save_state(_state_path_cache, _state_cache,
+                            touched=_dirty_keys, dropped=_dropped_keys):
         safe_print("[!] 告警去重状态保存失败")
 
 
 def _edge_decision(key: str, now_ts: float) -> Tuple[bool, str]:
     """周期去重判定：监控文件每更新一轮（新周期）放行 1 条。"""
-    return _ds().edge_decision(_open_state(), key, now_ts, _cycle_token)
+    allowed, reason = _ds().edge_decision(_open_state(), key, now_ts, _cycle_token)
+    _dirty_keys.add(key)
+    return allowed, reason
 
 
 def _get_sendsms_command() -> str:
@@ -156,6 +163,31 @@ def load_config(config_path: Optional[str]) -> Dict[str, Any]:
             raise ConfigParseError("无效告警配置(缺 alert_rules)", path=config_path)
         return cast(Dict[str, Any], data)
     raise ConfigParseError("加载配置文件失败", path=config_path)
+
+
+# 去重键的身份字段（评审 P1-1）：同一规则下**不同应用/主机**的同类异常必须
+# 各自独立告警，否则「10 个应用同时 status=0」会算成同一个键，只发 1 条短信，
+# 且内容只含第一个应用 —— 故障爆炸半径最大时反而静默。
+# 按优先级取非空字段组合（jar 有 app_name+ip，file_check 有 name+ip，ato 有 api）。
+_IDENTITY_FIELDS = ("app_name", "name", "ip", "api")
+
+
+def _alert_identity(data_context: Dict[str, Any]) -> str:
+    """提取「谁出问题了」的身份标识，作为去重键的一部分。
+
+    Args:
+        data_context: 单行日志解析后的字段字典
+
+    Returns:
+        形如 ``HSH_MAINORDER_D|jara1`` 的标识；全缺失时返回 ``-``
+    """
+    parts: List[str] = []
+    for field in _IDENTITY_FIELDS:
+        value = data_context.get(field)
+        text = str(value).strip() if value is not None else ""
+        if text and text not in parts:
+            parts.append(text)
+    return "|".join(parts) or "-"
 
 
 _OPS = {
@@ -358,17 +390,20 @@ def _process_line(
 
     if triggered is not None:
         check_field, actual_value = triggered
-        # 周期去重（2026-09-05）：同一监控周期内同一异常只发 1 条，
-        # 监控文件更新推进周期后再次放行（故障持续=每周期 1 条心跳短信）
-        dedup_key = "{}:{}".format(rule_name, str(actual_value))
+        # 周期去重（2026-09-05）：同一监控周期内同一「对象 + 异常值」只发 1 条，
+        # 监控文件更新推进周期后再次放行（故障持续=每周期 1 条心跳短信）。
+        # 评审 P1-1：键里必须带身份，否则多个应用同时异常会被并成 1 条。
+        identity = _alert_identity(data_context)
+        dedup_key = "{}:{}:{}".format(rule_name, identity, str(actual_value))
         allowed, reason = _edge_decision(dedup_key, now_ts)
         if not allowed:
-            safe_print(" -> [已抑制] 规则: {} | 关键值: {} ({})".format(
-                rule_name, actual_value, reason))
+            safe_print(" -> [已抑制] 规则: {} | 对象: {} | 关键值: {} ({})".format(
+                rule_name, identity, actual_value, reason))
             return cached_dt_fmt
         try:
             alert_msg = template.format(**data_context)
-            safe_print(" -> [告警触发] 规则: {} | 关键值: {}".format(rule_name, actual_value))
+            safe_print(" -> [告警触发] 规则: {} | 对象: {} | 关键值: {}".format(
+                rule_name, identity, actual_value))
             ok, out = call_send_sms(alert_msg, config.get("channel", ""), config.get("code", ""))
             if not ok:
                 safe_print("    [-] 发送失败: {}".format(out))
@@ -485,8 +520,15 @@ def mode_file_parsing(args: argparse.Namespace, config: Dict[str, Any]) -> None:
 
 
 def _finalize_run(now_ts: float) -> None:
-    """扫描收尾：清理过期键（防状态文件无限增长）+ 状态落盘。"""
-    _ds().prune_state(_open_state(), now_ts)
+    """扫描收尾：清理过期键（防状态文件无限增长）+ 状态落盘。
+
+    评审 P2-4：prune 掉的键要登记到 ``_dropped_keys``，否则合并写盘时
+    会把磁盘上这些过期键又捞回来，状态文件只增不减。
+    """
+    state = _open_state()
+    before = set(state)
+    _ds().prune_state(state, now_ts)
+    _dropped_keys.update(before - set(state))
     _flush_state()
 
 

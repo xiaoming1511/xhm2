@@ -10,13 +10,38 @@
 周期标识 = 本轮扫描中"最新鲜"监控文件的 mtime（文件每被监控
 进程重写一次即推进一轮）。状态由调用方持有与落盘，配置由调用方
 传入，本模块为纯函数，便于单元测试。
+
+并发模型（评审 P2-4）：``alert -rule X`` 是**按规则独立起进程**的，
+同一分钟可能有多个进程读写同一个 ``alert_state.json``。因此：
+- 写盘用「进程唯一临时名 + 排他 flock + os.replace」，避免两个进程
+  互相截断对方的临时文件而写出半截 JSON（损坏后 ``load_state`` 返回空
+  dict，等于去重全部失效 → 每分钟重复发短信）；
+- 写盘前按 ``touched``/``dropped`` 与磁盘现有内容**合并**，只覆盖本次
+  真正判定过的键，不把其他进程刚写入的键回滚掉（丢更新会导致下一轮
+  重复发送）。
 """
 
 import json
 import os
-from typing import Any, Dict, Tuple
+import tempfile
+import threading
+import time
+from typing import Any, Dict, Iterable, Optional, Tuple
+
+try:  # Windows 无 fcntl：退化为不加锁（生产为 Linux）
+    import fcntl
+except ImportError:  # pragma: no cover - 平台差异
+    fcntl = None  # type: ignore[assignment]
 
 STATUS_KEY_CYCLE = "cycle"
+
+# 等锁上限：告警流程不能被锁卡死，超时后降级为「无锁但仍用唯一临时名写入」
+_LOCK_TIMEOUT_SEC = 10.0
+
+# 进程内串行化：Windows 没有 flock（fcntl 为 None），线程池并发写同一文件时
+# 仍需要互斥，否则「读盘-合并-落盘」之间会互相覆盖。POSIX 上 flock 负责跨进程，
+# 本锁负责同进程多线程，两者叠加才完整。
+_PROCESS_LOCK = threading.Lock()
 
 
 def load_state(path: str) -> Dict[str, Any]:
@@ -29,23 +54,149 @@ def load_state(path: str) -> Dict[str, Any]:
         return {}
 
 
-def save_state(path: str, state: Dict[str, Any]) -> bool:
-    """原子写状态文件（tmp + os.replace），权限 0600。"""
-    try:
-        parent = os.path.dirname(path)
+class _StateLock:
+    """状态文件的排他 advisory 锁（独立的 ``<state>.lock`` 侧文件）。
+
+    锁不能加在状态文件本身上：``os.replace`` 会换掉 inode，加锁无意义。
+    """
+
+    def __init__(self, path: str) -> None:
+        """初始化锁对象（不立即获取锁）。"""
+        self.path = path + ".lock"
+        self.fd: Optional[int] = None
+
+    def __enter__(self) -> "_StateLock":
+        """获取排他锁；拿不到时在超时后降级继续（不阻塞告警）。"""
+        parent = os.path.dirname(self.path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        tmp = "{}.tmp".format(path)
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(state, f, ensure_ascii=False)
-        os.replace(tmp, path)
         try:
-            os.chmod(path, 0o600)
+            self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            self.fd = None
+            return self
+        if fcntl is None:
+            return self
+        deadline = time.monotonic() + _LOCK_TIMEOUT_SEC
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        """释放锁并关闭句柄。"""
+        if self.fd is None:
+            return
+        if fcntl is not None:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        try:
+            os.close(self.fd)
         except OSError:
             pass
+        self.fd = None
+
+
+def _merge_state(disk: Dict[str, Any], mine: Dict[str, Any],
+                 touched: Iterable[str], dropped: Iterable[str]) -> Dict[str, Any]:
+    """把本轮内存状态合并进磁盘状态（评审 P2-4 防丢更新）。
+
+    规则：本进程判定过的键（``touched``）以内存为准；没碰过的键优先保留
+    磁盘上的值（可能是别的规则进程刚写的）；``dropped`` 是本轮 prune 掉
+    的过期键，合并后必须仍然删除，否则状态文件只增不减。
+
+    Args:
+        disk: 写盘前重新读到的磁盘内容
+        mine: 本进程内存状态
+        touched: 本进程做过 edge_decision 的键
+        dropped: 本进程 prune 掉的键
+
+    Returns:
+        待写入的合并结果
+    """
+    touched_set = set(touched)
+    merged = dict(disk)
+    for key, value in mine.items():
+        if key in touched_set:
+            merged[key] = value
+        elif key not in merged:
+            merged[key] = value
+    for key in dropped:
+        merged.pop(key, None)
+    return merged
+
+
+def save_state(path: str, state: Dict[str, Any],
+               touched: Optional[Iterable[str]] = None,
+               dropped: Optional[Iterable[str]] = None) -> bool:
+    """原子写状态文件（唯一临时名 + flock + os.replace），权限 0600。
+
+    Args:
+        path: 状态文件路径
+        state: 内存状态
+        touched: 本轮判定过的键；给出时与磁盘内容合并（防并发丢更新）
+        dropped: 本轮 prune 掉的键
+
+    Returns:
+        True 表示写盘成功
+    """
+    parent = os.path.dirname(path)
+    tmp = ""
+    try:
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with _PROCESS_LOCK, _StateLock(path):
+            payload = state if touched is None else _merge_state(
+                load_state(path), state, touched, dropped or ())
+            # mkstemp：同进程多线程/多进程各拿各的唯一文件名，绝不互相截断。
+            # （用 pid 命名不够：线程池里同一进程的多个写者会撞名）
+            fd, tmp = tempfile.mkstemp(
+                prefix=os.path.basename(path) + ".", suffix=".tmp", dir=parent or ".")
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(payload, f, ensure_ascii=False)
+            _replace_with_retry(tmp, path)
+            tmp = ""
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
         return True
     except OSError:
         return False
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _replace_with_retry(src: str, dst: str, attempts: int = 5) -> None:
+    """``os.replace`` 带重试（Windows 上目标被读打开时会短暂 PermissionError）。
+
+    Args:
+        src: 临时文件
+        dst: 目标文件
+        attempts: 最多尝试次数
+    """
+    last: Optional[OSError] = None
+    for index in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:  # 仅 Windows 会出现
+            last = exc
+            time.sleep(0.05 * (index + 1))
+    if last is not None:
+        raise last
+    raise OSError("os.replace 失败: {}".format(dst))
 
 
 def edge_decision(

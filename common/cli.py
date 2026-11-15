@@ -244,10 +244,14 @@ class XhmParser:
         if not args:
             return ParsedArgs(command="help", args={})
 
-        cmd = args[0]
+        cmd = resolve_command(args[0])
         remaining = args[1:]
 
         # 获取命令的参数定义
+        # OCR 批次七：先解析别名——add_command 只把别名登记进
+        # _COMMAND_ALIASES，按原始 token 查 _commands 得到空 dict，
+        # 短选项映射为空、所有选项报「未声明」，且 ParsedArgs.command
+        # 记录的是别名而非真实命令名。
         cmd_def = self._commands.get(cmd, {})
         arguments = cmd_def.get("arguments", [])
         short_to_long = self._build_short_to_long(arguments)

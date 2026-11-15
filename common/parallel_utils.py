@@ -64,10 +64,15 @@ def _create_batches(items: List[Any], batch_size: int) -> List[List[Any]]:
 
 
 def _process_future(future: Future, results: List[Any], errors: List[Exception]) -> None:
-    """处理单个 future 的结果"""
+    """处理单个 future 的结果。
+
+    OCR 批次七：只按 ``if result`` 过滤会把合法的假值结果（0 / False / ""
+    / 空列表）静默丢掉，依赖结果条数的调用方会少算数据。None 表示
+    「无产出」，其余一律保留。
+    """
     try:
         result = future.result()
-        if result:
+        if result is not None:
             results.append(result)
     except Exception as exc:
         errors.append(exc)

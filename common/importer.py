@@ -96,16 +96,27 @@ def _import_with_dir(module_name: str, base_dir: str) -> Any:
     2. 单文件模块用 ``spec_from_file_location`` 按路径加载，完全不动 sys.path；
     3. 包/相对导入等兜底场景仍走 sys.path，但用全局锁串行化。
     """
+    module_file = os.path.join(base_dir, module_name + ".py")
+    # OCR 批次七：裸名 fast path 必须校验 __file__ 归属——本项目有 13+ 个
+    # config.py（modules/sql/yuan/ 与 modules/sql/ 各一份等），先导入的目录
+    # 会赢下进程级裸名，后续目录的 lazy_module("config") 会静默拿到别家
+    # 模块。__file__ 不匹配时放弃 fast path，按本目录路径重新加载并覆盖裸名。
+    expected_file = os.path.normcase(os.path.abspath(module_file))
     cached = sys.modules.get(module_name)
     if cached is not None:
-        return cached
+        cached_file = os.path.normcase(
+            os.path.abspath(getattr(cached, "__file__", "") or ""))
+        if cached_file == expected_file:
+            return cached
 
-    module_file = os.path.join(base_dir, module_name + ".py")
     if os.path.isfile(module_file):
         with _IMPORT_LOCK:
             cached = sys.modules.get(module_name)
             if cached is not None:
-                return cached
+                cached_file = os.path.normcase(
+                    os.path.abspath(getattr(cached, "__file__", "") or ""))
+                if cached_file == expected_file:
+                    return cached
             spec = importlib.util.spec_from_file_location(module_name, module_file)
             if spec is None or spec.loader is None:
                 raise ImportError("无法为 {} 创建导入规格".format(module_file))

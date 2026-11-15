@@ -200,9 +200,12 @@ class LocalCopyChannel(PushChannel):
         except OSError as exc:
             return PushResult(False, self.name, "创建目录失败: {}".format(exc))
 
-        # cp -p 保留权限（本地 cp -p 同时保留 mode/mtime/atime）
+        # cp -p 保留权限（本地 cp -p 同时保留 mode/mtime/atime）。
+        # OCR 批次七：无条件带上 -p——原先「调用方已传 -p 则本侧返回 []」
+        # 再从用户列表里滤掉 -p，结果 argv 里一个 -p 都没有，
+        # 文档承诺的保留权限行为恰好在调用方主动要求时失效。
         dest_path = os.path.join(self.dest_dir, os.path.basename(local_path))
-        copy_flags = ["-p"] if "-p" not in self.copy_flags else []
+        copy_flags = ["-p"]
         copy_flags += [f for f in self.copy_flags if f != "-p"]
         cmd = ["cp", *copy_flags, local_path, dest_path]
         ok, _, err = run_command(cmd)

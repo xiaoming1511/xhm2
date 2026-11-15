@@ -54,6 +54,16 @@ class ConfigSchema:
         """
         errors: List[ValidationError] = []
 
+        # OCR 批次七：根必须是 mapping——YAML 根为标量/列表时，
+        # 后面的 `in` 成员检查与下标访问会抛 TypeError 或产出误导性错误。
+        if not isinstance(config, dict):
+            return [ValidationError(
+                path=path,
+                message="配置根节点必须是 mapping（dict）",
+                expected_type="dict",
+                actual_value=type(config).__name__,
+            )]
+
         # 验证必填字段
         for field_name, expected_type in self.required_fields.items():
             if field_name not in config:
@@ -81,10 +91,21 @@ class ConfigSchema:
                 ))
 
         # 验证嵌套 Schema
+        # OCR 批次七：先确认值确实是 mapping——标量/列表传下去会在
+        # schema.validate 内部抛 TypeError 或产出误导性错误。
         for field_name, schema in self.nested_schemas.items():
             if field_name in config:
                 nested_path = f"{path}.{field_name}" if path else field_name
-                errors.extend(schema.validate(config[field_name], nested_path))
+                nested_value = config[field_name]
+                if not isinstance(nested_value, dict):
+                    errors.append(ValidationError(
+                        path=nested_path,
+                        message=f"字段类型错误: {field_name} 应为 mapping",
+                        expected_type="dict",
+                        actual_value=type(nested_value).__name__,
+                    ))
+                    continue
+                errors.extend(schema.validate(nested_value, nested_path))
 
         return errors
 

@@ -88,8 +88,18 @@ def search_logs(
 
 
 def _process_search_result(host: str, ok: bool, out: str) -> Tuple[bool, str]:
-    """Print and return a single-host search result."""
-    if ok and out.strip() and out.strip() != "(无匹配)":
+    """Print and return a single-host search result.
+
+    OCR 批次七：ok=False（SSH 认证失败 / 超时 / 远端命令报错）必须如实报告，
+    不能与「日志里没有命中」混为一谈——运维会因此把搜索链路故障当成
+    "确实没有异常记录"。
+    """
+    if not ok:
+        detail = (out or "").strip()
+        safe_print("  [!] {} 搜索失败{}".format(
+            host, ": {}".format(detail[:200]) if detail else ""))
+        return ok, out
+    if out.strip() and out.strip() != "(无匹配)":
         count = len(out.strip().splitlines())
         safe_print("  [OK] {} 匹配 {} 行".format(host, count))
     else:

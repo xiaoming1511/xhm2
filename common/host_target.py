@@ -74,19 +74,35 @@ def resolve_host_target(token: str) -> Tuple[str, str]:
     inventory = get_raw_inventory()
     addr_map = inventory.get("hosts_addr_map") or {}
     hosts_by_group = inventory.get("hosts_by_group") or {}
+    all_hosts = inventory.get("hosts") or []
 
-    # 1) 主机别名：清单里就是这么写的
+    # 1) 主机别名：清单里就是这么写的。
+    #    OCR 批次七：addr_map 只收录显式写了 ansible_host= 的主机，
+    #    未写 ansible_host 的主机（主机名本身即地址，YAML 里常见 `web1:` 空值
+    #    写法）不在其中；这类主机名原先会落到 IP 解析分支并抛出误报的
+    #    ValueError——用 all_hosts 兜底，命中即原样返回。
     if text in addr_map:
         return text, addr_map[text]
+    if text in all_hosts:
+        return text, text
 
     # 2) 组名：只允许组内单台
     if text in hosts_by_group:
         return _single_group_host(text, hosts_by_group, addr_map)
 
-    # 3) IP / 短 IP / 范围：反查别名，保证 Ansible 能匹配
+    # 3) IP / 短 IP / 范围：反查别名，保证 Ansible 能匹配。
+    #    反查不到别名时，仅当该 IP 本身就是清单主机名（清单用 IP 命名主机
+    #    的场景）才允许直接返回；否则 Ansible 的 hosts pattern 匹配不到
+    #    任何主机，任务静默空跑（no hosts matched 且退出码为 0）。
     ip = _single_ip(text)
     alias = _alias_of_ip(ip, addr_map)
-    return (alias, ip) if alias else (ip, ip)
+    if alias:
+        return alias, ip
+    if ip in all_hosts:
+        return ip, ip
+    raise ValueError(
+        "无法解析 target {!r}：不是清单中的主机/组，解析出的 IP {!r} "
+        "也反查不到别名（继续执行将匹配不到任何主机）".format(text, ip))
 
 
 def normalize_host_token(token: str) -> str:

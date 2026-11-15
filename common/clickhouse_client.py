@@ -92,8 +92,11 @@ def build_ch_cmd(task: Dict[str, Any]) -> List[str]:
     """
     host = _resolve_conn_value(task, "host", "clickhouse",
                                "default_host", "localhost")
-    if not task.get("host"):
-        safe_print("[!] 警告: task 中未配置 host，使用默认值 {}".format(host))
+    # OCR 批次七：task 未写 host 而 framework.yaml 提供 default_host 是
+    # 正常用法（port/user 同样静默解析默认值），此时警告每轮刷屏，
+    # 会淹没真正的警告。仅当任务与配置都没有提供时才提示。
+    if not task.get("host") and not get_config("clickhouse.default_host"):
+        safe_print("[!] 警告: task 与 framework.yaml 均未配置 host，使用兜底 {}".format(host))
     port = _resolve_conn_value(task, "port", "clickhouse",
                                "default_port", 9000)
     user = _resolve_conn_value(task, "user", "clickhouse",

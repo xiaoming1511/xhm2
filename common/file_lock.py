@@ -112,10 +112,27 @@ def _lock_payload() -> str:
     return json.dumps({"pid": os.getpid(), "start": _proc_starttime(os.getpid())})
 
 
-def _remove_stale_lock(lock_file: str) -> None:
-    """清理残留锁文件（PID 已退出或文件损坏）。"""
+def _remove_stale_lock(lock_file: str) -> bool:
+    """原子接管残留锁文件。
+
+    OCR 批次七：原先直接 unlink，存在 check-then-act 竞态——两个进程同时
+    判定同一把锁陈旧时，A 先 unlink + 创建新锁，B 随后把 A 刚创建的新锁
+    当旧锁删掉再建自己的，双方同时持锁，互斥保证被打破。
+    改用 rename 原子抢占接管权：同一时刻只有一个进程能 rename 成功，
+    失败方（FileNotFoundError）说明旧锁已被换走，本轮放弃接管。
+
+    Returns:
+        True 表示本进程赢得接管权（旧锁已移走），False 表示输给了其他进程。
+    """
+    stale = "{}.stale.{}".format(lock_file, os.getpid())
+    try:
+        os.rename(lock_file, stale)
+    except OSError:
+        # 文件不存在（别人已接管）或其他 I/O 问题：一律放弃本轮接管
+        return False
     with contextlib.suppress(OSError):
-        os.remove(lock_file)
+        os.unlink(stale)
+    return True
 
 
 def _handle_existing_lock(lock_file: str, resource_desc: str) -> bool:
@@ -136,29 +153,35 @@ def _handle_existing_lock(lock_file: str, resource_desc: str) -> bool:
         with open(lock_file, "r", encoding="utf-8", errors="replace") as f:
             content = f.read().strip()
         if content.startswith("{"):
-            import json
             data = json.loads(content)
+            # OCR 批次七：锁内容必须是对象、pid/start 字段类型必须合法。
+            # int(None/浮点/非数字字符串) 抛 TypeError，data.get 在非对象
+            # 上抛 AttributeError，原先都不在 except 列表里，会带着异常
+            # 冒出 acquire_lock 崩掉调用方，而不是按损坏锁处理。
+            # start 存成字符串时 old_start != current_start 恒为真，
+            # 活锁会被误判成 PID 复用而接管——同样按损坏处理。
+            if not isinstance(data, dict):
+                raise ValueError("锁内容不是 JSON 对象")
             old_pid = int(data.get("pid", 0))
             old_start = data.get("start")
+            if old_start is not None and not isinstance(old_start, (int, float)):
+                raise ValueError("start 字段类型非法")
         else:
             old_pid = int(content)
-    except (ValueError, IOError):
+    except (ValueError, TypeError, AttributeError, IOError):
         safe_print("[i] 锁文件损坏，自动接管")
-        _remove_stale_lock(lock_file)
-        return True
+        return _remove_stale_lock(lock_file)
 
     if not old_pid or not pid_alive(old_pid):
         safe_print("[i] 发现残留锁文件（PID 已退出），自动接管")
-        _remove_stale_lock(lock_file)
-        return True
+        return _remove_stale_lock(lock_file)
 
     # 双校验：PID 存活且启动时间一致 → 真正占用；不一致 → PID 复用（陈旧）
     current_start = _proc_starttime(old_pid)
     if old_start is not None and current_start is not None:
         if old_start != current_start:
             safe_print("[i] 锁文件 PID {} 已被系统复用（启动时间不一致），自动接管".format(old_pid))
-            _remove_stale_lock(lock_file)
-            return True
+            return _remove_stale_lock(lock_file)
         safe_print("[!] {} 正在被进程 {} 占用，请等待其完成".format(resource_desc, old_pid))
         return False
 
@@ -202,23 +225,31 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]
     lock_file = os.path.join(
         lock_dir, "{}{}_{}.lock".format(lock_prefix, resource_name, digest))
 
-    # 检查残留锁文件
-    if os.path.exists(lock_file) and not _handle_existing_lock(lock_file, resource_path):
-        return None
+    # 检查残留锁 + 原子接管 + O_EXCL 创建。
+    # OCR 批次七：接管（rename）成功与创建之间存在窗口，另一进程可能同时
+    # 通过检查；O_EXCL 建锁失败（FileExistsError）说明对方抢先，重走检查。
+    # 最多 3 轮，仍失败则保守放弃——宁可拿不到锁也不能破坏互斥。
+    for _attempt in range(3):
+        if os.path.exists(lock_file) and not _handle_existing_lock(lock_file, resource_path):
+            return None
 
-    # 原子创建锁文件，避免 TOCTOU 竞态；0o600 防止其他用户读取 PID
-    try:
-        fd = os.open(lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            fd = os.open(lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            continue  # 另一进程抢先把锁建好，重新检查
+        except OSError as exc:
+            safe_print("[!] 无法创建锁文件: {}".format(exc))
+            return None
         try:
             os.write(fd, _lock_payload().encode("ascii"))
         finally:
             os.close(fd)
-    except OSError as exc:
-        safe_print("[!] 无法创建锁文件: {}".format(exc))
-        return None
 
-    atexit.register(release_lock, lock_file)
-    return lock_file
+        atexit.register(release_lock, lock_file)
+        return lock_file
+
+    safe_print("[!] 锁竞争激烈，多次接管失败，放弃获取（资源: {}）".format(resource_path))
+    return None
 
 
 def release_lock(lock_file: str) -> None:

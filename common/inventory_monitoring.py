@@ -106,7 +106,13 @@ def batch_probe_host(
 
     ok, output = utils.run_remote_command(host, command, inv_utils._resolve_user(user))
     result: Dict[str, Any] = {"ok": ok, "processes": {}, "listening": set()}
-    if not ok or not output:
+    if not ok:
+        return result
+    # OCR：SSH 成功但无任何可用输出（ss 与 netstat 都失败、shell 异常）
+    # 时 ok=True 会让调用方把「探测不到」当「未运行」，且不再回退逐项
+    # 探测——所有 nginx 主机被误判 inactive。无 marker 视为探测不可用。
+    if not output or (_MARK_PROC not in output and _MARK_PORT not in output):
+        result["ok"] = False
         return result
 
     section = "proc"
@@ -212,8 +218,14 @@ def build_layered_service_config(service: str, group_name: str, host_name: str) 
     from common import inventory_utils as inv_utils
 
     raw = inv_utils.get_raw_inventory()
-    group_cfg = raw.get("group_vars", {}).get(group_name) or _layered_group_cfg(
-        service, group_name)
+    # OCR：or 短路——raw 清单里有该组（jar/log/all 等常见组）时会跳过
+    # _layered_group_cfg，service 级默认（process_name/ports 等）被静默
+    # 跳过。先构建分层配置，再用 raw 组变量覆盖。
+    group_cfg = _layered_group_cfg(service, group_name)
+    raw_group = raw.get("group_vars", {}).get(group_name) or {}
+    if isinstance(raw_group, dict):
+        group_cfg = dict(group_cfg)
+        group_cfg.update(raw_group)
     host_cfg = raw.get("host_vars", {}).get(host_name) or {}
     ports = normalize_ports(group_cfg.get("ports") or group_cfg.get("port"))
     _merge_host_extra_ports(host_cfg, service, ports)
@@ -258,11 +270,19 @@ def validate_config(
     """Validate the legacy monitoring configuration shape."""
     from common import inventory_utils as inv_utils
 
-    cfg = config or inv_utils.get_monitoring_config()
-    jars = cfg.get("jar_clusters", {})
+    # OCR：config 显式传 {} 时 `config or ...` 会当作未提供、绕过校验；
+    # jar_clusters 显式 null / list / 条目非 dict 时 .values()/.get() 抛
+    # AttributeError 而非返回 False。统一守卫。
+    cfg = config if config is not None else inv_utils.get_monitoring_config()
+    jars = cfg.get("jar_clusters") if isinstance(cfg, dict) else None
+    if not isinstance(jars, dict):
+        return not strict
     if not jars and strict:
         return False
-    return all(isinstance(v.get("service_port_map"), dict) for v in jars.values())
+    return all(
+        isinstance(v, dict) and isinstance(v.get("service_port_map"), dict)
+        for v in jars.values()
+    )
 
 
 def _check_host_active(
@@ -351,6 +371,13 @@ def get_active_cluster_jar_hosts() -> List[str]:
     active_suffixes = detect_active_env_suffixes()
     if not active_suffixes:
         raise ValueError("未检测到活跃的 nginx 集群")
+    if len(active_suffixes) > 1:
+        # OCR：suffix 决定返回哪个 jar_<suffix> 主机列表——多环境同时
+        # 活跃时静默取第一个会让调用方操作错误集群且毫无信号。
+        # 至少显式告警；如有确定性依据（如配置指定），应在此扩展。
+        from common.utils import safe_print
+        safe_print("[!] 检测到多个活跃环境 {}，默认取第一个: {}"
+                   .format(",".join(active_suffixes), active_suffixes[0]))
 
     active_cluster = active_suffixes[0]
     raw = inv_utils.get_raw_inventory()

@@ -2,8 +2,10 @@
 # -*- coding: utf-8 -*-
 """JAR 回滚功能：备份列表、单文件恢复、批量回滚。
 
-[EXTENSION]: 新增回滚策略（如版本对比、逐批回滚）时扩展 _rollback_execute
-使用方式: 在 _rollback_execute 中新增回滚模式分支
+[EXTENSION]: 新增回滚策略（如版本对比、逐批回滚）时扩展 rollback_execute
+使用方式: 在 rollback_execute 中新增回滚模式分支
+（OCR 批次二十六：原两处写作 _rollback_execute，该函数在文件及整个仓库中
+并不存在，实际入口是 rollback_execute）
 """
 
 import os
@@ -40,6 +42,12 @@ def _list_backups(
     现只引用目录，模式在通过字符校验后保持未引用以便展开。
     """
     if timestamp_val and not re.match(r"^[0-9]{8,14}$", str(timestamp_val)):
+        # OCR 批次二十六：非法时间戳原先直接 return []，与「该主机确实没有
+        # 备份」不可区分——调用方只会打印「无可用备份」并以成功退出，用户
+        # 把 --timestamp 打错时不会排查参数问题。这里给出显式告警再返回。
+        safe_print(
+            "[!] 非法的时间戳参数: {}（应为 8-14 位数字，如 20240101120000）".format(
+                timestamp_val))
         return []
     pattern = "*.jar_2*" if not timestamp_val else "*.jar_{}*".format(timestamp_val)
     cmd = "ls -1 {}/{} 2>/dev/null".format(

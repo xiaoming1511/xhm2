@@ -333,6 +333,15 @@ def atomic_write_lines(path: str, lines: Sequence[str],
     target_dir = os.path.dirname(os.path.abspath(path))
     ensure_dir(target_dir)
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp_atomic_", dir=target_dir)
+    # OCR 批次二十六：mkstemp 固定以 0o600 建临时文件，os.replace 会把这个
+    # 权限带到目标文件——与 write_text/write_lines（遵循 umask，通常 0o644）
+    # 不一致，跨账号消费方会突然读不了。覆盖已有文件时沿用其权限，新建时
+    # 按 0o644；失败不影响写入流程。
+    with contextlib.suppress(OSError):
+        os.chmod(
+            tmp_path,
+            os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644,
+        )
     try:
         with os.fdopen(fd, "w", encoding=encoding or _output_encoding(),
                        newline="\n") as handle:
@@ -597,6 +606,16 @@ def run_command_streaming(
         return rc
     except KeyboardInterrupt:
         proc.terminate()
+        # OCR 批次二十六：中断路径原先 terminate 后立即返回——子进程若忽略
+        # SIGTERM 会变僵尸/继续运行，且读取循环被放弃导致 proc.stdout 管道
+        # fd 泄漏。给子进程有界宽限期，超时升级 kill，并关闭管道。
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        with contextlib.suppress(Exception):
+            proc.stdout.close()
         return 130
     finally:
         if timer is not None:

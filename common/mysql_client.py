@@ -47,7 +47,10 @@ def _safe_positional(value: Any, kind: str) -> str:
     if text.startswith("-"):
         raise ValidationError(
             "{} 不允许以 '-' 开头（会被当作命令行选项）: {}".format(kind, text))
-    if not _DB_IDENT_PATTERN.match(text):
+    if not _DB_IDENT_PATTERN.fullmatch(text):
+        # OCR 批次二十六：原来用 match，Python 正则的 $ 也匹配末尾换行之前，
+        # "db\n" 能通过校验。改用 fullmatch 后仅允许字母/数字/下划线/$，
+        # 不再把带换行的值传给 mysql 客户端。
         raise ValidationError(
             "{} 含非法字符（仅允许字母/数字/下划线/$）: {}".format(kind, text))
     return text
@@ -388,15 +391,22 @@ def _stream_output_to_file(proc: subprocess.Popen, out_f: BinaryIO, separator: s
         lines = pending.split(b"\n")
         pending = lines.pop()
         if lines and overflow_decoder is not None:
-            # 超长行终于换行：解码器里可能还压着 1~3 个"半个字符"的字节，
-            # 必须拼回该行首段，否则会丢字节
+            # OCR 批次二十六：超长行终于换行。原实现把解码器里压着的"半个
+            # 字符"字节（held）拼回 lines[0] 后，整行尾部又交给 decode_bytes
+            # 重新独立探测编码——同一物理行可能出现「前半段按 A 编码、尾部
+            # 按 B 编码」的拼接乱码（如头部 utf-8、尾部 gbk）。改用同一个
+            # 解码器收尾整行（final=True），再重置解码器，避免二次探测。
+            held = b""
             try:
                 held = overflow_decoder.getstate()[0]
             except Exception:
                 held = b""
+            first_text = overflow_decoder.decode(held + lines[0], final=True)
+            out_f.write(
+                (first_text.replace("\t", separator) + "\n").encode("utf-8"))
+            rows += 1
             overflow_decoder = None
-            if held:
-                lines[0] = held + lines[0]
+            lines = lines[1:]
         for line_bytes in lines:
             line = decode_bytes(line_bytes)
             out_f.write((line.replace("\t", separator) + "\n").encode("utf-8"))

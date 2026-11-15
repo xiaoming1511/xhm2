@@ -74,7 +74,9 @@ def lazy_get(spec: SpecTable, name: str) -> Any:
     return _read_config(section, key, default)
 
 
-def make_lazy_attrs(spec: SpecTable) -> Any:
+# OCR 批次二十八：返回值标注为 Callable[[str], Any]（PEP 562 标准签名），
+# 原来的 Any 会丢失全部静态检查能力，下游模块 config.py 的推断也随之退化。
+def make_lazy_attrs(spec: SpecTable) -> Callable[[str], Any]:
     """基于规范表构造模块级 ``__getattr__``（PEP 562）。
 
     Args:
@@ -98,7 +100,10 @@ def get_output_encoding() -> str:
     本地调试需要 UTF-8 时设 ``XHM_OUTPUT_ENCODING=utf-8``，或改
     framework.yaml 的 ``logging.output_encoding``。
     """
-    override = os.environ.get("XHM_OUTPUT_ENCODING")
+    override = (os.environ.get("XHM_OUTPUT_ENCODING") or "").strip()
     if override:
-        return override.strip()
-    return str(_fc_get("logging", "output_encoding", "gbk") or "gbk")
+        return override
+    # OCR 批次二十六：配置值可能是 None/空白/非字符串（YAML 误写成数字等），
+    # 原实现会把空串或 "123" 之类直接交给 open(encoding=...)，抛
+    # LookupError: unknown encoding。先 strip 再判空，兜底回 gbk。
+    return str(_fc_get("logging", "output_encoding", "gbk") or "").strip() or "gbk"

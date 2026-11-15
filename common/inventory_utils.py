@@ -75,7 +75,10 @@ DEFAULT_TEXT_ENCODINGS: Sequence[str] = _fc_enc()
 _raw_inventory_cache: Optional[Dict[str, Any]] = None
 _config_cache: Optional[Dict[str, Any]] = None
 _aliases_cache: Optional[Dict[str, List[str]]] = None
-_inventory_lock = threading.Lock()
+# OCR 批次二十八：改用 RLock——refresh_runtime_config 需在持锁状态下
+# 原子更新路径全局量并清缓存（clear_config_cache 会再次拿同一把锁），
+# 不可重入的 Lock 会自死锁。
+_inventory_lock = threading.RLock()
 
 
 def _set_inventory_paths(base_path: str) -> None:
@@ -118,13 +121,17 @@ def refresh_runtime_config() -> None:
     """Refresh inventory-related runtime configuration from the latest config."""
     global DEFAULT_USER, DEFAULT_SUBNET, DEFAULT_TEXT_ENCODINGS
 
-    _set_inventory_paths(_resolve_inventory_base())
-    DEFAULT_USER = _fc_ssh()
-    DEFAULT_SUBNET = os.getenv(
-        "DEFAULT_SUBNET", _fc_get("network", "default_subnet", "10.108.232."))
-    DEFAULT_TEXT_ENCODINGS = _fc_enc()
-    clear_config_cache()
-    _sync_utils_module()
+    # OCR 批次二十八：路径全局量、默认值与缓存失效必须在同一临界区内完成。
+    # 原实现路径全局量在锁外更新、clear_config_cache 在锁内重置，并发刷新
+    # 可能发布新路径却带着旧缓存，或旧缓存无限存活。
+    with _inventory_lock:
+        _set_inventory_paths(_resolve_inventory_base())
+        DEFAULT_USER = _fc_ssh()
+        DEFAULT_SUBNET = os.getenv(
+            "DEFAULT_SUBNET", _fc_get("network", "default_subnet", "10.108.232."))
+        DEFAULT_TEXT_ENCODINGS = _fc_enc()
+        clear_config_cache()
+        _sync_utils_module()
 
 
 def set_inventory_base(base_path: str) -> None:
@@ -323,7 +330,11 @@ def _load_role_apps(role_group_names: Sequence[str]) -> Dict[str, Dict[str, Any]
             if existing == port:
                 continue
             merged = list(existing) if isinstance(existing, list) else [existing]
-            if port not in merged:
+            # OCR 批次二十六：合并前过滤 None 端口——应用声明一次但未给 port
+            # （或 port: ~）时，merged 会带上 None 混入 service_port_map，
+            # 下游监控把它当成非法目标而不是忽略。
+            merged = [item for item in merged if item is not None]
+            if port is not None and port not in merged:
                 merged.append(port)
             apps[name] = merged
         role_apps[role_group] = apps
@@ -397,16 +408,22 @@ def _build_legacy_from_raw(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def get_monitoring_config() -> Dict[str, Any]:
-    """Return cached legacy monitoring config derived from inventory."""
-    global _config_cache
-    if _config_cache is not None:
-        return _config_cache
+    """Return cached legacy monitoring config derived from inventory.
 
-    raw = get_raw_inventory()
-    legacy = _build_legacy_from_raw(raw)
-    legacy["group_vars_log"] = raw.get("group_vars", {}).get("log", {}) or {}
-    _config_cache = legacy
-    return legacy
+    返回的是缓存的同一引用：调用方不得原地修改（OCR 批次二十八）。
+    """
+    global _config_cache
+    # OCR 批次二十八：缓存的读取与发布同样纳入 _inventory_lock，
+    # 并发首次构建时 double-check，避免重复构建或发布被刷新丢弃的旧值。
+    with _inventory_lock:
+        if _config_cache is not None:
+            return _config_cache
+
+        raw = get_raw_inventory()
+        legacy = _build_legacy_from_raw(raw)
+        legacy["group_vars_log"] = raw.get("group_vars", {}).get("log", {}) or {}
+        _config_cache = legacy
+        return _config_cache
 
 
 def clear_config_cache() -> None:
@@ -423,8 +440,9 @@ def is_valid_ip(ip: str) -> bool:
 
     评审 L4：原实现只用 ``int()`` 判断数值范围，``" 1"``、``"+5"``、``"010"``
     乃至全角数字都能通过，随后被当作 SSH 目标或网段后缀使用。
-    这里要求每段是**规范十进制**（无符号、无前导零、无空白），并优先用
-    ipaddress 标准库复核。
+    这里要求每段是**规范十进制**（无符号、无前导零、无空白）。
+    OCR 批次二十六：删除 docstring 中「优先用 ipaddress 标准库复核」的表述——
+    实现是纯手工校验，从未调用 ipaddress，避免夸大保证。
     """
     try:
         parts = str(ip).split(".")
@@ -524,7 +542,11 @@ def _resolve_ip_part(
     if re.match(r"^[^\[]+\[\d+:\d+\].*$", part):
         return [_resolve_host_ip(host, hosts_addr_map, hosts_by_group, host_vars)
                 for host in expand_host_pattern(part)]
-    if part.isdigit():
+    # OCR 批次二十六：part.isdigit() 会接受非 ASCII 数字（全角 "１２３"、
+    # 阿拉伯-印度数字等），被直接拼到 base 上生成畸形目标（如
+    # 10.108.232.１２３），绕过 is_valid_ip 刻意设置的 ASCII/前导零防线。
+    # 这里同样要求 ASCII 数字。
+    if part.isascii() and part.isdigit():
         return ["{}{}".format(base, part)]
     if "." in part and is_valid_ip(part):
         return [part]

@@ -104,7 +104,9 @@ def _as_bool(value: Any) -> bool:
     return bool(value)
 
 
-def _build_role_jars_map(raw_inventory: Dict[str, Any]) -> Dict[str, List[str]]:
+# OCR 批次二十八：raw_inventory 参数从未被读取（映射纯由 discover_role_group_names
+# 与 group_vars 文件构建），删除误导性签名参数。
+def _build_role_jars_map() -> Dict[str, List[str]]:
     """构建角色组 → JAR 列表映射（角色组名由 group_vars 目录发现）。
 
     与 ``inventory_utils.discover_role_group_names`` 共用同一份发现逻辑，
@@ -186,19 +188,22 @@ def _match_jar_hosts(jar_name: str, role_jars: Dict[str, List[str]],
     return _dedupe(matched)
 
 
-def _build_jar_hosts_map(
+# OCR 批次二十八：提升为公开 API——入口模块 beifen.py 需调用本函数，
+# 原下划线私有命名使拆分模块边界依赖非公开接口，重构时易被误改。
+def build_jar_hosts_map(
     target_ips: List[str],
     local_jars: List[str],
     raw_inventory: Dict[str, Any],
 ) -> Dict[str, List[str]]:
-    """构建 JAR 文件名 → 目标主机 IP 列表的路由映射。"""
+    """构建 JAR 文件名 → 目标主机 IP 列表的路由映射（beifen.py 入口调用）。"""
     target_set = set(target_ips)
     host_vars = raw_inventory.get("host_vars", {}) or {}
-    hosts_addr_map = raw_inventory.get("hosts_addr_map", {}) or {}
+    # OCR 批次二十八：删除此处对 hosts_addr_map 的首次赋值——下一行
+    # _get_scope_hostnames 会用同一个键重新计算并覆盖，首次赋值是死代码。
     emergency_jars = _get_emergency_jars(raw_inventory)
 
     scope_hostnames, hosts_addr_map = _get_scope_hostnames(target_ips, raw_inventory)
-    role_jars = _build_role_jars_map(raw_inventory)
+    role_jars = _build_role_jars_map()
     aliases_lookup = load_ansible_aliases()
     role_hosts = _build_role_host_map(role_jars, aliases_lookup, hosts_addr_map,
                                        scope_hostnames, target_set)
@@ -236,16 +241,24 @@ def _check_ssh_batch(host_ips: List[str], remote_user: str) -> Dict[str, bool]:
     reachable: Dict[str, bool] = {}
     safe_print("\n--- 检查 SSH 连通性 ---")
     with ThreadPoolExecutor(max_workers=_get_parallel_max_workers()) as executor:
-        futures = [executor.submit(_check_single_ssh, ip, remote_user) for ip in host_ips]
+        # OCR 批次二十六：future 异常时原先只记日志，失败的 host 身份丢失，
+        # reachable 表里没有这台主机。把 future 映射到 IP，异常路径同样
+        # 记 reachable[host_ip] = False，保证该主机仍被统计。
+        futures = {
+            executor.submit(_check_single_ssh, ip, remote_user): ip
+            for ip in host_ips
+        }
         for future in as_completed(futures):
+            host_ip = futures[future]
             try:
-                host_ip, ok = future.result()
+                _host_ip, ok = future.result()
                 reachable[host_ip] = ok
                 safe_print("  [{}] {} SSH 连接{}".format(
                     "OK" if ok else "!!", host_ip, "成功" if ok else "失败，跳过"
                 ))
             except Exception as exc:
-                safe_print("[!] SSH 检查异常: {}".format(exc))
+                reachable[host_ip] = False
+                safe_print("[!] {} SSH 检查异常: {}".format(host_ip, exc))
     return reachable
 
 
@@ -293,6 +306,10 @@ def _deploy_single_to_host(
     timestamp: str,
 ) -> Tuple[str, str, Optional[str]]:
     """向单台主机部署一个 JAR。返回 (状态, JAR名, 错误信息)."""
+    # OCR 批次二十六：记录是否已完成备份——上传中途抛异常（scp 包装器异常、
+    # 部分写入后崩溃）时，原实现的宽 except 直接返回 FAIL，不会尝试
+    # _restore_from_backup，远端 JAR 可能已被截断/损坏且无恢复提示。
+    backup_state: Optional[str] = None
     try:
         result = process_backup_and_md5_check(
             host_ip, remote_dir, jar_name, local_path, remote_user, timestamp)
@@ -300,26 +317,42 @@ def _deploy_single_to_host(
             return ("FAIL", jar_name, "处理失败")
         if result == "SKIP":
             return ("SKIP", jar_name, None)
+        if result == "BACKUP_DONE":
+            backup_state = result
         ok, err = deploy_jar_to_remote(host_ip, remote_dir, local_path, jar_name, remote_user)
         if ok:
             return ("OK", jar_name, None)
         # 评审 P1-10：上传失败自动回滚（仅在确实备份过的情况下）
         note = ""
-        if result == "BACKUP_DONE":
-            remote_file_path = remote_dir.rstrip("/") + "/" + jar_name
-            backup_file = remote_file_path + "_" + timestamp
-            restored = _restore_from_backup(
-                host_ip, backup_file, remote_file_path, remote_user)
-            if restored == "OK":
-                note = "；已回滚到备份版本"
-            elif restored == "NO_BACKUP":
-                note = "；备份文件不存在，目标文件可能已被写坏，需人工核对"
-            else:
-                note = ("；备份存在但回滚失败（磁盘满/权限/只读挂载），"
-                        "jar 可能处于损坏状态，需立即人工处理")
+        if backup_state == "BACKUP_DONE":
+            note = _restore_after_failed_upload(
+                host_ip, remote_dir, jar_name, timestamp, remote_user)
         return ("FAIL", jar_name, (err or "") + note)
     except Exception as exc:
-        return ("FAIL", jar_name, str(exc))
+        # OCR 批次二十六：异常路径同样尝试回滚，避免留下损坏的远端 JAR
+        # 且无任何恢复尝试提示。
+        note = ""
+        if backup_state == "BACKUP_DONE":
+            note = _restore_after_failed_upload(
+                host_ip, remote_dir, jar_name, timestamp, remote_user)
+        return ("FAIL", jar_name, str(exc) + note)
+
+
+def _restore_after_failed_upload(
+    host_ip: str, remote_dir: str, jar_name: str,
+    timestamp: str, remote_user: str,
+) -> str:
+    """上传失败/异常后尝试从备份恢复，返回附加到错误信息的提示。"""
+    remote_file_path = remote_dir.rstrip("/") + "/" + jar_name
+    backup_file = remote_file_path + "_" + timestamp
+    restored = _restore_from_backup(
+        host_ip, backup_file, remote_file_path, remote_user)
+    if restored == "OK":
+        return "；已回滚到备份版本"
+    if restored == "NO_BACKUP":
+        return "；备份文件不存在，目标文件可能已被写坏，需人工核对"
+    return ("；备份存在但回滚失败（磁盘满/权限/只读挂载），"
+            "jar 可能处于损坏状态，需立即人工处理")
 
 
 def _count_result(status: str, msg: str, jar_name: str, host_ip: str,
@@ -344,7 +377,10 @@ def _deploy_single_jar_distribution(
     local_path = os.path.join(update_dir, jar_name)
     if not os.path.exists(local_path):
         safe_print("[!] 本地文件不存在: {}".format(jar_name))
-        return 0, 0, 1
+        # OCR 批次二十六：本地 JAR 缺失原先只计 1 次失败，但该 JAR 可能
+        # 目标多台主机，汇总严重少报；与「全部主机不可达」分支返回
+        # len(host_ips) 的口径保持一致，让总数反映每台未更新主机。
+        return 0, 0, len(host_ips)
 
     safe_print("\n--- 部署: {} ---".format(jar_name))
     # 评审：不可达主机此前被静默剔除出统计——JAR 目标 A、B 而 B 宕机时，
@@ -401,7 +437,11 @@ def deploy_by_jar(
     success_count = skip_count = fail_count = 0
 
     jar_group_vars = raw_inventory.get("group_vars", {}).get("jar", {}) or {}
-    remote_target_dir = jar_group_vars.get("deploy_base", _get_default_deploy_base())
+    # OCR 批次二十八：dict.get 的默认值是急切求值的——配置了 deploy_base 时
+    # _get_default_deploy_base()（内含 modules.deploy.config 惰性导入）也会
+    # 每次调用执行，违背其脚本模式/循环导入安全的惰性意图。改为按键存在性分支。
+    remote_target_dir = (jar_group_vars["deploy_base"] if "deploy_base" in jar_group_vars
+                         else _get_default_deploy_base())
 
     all_hosts = sorted({ip for ips in jar_hosts_map.values() for ip in ips})
     if dry_run:

@@ -37,6 +37,9 @@ def validate_path_whitelist(path: str, allowed_dirs: List[str], label: str = "")
     # realpath 规范化：解析 ..、符号链接、重复分隔符
     real_path = os.path.realpath(path)
     real_parent = os.path.dirname(real_path)
+    # OCR 批次二十六：parent_with_sep 与循环变量无关，属循环不变量，
+    # 每轮重复 rstrip + 拼接纯属浪费，提到循环外只算一次。
+    parent_with_sep = real_parent.rstrip(os.sep) + os.sep
 
     for allowed in allowed_dirs:
         # OCR：空白/非字符串条目让 realpath("") 退化为 CWD，等于放开整个
@@ -46,7 +49,6 @@ def validate_path_whitelist(path: str, allowed_dirs: List[str], label: str = "")
         real_allowed = os.path.realpath(allowed)
         # 确保以路径分隔符结尾，避免 /projects/cnf/resp 匹配到 /projects/cnf/respXXX
         allowed_prefix = real_allowed.rstrip(os.sep) + os.sep
-        parent_with_sep = real_parent.rstrip(os.sep) + os.sep
         # 父目录本身等于白名单目录，或位于白名单目录下
         if real_parent == real_allowed or parent_with_sep.startswith(allowed_prefix):
             return True

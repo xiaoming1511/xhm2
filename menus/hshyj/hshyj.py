@@ -55,10 +55,26 @@ def _load_config() -> List[dict]:
         safe_print(f"\033[33m警告：配置文件 {CONFIG_FILE} 不存在，将使用空配置。\033[0m")
         return []
     try:
-        return json.loads(utils.read_text_auto(CONFIG_FILE))
+        data = json.loads(utils.read_text_auto(CONFIG_FILE))
     except Exception as e:
         safe_print(f"\033[33m读取配置文件失败：{e}\033[0m")
         return []
+    # OCR 批次二十六：配置内容原先不做类型/结构校验就返回给 build_menus()，
+    # 那里直接 for it in switch_items 并访问 it['code'] 等，配置文件是对象
+    # （dict）或元素缺字段时抛 TypeError/KeyError 直接打到菜单主循环。
+    # 此处校验为 list 且每项含 key/code/title，非法项告警并丢弃。
+    if not isinstance(data, list):
+        safe_print(
+            f"\033[33m配置格式错误：期望数组，实际为 {type(data).__name__}，已忽略。\033[0m")
+        return []
+    required = ("key", "code", "title")
+    valid: List[dict] = []
+    for it in data:
+        if isinstance(it, dict) and all(k in it for k in required):
+            valid.append(it)
+        else:
+            safe_print(f"\033[33m配置项格式错误（缺少 key/code/title），已跳过：{it}\033[0m")
+    return valid
 
 
 def _run_python_file(py_path: str, *args) -> None:
@@ -68,7 +84,11 @@ def _run_python_file(py_path: str, *args) -> None:
         raise FileOperationError("目标脚本不存在", path=py_path)
     cmd = [sys.executable, py_path] + [str(x) for x in args]
     safe_print(f"\033[36m$ {' '.join(cmd)}\033[0m")
-    utils.run_foreground_command(cmd, check=False)
+    # OCR 批次二十六：子进程退出码原先被丢弃（check=False 且忽略返回值），
+    # 脚本失败时菜单静默回到循环，用户误以为修改/刷新成功。至少提示失败。
+    rc = utils.run_foreground_command(cmd, check=False)
+    if rc != 0:
+        safe_print(f"\033[31m命令执行失败，returncode={rc}\033[0m")
 
 
 def _make_py_runner(py_path: str, *prefix_args) -> Callable:
@@ -101,10 +121,17 @@ def _ask_redis_node() -> Optional[Tuple[str]]:
         选中节点的 ip_num 参数元组，取消返回 None。
     """
     safe_print("\n请选择目标 Redis 节点：")
+    if not REDIS_NODE_LABELS:
+        safe_print("\033[33m未配置任何 Redis 节点，操作取消。\033[0m")
+        return None
     for seq in sorted(REDIS_NODE_LABELS.keys()):
         safe_print("  {0}. {1}".format(seq, REDIS_NODE_LABELS[seq]))
+    # OCR 批次二十六：默认值原先硬编码 "1"，节点标签已配置化，若配置键
+    # 不是 "1"/"2"/"3"，直接回车会命中不存在的键并静默取消。默认值改取
+    # 当前可用键中的第一个。
+    first_key = sorted(REDIS_NODE_LABELS.keys())[0]
     try:
-        choice = tui.ask_str("请输入编号", default="1", required=True).strip()
+        choice = tui.ask_str("请输入编号", default=first_key, required=True).strip()
     except (EOFError, KeyboardInterrupt):
         return None
 
@@ -159,7 +186,7 @@ def build_menus() -> List[MenuItem]:
         item.args_provider = _make_update_provider()
         update_menu.append(item)
 
-        """Redis 刷新项：prefix_args 仅传 cache_key，节点选择通过 args_provider 交互获取"""
+        # OCR 批次二十八：原为裸字符串表达式（求值后被丢弃的死代码），改为注释
         redis_item = MenuItem(
             key=str(it["key"]),
             title=f"[{it['code']}] {it['title']}",

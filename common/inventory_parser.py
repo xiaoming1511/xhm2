@@ -8,10 +8,13 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import yaml
 
 HostGroups = Dict[str, List[Dict[str, str]]]
 
@@ -150,6 +153,11 @@ def resolve_inventory_groups(
         stack = stack or []
         if group in stack:
             return []
+        # OCR 批次二十六：resolve_group 原先无记忆化，菱形/深层嵌套 children
+        # 图中同一子树会随路径数被重复解析与去重（工作量随深度指数增长）。
+        # 每个子分组只解析一次并复用结果，保持线性复杂度。
+        if group in _memo:
+            return _memo[group]
         resolved = list(direct_groups.get(group, []))
         for child in child_groups.get(group, []):
             resolved.extend(resolve_group(child, [*stack, group]))
@@ -158,7 +166,10 @@ def resolve_inventory_groups(
             name = item.get("name", "")
             ip = hosts_addr_map.get(name, item.get("ansible_host", name))
             normalized.append({"name": name, "ansible_host": ip})
-        return dedupe_hosts(normalized)
+        result = dedupe_hosts(normalized)
+        _memo[group] = result
+        return result
+    _memo: Dict[str, List[Dict[str, str]]] = {}
 
     group_names = sorted(set(direct_groups.keys()) | set(child_groups.keys()))
     return {group: resolve_group(group) for group in group_names}
@@ -256,6 +267,10 @@ def read_inventory_sections_yaml(
 
 def _as_bool(value: Any) -> bool:
     """把 YAML 的 true/false/"false"/0 统一转成布尔值。"""
+    # OCR 批次二十六：显式处理 None——str(None) 是 "None"，不在 falsy 元组里，
+    # 会导致 YAML 中 `enabled:`（null）被误判为启用。null 与空值口径保持一致。
+    if value is None:
+        return False
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() not in ("false", "0", "no", "off", "")
@@ -322,16 +337,26 @@ def load_inventory_file(
         else:
             direct, children, addr_map = read_inventory_sections(file_path)
         hosts_by_group = resolve_inventory_groups(direct, children, addr_map)
-    except Exception as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        # OCR 批次二十八：只把预期失败（文件 IO / range 展开 / YAML 语法）
+        # 降级为空清单；resolve_inventory_groups 里的 TypeError/AttributeError
+        # 等程序错误不再被吞掉。且无论调用方是否传 warn 都会留痕。
+        message = "[!] Ansible 清单读取失败 ({}): {}".format(file_path, exc)
         if warn:
-            warn("[!] Ansible 清单读取失败 ({}): {}".format(file_path, exc))
+            warn(message)
+        else:
+            logging.warning(message)
         return {}, [], {}
 
     all_hosts: List[str] = []
+    # OCR 批次二十六：原实现用列表线性扫描去重，O(n²)；范围展开最多可达
+    # _MAX_EXPAND_HOSTS 个主机，坏清单下是数亿次字符串比较。改用 set 做成员判断。
+    seen_hosts = set()
     for hosts in hosts_by_group.values():
         for item in hosts:
             name = item.get("name")
-            if name and name not in all_hosts:
+            if name and name not in seen_hosts:
+                seen_hosts.add(name)
                 all_hosts.append(name)
     return hosts_by_group, all_hosts, addr_map
 

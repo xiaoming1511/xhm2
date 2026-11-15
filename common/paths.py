@@ -52,7 +52,17 @@ def _config_get(section: str, key: str, default: str) -> str:
     try:
         from common.framework_config import get
         value = str(get(section, key, default) or "").strip()
-    except Exception:
+    except ImportError:
+        # OCR 批次二十六：配置层尚未就绪属正常场景，静默回退默认值。
+        return default
+    except Exception as exc:
+        # OCR 批次二十六：原来 except Exception 全量吞掉（包括
+        # ConfigParseError 与配置加载器的内部 bug），framework.yaml 损坏时
+        # 所有路径消费方毫无痕迹地落到默认值。收窄预期异常，其余必须留痕。
+        import logging
+        logging.getLogger(__name__).warning(
+            "读取配置 %s.%s 失败，回退默认值 %s: %s", section, key, default, exc
+        )
         return default
     return value or default
 
@@ -105,7 +115,13 @@ def get_module_script_path(*parts: str) -> str:
 
 def with_pythonpath(env: Optional[dict] = None) -> dict:
     """构造含项目根 PYTHONPATH 的子进程环境变量。"""
-    merged = dict(os.environ if env is None else env)
+    # OCR 批次二十六：原实现把 env 当作整个子进程环境使用，调用方传入部分
+    # 字典（如 with_pythonpath({"XHM_DEBUG": "1"})）会丢失 PATH/HOME 等系统
+    # 变量，导致 Ansible/ssh 子进程莫名失败。改为以 os.environ 为底、叠加
+    # 调用方字典。
+    merged = dict(os.environ)
+    if env is not None:
+        merged.update(env)
     current = merged.get("PYTHONPATH", "")
     paths = [get_package_root()]
     if current:

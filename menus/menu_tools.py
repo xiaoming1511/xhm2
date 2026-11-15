@@ -26,11 +26,13 @@ safe_print = utils.safe_print
 # 常量与样式
 # ============================================================
 
-GREEN = "\033[32m"
-YELLOW = "\033[33m"
-CYAN = "\033[36m"
-RESET = "\033[0m"
-BOLD = "\033[1m"
+# OCR 批次二十八：颜色常量统一从 common.terminal_ui 导入，消除两处重复
+# 定义带来的颜色漂移风险（与下方函数别名同属「复用 terminal_ui」策略）。
+GREEN = tui.GREEN
+YELLOW = tui.YELLOW
+CYAN = tui.CYAN
+RESET = tui.RESET
+BOLD = tui.BOLD
 COLUMN_GAP = 2
 
 # 复用 terminal_ui 的核心函数（避免重复定义）
@@ -125,7 +127,24 @@ def build_menu(defs: Sequence[Dict[str, Any]]) -> List[MenuItem]:
         task_def = d.get("task")
         task = parse_task(task_def) if task_def else None
 
-        items.append(MenuItem(key=key, title=title, hint=hint, task=task, submenu=submenu))
+        # OCR 批次二十六：build_menu 原先只透传 key/title/hint/task/submenu，
+        # 字典定义里的 handler / args_provider 会被静默丢弃，此类条目一律
+        # 变成「未配置 task 或 handler」。文档承诺的 Handler 模式由此才真正
+        # 可从配置触达。
+        handler = d.get("handler")
+        args_provider = d.get("args_provider")
+
+        items.append(
+            MenuItem(
+                key=key,
+                title=title,
+                hint=hint,
+                task=task,
+                submenu=submenu,
+                handler=handler,
+                args_provider=args_provider,
+            )
+        )
     return items
 
 
@@ -402,11 +421,23 @@ def list_menu_json(items: List[MenuItem]) -> List[Dict[str, Any]]:
             "hint": item.hint,
         }
         if item.task:
+            # OCR 批次二十六：--list/--json 输出原先只导出 type/script/cmd，
+            # fixed_args/prompts/confirm/check/cwd 全部丢失，handler 型条目
+            # 退化为 key/title/hint 且看不出是可调用项。补齐其余 task 字段
+            # 并标记 handler 条目，使导出结构与真实配置一致。
             entry["task"] = {
                 "type": item.task.ttype,
                 "script": item.task.script,
                 "cmd": item.task.cmd,
+                "fixed_args": item.task.fixed_args,
+                "prompts": [vars(p) for p in item.task.prompts],
+                "confirm": item.task.confirm,
+                "check": item.task.check,
+                "cwd": item.task.cwd,
             }
+        if item.handler is not None:
+            entry["handler"] = True
+            entry["args_provider"] = item.args_provider is not None
         if item.submenu:
             entry["submenu"] = list_menu_json(item.submenu)
         result.append(entry)

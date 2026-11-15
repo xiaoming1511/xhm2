@@ -70,7 +70,8 @@ def batch_probe_host(
         host: 目标主机
         exact_names: 用 ``pgrep -x`` 精确匹配（comm）的进程名
         fuzzy_names: 用 ``pgrep -f`` 匹配完整命令行的进程名
-        ports: 需要判断监听状态的端口列表
+        ports: 需要判断监听状态的端口列表；给定时 ``listening`` 只保留
+            这些端口（空/None 时返回全部监听端口，行为兼容）
         user: SSH 用户
 
     Returns:
@@ -82,7 +83,10 @@ def batch_probe_host(
     utils = inv_utils._lazy_import_utils()
     exact_names = [n for n in (exact_names or []) if n]
     fuzzy_names = [n for n in (fuzzy_names or []) if n]
-    ports = [int(p) for p in (ports or [])]
+    # OCR 批次二十八：ports 原先只在函数内规范化却从未参与后续逻辑（纯死工
+    # 作），docstring 又暗示会按端口过滤，误导调用方。现按文档语义真正生效：
+    # 非空时把解析出的 listening 收窄到请求端口；空/None 保持全量快照不变。
+    requested_ports = {int(p) for p in (ports or [])}
 
     def _quote_all(names: List[str]) -> str:
         return " ".join(shlex.quote(n) for n in names)
@@ -134,6 +138,8 @@ def batch_probe_host(
             match = _PORT_RE.search(line)
             if match:
                 result["listening"].add(int(match.group(1)))
+    if requested_ports:
+        result["listening"] &= requested_ports
     return result
 
 
@@ -152,6 +158,10 @@ def check_remote_port(
     utils = inv_utils._lazy_import_utils()
     if port is None:
         return False
+    # OCR 批次二十六：port 注解只是 Optional[int]，若调用方传入未校验的
+    # YAML 字符串，shell 元字符会被拼进远端命令在目标主机执行。先强制转
+    # int 复核（非法值抛 ValueError 中止），再拼命令。
+    port = int(port)
     resolved_user = inv_utils._resolve_user(user)
     ok, out = utils.run_remote_command(
         host,

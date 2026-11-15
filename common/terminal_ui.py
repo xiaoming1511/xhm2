@@ -67,24 +67,36 @@ def truncate_to_width(text: str, max_w: int, ellipsis: str = "...") -> str:
         return text
 
     ell_w = display_width(ellipsis)
+    # OCR 批次二十六：截断循环原先逐字符调用 display_width(ch)，而 ANSI 转义
+    # 序列（如 \x1b[32m）是多字符，单字符上 strip_ansi 无法匹配，\x1b 被计宽 1，
+    # 导致含颜色码文本被过早截断、截断点可能落在转义序列中间残留半个颜色码。
+    # 改为先按「完整 ANSI 序列或单字符」分词：序列整体透传不占宽度，可见字符
+    # 与入口判断（display_width 用 strip_ansi）口径一致。
+    tokens = re.findall(ANSI_RE.pattern + "|.", text, flags=re.DOTALL)
     if ell_w >= max_w:
         out = []
         cur = 0
-        for ch in text:
-            ch_w = display_width(ch)
+        for token in tokens:
+            if ANSI_RE.fullmatch(token):
+                out.append(token)
+                continue
+            ch_w = display_width(token)
             if cur + ch_w > max_w:
                 break
-            out.append(ch)
+            out.append(token)
             cur += ch_w
         return "".join(out)
 
     out = []
     cur = 0
-    for ch in text:
-        ch_w = display_width(ch)
+    for token in tokens:
+        if ANSI_RE.fullmatch(token):
+            out.append(token)
+            continue
+        ch_w = display_width(token)
         if cur + ch_w + ell_w > max_w:
             break
-        out.append(ch)
+        out.append(token)
         cur += ch_w
     return "".join(out) + ellipsis
 

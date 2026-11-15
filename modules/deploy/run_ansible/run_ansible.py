@@ -43,18 +43,28 @@ def _get_playbook_path() -> str:
 
 
 def get_inventory_data():
-    """ 通过 ansible-inventory 获取资产全量 JSON 数据 """
+    """ 通过 ansible-inventory 获取资产全量 JSON 数据
+
+    OCR 批次二十六：资产获取失败时原先统一 return {} 且 ansible-inventory
+    非 0 不报错——上游拿到空 inventory 后继续执行，parse_ip_input 退化成
+    原样返回输入（-l 传未解析值）、「未在变量中检测到 JAR 包定义」等把
+    真实失败伪装成「资产里没配置」。现在失败直接抛 ValidationError，
+    由 safe_main 统一报错中止。
+    """
     try:
         # 显式 -i + 固定可执行名：多版本 ansible 共存时避免版本漂移与 cwd 差异
         from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
         cmd = [get_ansible_bin("inventory"), "-i", get_inventory_file(), "--list"]
-        success, stdout, _stderr = utils.run_command(
+        success, stdout, stderr = utils.run_command(
             cmd, timeout=30, env=get_ansible_env())
         if success:
             return json.loads(stdout)
+        raise utils.ValidationError(
+            "ansible-inventory 执行失败: {}".format(stderr or "无输出"))
+    except utils.ValidationError:
+        raise
     except Exception as e:
-        safe_print("[!] 获取 Ansible 资产数据失败: {}".format(e))
-    return {}
+        raise utils.ValidationError("获取 Ansible 资产数据失败: {}".format(e)) from e
 
 
 def _build_ip_alias_map(hostvars) -> dict:
@@ -267,7 +277,10 @@ def _get_user_choice() -> Optional[str]:
     safe_print("1. 启动 (start) | 2. 停止 (stop) | 3. 状态 (status) | 4. 退出")
     choice = input("请选择 (1-4): ").strip()
     if choice == '4':
-        return None
+        # OCR 批次二十六：退出改用明确的 "quit" 哨兵，与「非法输入返回
+        # None」区分开——原先 None 既代表退出又代表输错（如输入 "5"），
+        # 调用方按 None 判退出会导致输错一个字符就静默退出程序。
+        return "quit"
     return {'1': 'start', '2': 'stop', '3': 'status'}.get(choice)
 
 
@@ -384,9 +397,11 @@ def _run_interactive_mode(inv_data):
     while True:
         try:
             action = _get_user_choice()
-            if action is None:
+            if action == "quit":
                 break
-            if not action:
+            if action is None:
+                # OCR 批次二十六：非法输入重新提示，不再静默退出
+                safe_print("\n[!] 无效选择，请输入 1-4")
                 continue
 
             safe_print("\n[当前操作]: {}".format(action.upper()))
@@ -441,7 +456,13 @@ def main():
 
     inv_data = get_inventory_data()
 
-    if args.batch and args.action and args.target:
+    if args.batch:
+        # OCR 批次二十六：带 --batch 但缺 --action/--target 时原先会落进
+        # 交互模式，非 TTY 环境（CI/cron）拿到的是误导性的「需要终端」
+        # 错误。显式校验，直接给出参数缺失报错。
+        if not (args.action and args.target):
+            raise utils.ValidationError(
+                "--batch 模式必须同时提供 --action 和 --target")
         _run_batch_mode(args, inv_data, fmt)
     else:
         _run_interactive_mode(inv_data)

@@ -218,7 +218,13 @@ class LocalCopyChannel(PushChannel):
             try:
                 os.chmod(dest_path, mode)
             except OSError as exc:
-                return PushResult(False, self.name, "设置目标文件权限失败: {}".format(exc))
+                # OCR 批次二十六：文件已成功复制，仅权限未生效——原先返回
+                # 失败会让调用方误判为未投递而重推/误报目标状态。改为成功
+                # 但在消息中带上 chmod 失败详情。
+                return PushResult(
+                    True, self.name,
+                    "{} (chmod 失败: {})".format(dest_path, exc),
+                )
 
         return PushResult(True, self.name, dest_path)
 
@@ -349,14 +355,28 @@ class PushManager:
         log_file: Optional[str] = None,
     ) -> None:
         """Register initial channels and an optional audit log file."""
-        self._channels: List[PushChannel] = list(channels) if channels else []
+        self._channels: List[PushChannel] = []
         self.log_file = log_file
-        self._index: dict = {c.name: c for c in self._channels}
+        self._index: dict = {}
+        for channel in (channels or []):
+            self.add_channel(channel)
 
     # -- 渠道管理 --
 
     def add_channel(self, channel: PushChannel) -> "PushManager":
-        """注册渠道（支持链式调用）"""
+        """注册渠道（支持链式调用）。
+
+        OCR 批次二十六：渠道名重复时原先静默覆盖 ``_index``（同名渠道只剩
+        最后一个能被 push_to 命中，而 _channels/push_all/list_channels 仍保留
+        两份，行为不一致且重复投递）。现在拒绝重复注册并告警，保持
+        _channels 与 _index 一致。
+        """
+        for existing in self._channels:
+            if existing.name == channel.name:
+                safe_print(
+                    "[!] [push] 渠道名重复，拒绝注册: {}（如需同渠道多个目标，"
+                    "请为渠道实现不同 name）".format(channel.name))
+                return self
         self._channels.append(channel)
         self._index[channel.name] = channel
         return self

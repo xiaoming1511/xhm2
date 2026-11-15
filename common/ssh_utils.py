@@ -16,6 +16,10 @@ from common.utils import run_command, safe_print
 
 # 默认 SSH 用户
 DEFAULT_USER = get_ssh_user()
+# OCR 批次二十八：DEFAULT_USER 现由 _resolve_user 真实消费（原来只写不读，
+# refresh_runtime_config 是空操作）。外部模块如需跟随配置刷新，应访问
+# ``ssh_utils.DEFAULT_USER`` 属性——``from ... import DEFAULT_USER`` 拿到的
+# 是导入时刻的快照，刷新不会传播。
 
 # OpenSSH >= 7.6 才支持 StrictHostKeyChecking=accept-new（安全评审 M1）
 _SSH_ACCEPT_NEW: Optional[bool] = None
@@ -41,14 +45,23 @@ def _ssh_supports_accept_new() -> bool:
         text = "{} {}".format(out, err)
         # 兼容 "OpenSSH_8.9p1" 与 Windows "OpenSSH_for_Windows_8.1p1" 格式
         m = re.search(r"OpenSSH(?:_[A-Za-z]+)*_(\d+)\.(\d+)", text)
-        _SSH_ACCEPT_NEW = bool(m) and (int(m.group(1)), int(m.group(2))) >= (7, 6)
-        if not _SSH_ACCEPT_NEW:
+        if not m:
+            # OCR 批次二十六：区分「探测失败」与「版本过旧」。ssh 缺失/异常时
+            # 原实现也提示「版本低于 7.6，请运行 ssh-keyscan」，误导运维排查方向。
             safe_print(
-                "[!] SSH 版本低于 7.6（不支持 StrictHostKeyChecking=accept-new），"
-                "已启用严格校验（yes）。请先预置 known_hosts："
-                "ssh-keyscan -H <host> >> ~/.ssh/known_hosts"
-                "（运维待办 O-4，见 docs/DEPLOY_CHECKLIST.md）"
+                "[!] 无法探测本机 OpenSSH 版本（ssh 不可用或输出异常？），"
+                "将按严格校验（yes）处理，请确认本机 ssh 可用"
             )
+            _SSH_ACCEPT_NEW = False
+        else:
+            _SSH_ACCEPT_NEW = (int(m.group(1)), int(m.group(2))) >= (7, 6)
+            if not _SSH_ACCEPT_NEW:
+                safe_print(
+                    "[!] SSH 版本低于 7.6（不支持 StrictHostKeyChecking=accept-new），"
+                    "已启用严格校验（yes）。请先预置 known_hosts："
+                    "ssh-keyscan -H <host> >> ~/.ssh/known_hosts"
+                    "（运维待办 O-4，见 docs/DEPLOY_CHECKLIST.md）"
+                )
     return _SSH_ACCEPT_NEW
 
 
@@ -98,31 +111,38 @@ def build_rsync_ssh_e_option(connect_timeout: int = 5) -> str:
     opt = "ssh -o BatchMode=yes -o ConnectTimeout={} -o StrictHostKeyChecking={}".format(
         connect_timeout, _host_key_checking_mode())
     resolved_control = os.path.expanduser(DEFAULT_CONTROL_PATH)
-    if _ensure_control_dir(resolved_control):
+    # OCR 批次二十八：目录创建失败时带出原因（原实现静默降级，连接复用
+    # 失效退回逐文件握手且无任何诊断）
+    control_error = _ensure_control_dir(resolved_control)
+    if control_error is None:
         opt += (" -o ControlMaster=auto -o ControlPersist=300s"
-                " -o ControlPath={}").format(resolved_control)
+                " -o ControlPath={}").format(shlex.quote(resolved_control))
+    else:
+        safe_print("[i] ControlPath 目录不可用（{}），rsync 退回逐连接握手".format(control_error))
     return opt
 
 
-def _ensure_control_dir(control_path: str) -> bool:
+def _ensure_control_dir(control_path: str) -> Optional[str]:
     """确保 ControlPath 的目录存在且权限 700（ssh 不自动创建目录）。
 
     Args:
         control_path: 展开后的 ControlPath（可含 %h/%p/%r 通配符，但目录部分不可含）
 
     Returns:
-        True 表示目录可用；目录含通配符或创建失败返回 False
-        （调用方应禁用 ControlMaster，避免 ssh 因目录缺失报错）
+        None 表示目录可用；否则返回失败原因字符串
+        （OCR 批次二十八：原先吞掉全部 OSError 只返回 False，目录属主
+        非当前用户/只读挂载等场景调用方拿不到任何诊断信息）
+        调用方应禁用 ControlMaster，避免 ssh 因目录缺失报错
     """
     parent = os.path.dirname(control_path)
     if not parent or "%" in parent:
-        return False
+        return "ControlPath 无目录部分或含通配符"
     try:
         os.makedirs(parent, exist_ok=True)
         os.chmod(parent, 0o700)
-        return True
-    except OSError:
-        return False
+        return None
+    except OSError as exc:
+        return str(exc)
 
 
 def control_master_options(control_path: str = DEFAULT_CONTROL_PATH,
@@ -141,9 +161,12 @@ def control_master_options(control_path: str = DEFAULT_CONTROL_PATH,
         ``["-o", "ControlMaster=auto", ...]``；目录不可用时返回空列表
     """
     resolved = os.path.expanduser(control_path)
-    if not _ensure_control_dir(resolved):
+    # OCR 批次二十八：失败原因透传到提示里（quiet=True 时仍不打印）
+    control_error = _ensure_control_dir(resolved)
+    if control_error is not None:
         if not quiet:
-            safe_print("[i] 无法创建 ControlPath 目录，本次连接禁用连接复用")
+            safe_print("[i] 无法创建 ControlPath 目录（{}），本次连接禁用连接复用".format(
+                control_error))
         return []
     return [
         "-o", "ControlMaster=auto",
@@ -159,8 +182,12 @@ def refresh_runtime_config() -> None:
 
 
 def _resolve_user(user: Optional[str]) -> str:
-    """Return the effective SSH user for one operation."""
-    return user or get_ssh_user()
+    """Return the effective SSH user for one operation.
+
+    OCR 批次二十八：优先使用模块级 DEFAULT_USER（refresh_runtime_config
+    刷新后对本模块立即生效），为空时回退实时读取。
+    """
+    return user or DEFAULT_USER or get_ssh_user()
 
 
 def _host_key_checking_mode_for(strict_host_key_checking: Optional[bool]) -> str:
@@ -190,7 +217,9 @@ def build_ssh_command(
         user: SSH 用户名
         connect_timeout: 连接超时（秒）
         batch_mode: 是否使用批处理模式
-        strict_host_key_checking: None=自动（accept-new，低版本回退 no）；
+        strict_host_key_checking: None=自动（accept-new；低版本 OpenSSH
+            回退 yes 严格校验，OCR 批次二十六：原注释误写为「回退 no」，
+            与 _host_key_checking_mode 实际的严格策略不符）；
             True=yes（严格校验）；False=no（显式关闭，不推荐）
         quiet: 是否静默模式
         control_master: 是否启用连接复用

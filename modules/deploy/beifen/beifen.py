@@ -29,9 +29,13 @@ from common.utils import (
     safe_print,
 )
 
+
 # 评审 P1-10：备份时间戳由分钟粒度升级为秒粒度（配合部署入口文件锁，
-# 避免同分钟第二次部署覆盖第一次的可回滚备份）
-_TIMESTAMP = format_timestamp("%Y%m%d%H%M%S")
+# 避免同分钟第二次部署覆盖第一次的可回滚备份）。
+# OCR 批次二十六：部署时间戳改为在 _run_deploy_phase 内部生成——原先
+# _TIMESTAMP 在 import 期定值，本模块被 CLI 路由 import 后进程内第二次
+# 调用 main()（测试/复用场景）会复用同一时间戳，第二次部署覆盖第一次
+# 的回滚备份；且 import 距实际部署可能很久，不代表真实部署开始时间。
 def _default_update_dir() -> str:
     """默认更新目录（framework.yaml deploy.update_base，缺省 /app/update）。"""
     from modules.deploy.config import UPDATE_BASE
@@ -250,8 +254,11 @@ def _run_deploy_phase(deploy_mod: Any, jar_hosts_map: Dict[str, List[str]],
             ", ".join(sorted(target_ips))))
         return
     try:
+        # OCR 批次二十六：时间戳在实际部署开始时生成（见模块头注释）
+        deploy_timestamp = format_timestamp("%Y%m%d%H%M%S")
         counts = deploy_mod.deploy_by_jar(
-            jar_hosts_map, update_dir, raw_inventory, remote_user, _TIMESTAMP,
+            jar_hosts_map, update_dir, raw_inventory, remote_user,
+            deploy_timestamp,
         )
     finally:
         release_lock(lock_file)
@@ -296,7 +303,9 @@ def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -
         formatter.info("目标范围: {} (共 {} 台主机)".format(target, len(target_ips)))
 
         deploy_mod = _get_deploy()
-        jar_hosts_map = deploy_mod._build_jar_hosts_map(target_ips, local_jars, raw_inventory)
+        # OCR 批次二十八：改用 beifen_deploy 的公开 API build_jar_hosts_map
+        # （原调用私有 _build_jar_hosts_map，拆分模块边界依赖非公开接口）
+        jar_hosts_map = deploy_mod.build_jar_hosts_map(target_ips, local_jars, raw_inventory)
         if not jar_hosts_map:
             formatter.error("所有 JAR 均未匹配到目标主机，退出")
             return
@@ -311,14 +320,20 @@ def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -
             deploy_mod, jar_hosts_map, update_dir, raw_inventory,
             remote_user, formatter, start_time, target_ips)
 
+    # OCR 批次二十六：sys.exit 不能放在 finally 里——finally 中的
+    # SystemExit 会替换正在向上传播的异常，_run() 内失败路径已
+    # formatter.error() 后再抛出的原始堆栈会被吞掉，safe_main 的
+    # 「未知异常」上报永远不执行。output_result 保持在 finally，
+    # sys.exit 移到 try/finally 之后。
+    exit_code = 0
     try:
         _run()
     except XhmError as exc:
         formatter.error(str(exc))
     finally:
         exit_code = formatter.output_result()
-        if exit_code:
-            sys.exit(exit_code)
+    if exit_code:
+        sys.exit(exit_code)
 
 
 # ---------------------------------------------------------------------------
@@ -375,12 +390,15 @@ def _main_rollback(target: str, json_mode: bool, list_only: bool, timestamp_val:
             formatter.add_error(
                 "未恢复任何 JAR（目标主机不可达 / 无可用备份 / target 与实际主机不匹配）")
 
+    # OCR 批次二十六：同 _main_deploy——sys.exit 移出 finally，避免吞掉
+    # 正在传播的原始异常。
+    exit_code = 0
     try:
         _run()
     finally:
         exit_code = formatter.output_result()
-        if exit_code:
-            sys.exit(exit_code)
+    if exit_code:
+        sys.exit(exit_code)
 
 
 # ---------------------------------------------------------------------------

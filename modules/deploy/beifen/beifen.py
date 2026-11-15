@@ -12,10 +12,12 @@
 """
 
 import datetime
+import hashlib
 import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple, cast
 
+from common.exceptions import XhmError
 from common.exit_codes import EXIT_CONFIG
 from common.file_lock import acquire_lock, release_lock
 from common.inventory_utils import parse_ips
@@ -148,22 +150,35 @@ def _parse_args() -> Tuple[Optional[str], str, bool, bool, bool, bool, Optional[
     return (args[0], args[1], json_mode, dry_run, False, False, None)
 
 
+def _beifen_lock_key(target_ips: List[str]) -> str:
+    """部署与回滚共用的进程锁键：按目标主机集合派生。
+
+    OCR 批次六：原先 deploy 锁 ``"{update_dir}:{target}"``、rollback 锁
+    ``"rollback:{target}"`` 是两个互不相干的键，同一批主机可以同时跑
+    部署和回滚，备份/恢复写入互相穿插——正是锁要防的竞态。
+    """
+    return "beifen:hosts:" + hashlib.sha1(
+        ",".join(sorted(target_ips)).encode("utf-8")).hexdigest()[:12]
+
+
 def _validate_update_dir(update_dir: str) -> List[str]:
-    """验证更新目录并收集本地 JAR 文件。"""
+    """验证更新目录并收集本地 JAR 文件。
+
+    OCR 批次六：校验失败改为抛 XhmError，由 _main_deploy 统一走
+    formatter.error + output_result 收尾；原先 safe_print + sys.exit
+    会让 --json 调用方拿到纯文本且绕过统一的退出码路径。
+    """
     if not os.path.exists(update_dir):
-        safe_print("[-] 错误: 更新目录不存在: {}".format(update_dir))
-        sys.exit(EXIT_CONFIG)
+        raise XhmError("更新目录不存在: {}".format(update_dir))
 
     try:
         local_files = os.listdir(update_dir)
     except OSError as exc:
-        safe_print("[-] 错误: 无法读取更新目录 {}: {}".format(update_dir, exc))
-        sys.exit(EXIT_CONFIG)
+        raise XhmError("无法读取更新目录 {}: {}".format(update_dir, exc)) from exc
 
     local_jars = [f for f in local_files if f.endswith(".jar")]
     if not local_jars:
-        safe_print("[-] 错误: 更新目录中未找到 JAR 文件")
-        sys.exit(EXIT_CONFIG)
+        raise XhmError("更新目录中未找到 JAR 文件")
     return local_jars
 
 
@@ -222,13 +237,17 @@ def _run_deploy_phase(deploy_mod: Any, jar_hosts_map: Dict[str, List[str]],
                       update_dir: str, raw_inventory: Dict[str, Any],
                       remote_user: str, formatter: Any,
                       start_time: datetime.datetime,
-                      target: str) -> None:
-    """锁定并执行部署，输出统计（评审 P1-10：入口文件锁 + 失败可回滚）。"""
+                      target_ips: List[str]) -> None:
+    """锁定并执行部署，输出统计（评审 P1-10：入口文件锁 + 失败可回滚）。
+
+    OCR 批次六：锁键改用部署/回滚共用的主机集合键，抢锁失败也走
+    formatter 报错（由 _main_deploy 的 finally 统一转成退出码）。
+    """
     formatter.info("开始部署...")
-    lock_resource = "{}:{}".format(update_dir, target)
-    lock_file = acquire_lock(lock_resource, lock_prefix="beifen_")
+    lock_file = acquire_lock(_beifen_lock_key(target_ips), lock_prefix="beifen_")
     if lock_file is None:
-        formatter.error("无法获取进程锁，另一部署正在进行（资源: {}）".format(lock_resource))
+        formatter.error("无法获取进程锁，另一部署/回滚正在进行（目标主机: {}）".format(
+            ", ".join(sorted(target_ips))))
         return
     try:
         counts = deploy_mod.deploy_by_jar(
@@ -241,49 +260,65 @@ def _run_deploy_phase(deploy_mod: Any, jar_hosts_map: Dict[str, List[str]],
 
 
 def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -> None:
-    """部署流程。"""
+    """部署流程。
+
+    OCR 批次六：与 _main_rollback 同构——所有分支（配置缺失 / 目录校验失败 /
+    目标解析失败 / 无启用主机 / 无匹配 JAR / dry-run / 抢锁失败）都必须经过
+    ``output_result()``。原先这些分支直接 ``return``，``_exit_code`` 不会被读出，
+    JSON 模式无输出、退出码恒为 0，自动化会把失败部署当成成功。
+    """
     start_time = datetime.datetime.now()
     formatter = create_formatter(json_mode=json_mode, command="beifen")
 
-    raw_inventory = get_raw_inventory()
-    if not raw_inventory.get("group_vars", {}).get("jar"):
-        formatter.error("未加载到 jar 组配置，请检查 inventory 和 group_vars")
-        return
+    def _run() -> None:
+        raw_inventory = get_raw_inventory()
+        if not raw_inventory.get("group_vars", {}).get("jar"):
+            formatter.error("未加载到 jar 组配置，请检查 inventory 和 group_vars")
+            return
 
-    local_jars = _validate_update_dir(update_dir)
-    remote_user = _remote_user()
+        local_jars = _validate_update_dir(update_dir)
+        remote_user = _remote_user()
 
-    formatter.info("JAR 增量部署 (MD5 校验) 开始: {}".format(start_time.strftime("%H:%M:%S")))
-    formatter.info("更新目录: {}".format(update_dir))
-    formatter.info("本地共 {} 个 JAR: {}".format(len(local_jars), ", ".join(local_jars)))
+        formatter.info("JAR 增量部署 (MD5 校验) 开始: {}".format(start_time.strftime("%H:%M:%S")))
+        formatter.info("更新目录: {}".format(update_dir))
+        formatter.info("本地共 {} 个 JAR: {}".format(len(local_jars), ", ".join(local_jars)))
+
+        try:
+            target_ips = _resolve_target_ips(target, raw_inventory)
+        except Exception as exc:
+            formatter.error("目标解析失败 {}: {}".format(target, exc))
+            return
+
+        if not target_ips:
+            formatter.error("未找到可部署主机，或主机在 inventory 中均为 disabled")
+            return
+
+        formatter.info("目标范围: {} (共 {} 台主机)".format(target, len(target_ips)))
+
+        deploy_mod = _get_deploy()
+        jar_hosts_map = deploy_mod._build_jar_hosts_map(target_ips, local_jars, raw_inventory)
+        if not jar_hosts_map:
+            formatter.error("所有 JAR 均未匹配到目标主机，退出")
+            return
+
+        _log_distribution_plan(formatter, jar_hosts_map, raw_inventory)
+
+        if dry_run:
+            formatter.success("Dry-run 模式，未实际执行部署")
+            return
+
+        _run_deploy_phase(
+            deploy_mod, jar_hosts_map, update_dir, raw_inventory,
+            remote_user, formatter, start_time, target_ips)
 
     try:
-        target_ips = _resolve_target_ips(target, raw_inventory)
-    except Exception as exc:
-        formatter.error("目标解析失败 {}: {}".format(target, exc))
-        return
-
-    if not target_ips:
-        formatter.error("未找到可部署主机，或主机在 inventory 中均为 disabled")
-        return
-
-    formatter.info("目标范围: {} (共 {} 台主机)".format(target, len(target_ips)))
-
-    deploy_mod = _get_deploy()
-    jar_hosts_map = deploy_mod._build_jar_hosts_map(target_ips, local_jars, raw_inventory)
-    if not jar_hosts_map:
-        formatter.error("所有 JAR 均未匹配到目标主机，退出")
-        return
-
-    _log_distribution_plan(formatter, jar_hosts_map, raw_inventory)
-
-    if dry_run:
-        formatter.success("Dry-run 模式，未实际执行部署")
-        return
-
-    _run_deploy_phase(
-        deploy_mod, jar_hosts_map, update_dir, raw_inventory,
-        remote_user, formatter, start_time, target)
+        _run()
+    except XhmError as exc:
+        formatter.error(str(exc))
+    finally:
+        exit_code = formatter.output_result()
+        if exit_code:
+            sys.exit(exit_code)
 
 
 # ---------------------------------------------------------------------------
@@ -315,10 +350,13 @@ def _main_rollback(target: str, json_mode: bool, list_only: bool, timestamp_val:
             return
 
         remote_user = _remote_user()
-        # 评审 P1-10：回滚入口同样加锁（回复是可恢复性关键路径）
-        lock_file = acquire_lock("rollback:{}".format(target), lock_prefix="beifen_")
+        # 评审 P1-10：回滚入口同样加锁（回复是可恢复性关键路径）。
+        # OCR 批次六：锁键与部署统一（按目标主机集合派生），否则同一批主机
+        # 可以同时跑部署和回滚。
+        lock_file = acquire_lock(_beifen_lock_key(target_ips), lock_prefix="beifen_")
         if lock_file is None:
-            formatter.error("无法获取进程锁，另一部署/回滚正在进行")
+            formatter.error("无法获取进程锁，另一部署/回滚正在进行（目标主机: {}）".format(
+                ", ".join(sorted(target_ips))))
             return
         try:
             restored, fail = _get_rollback().rollback_execute(

@@ -377,7 +377,13 @@ def _could_expand_to_log(value: str) -> bool:
     Returns:
         True 表示可能命中日志名
     """
-    name = posixpath.basename(str(value).replace("\\", "/").rstrip("/")).lower()
+    text = str(value).replace("\\", "/").rstrip("/")
+    name = posixpath.basename(text).lower()
+    # OCR：只看 basename 会漏掉父目录通配——/data/lo*/app、/var/lo?/tmp 的
+    # basename（app/tmp）不含通配符且不含 log 子串，被放行，而模式实际可能
+    # 展开出日志目录。父目录含通配符时保守拒绝。
+    if any(ch in posixpath.dirname(text) for ch in _GLOB_CHARS):
+        return True
     if not any(ch in name for ch in _GLOB_CHARS):
         return False
     return any(fnmatch.fnmatch(sample, name) for sample in _LOG_SAMPLE_NAMES)

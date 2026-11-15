@@ -39,6 +39,10 @@ def validate_path_whitelist(path: str, allowed_dirs: List[str], label: str = "")
     real_parent = os.path.dirname(real_path)
 
     for allowed in allowed_dirs:
+        # OCR：空白/非字符串条目让 realpath("") 退化为 CWD，等于放开整个
+        # 工作目录子树；本模块是通用防线，自行剔除而非依赖调用方过滤
+        if not isinstance(allowed, str) or not allowed.strip():
+            continue
         real_allowed = os.path.realpath(allowed)
         # 确保以路径分隔符结尾，避免 /projects/cnf/resp 匹配到 /projects/cnf/respXXX
         allowed_prefix = real_allowed.rstrip(os.sep) + os.sep

@@ -29,6 +29,14 @@ if [ -z "${CH_PASSWORD}" ]; then
     exit 2
 fi
 
+# OCR：OUTPUT_FILE 以单引号字面量拼进 INTO OUTFILE '...'，值含单引号即
+# 破坏 SQL 语句（等价注入），含空格让 OUTFILE 解析失败。直接拒绝。
+case "${OUTPUT_FILE}" in
+    *"'"*)
+        echo "[!] XHM_CH_OUTPUT 含非法字符（单引号）: ${OUTPUT_FILE}" >&2
+        exit 2 ;;
+esac
+
 mkdir -p "$(dirname "${OUTPUT_FILE}")" || exit 1
 
 # 先写临时文件，两条 SQL 都成功后再原子替换：

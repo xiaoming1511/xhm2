@@ -256,12 +256,12 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
     lines.append("-" * 40)
 
     try:
-        existed = os.path.exists(log_path)
         with open(log_path, "a", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines) + "\n")
-        if not existed:
-            with contextlib.suppress(OSError):
-                os.chmod(log_path, 0o600)
+        # OCR：0600 保证只对新文件成立；预存文件（umask 0644 或外部拷入）
+        # 会保留宽松权限，SQL 预览对其他本地用户可读。无条件收紧。
+        with contextlib.suppress(OSError):
+            os.chmod(log_path, 0o600)
         return True
     except Exception as exc:
         safe_print("[!] 审计日志写入失败: {}".format(exc))

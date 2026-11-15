@@ -255,9 +255,12 @@ def _build_redis_cli_cmd(host: str, password: str, action: str, full_key: str,
         要求 redis-cli >= 5.0；更低版本不支持该变量，会表现为认证失败，
         可按提示核对版本后临时改用 ``-a``。
     """
+    # OCR：cli_path 与 host 此前裸拼——含空格静默破坏命令，含 shell 元字符
+    # （; $() 反引号）会被远端 sh -s 当语法执行，即来自 inventory/配置值的
+    # 命令注入。与 pwd/key 一并 shell_quote。
     return "REDISCLI_AUTH={pwd} {cli} -h {host} -p {port} -c {action} {key}".format(
-        cli=cli_path,
-        host=host,
+        cli=shell_quote(cli_path),
+        host=shell_quote(host),
         port=port,
         pwd=shell_quote(password),
         action=action,

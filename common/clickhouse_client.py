@@ -114,7 +114,10 @@ def build_ch_cmd(task: Dict[str, Any]) -> List[str]:
     database = _resolve_conn_value(task, "database", "clickhouse",
                                    "default_database", "")
     if database:
-        cmd.extend(["--database", database])
+        # OCR：database 以裸 argv 传入，值以 "-" 开头（typo/恶意配置）会被
+        # clickhouse-client 当作选项解析；MySQL 侧已有 _safe_positional 同类
+        # 防护，这里改 = 形式使值永不被再解释
+        cmd.append("--database={}".format(database))
     return cmd
 
 

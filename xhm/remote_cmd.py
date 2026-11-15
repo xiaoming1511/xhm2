@@ -121,7 +121,17 @@ def _run_playbook(sub: str, extra_vars: Dict[str, object]) -> int:
 
     cmd.extend(["-e", json.dumps(extra_vars, ensure_ascii=False)])
 
-    print("[*] {}".format(" ".join(cmd)))
+    # OCR：完整 extra vars JSON 直接打 stdout——`xhm remote cfg host /path
+    # password=xxx`、token=... 这类 k=v 会明文进终端与流水线日志。打印前
+    # 统一走 redact_config 脱敏（config_line/config_block 等值整体打码）。
+    from common.framework_config import redact_config
+    _display_cmd = list(cmd)
+    for _idx, _tok in enumerate(_display_cmd[:-1]):
+        if _tok == "-e":
+            _display_cmd[_idx + 1] = json.dumps(
+                redact_config(extra_vars), ensure_ascii=False)
+            break
+    print("[*] {}".format(" ".join(_display_cmd)))
 
     # 输出要经管道转码（ansible 出 UTF-8，终端是 GBK），ansible 会因此认为
     # 自己不在 TTY 上而关掉颜色；终端场景显式打开，保持可读性。

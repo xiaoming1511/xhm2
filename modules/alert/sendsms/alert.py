@@ -100,7 +100,11 @@ def _flush_state() -> None:
         return
     if not _ds().save_state(_state_path_cache, _state_cache,
                             touched=_dirty_keys, dropped=_dropped_keys):
+        # OCR：保存失败只打警告会让监控侧看到「一切正常」——状态丢失后
+        # 同周期重复下发。计入 _send_failures 使退出码非零，末端静默
+        # 失效必须暴露（本模块既定原则）。
         safe_print("[!] 告警去重状态保存失败")
+        _send_failures.append("去重状态保存失败: {}".format(_state_path_cache))
 
 
 def _edge_decision(key: str, now_ts: float) -> Tuple[bool, str]:
@@ -502,13 +506,16 @@ def mode_file_parsing(args: argparse.Namespace, config: Dict[str, Any]) -> None:
     rule_name = args.rule
     rule = config.get("alert_rules", {}).get(rule_name)
     if not rule:
-        safe_print("错误: 规则 '{}' 在 config.json 中未定义。".format(rule_name))
-        return
+        # OCR：规则名写错时只打一行就 return，main 仍 success + exit 0——
+        # cron 无法区分「本周期无告警」和「这条规则根本没跑」。与缺模板
+        # 处理一致抛业务异常。
+        raise ConfigParseError(
+            "规则 '{}' 在 config.json 中未定义，本次不会发送任何告警。".format(rule_name))
 
     data_path = _resolve_path(args.file or rule.get("log_path"))
     if not data_path:
-        safe_print("错误: 未指定数据路径。")
-        return
+        raise ConfigParseError(
+            "规则 '{}' 未指定数据路径（--file 与 log_path 均为空）。".format(rule_name))
 
     data_files = glob.glob(data_path)
     # 规则级节奏覆盖 [EXTENSION]：规则键 > config 顶层 > framework 默认。
@@ -562,6 +569,11 @@ def _finalize_run(now_ts: float) -> None:
     _ds().prune_state(state, now_ts)
     _dropped_keys.update(before - set(state))
     _flush_state()
+    # OCR：_dirty_keys/_dropped_keys 只累加从不清空——进程被当模块复用
+    # 时，上一轮残留的 touched 键会用陈旧内存值覆盖磁盘上其他规则进程
+    # 刚写的状态，dropped 键被反复删除。保存成功（或失败已登记）后清空。
+    _dirty_keys.clear()
+    _dropped_keys.clear()
 
 
 def mode_direct_trigger(args: argparse.Namespace, config: Dict[str, Any]) -> None:

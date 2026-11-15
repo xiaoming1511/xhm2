@@ -72,7 +72,9 @@ def main() -> None:
     user_channel = args[1]
     user_code = args[2] if len(args) > 2 else "10086120"
 
-    msg_content = read_file_content(input_source) if os.path.exists(input_source) else input_source
+    # OCR：exists 对目录同样 True——目录输入会让 read_text_auto 抛
+    # IsADirectoryError 被归为「未知异常」而非用法错误。isfile 才读文件。
+    msg_content = read_file_content(input_source) if os.path.isfile(input_source) else input_source
 
     success, output = send_sms(msg_content, user_channel, user_code)
     if success:

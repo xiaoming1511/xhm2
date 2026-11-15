@@ -105,7 +105,16 @@ class _StateLock:
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    break
+                    # OCR：超时后 break 会在未持锁的情况下做读盘-合并-落盘，
+                    # 期间其他进程写入的 touched 键被整体覆盖（丢更新 →
+                    # 下轮重复发送）。放弃本次写盘，由调用方「保存失败」
+                    # 路径提示、下次扫描重试。
+                    if self.fd is not None:
+                        with contextlib.suppress(OSError):
+                            os.close(self.fd)
+                        self.fd = None
+                    raise OSError(
+                        "获取去重状态锁超时: {}（放弃本次写盘，等待重试）".format(self.path)) from None
                 time.sleep(0.05)
         return self
 
@@ -140,8 +149,12 @@ def _merge_state(disk: Dict[str, Any], mine: Dict[str, Any],
     """
     touched_set = set(touched)
     merged = dict(disk)
+    # OCR：`key not in merged` 分支会把本进程内存里「未判定过」的旧键
+    # 回写磁盘，复活其他进程刚撤销/prune 的键——失败告警被继续抑制、
+    # 状态文件只增不减。合并语义以磁盘为准：只有本进程真正判定过的键
+    # 才允许覆盖/新增。
     for key, value in mine.items():
-        if key in touched_set or key not in merged:
+        if key in touched_set:
             merged[key] = value
     for key in dropped:
         merged.pop(key, None)
@@ -236,8 +249,18 @@ def prune_state(
     state: Dict[str, Any], now_ts: float, max_age_sec: int = 86400
 ) -> int:
     """清理长期未更新的键（默认 24h），防止状态文件无限增长。"""
-    stale = [k for k, v in state.items()
-             if isinstance(v, dict) and now_ts - v.get("ts", 0) > max_age_sec]
+    stale = []
+    for k, v in state.items():
+        # OCR：状态文件是用户可编辑 JSON——ts 可能是字符串/None（减法抛
+        # TypeError 打断收尾、cron 一条告警都发不出），非 dict 条目永不
+        # 满足条件、永不清理还被合并写反复回写。统一视为过期清理。
+        ts = None
+        if isinstance(v, dict):
+            raw_ts = v.get("ts")
+            if isinstance(raw_ts, (int, float)):
+                ts = raw_ts
+        if ts is None or now_ts - ts > max_age_sec:
+            stale.append(k)
     for k in stale:
         del state[k]
     return len(stale)

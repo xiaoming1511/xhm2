@@ -47,6 +47,11 @@ SELECT
     toStartOfFiveMinute(start_time) + INTERVAL 5 MINUTE AS time_bucket_end,
     capability_code,
     count(*) AS total_count,
+    -- 口径说明（评审）：success_count 的码值集合是 fail_count 的超集（多 '0'），
+    -- 即「业务侧已返回应答」而非「业务成功」；chenggonglv = (total - sysfail)/total
+    -- 实际是「系统可用率」（只排除系统级失败，业务失败码 1/2/100/... 计入分子）。
+    -- 若下游需要真实业务成功率，应改为 success_count 只含 '0' 并用
+    -- success_count/total_count——涉及列语义变更，需与 dpzs_temp.py 消费方确认后调整。
     countIf(ret_code IN ('0', '1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS success_count,
     round((total_count - sysfail_count) * 1.0 / nullIf(total_count, 0), 4) AS chenggonglv,
     countIf(ret_code IN ('1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS fail_count,
@@ -77,17 +82,23 @@ CLICKHOUSE_PASSWORD="${CH_PASSWORD}" "${CLICKHOUSE_CLIENT}" \
   --multiquery \
   --query="
 SELECT
-    toStartOfFiveMinute(start_time) AS time_bucket_end,
+    -- 与第一条 SQL 对齐：完整的上一个 5 分钟桶 + INTERVAL 5 MINUTE（桶结束时间）。
+    -- 评审：原实现用滚动窗口 now()-5min（含当前未走完的桶）且 time_bucket_end
+    -- 是桶开始时间，同一列混两种语义、两来源数据窗口不对齐，下游按时间/能力码
+    -- 聚合或对比成功率会出错。
+    toStartOfFiveMinute(start_time) + INTERVAL 5 MINUTE AS time_bucket_end,
     api AS capability_code,
     count(*) AS total_count,
     countIf(http_status = 200) AS success_count,
-    round(countIf(http_status = 200) / count(*), 2) AS chenggonglv,
+    -- 与第一条对齐：nullIf 防 0 除、保留 4 位小数
+    round(countIf(http_status = 200) * 1.0 / nullIf(count(*), 0), 4) AS chenggonglv,
     countIf(http_status != 200) AS fail_count,
     countIf(http_status >= 500 AND http_status < 600) AS sysfail_count
 FROM hsh_ato_log_distributed
 WHERE
     api IN ('face_match_b64', 'ocr_idcard_b64')
-    AND start_time > now() - INTERVAL 5 MINUTE
+    AND start_time >= toStartOfFiveMinute(now()) - INTERVAL 5 MINUTE
+    AND start_time < toStartOfFiveMinute(now())
 GROUP BY
     capability_code,
     time_bucket_end

@@ -82,18 +82,34 @@
       - /projects
       - /app
       - /data
+      # 评审：/opt/app 是部署根目录，整体清理等于删掉全部在线服务，
+      # 与其他顶层目录同档处理（子目录仍允许）
+      - /opt/app
 
-    # -e "clean_path='/tmp/*.tmp'" 会带上首尾单引号，先剥引号再 trim
+    # -e "clean_path='/tmp/*.tmp'" 会带上首尾单引号，先剥引号再 trim。
+    # 评审：还要归一化——deny 表是精确字符串比较，/tmp/、/tmp/. 与 /tmp
+    # 字面不等，加个尾斜杠即可绕过黑名单。允许/拒绝校验与实际删除共用
+    # 这份归一化结果，保证"校验的路径 == 删除的路径"。
     _clean_path_raw: >-
-      {{ clean_path | default('') | regex_replace("^'|'$", '') | trim }}
+      {{ (clean_path | default('') | regex_replace("^'|'$", '') | trim)
+         | regex_replace('/[.]$', '')
+         | regex_replace('/$', '') }}
 
     # bool 过滤器对 yes/no/true/false/1/0 均有定义，传字符串也能正确判定
     _skip_confirm: "{{ confirm | default(false) | bool }}"
 
-    # 以下三个标记由比较表达式直接产生布尔值（2.19+ 起模板不再做隐式真值转换）
-    _has_glob: "{{ '*' in _clean_path_raw or '?' in _clean_path_raw }}"
-    _has_multi: "{{ ',' in _clean_path_raw }}"
-    _has_single: "{{ clean_path is defined and not _has_glob and not _has_multi }}"
+    # 评审：三个标记此前独立推导，/tmp/a,/tmp/*.tmp 会同时命中 glob 与
+    # multi——glob 块把整串当不可分词的单个模式静默匹配不到，multi 块又
+    # 把字面 *.tmp 传给 file 模块（无通配展开）静默空跑，两块都报完成。
+    # 现按互斥优先级推导：任一元素含通配符 → glob（bash 侧对逗号分词）；
+    # 否则含逗号 → multi；否则 single。clean_path 与 clean_dir 同时给出
+    # 时同理只走 clean_path 分支。
+    _has_glob: "{{ (_clean_path_raw.split(',') | map('trim')
+                    | select('search', '[*?]')
+                    | list | length) > 0 }}"
+    _has_multi: "{{ (',' in _clean_path_raw) and not (_has_glob | bool) }}"
+    _has_single: "{{ (_clean_path_raw | length > 0)
+                     and not (_has_glob | bool) and not (_has_multi | bool) }}"
 
   tasks:
     # 评审 H2：原 hosts 为 `target | default('all')`，漏写 target 时会在
@@ -130,8 +146,14 @@
         - name: "计算待校验路径列表"
           ansible.builtin.set_fact:
             _clean_targets: >-
-              {{ (_clean_path_raw.split(',') | map('trim') | list)
-                 if clean_path is defined else [clean_dir | default('')] }}
+              {{ (_clean_path_raw.split(',') | map('trim')
+                  | map('regex_replace', '/[.]$', '')
+                  | map('regex_replace', '/$', '')
+                  | list)
+                 if clean_path is defined
+                 else [((clean_dir | default('')) | trim
+                        | regex_replace('/[.]$', '')
+                        | regex_replace('/$', ''))] }}
 
         - name: "校验清理路径白名单"
           ansible.builtin.assert:
@@ -200,8 +222,13 @@
               - /bin/bash
               - -c
               - |
-                for f in $1; do
-                  [ -f "$f" ] && printf '%s\n' "$f"
+                # 评审：模式可能同时带通配符与逗号（/tmp/a,/tmp/*.tmp），
+                # 先对逗号分词再逐个展开，否则整串被当成一个不可分词的模式，
+                # 静默匹配不到任何文件。
+                for p in ${1//,/ }; do
+                  for f in $p; do
+                    [ -f "$f" ] && printf '%s\n' "$f"
+                  done
                 done
               - xhm-clean
               - "{{ _clean_path_raw }}"
@@ -263,7 +290,10 @@
       block:
         - name: "解析文件列表"
           ansible.builtin.set_fact:
-            multi_files: "{{ _clean_path_raw.split(',') | map('trim') | list }}"
+            multi_files: "{{ _clean_path_raw.split(',') | map('trim')
+                            | map('regex_replace', '/[.]$', '')
+                            | map('regex_replace', '/$', '')
+                            | list }}"
 
         - name: "过滤违规关键字"
           ansible.builtin.set_fact:

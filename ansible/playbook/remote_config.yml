@@ -73,6 +73,21 @@
         path: "{{ config_path }}"
       register: cfg_check
 
+    # 评审：白名单只校验字面路径——允许前缀下建一个符号链接
+    # （/app/x -> /root/.ssh/authorized_keys），lineinfile/blockinfile 会
+    # 跟随链接写穿白名单。stat 已按 follow:false 注册，islnk 可用；
+    # 符号链接一律拒绝（如需支持需校验解析后的真实目标仍在白名单内）。
+    - name: "拒绝经符号链接绕过路径白名单"
+      ansible.builtin.assert:
+        that:
+          - not (cfg_check.stat.islnk | default(false))
+        fail_msg: >-
+          [安全拦截] {{ config_path }} 是符号链接
+          {% if cfg_check.stat.islnk | default(false) %}（指向 {{ cfg_check.stat.lnk_source }}）{% endif %}
+          ，为防止写穿白名单已拒绝；请直接指定真实文件路径。
+        quiet: true
+      when: cfg_check.stat.exists | default(false)
+
     - name: "配置文件不存在则跳过"
       ansible.builtin.debug:
         msg: "[跳过] {{ inventory_hostname }}: {{ config_path }} 不存在"

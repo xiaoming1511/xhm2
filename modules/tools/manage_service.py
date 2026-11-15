@@ -199,7 +199,22 @@ def _validate_batch_request(target: Optional[str], cluster: Optional[str],
 def _run_batch_mode(args: argparse.Namespace, formatter: Any,
                     inventory_data: dict) -> None:
     """Run one batch management request and print formatted output."""
-    target = parse_target_input(args.target, inventory_data) if args.target else None
+    target = None
+    if args.target:
+        target = parse_target_input(args.target, inventory_data)
+        # 评审：target 解析为空时（无法解析的别名/IP）原实现把 None 传下去，
+        # 不带 target extra-var——动作会作用于整个清单，而批处理报告仍打印
+        # 解析出的 target，运维以为操作是主机级的。空解析一律中止。
+        if not target:
+            message = ("目标 [{}] 解析结果为空，已中止"
+                       "（不允许把显式指定的目标悄悄放大到整个清单）".format(args.target))
+            formatter.add_error(message)
+            if not getattr(formatter, "json_mode", False):
+                _sys.stderr.write("[-] {}\n".format(message))
+            exit_code = formatter.output_result()
+            if exit_code:
+                _sys.exit(exit_code)
+            return
     formatter.info(
         "批量 {} {}: target={} cluster={}".format(
             args.service, args.action, target or "-", args.cluster or "-")
@@ -268,7 +283,11 @@ def main() -> None:
     formatter = create_formatter(json_mode=args.json_mode, command="service")
     inventory_data = get_inventory_data()
 
-    if args.batch and args.service and args.action:
+    if args.batch:
+        # 评审：--batch 缺 --service/--action 时原实现落入交互模式 input()
+        # 死等——自动化/CI 传错参数会永久挂起而非快速失败。
+        if not (args.service and args.action):
+            raise utils.XhmError("批量模式必须同时指定 --service 与 --action")
         error = _validate_batch_request(args.target, args.cluster, args.action, args.yes)
         if error:
             raise utils.XhmError(error)

@@ -73,15 +73,16 @@ def _validate_task(index: int, task: Dict[str, Any]) -> bool:
     """Validate required task keys.
 
     login_path / database 可从 framework.yaml 默认值获取，非必填。
-    查询类任务须提供 sql（单条）或 sqls（多条，仅 type=clickhouse）其一。
+    查询类任务须提供 sql（单条）或 sqls（多条，select/clickhouse 均支持）其一。
     """
     task_type = task.get("type", "select")
     required_keys = ["output_path"]
     missing_keys = [key for key in required_keys if key not in task]
     if task_type != "dump" and "sql" not in task and "sqls" not in task:
         missing_keys.append("sql|sqls")
-    if task.get("sqls") and task_type != "clickhouse":
-        safe_print("解析失败: 任务 #{} 的 sqls 目前仅支持 type=clickhouse".format(index + 1))
+    sqls = task.get("sqls")
+    if sqls is not None and not isinstance(sqls, (list, tuple, str)):
+        safe_print("解析失败: 任务 #{} 的 sqls 必须是字符串或字符串数组".format(index + 1))
         return False
     if missing_keys:
         safe_print("解析失败: 任务 #{} 缺少必要参数: {}".format(index + 1, missing_keys))
@@ -95,10 +96,13 @@ def _render_sql_statements(index: int, task: Dict[str, Any],
 
     支持两种写法（两者同时存在时以 sqls 为准）：
       - "sql":  单条语句字符串；
-      - "sqls": 语句数组，仅 type=clickhouse；每条仍按单条语句处理。
-    空语句会被过滤掉，返回的列表可直接用于逐条安全校验或多语句拼接。
+      - "sqls": 语句数组，select 与 clickhouse 均支持；每条仍按单条语句处理。
+
+    注意：sqls 只要**存在**（即使空数组/空串）即以 sqls 为准——空列表会渲染出
+    空语句集，随后被「未解析到任何有效 SQL 语句」拒绝，绝不静默回退到 sql 字段
+    （评审 P3-④：原 `if task.get("sqls")` 真值判断会让 `"sqls": []` 静默跑 sql）。
     """
-    if task.get("sqls"):
+    if task.get("sqls") is not None:
         raw_list = task["sqls"]
         if isinstance(raw_list, str):
             raw_list = [raw_list]
@@ -367,7 +371,8 @@ def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
     if task_type == "clickhouse":
         return _prepare_clickhouse(index, task, time_params, label)
 
-    final_sql, final_output_path = _render_task_values(index, task, time_params)
+    statements = _render_sql_statements(index, task, time_params)
+    final_output_path = _render_output_path(index, task, time_params)
     separator = task.get("separator", "|")
     from modules.sql.execute_sql.config import (
         DEFAULT_CHARACTER_SET, DEFAULT_TIMEOUT,
@@ -377,18 +382,34 @@ def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
     charset = task.get("charset") or DEFAULT_CHARACTER_SET
     safe_print("正在处理{}...".format(label))
     safe_print("[i] 使用字符集: {}".format(charset))
+    if len(statements) > 1:
+        safe_print("[i] 多语句模式: {} 条语句顺序写入同一输出文件".format(len(statements)))
     if timeout and timeout > 0:
-        safe_print("[i] 超时设置: {} 秒（0=永不超时）".format(timeout))
+        safe_print("[i] 超时设置: {} 秒（0=永不超时，多语句时按每条计）".format(timeout))
     else:
         safe_print("[i] 超时设置: 永不超时")
 
-    # SQL 安全校验前移到 hint 注入之前（评审 M3：先校验后分析，
-    # 防止 hint_analyzer 的 SHOW CREATE TABLE 元数据查询先于校验触发）
-    if not validate_sql_safety(final_sql, label):
-        return None
-    if not validate_sql_functions(final_sql, label):
+    if not statements:
+        safe_print("[!] {} 安全拒绝: 未解析到任何有效 SQL 语句".format(label))
         return None
 
-    final_sql = _inject_hint(final_sql, task, auto_hint, hint, label)
-    return _finish_select_prepare(final_sql, final_output_path, separator, timeout,
-                                  label)
+    # SQL 安全校验前移到 hint 注入之前（评审 M3：先校验后分析，
+    # 防止 hint_analyzer 的 SHOW CREATE TABLE 元数据查询先于校验触发）。
+    # sqls 逐条校验：每条仍是单条 SELECT，安全规则不放松；任一条不通过则整体拒绝。
+    validated: List[str] = []
+    for seq, stmt in enumerate(statements, 1):
+        stmt_label = label if len(statements) == 1 else "{} 语句#{}".format(label, seq)
+        if not validate_sql_safety(stmt, stmt_label):
+            return None
+        if not validate_sql_functions(stmt, stmt_label):
+            return None
+        validated.append(_inject_hint(stmt, task, auto_hint, hint, stmt_label))
+
+    final_sql = _join_statements(validated)
+    prepared = _finish_select_prepare(final_sql, final_output_path, separator,
+                                      timeout, label)
+    if prepared is None:
+        return None
+    # 多条语句由执行阶段逐条跑（各自一个 mysql 进程），这里保留原始语句列表
+    prepared["statements"] = validated
+    return prepared

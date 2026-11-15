@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from common.utils import safe_print, format_timestamp, run_command, safe_main, ConfigParseError
+from common.config_path import resolve_config_path
 from common.text import open_file_with_encoding
 
 
@@ -538,7 +539,16 @@ def main() -> None:
         args.rule, args.params, cmd_path, os.getcwd(),
         os.environ.get("PATH", "")[:500]))
 
-    config_data = load_config(find_config(args.config))
+    # -config 显式给出时统一按 common.config_path 解析（当前目录优先，
+    # 裸文件名回退模块目录/仓库根，路径写错立刻报错而不是回落到默认配置）；
+    # 未给出时沿用 framework.yaml → 脚本目录 → CWD 的默认查找。
+    config_data = load_config(find_config(resolve_config_path(
+        args.config,
+        module_file=__file__,
+        label="告警配置文件",
+        usage="xhm alert -rule <规则> [-config 配置文件路径]",
+        required=False,
+    )))
 
     if args.params:
         mode_direct_trigger(args, config_data)

@@ -20,20 +20,61 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, cast
 
-from common.importer import import_sibling
 
-# 确保当前目录在 sys.path 中（解决脚本模式下的导入问题）
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+def _bootstrap_repo_root() -> str:
+    """把本文件所属仓库根放到 sys.path 首位（脚本模式防加载到其它副本）。
 
-from common.utils import (
+    背景：``cd modules/sql/execute_sql && python3 execute_sql.py`` 时，脚本目录
+    在 sys.path 里，但仓库根不在——``common`` / ``modules`` 会按 PYTHONPATH 解析。
+    若机器上同时存在 /projects/xhm（旧）与 /projects/xhm2（新），就会新脚本配旧
+    模块，报 ``cannot import name 'MAX_TASKS' from .../xhm/.../config.py`` 这类
+    看起来「代码缺失」实则「加载错副本」的错误。
+
+    这里向上找同时含 ``common/`` 与 ``modules/`` 的目录作为仓库根并前置，
+    保证脚本模式只用自己这一份代码；找不到时退回固定的相对层级。
+
+    Returns:
+        仓库根绝对路径
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    current = here
+    for _ in range(5):
+        if (os.path.isdir(os.path.join(current, "common"))
+                and os.path.isdir(os.path.join(current, "modules"))):
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return os.path.dirname(os.path.dirname(os.path.dirname(here)))
+
+
+def _prepare_sys_path() -> None:
+    """确保「本模块目录 + 仓库根」位于 sys.path 最前（顺序：根在前）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (here, _bootstrap_repo_root()):
+        while path in sys.path:
+            sys.path.remove(path)
+        sys.path.insert(0, path)
+
+
+_prepare_sys_path()
+
+from common.importer import import_sibling  # noqa: E402
+
+from common.utils import (  # noqa: E402
     safe_print, read_text_auto, safe_main,
     format_timestamp,
     ValidationError, FileOperationError, install_signal_handlers,
 )
-from common.output import create_formatter
+from common.output import create_formatter  # noqa: E402
+from common.config_path import resolve_config_path as resolve_config_path_shared  # noqa: E402
 
-from common.mysql_client import run_mysql_streaming, run_mysqldump, get_db_semaphore
-from common.clickhouse_client import run_ch_streaming
+from common.mysql_client import (  # noqa: E402
+    get_db_semaphore, run_mysql_streaming, run_mysql_streaming_multi,
+    run_mysqldump,
+)
+from common.clickhouse_client import run_ch_streaming  # noqa: E402
 
 # ================================================
 # 动态导入模块（统一处理脚本模式和包模式，评审 P2-8 样板收敛）
@@ -73,6 +114,12 @@ _USAGE_GUIDE = """
 ============================================================
 [配置校验失败] 请参考以下 JSON 规范进行修正:
 ------------------------------------------------------------
+配置文件定位（与其他需要配置文件的命令统一，见 common/config_path.py）:
+  - 裸文件名（如 gongdan.json）: 先在执行时所在目录找，缺失再回退
+    「模块目录 → 仓库根」，命中即用、不额外提示
+  - 不写参数: 直接报错（不猜默认文件，避免误跑仓库自带的任务配置）
+  - 带目录部分（/abs/x.json、./a/x.json）: 按给定路径解析，不存在直接报错
+------------------------------------------------------------
 方式 A: 任务列表 (推荐)
 [{"enabled":true,
   "sql":"SELECT * FROM table WHERE time>='{month_first_day} 00:00:00'",
@@ -91,12 +138,19 @@ dump: tables 为空导出整库; dump_options 可选(默认 --single-transaction
 {"type":"clickhouse",
  "sql":"SELECT * FROM events WHERE date='{today}'",
  "output_path":"/path/events_{today}.txt","cron_minutes":5}
-多条语句写入同一文件（顺序执行，结果连续写入同一输出文件）:
+
+方式 E: 多条语句（sqls）
+MySQL（select，默认类型）——逐条执行，结果依次写入同一文件:
+{"sqls":["SELECT * FROM a WHERE d='{today}'",
+         "SELECT * FROM b WHERE d='{today}'"],
+ "output_path":"/path/merged_{today}.txt","separator":"|","cron_minutes":5}
+ClickHouse——拼成 multiquery，由 clickhouse-client 顺序执行:
 {"type":"clickhouse",
  "sqls":["SELECT * FROM a WHERE d='{today}'","SELECT * FROM b WHERE d='{today}'"],
  "output_path":"/path/merged_{today}.csv","separator":",","cron_minutes":5}
-  sqls: 仅 type=clickhouse 支持；每条仍是单条 SELECT，逐条安全校验，
-        执行走 clickhouse-client --multiquery，结果顺序写入同一输出文件
+  sqls: select / clickhouse 均支持；每条仍是单条 SELECT，逐条安全校验，
+        任一条不通过则整体拒绝；执行时按顺序写入同一输出文件，
+        全部成功才落盘（中途失败保留原文件）
 clickhouse: host/port/user/password 默认从 framework.yaml 读取，可在任务中覆盖
 
 可选字段:
@@ -104,7 +158,7 @@ clickhouse: host/port/user/password 默认从 framework.yaml 读取，可在任�
   database   - 数据库名; 默认从 sql.default_database 或 clickhouse.default_database 读取
   enabled - true启用(默认)/false禁用
   type    - select(默认) / dump / clickhouse
-  sqls    - 多条 SQL(数组)，仅 type=clickhouse；与 sql 二选一，同时存在以 sqls 为准
+  sqls    - 多条 SQL(数组)，select / clickhouse 均支持；与 sql 二选一，同时存在以 sqls 为准
   charset - 连接/数据字符集，默认utf8mb4；GBK库需设置"gbk"避免排序规则冲突
   hint    - SQL优化hint(select 类型，MySQL 专用)
   separator - 列分隔符默认"|"(select/clickhouse 类型)
@@ -129,6 +183,37 @@ clickhouse: host/port/user/password 默认从 framework.yaml 读取，可在任�
 def print_usage_guide() -> None:
     """输出使用指南。"""
     safe_print(_USAGE_GUIDE)
+
+
+# 配置文件定位统一走 common.config_path（与 check-files / alert 同一口径）：
+#   带目录部分 → 按给定路径；裸文件名 → 当前目录 → 模块目录 → 仓库根；
+#   不给 → 报错（不猜默认文件，避免 `xhm sql` 手滑跑到仓库自带的生产任务配置）
+_EXECUTE_SQL_USAGE = (
+    "python3 execute_sql.py <配置文件路径> [--json] [--auto-hint] "
+    "[--date YYYY-MM-DD]")
+
+
+def resolve_config_path(raw: Optional[str]) -> str:
+    """解析任务配置文件路径（规则见 ``common.config_path``）。
+
+    Args:
+        raw: 命令行给出的路径，``None`` 或空串表示未指定（将报错）
+
+    Returns:
+        配置文件绝对路径
+
+    Raises:
+        FileOperationError: 指定路径不存在，或裸文件名在所有目录都找不到
+        ValidationError: 未指定配置文件
+    """
+    resolved = resolve_config_path_shared(
+        raw,
+        module_file=__file__,
+        label="任务配置文件",
+        usage=_EXECUTE_SQL_USAGE,
+        required=True,
+    )
+    return cast(str, resolved)
 
 
 def get_dynamic_params(target_date: Optional[str] = None) -> Dict[str, str]:
@@ -184,13 +269,10 @@ def main() -> None:
 
     fmt = create_formatter(json_mode=json_mode, command="sql")
 
-    if len(args) < 1:
-        raise ValidationError(
-            "参数不足，用法: python3 execute_sql.py <配置文件路径> [--json] [--auto-hint] [--date YYYY-MM-DD]\n"
-            "  --auto-hint   自动分析 SQL 并注入最优 hint（会额外查询表元数据）\n"
-            "  --date DATE   指定查询日期（默认今天），示例: --date 2026-07-08"
-        )
-    run_mysql_export(args[0], fmt, auto_hint=auto_hint, target_date=target_date)
+    # 配置文件解析：裸文件名回退（当前目录 → 模块目录 → 仓库根），命中即用
+    # 不写参数直接报错（详见 common/config_path.py）
+    config_path = resolve_config_path(args[0] if args else None)
+    run_mysql_export(config_path, fmt, auto_hint=auto_hint, target_date=target_date)
 
 
 def _load_tasks(file_path: str) -> List[Dict[str, Any]]:
@@ -242,8 +324,15 @@ def _execute_task_by_type(task_type: str, task: Dict[str, Any], prepared: Dict[s
                         run_ch_streaming(task, prepared["final_sql"], prepared["output_path"],
                                          prepared["separator"], prepared["timeout"], label))
         else:
+            # sqls：多条语句逐条执行、结果追加写入同一文件（原子替换在全部成功后）
+            statements = prepared.get("statements") or [prepared["final_sql"]]
+            if len(statements) > 1:
+                return cast(Tuple[bool, int, str],
+                            run_mysql_streaming_multi(
+                                task, statements, prepared["output_path"],
+                                prepared["separator"], prepared["timeout"], label))
             return cast(Tuple[bool, int, str],
-                        run_mysql_streaming(task, prepared["final_sql"], prepared["output_path"],
+                        run_mysql_streaming(task, statements[0], prepared["output_path"],
                                             prepared["separator"], prepared["timeout"], label))
 
 

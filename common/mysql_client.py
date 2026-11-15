@@ -525,6 +525,70 @@ def run_mysql_streaming(task: Dict[str, Any], sql: str, output_path: str,
         return False, rows, str(exc)
 
 
+def run_mysql_streaming_multi(task: Dict[str, Any], statements: List[str],
+                              output_path: str, separator: str, timeout: int,
+                              label: str) -> Tuple[bool, int, str]:
+    """顺序执行多条 SELECT，结果连续写入同一输出文件（sqls 支持）。
+
+    每条语句单独起一个 mysql 进程（各自超时），但共用同一个临时输出文件：
+    全部成功后才 ``os.replace`` 到目标路径，任一条失败则丢弃临时文件、
+    原文件保持不变——与单语句版本的原子语义一致。
+
+    注意：不把多条语句拼成 ``;`` 串交给 mysql，而是逐个执行。原因是
+    ``validate_sql_safety`` 只允许单条语句，逐条执行可保证「校验的」和
+    「执行的」是同一批语句，不会因为拼接引入多语句注入面。
+
+    Args:
+        task: 任务配置（字符集/库名等连接参数）
+        statements: 已渲染并通过安全校验的语句列表
+        output_path: 最终输出路径
+        separator: 列分隔符
+        timeout: **每条语句**的超时秒数（0=永不超时）
+        label: 日志标签
+
+    Returns:
+        (是否成功, 写入总行数, 错误信息)
+    """
+    ensure_dir(os.path.dirname(output_path))
+
+    proc: Optional[subprocess.Popen] = None
+    rows = 0
+    tmp_path = ""
+    total = len(statements)
+    try:
+        mysql_charset = _get_task_charset(task)
+        sql_encoding = _mysql_charset_to_codec(mysql_charset)
+        # 评审 M6：随机命名临时文件（防可预测路径劫持）
+        fd, tmp_path = create_secure_tmp(output_path)
+        with os.fdopen(fd, "wb") as out_f:
+            for seq, sql in enumerate(statements, 1):
+                stmt_label = label if total == 1 else "{} 语句#{}/{}".format(label, seq, total)
+                if total > 1:
+                    safe_print("[i] {} 开始执行".format(stmt_label))
+                sql_bytes = (sql + "\n").encode(sql_encoding)
+                proc, timer, stderr_thread, stderr_buffer = _start_proc(
+                    build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes)
+                try:
+                    rows += _stream_output_to_file(proc, out_f, separator, stmt_label)
+                finally:
+                    returncode, stderr_text = _finalize_mysql_proc(
+                        proc, timer, stderr_thread, stderr_buffer)
+                    proc = None
+
+                if returncode != 0:
+                    _remove_tmp_file(tmp_path)
+                    detail = stderr_text or "mysql 退出码 {}".format(returncode)
+                    if total > 1:
+                        return False, rows, "语句#{}/{} 失败: {}".format(seq, total, detail)
+                    return False, rows, detail
+
+        os.replace(tmp_path, output_path)
+        return True, rows, ""
+    except Exception as exc:
+        _cleanup_on_exception(proc, tmp_path)
+        return False, rows, str(exc)
+
+
 def run_mysqldump(task: Dict[str, Any], output_path: str,
                   timeout: int, label: str) -> Tuple[bool, int, str]:
     """执行 mysqldump 导出表数据和结构到文件。

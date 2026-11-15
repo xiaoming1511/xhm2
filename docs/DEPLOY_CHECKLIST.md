@@ -26,7 +26,21 @@
 
 ## 3. 配置与路径
 
+- [ ] 机器上**只保留一份代码**。若必须并存（如 `/projects/xhm` 旧的、
+      `/projects/xhm2` 新的），不要让 `PYTHONPATH` 指向旧目录：
+      `python3 execute_sql.py` 已把本文件所属仓库根前置到 `sys.path`，
+      但 `python -m xhm` 等入口仍可能被 `PYTHONPATH` / 已安装副本影响。
+      自检：`python3 -c "import common, modules.sql.execute_sql.config as c;
+      print(common.__file__, c.__file__)"` 应都指向当前目录树。
 - [ ] `python -m xhm config --validate` 通过。
+- [ ] 配置文件定位（`common/config_path.py`，各命令口径统一）：
+      裸文件名先在**执行命令时所在目录**找，缺失再回退「模块目录 → 仓库根」，
+      `xhm sql gongdan.json` 因此在任何目录都能用；带目录部分（`./a/x.json`、
+      绝对路径）按字面解析、不做回退。
+- [ ] `xhm sql` **必须显式给配置文件**，不写直接报错（不会猜默认文件，避免误跑
+      仓库自带的生产任务配置）。cron 里必须写明确文件名或全路径。
+- [ ] `xhm check-files` / `xhm alert` 的配置文件可选：不写时仍用 framework.yaml
+      → 模块目录的默认 `config.json`；写了则同样先找当前目录。
 - [ ] `sql.allowed_output_dirs` 覆盖全部输出目录（不在白名单会被拒绝）。
 - [ ] 时区与 `check_date` / 定时窗口一致（`TZ=Asia/Shanghai`）。
 

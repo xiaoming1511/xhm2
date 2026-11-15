@@ -14,6 +14,7 @@ venv/
 
 # 工作区记忆（本地工作文件，不入库）
 .workbuddy/
+.workbuddy-ai/
 
 # 监控运行产物（按 check_files.output_retention_days 自动清理）
 modules/**/output/
@@ -33,6 +34,10 @@ bin/ansible-bin/
 *.log
 *.tmp
 .DS_Store
+# 测试临时目录（tempfile 泄漏产物；合法测试目录均带 xhm_test_ 前缀且自动清理）
+tmp*/
+xhm_lock_*/
+
 # 临时/手工备份文件（不属于源码，且可能残留旧口令）
 *_bak
 *_ceshi

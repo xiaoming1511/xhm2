@@ -36,10 +36,10 @@ unset -f _pick_python
 export XHM_ROOT XHM_PKG XHM_PY
 
 # --- 仓库根加入 PYTHONPATH（业务目录在根，不在 xhm/ 包内）-------------------
-case ":${PYTHONPATH:-}:" in
-  *":$XHM_ROOT:"*) ;;
-  *) export PYTHONPATH="$XHM_ROOT${PYTHONPATH:+:$PYTHONPATH}" ;;
-esac
+# guard checks FIRST segment only: an old copy path listed earlier must not win
+if [ "${PYTHONPATH%%:*}" != "$XHM_ROOT" ]; then
+  export PYTHONPATH="$XHM_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+fi
 
 # --- 输出编码：生产终端为 GBK，Python 输出统一 GBK ---------------------------
 # 需要 UTF-8 时用 XHM_PYTHONIO_ENCODING=utf-8 覆盖（本地调试用）。

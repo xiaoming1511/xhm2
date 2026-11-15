@@ -14,6 +14,7 @@
 
 import hashlib
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -174,7 +175,8 @@ class AtomicWriteTest(unittest.TestCase):
     def test_replace_keeps_content_whole(self):
         from common.utils import atomic_write_lines
 
-        workdir = tempfile.mkdtemp()
+        workdir = tempfile.mkdtemp(prefix="xhm_test_atomic_")
+        self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
         target = os.path.join(workdir, "out.txt")
         atomic_write_lines(target, ["a\n", "b\n"])
         with open(target, encoding="gbk") as handle:
@@ -235,7 +237,9 @@ class LocalMd5Test(unittest.TestCase):
     def test_local(self):
         from common.checksum import compute_md5
 
-        path = os.path.join(tempfile.mkdtemp(), "a.bin")
+        workdir = tempfile.mkdtemp(prefix="xhm_test_md5_")
+        self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
+        path = os.path.join(workdir, "a.bin")
         with open(path, "wb") as handle:
             handle.write(b"hello")
         self.assertEqual(compute_md5(path), hashlib.md5(b"hello").hexdigest())

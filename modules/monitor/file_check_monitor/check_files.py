@@ -55,6 +55,7 @@ from datetime import datetime, time, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from common.utils import safe_print, safe_main
+from common.config_path import resolve_config_path
 from common.status import STATUS_BIZ_FAIL, STATUS_ENV_FAIL, STATUS_OK, label
 
 # 比较运算符映射
@@ -483,7 +484,15 @@ def main() -> None:
     # 每条规则实际匹配的日期由 date_days_ago 决定，写在结果的 check_date 字段
     date_str = (now - timedelta(days=1)).strftime("%Y%m%d")
 
-    rules = _load_rules(args.config)
+    rules = _load_rules(resolve_config_path(
+        args.config,
+        module_file=__file__,
+        label="规则配置文件",
+        usage="xhm check-files <配置文件路径> [--json]",
+        # 未指定时保留框架默认值（check_files.config_json → 模块目录 config.json），
+        # 现有 cron 全都这么调，强制必填会直接打断监控
+        required=False,
+    ))
     fmt.info("文件存在性监控开始: {} | 启用规则数: {} | 输出归档日期: {}".format(
         now_str, len(rules), date_str))
 

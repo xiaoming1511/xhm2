@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from common.file_lock import acquire_lock, release_lock  # noqa: E402
 class FileLockTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="xhm_lock_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         # 锁目录收敛到临时目录，避免污染 ~/.xhm/locks
         os.environ["XHM_TEMP_LOCK_DIR"] = os.path.join(self.tmp, "locks")
         framework_config.reload_config()

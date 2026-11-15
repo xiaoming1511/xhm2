@@ -59,6 +59,7 @@ import datetime
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
+from common.exceptions import ValidationError
 from common.importer import import_sibling
 from common.utils import ensure_dir, read_text_auto, safe_print, write_text
 
@@ -239,6 +240,14 @@ def _merged_job_settings(job: Dict[str, Any], overrides: Dict[str, Any]) -> Dict
         time_field = int(_get("time_field", 1))
     except (TypeError, ValueError):
         time_field = 1
+    # 评审：key_field/time_field 必须做与列号一致的 < 1 校验。配置成 0 或
+    # 负数会通过 parts[key_field - 1] 从行尾反向索引（parts[-1]/parts[-2]），
+    # 错误数据被当键/时间输出且无任何报错；同时 need_cols = max(... + [...])
+    # 的列数守卫也会被非法值破坏。
+    if key_field < 1:
+        raise ValidationError("key_field 必须为正整数（1 起算），当前: {}".format(key_field))
+    if time_field < 1:
+        raise ValidationError("time_field 必须为正整数（1 起算），当前: {}".format(time_field))
 
     separator = str(_get("separator", ","))
     if not separator:
@@ -457,8 +466,13 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
     if config.has_section('OUTPUT'):
         config_out_dir = dict(config.items('OUTPUT')).get('output_dir', '').strip()
 
-    # 每个任务各自写一个文件，靠模板里的 {task}（或任务段独立 filename）区分
+    # 每个任务各自写一个文件，靠模板里的 {task}（或任务段独立 filename）区分。
+    # 评审：默认模板不含 {task} 时，多任务在同一 run（同 ts_min）会解析出
+    # 同一文件名，_write_format_collect 是 mode="w"——后写覆盖先写，前面
+    # 任务的数据静默丢失，只有最后一个任务的文件被推送。这里检测重名并
+    # 报错终止（不悄悄改默认文件名，避免破坏下游对固定文件名的依赖）。
     generated: List[str] = []
+    seen_file_names: Dict[str, str] = {}
     total_rows = 0
     for name in selected:
         opts = _merged_job_settings(jobs[name], overrides)
@@ -481,6 +495,13 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
             continue
         total_rows += len(rows)
         file_name = _build_collect_filename(opts["filename"], h_name, h_ip, ts_min, name)
+        if file_name in seen_file_names:
+            from common.exceptions import ValidationError
+            raise ValidationError(
+                "任务 {} 与任务 {} 的输出文件名重复（{}）：filename 模板缺少 "
+                "{{task}} 占位符或两任务配了相同 filename，继续会互相覆盖".format(
+                    name, seen_file_names[file_name], file_name))
+        seen_file_names[file_name] = name
         # 输出目录：collect.ini 的 output_dir（任务段 > [DEFAULT]）优先，其次 config.ini [OUTPUT]；
         # 相对路径按仓库根展开，避免配置绑定项目名
         out_dir = resolve_path(str(opts.get("output_dir", "") or "").strip() or config_out_dir)

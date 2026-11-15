@@ -347,15 +347,23 @@ def _deploy_single_jar_distribution(
         return 0, 0, 1
 
     safe_print("\n--- 部署: {} ---".format(jar_name))
+    # 评审：不可达主机此前被静默剔除出统计——JAR 目标 A、B 而 B 宕机时，
+    # 该 JAR 报 success=1/fail=0，看起来部署完成而 B 根本没更新（只有
+    # 「全部不可达」才计数）。不可达目标一律计入 fail 并如实打印。
+    unreachable_ips = [ip for ip in host_ips if not reachable.get(ip, False)]
+    for ip in unreachable_ips:
+        safe_print("  [!!] {} -> {} 主机不可达（SSH 预检失败），计入失败".format(
+            jar_name, ip))
+    fail = len(unreachable_ips)
     reachable_ips = [ip for ip in host_ips if reachable.get(ip, False)]
     if not reachable_ips:
         safe_print("  [!] 所有目标主机均不可达，跳过")
-        return 0, 0, len(host_ips)
+        return 0, 0, fail
 
     if dry_run:
         for host_ip in reachable_ips:
             safe_print("  [DRY-RUN] {} -> {} 准备上传".format(jar_name, host_ip))
-        return len(reachable_ips), 0, 0
+        return len(reachable_ips), 0, fail
 
     success = skip = fail = 0
     # 并发度取配置（deploy.parallel_workers），与 _check_ssh_batch 同一口径。

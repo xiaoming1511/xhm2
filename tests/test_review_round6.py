@@ -981,12 +981,17 @@ class AnsibleBatchExitCodeTest(unittest.TestCase):
     def test_success_exits_zero(self):
         code, fmt = self._run(True)
         self.assertEqual(code, 0)
-        self.assertFalse(fmt.add_error.called)
+        self.assertFalse(fmt.error.called)
+        self.assertTrue(fmt.success.called)
 
     def test_failure_exits_nonzero(self):
         code, fmt = self._run(False)
         self.assertEqual(code, 1)
-        self.assertTrue(fmt.add_error.called)
+        # OCR 批次九：失败原因必须可见——fmt.error 在文本模式写 stderr、
+        # JSON 模式记入 errors；且失败时不再调用 success()（原 add_error
+        # 文本模式下静默，随后 success 打「[+] 执行完成」自相矛盾）。
+        self.assertTrue(fmt.error.called)
+        self.assertFalse(fmt.success.called)
 
 
 if __name__ == "__main__":

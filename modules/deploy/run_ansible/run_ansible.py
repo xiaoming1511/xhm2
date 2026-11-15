@@ -68,11 +68,19 @@ def _build_ip_alias_map(hostvars) -> dict:
 
 
 def _resolve_ip_targets(ip_input: str, ip_to_alias: dict) -> str:
-    """补齐短 IP 并映射主机别名（parse_ip_input 辅助）。"""
+    """补齐短 IP 并映射主机别名（parse_ip_input 辅助）。
+
+    评审：解析失败时静默回退原始输入——任何无法识别的字符串都会原样传给
+    ``ansible-playbook -l``，而 Ansible 对匹配不到主机的 ``-l`` 只打
+    "Could not match supplied host pattern" 且退出码通常为 0，用户看到
+    「执行完成」实际什么都没做。这里只捕获 ``ValueError`` 并返回空串，
+    交由 ``parse_ip_input`` 上层的「解析失败已拦截」分支处理；其它异常
+    （inventory 读取失败等）向上抛，如实失败。
+    """
     try:
         ips = utils.parse_ips(ip_input)
-    except Exception:
-        return ip_input
+    except ValueError:
+        return ""
     return ",".join(ip_to_alias.get(ip, ip) for ip in ips)
 
 
@@ -337,18 +345,24 @@ def _run_batch_mode(args, inv_data, fmt):
             "（例: xhm ansible --batch --action stop --target {} --yes）".format(args.target))
 
     ok, output = _execute_ansible(args.action, target_alias, jars, batch_mode=True)
-    # 失败必须非零退出：原实现无论 ok 都走 success()，`xhm ansible --batch && 下一步`
-    # 会在剧本失败（主机不可达/任务报错）的情况下继续执行下一步。
-    if not ok:
-        fmt.add_error("ansible 执行失败: {}".format(
-            (output or "").strip().splitlines()[-1] if (output or "").strip() else "无输出"))
-    fmt.success("Ansible 执行完成", data={
+    # 失败必须非零退出，且失败原因必须可见：add_error 在非 JSON 模式下只写
+    # 内部列表不输出文本，随后无条件 success() 会打「[+] Ansible 执行完成」
+    # ——文本模式下剧本失败用户看到的是成功提示。失败改用 fmt.error（文本
+    # 模式写 stderr、JSON 模式记入 errors 并映射退出码），不再输出成功消息。
+    result_data = {
         "action": args.action,
         "target": target_alias,
         "jars": jars,
         "success": ok,
         "output": output[:500] if output else "",
-    })
+    }
+    if not ok:
+        last_lines = (output or "").strip().splitlines()
+        fmt.error("ansible 执行失败: {}".format(
+            last_lines[-1] if last_lines else "无输出"))
+        fmt.set_data(result_data)
+    else:
+        fmt.success("Ansible 执行完成", data=result_data)
     exit_code = fmt.output_result()
     if exit_code:
         _sys.exit(exit_code)
@@ -389,7 +403,15 @@ def _run_interactive_mode(inv_data):
             safe_print("目标解析为: {}".format(target_alias))
 
             jars = get_jars_input(action, target_alias, inv_data)
-            _execute_ansible(action, target_alias, jars)
+            # 评审：交互模式下 _execute_ansible 返回值被丢弃——run_command
+            # capture_output=True，playbook 输出不落终端；选完 start/stop 后
+            # 既看不到服务状态也看不到失败原因，失败时循环继续问下一步。
+            ok_i, output_i = _execute_ansible(action, target_alias, jars)
+            if ok_i:
+                safe_print(output_i or "[i] 执行完成（无输出）")
+            else:
+                safe_print("[!] 执行失败: {}".format(
+                    (output_i or "").strip() or "无输出"))
 
             if input("\n回车继续，输入 q 退出: ").strip().lower() == 'q':
                 break

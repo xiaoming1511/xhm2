@@ -211,11 +211,12 @@ def _parse_csv_line(line: str) -> Optional[dict]:
         return None
 
     try:
-        # 解析成功率，如果值小于 10 则认为是小数形式（如 0.99），需要乘以 100 转换为百分比
+        # 解析成功率，如果值是 (0, 1] 的小数形式（如 0.99），需要乘以 100
+        # 转换为百分比。评审：原上限 10.0 会把合法的 5.00%（即 5）误乘成
+        # 500，与下方注释「0.01~0.99 是小数形式」自相矛盾。
         raw_chenggonglv = float(_strip_quotes(parts[4].strip())) if parts[4].strip() else 0.0
-        # 0.01 ~ 0.99 范围的值认为是小数形式，需要乘以 100
         chenggonglv = (raw_chenggonglv * 100
-                       if 0.01 <= raw_chenggonglv < 10.0 else raw_chenggonglv)
+                       if 0.0 < raw_chenggonglv <= 1.0 else raw_chenggonglv)
 
         return {
             'time_bucket_end': _format_datetime(parts[0]),

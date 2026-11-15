@@ -47,11 +47,14 @@ def _build_search_cmd(
         filters=filters,
     )
     return (
-        "{find} | head -z -n {max_files} | "
-        "xargs -0 -r {grep} -h -- {kw} 2>/dev/null | head -{max_lines}"
+        # OCR 批次二十五：去掉 `head -z`——该选项 coreutils 8.25 才引入，
+        # CentOS 7（8.22）/BSD/macOS 直接 "invalid option" 退出，而管道
+        # 退出码取自尾部 head，整个搜索在这些主机上必然失败。
+        # -print0 + xargs -0 本身已按 NUL 分隔；文件数上限随 head -z 一并
+        # 取消（可移植性优先，xargs 会自动分批避免命令行超长）。
+        "{find} | xargs -0 -r {grep} -h -- {kw} 2>/dev/null | head -{max_lines}"
     ).format(
         find=find_cmd,
-        max_files=int(max_files),
         grep=grep_cmd,
         kw=safe_keyword,
         max_lines=int(max_lines),

@@ -44,6 +44,18 @@ def register_command(
 
         if aliases:
             for alias in aliases:
+                # OCR 批次二十五：注册冲突必须在导入期暴露——别名先于
+                # 真名被 get_command/resolve_command 命中，静默覆盖会让
+                # 原本合法的命令被重定向到别的 handler。
+                if alias in _COMMANDS:
+                    raise ValueError(
+                        "命令别名 {!r} 与已有命令名冲突（注册 {} 时）".format(
+                            alias, name))
+                existing = _COMMAND_ALIASES.get(alias)
+                if existing is not None and existing != name:
+                    raise ValueError(
+                        "命令别名 {!r} 已被命令 {} 占用（注册 {} 时）".format(
+                            alias, existing, name))
                 _COMMAND_ALIASES[alias] = name
 
         return func
@@ -178,16 +190,23 @@ class XhmParser:
         short_to_long = {}
         for arg_def in arguments:
             arg_names = arg_def.get("args", [])
-            long_name = None
+            # OCR 批次二十五：一个选项定义声明多个长名时（如 --file/--input）
+            # 取第一个作为权威长名——旧实现 long_name 被后一个覆盖，短选项
+            # 会映射到 handler 不读取的键，值被静默存到错误的名字下。
+            long_names = [n[2:] for n in arg_names
+                          if n.startswith("--") and len(n) > 2]
+            long_name = long_names[0] if long_names else None
             for name in arg_names:
                 if name.startswith("--"):
-                    long_name = name[2:]
-                elif name.startswith("-"):
-                    short_to_long[name[1:]] = name[2:] if name[2:] else name[1:]
-            if long_name:
-                for name in arg_names:
-                    if name.startswith("-") and not name.startswith("--"):
-                        short_to_long[name[1:]] = long_name
+                    continue
+                short = name[1:]
+                if not short:
+                    continue
+                if long_name:
+                    short_to_long[short] = long_name
+                elif short not in short_to_long:
+                    # 纯短选项定义：映射到自己（仅当尚未由别的长名占据）
+                    short_to_long[short] = short
         return short_to_long
 
     def _build_known_option_names(self, arguments: List[Dict[str, Any]]) -> set:

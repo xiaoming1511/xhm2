@@ -133,5 +133,8 @@ def normalize_host_token(token: str) -> str:
     except ValueError:
         return text
     if len(ips) != 1:
-        return text
+        # OCR 批次二十五：逗号分隔的多 IP（如 `1,2`）与多台主机一样
+        # 匹配不到任何主机名，会静默空跑——逐个反查别名后再拼回。
+        resolved = [_alias_of_ip(ip, addr_map) or ip for ip in ips]
+        return ",".join(resolved)
     return _alias_of_ip(ips[0], addr_map) or text

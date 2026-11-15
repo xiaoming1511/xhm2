@@ -25,7 +25,7 @@
 import importlib
 import os
 import sys
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 from common.cli import register_command as _register_command
 
@@ -46,19 +46,27 @@ def _load_module(module_import: str):
     return module
 
 
-def _make_entry(module_import: str) -> Callable[[List[str]], None]:
+def _make_entry(module_import: str) -> Callable[[List[str]], Any]:
     """构造 CLI handler：加载模块并调用其 main()，透传剩余参数到 sys.argv。"""
 
-    def _handler(remaining_args: List[str]) -> None:
-        """加载业务模块并调用 main()（剩余参数经 sys.argv 透传）。"""
+    def _handler(remaining_args: List[str]) -> Any:
+        """加载业务模块并调用 main()（剩余参数经 sys.argv 透传）。
+
+        OCR 批次二十五：main() 的返回值原样透传——分发器会按
+        isinstance(result, int) 取退出码，吞掉返回值会让业务模块的
+        非零退出码被静默转成成功。
+        """
         module = _load_module(module_import)
         if not hasattr(module, "main"):
             sys.stderr.write("[!] 模块 {} 缺少 main() 函数\n".format(module_import))
             sys.exit(1)
         old_argv = sys.argv
-        sys.argv = [module.__file__, *list(remaining_args)]
+        # OCR 批次二十五：__file__ 对 namespace/frozen 模块可能是 None，
+        # 直接进 sys.argv 会让下游 os.path.dirname(argv[0]) 抛 TypeError
+        sys.argv = [getattr(module, "__file__", None) or module_import,
+                    *list(remaining_args)]
         try:
-            module.main()
+            return module.main()
         finally:
             sys.argv = old_argv
 

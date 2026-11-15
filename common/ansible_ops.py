@@ -129,7 +129,10 @@ def get_ansible_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
 
     cfg_file = os.path.join(get_repo_root(), "ansible", "ansible.cfg")
     if os.path.isfile(cfg_file):
-        env.setdefault("ANSIBLE_CONFIG", cfg_file)
+        # OCR 批次二十五：显式覆盖——setdefault 会保留父进程从其他项目
+        # 继承的 ANSIBLE_CONFIG，本仓库加载的仍是别的项目的 cfg，
+        # 「切项目串配置」的问题并未解决
+        env["ANSIBLE_CONFIG"] = cfg_file
     return env
 
 
@@ -267,7 +270,10 @@ def _run_playbook(playbook: str, extra_vars: Dict[str, Any],
     """
     pb_path = _PLAYBOOKS.get(playbook)
     if not pb_path or not os.path.exists(pb_path):
-        safe_print("[!] Playbook 不存在: {}".format(playbook))
+        # OCR 批次二十五：quiet=True（JSON 输出模式）时告警只进 stderr
+        # 返回值，不再污染 stdout 导致调用方 JSON 解析失败
+        if not quiet:
+            safe_print("[!] Playbook 不存在: {}".format(playbook))
         return -1, "", "playbook not found: {}".format(playbook)
 
     cmd = _build_playbook_cmd(pb_path, extra_vars, check, diff, limit, quiet)
@@ -331,19 +337,25 @@ def modify_config(target: str, config_path: str,
     if regexp:
         extra_vars["config_regexp"] = regexp
 
-    rc, out, _err = _run_playbook("config", extra_vars)
+    rc, out, err = _run_playbook("config", extra_vars)
+    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底，调用方能定位原因
+    if rc != 0 and not out:
+        out = err
     return rc == 0, out
 
 
 def fetch_file(target: str, remote_path: str, local_dir: str) -> Tuple[bool, str]:
     """从远程主机拉取文件到本地控制机。"""
     os.makedirs(local_dir, exist_ok=True)
-    rc, out, _err = _run_playbook("fetch", {
+    rc, out, err = _run_playbook("fetch", {
         "src_host": target,
         "src_path": remote_path,
         "dest": "local",
         "dest_path": local_dir,
     })
+    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
+    if rc != 0 and not out:
+        out = err
     return rc == 0, out
 
 
@@ -351,13 +363,16 @@ def transfer_file(src_host: str, src_path: str,
                   dest_host: str, dest_path: str,
                   cleanup: bool = True) -> Tuple[bool, str]:
     """在远程主机之间传输文件。"""
-    rc, out, _err = _run_playbook("copy", {
+    rc, out, err = _run_playbook("copy", {
         "src_host": src_host,
         "src_path": src_path,
         "dest_host": dest_host,
         "dest_path": dest_path,
         "cleanup": "yes" if cleanup else "no",
     })
+    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
+    if rc != 0 and not out:
+        out = err
     return rc == 0, out
 
 
@@ -512,7 +527,10 @@ def clean_files(target: str,
         path, directory, pattern, older_than_days))
     # 评审 P2-④：此前从不传 confirm，playbook 的 pause 在自动化场景必然阻塞
     extra_vars["confirm"] = "true" if confirm else "false"
-    rc, out, _err = _run_playbook("clean", extra_vars, limit=limit)
+    rc, out, err = _run_playbook("clean", extra_vars, limit=limit)
+    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
+    if rc != 0 and not out:
+        out = err
     return rc == 0, out
 
 
@@ -533,7 +551,10 @@ def archive_files(target: str, src: str, dest: str,
         extra_vars["transfer_to"] = transfer_to
         extra_vars["transfer_dest"] = transfer_dest
 
-    rc, out, _err = _run_playbook("archive", extra_vars)
+    rc, out, err = _run_playbook("archive", extra_vars)
+    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
+    if rc != 0 and not out:
+        out = err
     return rc == 0, out
 
 

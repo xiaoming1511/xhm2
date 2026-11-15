@@ -14,7 +14,10 @@ _SPEC = {
     "PARALLEL_WORKERS": ("defaults", "parallel_workers", 4),
     "BATCH_SIZE": ("defaults", "batch_size", 6),
     "MAX_WORKERS": ("defaults", "max_workers", 30),
-    "QUERY_TIMEOUT": ("defaults", "ssh_timeout", 60),
+    # OCR 批次二十五：QUERY_TIMEOUT 原映射 defaults.ssh_timeout——「查询
+    # 超时」与「SSH 超时」语义不同，隐性耦合会让 SSH 调参波及查询方。
+    # 独立键缺省仍为 60，配置里无 query_timeout 时行为不变。
+    "QUERY_TIMEOUT": ("defaults", "query_timeout", 60),
     "COMMAND_TIMEOUT": ("defaults", "command_timeout", 30),
 }
 

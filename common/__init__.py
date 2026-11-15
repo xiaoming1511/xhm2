@@ -67,11 +67,20 @@ def _align_stdio_encoding() -> None:
     encoding = (os.environ.get("XHM_PYTHONIO_ENCODING") or "gbk").strip()
     if not encoding:
         return
-    if encoding.lower().replace("_", "-") in ("utf-8", "utf8"):
-        return
+    normalized = encoding.lower().replace("_", "-")
+    if normalized in ("utf-8", "utf8"):
+        normalized = "utf-8"
+    # OCR 批次二十五：显式申请 utf-8 时不能直接 return——重定向/管道下
+    # Python 推断的编码是 cp936，UTF-8 覆盖会静默失效；只有流已经是
+    # utf-8 时才跳过 reconfigure。
     for stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError, OSError):
-            stream.reconfigure(encoding=encoding, errors="replace")
+        current = getattr(stream, "encoding", "") or ""
+        if current.lower().replace("_", "-") == normalized:
+            continue
+        # OCR 批次二十五：LookupError 不是 ValueError 子类——非法编码名
+        # （如 gb2312x）会在 import 期直接崩掉整个包，必须一并抑制
+        with contextlib.suppress(AttributeError, LookupError, ValueError, OSError):
+            stream.reconfigure(encoding=normalized, errors="replace")
 
 
 _align_stdio_encoding()

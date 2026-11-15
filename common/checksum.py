@@ -16,7 +16,7 @@ import re
 import shlex
 from typing import Dict, List, Optional, Tuple
 
-from common.utils import run_remote_command
+from common.utils import run_remote_command, safe_print
 
 
 def compute_md5(file_path: str, chunk_size: int = 65536) -> Optional[str]:
@@ -30,12 +30,20 @@ def compute_md5(file_path: str, chunk_size: int = 65536) -> Optional[str]:
         MD5 十六进制串；文件不存在或读取失败返回 None
     """
     try:
+        if chunk_size <= 0:
+            # OCR 批次二十五：read(0) 立即返回空串，循环不执行，
+            # 静默返回空文件 MD5（d41d8cd9...）——比对会得出「内容一致」
+            # 的错误结论，必须显式拒绝
+            raise ValueError("chunk_size 必须为正整数，实际为 {!r}".format(chunk_size))
         hash_md5 = hashlib.md5()
         with open(file_path, "rb") as handle:
             for chunk in iter(lambda: handle.read(chunk_size), b""):
                 hash_md5.update(chunk)
         return hash_md5.hexdigest()
-    except OSError:
+    except (OSError, ValueError) as exc:
+        # OCR 批次二十五：补捕 ValueError——FIPS 环境 hashlib.md5() 自身
+        # 抛 "unsupported"，与「读取失败返回 None」的契约不一致
+        safe_print("[!] 计算本地 MD5 失败（不影响主流程）: {}: {}".format(file_path, exc))
         return None
 
 

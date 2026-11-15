@@ -36,6 +36,16 @@ _SENSITIVE_KEYS = {
 # 只对长度 >= 5 的键启用，避免 "bypass"/"compass" 被当成口令。
 _SENSITIVE_SUFFIX_KEYS = tuple(k for k in _SENSITIVE_KEYS if len(k) >= 5)
 
+# OCR 批次二十五：dbpwd / mysqlpwd / syspwd / mysqlpass 这类复合词
+# （pwd/pass 只有 3-4 字符被上面的长度门槛排除）也不该漏判——
+# 用「已知服务前缀 + pwd/pass 后缀」的组合判定，附小黑名单避免
+# bypass / compass / surpass 误报。
+_SENSITIVE_COMPOUND_PREFIXES = (
+    "db", "mysql", "redis", "sys", "app", "root", "admin", "user",
+    "ora", "pg", "clickhouse", "ch", "kafka", "es", "mongo",
+)
+_SENSITIVE_COMPOUND_DENYLIST = {"bypass", "compass", "surpass", "passenger"}
+
 # 全局缓存
 _cache: Optional[Dict[str, Any]] = None
 
@@ -221,9 +231,17 @@ def _warn_env_value(env_name: str, raw: str) -> None:
     print("[!] 环境变量 {} 值无法解析（{}），已忽略".format(env_name, raw), file=sys.stderr)
 
 
-def _coerce_bool(raw: str, env_name: str, original: Any) -> bool:
-    """环境变量布尔转换。"""
-    return raw.strip().lower() in ("1", "true", "yes", "on")
+def _coerce_bool(raw: str, env_name: str, original: Any) -> Any:
+    """环境变量布尔转换（OCR 批次二十五：无法识别时保留原值并告警，
+    与 _coerce_int/_coerce_float 同口径——typo 静默映射 False 等于
+    无声关闭一个功能开关）。"""
+    normalized = raw.strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off", ""):
+        return False
+    _warn_env_value(env_name, raw)
+    return original
 
 
 def _coerce_int(raw: str, env_name: str, original: Any) -> Any:
@@ -445,7 +463,17 @@ def is_sensitive_key(key: str) -> bool:
     tokens = [t for t in re.split(r"[^a-z0-9]+", lower) if t]
     if any(t in _SENSITIVE_KEYS for t in tokens):
         return True
-    return any(lower.endswith(suffix) for suffix in _SENSITIVE_SUFFIX_KEYS)
+    if any(lower.endswith(suffix) for suffix in _SENSITIVE_SUFFIX_KEYS):
+        return True
+    # OCR 批次二十五：dbpwd/mysqlpwd/syspwd 等无分隔符复合词
+    if lower in _SENSITIVE_COMPOUND_DENYLIST:
+        return False
+    if lower.endswith(("pwd", "pass")):
+        stem = lower[:-3] if lower.endswith("pwd") else lower[:-4]
+        if stem and any(stem.startswith(p) or stem == p
+                        for p in _SENSITIVE_COMPOUND_PREFIXES):
+            return True
+    return False
 
 
 def redact_config(value: Any, key: str = "") -> Any:
@@ -498,6 +526,23 @@ def load_config() -> Dict[str, Any]:
     return config
 
 
+def _resolve_sensitive_subtree(data: Any, path: str) -> Any:
+    """对子树中的敏感键严格解析环境变量占位符（OCR 批次二十五）。
+
+    ``get(section)``（key=None）原先直接返回活字典，嵌套一层以上的
+    ``{"password": "${X}"}`` 原样带出——下游直接下标访问就会把
+    占位符字面量当成真凭证用。整棵子树按敏感键严格解析。
+    """
+    if isinstance(data, dict):
+        return {k: _resolve_sensitive_subtree(v, "{}.{}".format(path, k))
+                for k, v in data.items()}
+    if isinstance(data, list):
+        return [_resolve_sensitive_subtree(v, path) for v in data]
+    if isinstance(data, str) and is_sensitive_key(path.rsplit(".", 1)[-1]):
+        return _resolve_env_placeholder(data, path, strict=True)
+    return data
+
+
 def get(section: str, key: Optional[str] = None, default: Any = None) -> Any:
     """获取配置项。
 
@@ -516,7 +561,8 @@ def get(section: str, key: Optional[str] = None, default: Any = None) -> Any:
     if not isinstance(section_data, dict):
         return default
     if key is None:
-        return section_data
+        # OCR 批次二十五：整节返回也不能绕过敏感键严格解析
+        return _resolve_sensitive_subtree(section_data, str(section))
     value = section_data.get(key, default)
     if isinstance(value, str) and is_sensitive_key(str(key)):
         return _resolve_env_placeholder(value, "{}.{}".format(section, key),

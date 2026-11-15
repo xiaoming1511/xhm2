@@ -27,6 +27,18 @@ class XhmError(Exception):
             full_msg = "{} [{}]".format(message, ctx_str)
         super().__init__(full_msg)
 
+    def __reduce__(self) -> Any:
+        """pickle 重建时保留 message 与 context（OCR 批次二十五）。
+
+        默认 reduce 只存 args 里的 full_msg，跨进程传递（日志队列/
+        多进程 worker）后 self.context 会变成空 dict，丢失定位信息。
+        """
+        return (self.__class__, (self.message,), {"context": self.context})
+
+    def __setstate__(self, state: dict) -> None:
+        self.context = state.get("context") or {}
+        self.message = self.args[0] if self.args else str(self)
+
     def __str__(self) -> str:
         """str"""
         if self.context:

@@ -4,6 +4,7 @@
 
 从 common/inventory_utils 拆出的小型纯函数，供旧监控配置构建与主机解析复用。
 """
+import sys
 from typing import Any, Dict, List, Optional, Sequence
 
 
@@ -39,12 +40,19 @@ def app_service_prefixes() -> List[str]:
     try:
         from common.framework_config import get_services
         services = get_services() or {}
-    except Exception:
+    except Exception as exc:
+        # OCR 批次二十五：静默降级会让 public 等非 jar 前缀的应用主机
+        # 在监控配置里整体消失且无人察觉，必须至少留一条告警。
+        print("[!] 读取 monitor.services 失败，应用主机判定回退到 jar 组: {}".format(
+            exc), file=sys.stderr)
         services = {}
     prefixes: List[str] = []
     for name, meta in services.items():
-        if (meta or {}).get("strategy") == "service_port_map":
-            prefixes.append((meta or {}).get("prefix") or name)
+        # OCR 批次二十五：get_services 只做了 cast 未校验结构，非映射值
+        # （如 `jar: service_port_map`）会让 (meta or {}).get 抛 AttributeError
+        meta = meta if isinstance(meta, dict) else {}
+        if meta.get("strategy") == "service_port_map":
+            prefixes.append(meta.get("prefix") or name)
     if not prefixes:
         prefixes = ["jar"]
     return prefixes

@@ -14,6 +14,7 @@ audit.py - 统一操作审计（评审 P1-1 合规红线）
 配置：framework.yaml ``audit.log_dir``（默认 ~/.xhm/audit）。
 """
 
+import collections
 import contextlib
 import datetime
 import getpass
@@ -134,7 +135,9 @@ def query_audit(limit: int = 100, action: Optional[str] = None,
     Returns:
         审计记录列表（按写入顺序）
     """
-    records: List[Dict[str, Any]] = []
+    records: "collections.deque" = collections.deque(maxlen=max(int(limit), 0))
+    # OCR 批次二十五：deque(maxlen=limit) 只保留尾部 limit 条——审计文件
+    # 一天可涨到数十万行，limit=10 的查询没必要全量物化
     # OCR：查询走纯路径计算（不建目录、不 chmod），log_dir 配置错误时
     # 也不再带 traceback 崩掉查询
     path = _audit_file_path(dt)
@@ -160,7 +163,7 @@ def query_audit(limit: int = 100, action: Optional[str] = None,
     except OSError as exc:
         safe_print("[!] 审计读取失败: {}".format(exc))
         return []
-    return records[-limit:]
+    return list(records)
 
 
 if __name__ == "__main__":

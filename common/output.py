@@ -65,7 +65,11 @@ class OutputFormatter:
                 self._data["success"] = True
                 self._data["code"] = 0
         else:
-            sys.stdout.write("[+] {}\n".format(message))
+            # OCR 批次二十五：与 JSON 分支同一守卫——已有错误记录时
+            # 不再打印 [+] 成功横幅，否则文本模式「出错时 error →
+            # 结尾 success 汇总」的调用惯例仍会给用户打出成功提示。
+            if not self._data["errors"]:
+                sys.stdout.write("[+] {}\n".format(message))
 
     def error(self, message: str, code: int = 1) -> None:
         """输出错误消息（评审 P2-*：code 进入 JSON 并映射退出码）"""

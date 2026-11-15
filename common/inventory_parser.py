@@ -269,7 +269,14 @@ def _enabled_flags_yaml(file_path: str) -> Dict[str, bool]:
         group_enabled = _as_bool(_as_dict(node.get("vars")).get("enabled", True))
         for pattern, host_vars in _as_dict(node.get("hosts")).items():
             enabled = _as_bool(_as_dict(host_vars).get("enabled", group_enabled))
-            for name in expand_host_pattern(str(pattern)):
+            try:
+                names = expand_host_pattern(str(pattern))
+            except ValueError:
+                # OCR 批次二十五：单个畸形 pattern（如 jara[1:999999] 超过
+                # 展开上限）不应中断整个 enabled 扫描——否则所有被显式
+                # 禁用的主机都会被当成 enabled，监控误报一片。
+                continue
+            for name in names:
                 flags[name] = enabled
     return flags
 

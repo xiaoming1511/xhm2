@@ -264,7 +264,9 @@ class CodeQualityChecker:
         通过 AST 遍历累计，修复原先漏计布尔表达式的问题。
         """
         branch_nodes = (
-            ast.If, ast.For, ast.While, ast.ExceptHandler, ast.With,
+            # OCR 批次二十五：补 AsyncFor/AsyncWith——async 分支此前漏计
+            ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler,
+            ast.With, ast.AsyncWith,
         )
         score = 1
         for child in ast.walk(node):
@@ -383,7 +385,15 @@ class CodeQualityChecker:
                         filepath, node.lineno, "missing_annotation",
                         "函数 {} 缺少返回类型注解（核心模块）".format(node.name)))
                     continue
-                for arg in list(node.args.args) + list(node.args.kwonlyargs):
+                # OCR 批次二十五：补齐 posonlyargs/*args/**kwargs——
+                # 规则承诺「任一参数缺少注解」，这三类被静默跳过
+                params = (list(getattr(node.args, "posonlyargs", []))
+                          + list(node.args.args)
+                          + list(node.args.kwonlyargs))
+                for extra in (node.args.vararg, node.args.kwarg):
+                    if extra is not None:
+                        params.append(extra)
+                for arg in params:
                     if arg.arg in ("self", "cls"):
                         continue
                     if arg.annotation is None:
@@ -425,8 +435,8 @@ class CodeQualityChecker:
         issues: List[QualityIssue] = []
         for filepath in self._iter_python_files(path):
             rel = self._relpath(filepath)
-            # ????????????????xhm/tests/...?? xhm/ ???tests/...?
-            # ????????????????????????????
+            # OCR 批次二十五：恢复乱码注释——tests 目录（xhm/tests/... 与
+            # 根 tests/... 两种布局）整体跳过注解检查
             rel_parts = rel.split("/")
             if "tests" in rel_parts or any(
                     part.startswith("test_") for part in rel_parts):

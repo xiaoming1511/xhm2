@@ -42,10 +42,14 @@ def _get_task_charset(task: Dict[str, Any]) -> str:
             return cached
 
     # 3. 自动探测：纯 ASCII 查询，不包含中文，utf8mb4 连接下不会触发 collation 冲突
-    probed = _probe_db_charset(task, default_charset)
+    probed, ok = _probe_db_charset(task, default_charset)
 
-    with _charset_cache_lock:
-        _charset_cache[db_key] = probed
+    # OCR 批次二十五：只缓存探测成功的结果——超时/连接抖动/mysql 客户端
+    # 暂不可用等瞬时失败不落缓存，否则默认字符集会被永久钉死到该
+    # (login_path, database) 组合，整个进程生命周期都解码错误。
+    if ok:
+        with _charset_cache_lock:
+            _charset_cache[db_key] = probed
     return probed
 
 
@@ -56,6 +60,7 @@ def _mysql_charset_to_codec(charset: str) -> str:
     直接用于 str.encode() 会触发 LookupError: unknown encoding。
     映射后用于 encode/decode，传 mysql 命令行时仍使用原始 MySQL 名。
     """
+    # OCR 批次二十五：映射表提升为模块常量，避免每次调用重建 dict
     mapping = {
         "utf8mb4": "utf-8",
         "utf8mb3": "utf-8",
@@ -66,7 +71,13 @@ def _mysql_charset_to_codec(charset: str) -> str:
         "ascii": "ascii",
         "binary": "latin-1",
     }
-    return mapping.get(charset.lower(), "utf-8")
+    codec = mapping.get(charset.lower())
+    if codec is None:
+        # OCR 批次二十五：未知字符集静默回退 utf-8 会用错误 codec 解码，
+        # 输出乱码且无任何信号（typo 如 sjis/big5/utf16 都会走到这）
+        safe_print("[!] 未知 MySQL 字符集 {!r}，回退为 utf-8（如需支持请扩充映射表）".format(charset))
+        return "utf-8"
+    return codec
 
 
 def _terminate_process_tree(proc: subprocess.Popen) -> None:
@@ -88,11 +99,12 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
             proc.wait(timeout=3)
 
 
-def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_charset: str) -> str:
-    """执行字符集探测命令，返回探测到的字符集名称。
+def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_charset: str) -> Tuple[str, bool]:
+    """执行字符集探测命令，返回 (探测到的字符集名称, 是否成功)。
 
     OCR 批次七：超时必须终止**整棵**进程树并完成收割，而不是只杀直接
     子进程；未收割前不判定 returncode，避免信号打到已复用的 PID。
+    OCR 批次二十五：失败路径带 ok=False，调用方据此决定是否落缓存。
     """
     proc = None
     try:
@@ -105,28 +117,28 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
                  "HOME": os.environ.get("HOME", "")},
         )
     except Exception:
-        return default_charset
+        return default_charset, False
     try:
         stdout_bytes, _stderr_bytes = proc.communicate(input=sql_bytes, timeout=15)
         if proc.returncode != 0:
-            return default_charset
+            return default_charset, False
         charset_name = stdout_bytes.decode("ascii", errors="ignore").strip().lower()
         if charset_name and charset_name in (
             "utf8mb4", "utf8", "gbk", "gb18030", "latin1",
             "utf8mb3", "ascii", "binary",
         ):
-            return "utf8" if charset_name == "utf8mb3" else charset_name
+            return ("utf8" if charset_name == "utf8mb3" else charset_name), True
     except subprocess.TimeoutExpired:
         _terminate_process_tree(proc)
-        return default_charset
+        return default_charset, False
     except Exception:
         if proc.poll() is None:
             _terminate_process_tree(proc)
-        return default_charset
-    return default_charset
+        return default_charset, False
+    return default_charset, False
 
 
-def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> str:
+def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> Tuple[str, bool]:
     """探测数据库默认字符集。
 
     用 utf8mb4 连接发一条纯 ASCII 的 information_schema 查询，
@@ -146,7 +158,7 @@ def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> str:
     if not _DB_IDENT_PATTERN.match(database):
         safe_print("[!] 数据库名含非法字符，已跳过字符集探测（使用默认值 {}）: {!r}".format(
             default_charset, database))
-        return default_charset
+        return default_charset, False
 
     probe_sql = (
         "SELECT DEFAULT_CHARACTER_SET_NAME FROM "
@@ -162,7 +174,7 @@ def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> str:
         probe_cmd.append("--login-path={}".format(login_path))
     probe_cmd.extend(["--default-character-set=utf8mb4", "-N", "-B", "information_schema"])
 
-    result = _execute_charset_probe(probe_cmd, sql_bytes, default_charset)
+    result, ok = _execute_charset_probe(probe_cmd, sql_bytes, default_charset)
     if result != default_charset:
         safe_print("[i] 自动探测数据库字符集: {} -> {}".format(database, result))
-    return result
+    return result, ok

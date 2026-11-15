@@ -188,7 +188,10 @@ def resolve_config_path(
 
     if has_dir_part(name):
         path = os.path.abspath(name)
-        if not os.path.exists(path):
+        # OCR 批次二十五：统一用 isfile——exists 会把目录（误写 ./configs）
+        # 当成合法配置路径放行，调用方 json.load 时才抛 IsADirectoryError，
+        # 报错位置和原因都很绕；isfile 顺带排除断链符号链接
+        if not os.path.isfile(path):
             raise FileOperationError("找不到指定的文件", path=path)
         return path
 

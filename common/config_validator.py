@@ -72,7 +72,7 @@ class ConfigSchema:
                     message=f"缺少必填字段: {field_name}",
                     expected_type=expected_type.__name__,
                 ))
-            elif not isinstance(config[field_name], expected_type):
+            elif not self._type_matches(config[field_name], expected_type):
                 errors.append(ValidationError(
                     path=f"{path}.{field_name}" if path else field_name,
                     message=f"字段类型错误: {field_name}",
@@ -82,7 +82,7 @@ class ConfigSchema:
 
         # 验证可选字段
         for field_name, expected_type in self.optional_fields.items():
-            if field_name in config and not isinstance(config[field_name], expected_type):
+            if field_name in config and not self._type_matches(config[field_name], expected_type):
                 errors.append(ValidationError(
                     path=f"{path}.{field_name}" if path else field_name,
                     message=f"字段类型错误: {field_name}",
@@ -108,6 +108,14 @@ class ConfigSchema:
                 errors.extend(schema.validate(nested_value, nested_path))
 
         return errors
+
+    @staticmethod
+    def _type_matches(value: Any, expected_type: type) -> bool:
+        """类型匹配（OCR 批次二十五：bool 是 int 的子类，YAML 布尔值
+        会通过 isinstance(value, int) 检查，必须在期望 int/float 时显式拒绝）。"""
+        if isinstance(value, bool) and expected_type is not bool:
+            return False
+        return isinstance(value, expected_type)
 
 
 # 预定义的配置 Schema

@@ -24,7 +24,17 @@ _CONFIG_FILE = os.path.join(_CONFIG_DIR, "framework.yaml")
 _ENV_PLACEHOLDER_PATTERN = re.compile(r'\$\{(\w+)\}')
 
 # 敏感字段名（日志输出时自动遮蔽）
-_SENSITIVE_KEYS = {"password", "passwd", "secret", "token", "api_key", "private_key"}
+# 评审 P3-12：原来的子串匹配既会误判（``tokenizer`` 命中了 ``token``），
+# 也会漏判（``pwd`` / ``pass`` / ``credential`` 根本不在集合里）。
+_SENSITIVE_KEYS = {
+    "password", "passwd", "pwd", "pass", "secret", "token",
+    "api_key", "apikey", "private_key", "access_key", "secret_key",
+    "credential", "credentials",
+}
+
+# 复合词（无分隔符，如 mysqlpassword / apikey）按后缀识别；
+# 只对长度 >= 5 的键启用，避免 "bypass"/"compass" 被当成口令。
+_SENSITIVE_SUFFIX_KEYS = tuple(k for k in _SENSITIVE_KEYS if len(k) >= 5)
 
 # 全局缓存
 _cache: Optional[Dict[str, Any]] = None
@@ -363,10 +373,48 @@ def _resolve_env_placeholder(value: str, key_path: str = "config",
     return resolved
 
 
+def resolve_env_placeholder(value: str, key_path: str = "config") -> str:
+    """严格解析 ``${VAR}`` 占位符的公开入口（未定义变量抛 ConfigParseError）。
+
+    用于「任务配置里引用环境变量」的场景：任务级口令必须写成
+    ``"${XHM_CLICKHOUSE_PASSWORD}"``，由这里解析，缺变量时明确报错而不是
+    拿字面量去连库（那样只会得到一条看不懂的认证失败）。
+
+    Args:
+        value: 含占位符的原文
+        key_path: 配置路径（错误信息定位用）
+
+    Returns:
+        解析后的字符串
+
+    Raises:
+        ConfigParseError: 存在未定义的环境变量
+    """
+    return _resolve_env_placeholder(value, key_path, strict=True)
+
+
 def is_sensitive_key(key: str) -> bool:
-    """判断配置键名是否包含敏感字段。"""
-    return key.lower() in _SENSITIVE_KEYS or any(
-        sk in key.lower() for sk in _SENSITIVE_KEYS)
+    """判断配置键名是否指向敏感值（口令/密钥/令牌）。
+
+    评审 P3-12：按「分词 + 后缀」判断，不再用裸子串：
+
+    - 分词命中：``db_password`` / ``refresh_token`` / ``api-key``（按非字母数字切分）
+    - 后缀命中：``mysqlpassword`` / ``apikey``（复合词没有分隔符）
+    - 明确不命中：``tokenizer``（只是以 token 开头）、``bypass``（pass 不足 5 字符）
+
+    Args:
+        key: 配置键名
+
+    Returns:
+        True 表示该键的值需要遮蔽 / 必须严格解析
+    """
+    lower = key.lower()
+    if lower in _SENSITIVE_KEYS:
+        return True
+    tokens = [t for t in re.split(r"[^a-z0-9]+", lower) if t]
+    if any(t in _SENSITIVE_KEYS for t in tokens):
+        return True
+    return any(lower.endswith(suffix) for suffix in _SENSITIVE_SUFFIX_KEYS)
 
 
 def redact_config(value: Any, key: str = "") -> Any:

@@ -187,18 +187,11 @@ class LocalCopyChannel(PushChannel):
         return True
 
     def push(self, local_path: str, file_mode: Optional[int] = None) -> PushResult:
-        """Copy a local file while preserving its effective mode."""
+        """Copy a local file and apply the requested mode to the copy."""
         if not os.path.exists(local_path):
             return PushResult(False, self.name, "源文件不存在: {}".format(local_path))
 
         mode = file_mode if file_mode is not None else self.file_mode
-
-        # 本地先设置源文件权限
-        if mode is not None:
-            try:
-                os.chmod(local_path, mode)
-            except OSError as exc:
-                return PushResult(False, self.name, "设置源文件权限失败: {}".format(exc))
 
         try:
             ensure_dir(self.dest_dir)
@@ -213,6 +206,14 @@ class LocalCopyChannel(PushChannel):
         ok, _, err = run_command(cmd)
         if not ok:
             return PushResult(False, self.name, "复制失败: {}".format(err))
+
+        # 评审 P3-7：权限只作用在**目标副本**上。原实现 chmod 源文件，
+        # 多渠道推同一文件且 file_mode 不同时会互相覆盖，还会把用户文件改掉。
+        if mode is not None:
+            try:
+                os.chmod(dest_path, mode)
+            except OSError as exc:
+                return PushResult(False, self.name, "设置目标文件权限失败: {}".format(exc))
 
         return PushResult(True, self.name, dest_path)
 
@@ -272,7 +273,7 @@ class ScpChannel(PushChannel):
         return self.user or get_ssh_user()
 
     def push(self, local_path: str, file_mode: Optional[int] = None) -> PushResult:
-        """Create the remote directory and transfer one file over SCP."""
+        """Create the remote directory, transfer one file, then set remote mode."""
         if not os.path.exists(local_path):
             return PushResult(False, self.name, "源文件不存在: {}".format(local_path))
 
@@ -281,14 +282,7 @@ class ScpChannel(PushChannel):
         remote_target = self.dest_dir.rstrip("/") + "/"
         file_name = os.path.basename(local_path)
 
-        # 1. 本地先设置源文件权限（scp -p 将保留此权限传到远程）
-        if mode is not None:
-            try:
-                os.chmod(local_path, mode)
-            except OSError as exc:
-                return PushResult(False, self.name, "设置源文件权限失败: {}".format(exc))
-
-        # 2. 确保远程目录存在（dest_dir 单引号转义，防命令注入，评审 M2）
+        # 1. 确保远程目录存在（dest_dir 单引号转义，防命令注入，评审 M2）
         ok, out = run_remote_command(
             self.host, "mkdir -p " + shlex.quote(self.dest_dir),
             user=ssh_user, timeout=self.connect_timeout,
@@ -296,13 +290,24 @@ class ScpChannel(PushChannel):
         if not ok:
             return PushResult(False, self.name, "远程目录创建失败: {}".format(out))
 
-        # 3. SCP 推送（-p 保留权限和时间戳）
+        # 2. SCP 推送（-p 保留权限和时间戳）
         ok, _, err = run_scp_command(
             local_path, remote_target, host=self.host, user=ssh_user,
             timeout=self.scp_timeout, preserve_perms=True,
         )
         if not ok:
             return PushResult(False, self.name, "SCP 推送失败: {}".format(err))
+
+        # 3. 远程 chmod（评审 P3-7：不再改本地源文件权限；复用 ControlMaster
+        #    连接，SSH 握手已在上一步建好，这里只是多一条命令）
+        if mode is not None:
+            remote_file = remote_target + file_name
+            ok, out = run_remote_command(
+                self.host, "chmod {:o} {}".format(mode, shlex.quote(remote_file)),
+                user=ssh_user, timeout=self.connect_timeout,
+            )
+            if not ok:
+                return PushResult(False, self.name, "远程设置权限失败: {}".format(out))
 
         return PushResult(True, self.name, "{}:{}".format(self.host, remote_target + file_name))
 

@@ -6,6 +6,7 @@
 """
 
 import os
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -80,6 +81,13 @@ def _validate_task(index: int, task: Dict[str, Any]) -> bool:
     missing_keys = [key for key in required_keys if key not in task]
     if task_type != "dump" and "sql" not in task and "sqls" not in task:
         missing_keys.append("sql|sqls")
+    output_path = task.get("output_path")
+    if "output_path" in task and not (isinstance(output_path, str) and output_path.strip()):
+        # 评审 P3-16：原实现只查 key 是否存在，值写成 list/dict/空串时
+        # 会在后面的 .format / realpath 处抛 TypeError，报错完全指不到字段。
+        safe_print("解析失败: 任务 #{} 的 output_path 必须是非空字符串（当前: {!r}）".format(
+            index + 1, output_path))
+        return False
     sqls = task.get("sqls")
     if sqls is not None and not isinstance(sqls, (list, tuple, str)):
         safe_print("解析失败: 任务 #{} 的 sqls 必须是字符串或字符串数组".format(index + 1))
@@ -88,6 +96,52 @@ def _validate_task(index: int, task: Dict[str, Any]) -> bool:
         safe_print("解析失败: 任务 #{} 缺少必要参数: {}".format(index + 1, missing_keys))
         return False
     return True
+
+
+# 只匹配「已知形状」的占位符：{today} / {tomorrow} / {month_first_day} / {now}
+_PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
+
+
+def _apply_placeholders(text: str, time_params: Dict[str, str],
+                        index: int, field: str) -> str:
+    """只替换**已知**占位符，其余花括号原样保留（评审 P2-2）。
+
+    为什么不直接用 ``str.format``：它会把 SQL 里任何 ``{}`` 当格式说明符，
+    合法 SQL 因此直接抛异常 ——
+    ``{p:String}``（ClickHouse 参数化）→ KeyError（被吞，静默下发花括号）；
+    ``replaceAll(s,'}','')`` 或 JSON 路径里的 ``}`` → ValueError: Single '}'
+    encountered；``{0}`` → IndexError。单任务模式下这些异常一路冒到
+    ``safe_main``，整批导出中断且报错里没有任务号。
+
+    这里改为「按名字替换已知键」，未知的 ``{xxx}`` 与所有孤立花括号都保持
+    原文，行为可预期。注意：不再支持用 ``{{ }}`` 转义出字面花括号 ——
+    全仓配置里没有这种写法，SQL 里的花括号直接写即可。
+
+    Args:
+        text: 原始 SQL / 路径模板
+        time_params: 时间占位符字典
+        index: 任务下标（错误定位用）
+        field: 字段名，如 "sql" / "output_path"
+
+    Returns:
+        替换后的文本
+    """
+    unknown: List[str] = []
+
+    def _sub(match: "re.Match[str]") -> str:
+        """单个占位符替换。"""
+        name = match.group(1)
+        if name in time_params:
+            return str(time_params[name])
+        if name not in unknown:
+            unknown.append(name)
+        return match.group(0)
+
+    rendered = _PLACEHOLDER_RE.sub(_sub, text)
+    if unknown:
+        safe_print("警告: 任务 #{} 的 {} 含未定义占位符 {}，已按原样执行".format(
+            index + 1, field, sorted(unknown)))
+    return rendered
 
 
 def _render_sql_statements(index: int, task: Dict[str, Any],
@@ -106,18 +160,11 @@ def _render_sql_statements(index: int, task: Dict[str, Any],
         raw_list = task["sqls"]
         if isinstance(raw_list, str):
             raw_list = [raw_list]
-        try:
-            rendered = [str(stmt).format(**time_params) for stmt in raw_list]
-        except KeyError as exc:
-            safe_print("警告: 任务 #{} 包含未定义的占位符 {}，将按原样执行。".format(index + 1, exc))
-            rendered = [str(stmt) for stmt in raw_list]
+        rendered = [_apply_placeholders(str(stmt), time_params, index, "sqls")
+                    for stmt in raw_list]
     else:
-        raw_sql = task.get("sql", "")
-        try:
-            rendered = [raw_sql.format(**time_params)]
-        except KeyError as exc:
-            safe_print("警告: 任务 #{} 包含未定义的占位符 {}，将按原样执行。".format(index + 1, exc))
-            rendered = [raw_sql]
+        rendered = [_apply_placeholders(str(task.get("sql", "")),
+                                        time_params, index, "sql")]
     return [stmt for stmt in rendered if stmt.strip()]
 
 
@@ -137,12 +184,8 @@ def _render_output_path(index: int, task: Dict[str, Any],
     任务配置里的 output_path 不再写死 /projects/xhm 这类部署名：相对路径
     由这里统一展开到当前仓库根，两套并行部署各写各的目录。
     """
-    raw_output = task["output_path"]
-    try:
-        rendered = raw_output.format(**time_params)
-    except KeyError as exc:
-        safe_print("警告: 任务 #{} 包含未定义的占位符 {}，将按原样执行。".format(index + 1, exc))
-        rendered = raw_output
+    rendered = _apply_placeholders(str(task["output_path"]), time_params,
+                                   index, "output_path")
     if not os.path.isabs(rendered) and not rendered.startswith(("/", "\\")):
         from common.paths import get_repo_root
         rendered = os.path.join(get_repo_root(), rendered)

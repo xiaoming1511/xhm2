@@ -109,6 +109,33 @@ def _ensure_control_dir(control_path: str) -> bool:
         return False
 
 
+def control_master_options(control_path: str = DEFAULT_CONTROL_PATH,
+                           *, quiet: bool = False) -> List[str]:
+    """返回 ControlMaster 连接复用所需的 ``-o`` 参数串。
+
+    评审 P2-5：``ssh`` 与 ``scp`` 两条通道必须共用同一套 ``ControlPath``，
+    否则 rsync/scp 会各开各的连接 —— 推送 N 个文件要 2N 次完整握手
+    （``mkdir -p`` 一次 + scp 一次），而 ssh 侧明明已经建好了 master。
+
+    Args:
+        control_path: ControlPath 模板（默认收敛到 ~/.ssh/controlmasters）
+        quiet: 目录不可用时不打印提示（批量推送时避免刷屏）
+
+    Returns:
+        ``["-o", "ControlMaster=auto", ...]``；目录不可用时返回空列表
+    """
+    resolved = os.path.expanduser(control_path)
+    if not _ensure_control_dir(resolved):
+        if not quiet:
+            safe_print("[i] 无法创建 ControlPath 目录，本次连接禁用连接复用")
+        return []
+    return [
+        "-o", "ControlMaster=auto",
+        "-o", "ControlPersist=300s",
+        "-o", "ControlPath={}".format(resolved),
+    ]
+
+
 def refresh_runtime_config() -> None:
     """Refresh cached SSH defaults after config reload."""
     global DEFAULT_USER
@@ -162,15 +189,7 @@ def build_ssh_command(
     cmd.extend(["-o", "StrictHostKeyChecking={}".format(
         _host_key_checking_mode_for(strict_host_key_checking))])
     if control_master:
-        resolved_control = os.path.expanduser(control_path)
-        if _ensure_control_dir(resolved_control):
-            cmd.extend([
-                "-o", "ControlMaster=auto",
-                "-o", "ControlPersist=300s",
-                "-o", "ControlPath={}".format(resolved_control),
-            ])
-        else:
-            safe_print("[i] 无法创建 ControlPath 目录，本次连接禁用连接复用")
+        cmd.extend(control_master_options(control_path))
 
     cmd.append("{}@{}".format(user, host) if user else host)
     cmd.append(command)
@@ -228,6 +247,11 @@ def run_scp_command(
     # 主机密钥校验默认 accept-new（低版本回退 no），评审 M1
     cmd.extend(["-o", "BatchMode=yes"])
     cmd.extend(["-o", "StrictHostKeyChecking={}".format(_host_key_checking_mode())])
+    if host:
+        # 评审 P2-5：与 build_ssh_command 共用同一 ControlPath，复用已建立的
+        # master 连接。否则每次推送都是「mkdir 一次握手 + scp 再一次」，
+        # 批量推 N 个文件就是 2N 次完整 SSH 握手。
+        cmd.extend(control_master_options(quiet=True))
     cmd.extend([local_path, remote_target])
     return cast(Tuple[bool, str, str], run_command(cmd, timeout=timeout))
 

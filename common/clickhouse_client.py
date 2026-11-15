@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Tuple
 
 from common.utils import safe_print, ensure_dir
 from common.framework_config import get as get_config
+from common.framework_config import resolve_env_placeholder
 from common import mysql_client
 from common.mysql_client import (
     _start_proc,
@@ -27,6 +28,35 @@ from common.mysql_client import (
 )
 
 _ch_cmd_cache = None
+
+
+def resolve_task_password(task: Dict[str, Any]) -> str:
+    """解析 ClickHouse 口令：任务级 ``password`` 只接受 ``${ENV}`` 写法。
+
+    评审 P3-13：任务配置是入库的 JSON，在里面写明文口令等于把口令提交进
+    Git。因此任务级值必须是环境变量占位符（``"${XHM_CLICKHOUSE_PASSWORD}"``），
+    否则默认忽略并回落配置；确需临时绕过设 ``XHM_ALLOW_TASK_PASSWORD=1``。
+
+    Args:
+        task: 任务配置字典（可选 password 字段）
+
+    Returns:
+        实际传给 ``CLICKHOUSE_PASSWORD`` 的口令，未配置时为空串
+    """
+    raw = task.get("password")
+    if raw:
+        text = str(raw).strip()
+        if "${" in text:
+            return resolve_env_placeholder(text, "task.password")
+        if os.environ.get("XHM_ALLOW_TASK_PASSWORD") == "1":
+            safe_print("[!] 警告: 正在使用任务配置里的明文口令"
+                       "（XHM_ALLOW_TASK_PASSWORD=1 已开启）")
+            return text
+        safe_print("[!] 任务 #{} 的 password 是明文，已忽略（改为读配置/环境变量）。"
+                   "请改写为 \"${{XHM_CLICKHOUSE_PASSWORD}}\"；"
+                   "确需临时绕过: export XHM_ALLOW_TASK_PASSWORD=1".format(
+                       task.get("_comment") or "-"))
+    return str(get_config("clickhouse", "default_password", "") or "")
 
 
 def get_ch_cmd() -> str:
@@ -111,7 +141,7 @@ def run_ch_streaming(task: Dict[str, Any], sql: str, output_path: str,
         # 多语句支持：stdin 模式必须 --multiquery，与 --query 单语句语义等价
         cmd.extend(["--multiquery"])
         # 密码通过 CLICKHOUSE_PASSWORD 环境变量传递，避免 ps aux 泄露
-        password = task.get("password") or get_config("clickhouse", "default_password", "")
+        password = resolve_task_password(task)
         extra_env = {"CLICKHOUSE_PASSWORD": password} if password else None
         stdin_data = sql.encode("utf-8")
         proc, timer, stderr_thread, stderr_buffer = _start_proc(

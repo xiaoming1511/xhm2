@@ -129,7 +129,8 @@ sql:
   # 输出路径白名单：任务 output_path 必须位于下列目录之一（realpath 规范化后前缀匹配）
   # 相对路径按仓库根展开（dpzs_data 在 /projects/xhm2 部署下即 /projects/xhm2/dpzs_data），
   # 因此不随项目名漂移；非本项目的目录仍写绝对路径。
-  # 空列表表示不强制；配置后路径遍历（../）和越界写入将被拒绝
+  # 留空 = **全部拒绝**（fail-closed，见 common/path_validator.py）；配置后路径遍历
+  # （../）和越界写入会被拒绝。新环境务必先配好，否则所有导出都会被安全拒绝。
   allowed_output_dirs:
     - /projects/cnf/resp
     - /home/wasadmin/output

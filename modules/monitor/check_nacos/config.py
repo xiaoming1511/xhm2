@@ -12,7 +12,9 @@ _SPEC = {
     "NACOS_GROUP": ("check_nacos", "nacos_group", "hsh"),
     "USER": ("check_nacos", "user", "nacos"),
     "NAMESPACE": ("check_nacos", "namespace", "prod"),
-    "SCHEME": ("check_nacos", "scheme", "http"),
+    # 评审 M3：默认 https。http 下账号/口令/accessToken 全部明文过网，
+    # 仍可用但需在 framework.yaml 显式配置 scheme: http（模块会打印告警）。
+    "SCHEME": ("check_nacos", "scheme", "https"),
     "PORT": ("check_nacos", "port", 8848),
 }
 

@@ -14,11 +14,13 @@ _GLOB_CHARS = ("*", "?", "[", "]", "{", "}", ",")
 # 远程 glob 路径允许字符（字母数字 + 路径/通配符字符）。
 # glob 模式需要远程 shell 展开，不能整体用引号包裹，因此必须拒绝
 # 分号、管道、$、反引号、括号、引号等 shell 元字符，防止远程命令注入。
+# 评审 S2：**不允许空格**——空格会让未加引号的路径被 shell 按词拆分，
+# 例如 "/tmp/x /etc" 会被拼成 `rm -rf /tmp/x /etc`，等于多删一个目录。
 _REMOTE_GLOB_ALLOWED = frozenset(
     "abcdefghijklmnopqrstuvwxyz"
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     "0123456789"
-    "_-. /,*?[]{}"
+    "_-.,/*?[]{}"
 )
 
 
@@ -73,17 +75,26 @@ def run_local_rm(
     """
     执行本地 rm
     返回 (success: bool, msg: str)
+
+    评审 M4/S2：glob 模式改为**本地展开 + argv 列表**执行。
+    原实现 `shlex.quote(path)` 后再走 shell，引号会把通配符一并引掉，
+    导致 `rm '/tmp/*.log'` 永远匹配不到文件（功能静默失效）；
+    去掉引号又会被 shell 分词。两者都不对，故改为 glob.glob 展开。
     """
     if glob:
-        # glob 模式需要 shell 展开通配符，使用 shlex.quote 防止路径注入
-        import shlex
-        parts = ["rm"]
+        import glob as globmod
+        matches = sorted(globmod.glob(path, recursive=recursive))
+        if not matches:
+            return False, "未匹配到文件: {}".format(path)
+        cmd_list = ["rm"]
         if recursive:
-            parts.append("-r")
+            cmd_list.append("-r")
         if force:
-            parts.append("-f")
-        parts.append(shlex.quote(path))
-        ok, out, err = utils.run_command(" ".join(parts), shell=True)
+            cmd_list.append("-f")
+        # '--' 之后的内容一律按路径处理，避免匹配结果以 '-' 开头被当成选项
+        cmd_list.append("--")
+        cmd_list.extend(matches)
+        ok, out, err = utils.run_command(cmd_list)
         return ok, (err or out)
 
     cmd_list = ["rm"]
@@ -91,6 +102,7 @@ def run_local_rm(
         cmd_list.append("-r")
     if force:
         cmd_list.append("-f")
+    cmd_list.append("--")
     cmd_list.append(path)
     ok, out, err = utils.run_command(cmd_list)
     return ok, (err or out)
@@ -101,7 +113,8 @@ def _validate_remote_glob(path: str) -> Optional[str]:
 
     评审修复：glob 模式此前直接把 remote_path 拼入远程 shell 命令，
     未加任何校验（与已修复的 remote_fetch 命令逃逸同类风险面）。
-    现限制为字母数字与常见路径/通配符字符，拒绝 shell 元字符与
+    现限制为字母数字与常见路径/通配符字符，拒绝 shell 元字符、
+    空格（防止 shell 分词把一条路径拆成多个删除目标）与
     以 '-' 开头的路径（避免被当作 rm 选项）。
 
     Args:
@@ -116,7 +129,11 @@ def _validate_remote_glob(path: str) -> Optional[str]:
         return "远程路径不允许以 '-' 开头（避免被当作 rm 选项）"
     for ch in path:
         if ch not in _REMOTE_GLOB_ALLOWED:
-            return "远程路径包含不允许的字符: {}".format(ch)
+            return "远程路径包含不允许的字符: {!r}".format(ch)
+    # 评审 S2：拒绝上跳目录，避免 glob 通配符配合 '..' 逃出预期目录
+    for seg in path.split("/"):
+        if seg == "..":
+            return "远程路径不允许包含 '..' 上跳目录"
     return None
 
 
@@ -137,14 +154,16 @@ def run_remote_rm(
         invalid = _validate_remote_glob(remote_path)
         if invalid:
             return False, "安全拦截: {}".format(invalid)
-        rm_cmd = "rm %s%s%s" % (
+        # '--' 终止选项解析；路径已通过白名单校验（无空格/无元字符），
+        # 保留未加引号是为了让远程 shell 展开通配符。
+        rm_cmd = "rm %s%s-- %s" % (
             "-r " if recursive else "",
             "-f " if force else "",
             remote_path,
         )
     else:
         safe_path = utils.shell_quote(remote_path)
-        rm_cmd = "rm %s%s%s" % (
+        rm_cmd = "rm %s%s-- %s" % (
             "-r " if recursive else "",
             "-f " if force else "",
             safe_path,

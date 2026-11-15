@@ -44,6 +44,11 @@ def split_group_name(group: str) -> Tuple[str, str]:
     return group, "hosts"
 
 
+# 评审 L5：范围展开上限。jara[1:999999] 这类输入会把百万级主机名全部
+# 展开进内存，随后还会逐个 SSH —— 一个笔误就能拖死控制机。
+_MAX_EXPAND_HOSTS = 10000
+
+
 def expand_host_pattern(name: str) -> List[str]:
     """展开主机范围模式（如 jara[1:3]）为具体主机名列表。"""
     match = re.match(r"^([^\[]+)\[(\d+):(\d+)\](.*)$", name)
@@ -51,6 +56,10 @@ def expand_host_pattern(name: str) -> List[str]:
         return [name]
     prefix, start_raw, end_raw, suffix = match.groups()
     start, end = int(start_raw), int(end_raw)
+    if abs(end - start) + 1 > _MAX_EXPAND_HOSTS:
+        raise ValueError(
+            "主机范围展开数量过大（{} > {}）: {}".format(
+                abs(end - start) + 1, _MAX_EXPAND_HOSTS, name))
     step = 1 if end >= start else -1
     if len(start_raw) == len(end_raw) and len(start_raw) > 1 and start_raw.startswith("0"):
         width = len(start_raw)

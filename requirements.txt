@@ -4,7 +4,9 @@
 # 仅需标准库即可启动核心功能；下列第三方包按功能启用。
 
 # 必需：framework.yaml / ansible 清单解析
-PyYAML>=5.4
+# 评审 L7：锁定大版本区间，避免上游破坏性变更与不可复现构建
+# （PyYAML 5.4 已修复 CVE-2020-14343，这里下限提到 6.x）
+PyYAML>=6.0.1,<7.0
 
 # 可选：重试策略（缺失时回退到 common/error_handler.py 内置的手写重试循环）
 # tenacity>=8.0

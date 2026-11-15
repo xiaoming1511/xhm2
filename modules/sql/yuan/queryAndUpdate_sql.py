@@ -13,9 +13,10 @@
      其他选项前面，否则报 ``unknown variable 'login-path=xxx'``）。
 """
 
+import os
 import re
 import sys
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 from common.importer import lazy_module
 from common.utils import safe_print, run_command, safe_main, MySQLQueryError, ValidationError
@@ -44,19 +45,25 @@ def build_mysql_cmd(sql: str) -> List[str]:
 
     形如::
 
-        mysql --login-path=<name> --default-character-set=utf8mb4 --force -N -s -e "<sql>"
+        mysql --login-path=<name> --default-character-set=utf8mb4 -N -s -e "<sql>"
 
-    使用显式 ``-u/-h/-P/--password`` 而非用户级 ``--login-path``，避免其他用户
+    使用显式 ``-u/-h/-P`` 而非用户级 ``--login-path``，避免其他用户
     执行时因 ``~/.mylogin.cnf`` 缺失 login-path 而鉴权失败；
     未配置 ``mysql_password`` 时回退 ``--login-path`` 以保持旧行为。
 
-    ``--login-path`` / ``--default-character-set`` 统一排在 ``--force`` 之前：
+    ``--login-path`` / ``--default-character-set`` 统一排在前面：
     影响选项文件处理的选项（--login-path）必须位于其他选项之前，否则 MySQL
     会报 ``unknown variable 'login-path=xxx'``。
 
     ``--default-character-set`` 固定 utf8mb4，避免客户端 locale 为 C/POSIX 时
     退回 latin1 造成中文乱码；``-N -s`` 保留制表符裸输出，供 ``parse_rows``
     按 SEP 解析。
+
+    评审 S3：
+    - 移除 ``--force``：出错必须让 mysql 以非 0 退出，否则 UPDATE 失败会被
+      后续 SELECT 掩盖成「执行成功」；
+    - 口令不再经 ``--password=`` 上 argv（本机任意用户 ``ps`` 可见），
+      改由 ``_mysql_env()`` 通过 ``MYSQL_PWD`` 环境变量传递。
 
     Args:
         sql: 待执行的 SQL 语句
@@ -73,23 +80,50 @@ def build_mysql_cmd(sql: str) -> List[str]:
             "-u", str(_config.MYSQL_USER),
             "-h", str(_config.MYSQL_HOST),
             "-P", str(_config.MYSQL_PORT),
-            "--password={}".format(_config.MYSQL_PASSWORD),
         ])
-    cmd.extend(["--force", "-N", "-s", "-e", sql])
+    cmd.extend(["-N", "-s", "-e", sql])
     return cmd
+
+
+def _mysql_env() -> Dict[str, str]:
+    """构造子进程环境：口令经 MYSQL_PWD 传递，避免出现在进程命令行里。
+
+    评审 S3：``--password=xxx`` 会出现在 ``ps``/``/proc/<pid>/cmdline``，
+    本机任何用户都能读到；``MYSQL_PWD`` 只有同用户（或 root）可读。
+    """
+    env = dict(os.environ)
+    password = _config.MYSQL_PASSWORD
+    if password:
+        env["MYSQL_PWD"] = str(password)
+    else:
+        env.pop("MYSQL_PWD", None)
+    return env
 
 
 def run_mysql(sql: str) -> str:
     """run mysql"""
-    ok, out, err = run_command(build_mysql_cmd(sql), timeout=60)
+    ok, out, err = run_command(build_mysql_cmd(sql), timeout=60, env=_mysql_env())
     if not ok:
         raise MySQLQueryError("MySQL 执行失败", stdout=out, stderr=err)
     return str(out)
 
 
 def sql_quote(s: str) -> str:
-    """sql quote"""
-    return "'" + s.replace("'", "''") + "'"
+    r"""sql quote
+
+    反斜杠必须先于单引号转义：MySQL 默认把 ``\`` 当作转义符，
+    只翻倍单引号时 ``\'`` 会吃掉收尾引号，令字面量越界（SQL 注入）。
+    """
+    return "'" + str(s).replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+# 值校验（评审 S3）：出现以下字符直接拒绝，不依赖服务端 sql_mode
+#   \  —— MySQL 默认转义符，是字面量越界的入口
+#   '  " —— 字面量边界 / 标识符边界
+#   ;  —— 多语句分隔符
+#   --  #  /*  */ —— 注释起始符
+_PARAMVALUE_FORBIDDEN = ("\\", "'", '"', ";", "--", "#", "/*", "*/")
+_PARAMVALUE_MAX_LEN = 200
 
 
 def validate_paramname(paramname: str) -> None:
@@ -98,11 +132,32 @@ def validate_paramname(paramname: str) -> None:
         raise ValidationError("无效的 PARAMNAME: {}".format(paramname))
 
 
+def validate_paramvalue(value: str) -> None:
+    """校验 PARAMVALUE，拦截可突破字符串字面量的字符。
+
+    Raises:
+        ValidationError: 超长、含控制字符或含危险字符
+    """
+    if len(value) > _PARAMVALUE_MAX_LEN:
+        raise ValidationError(
+            "PARAMVALUE 超长（{} > {}）".format(len(value), _PARAMVALUE_MAX_LEN))
+    for ch in value:
+        if ord(ch) < 0x20 or ord(ch) == 0x7F:
+            raise ValidationError("PARAMVALUE 含控制字符，已拒绝")
+    for token in _PARAMVALUE_FORBIDDEN:
+        if token in value:
+            raise ValidationError(
+                "PARAMVALUE 含非法字符 '{}'，已拒绝（如确需写入请联系 DBA）".format(token))
+
+
 def normalize_paramvalue(value: str) -> Tuple[str, str]:
     """normalize paramvalue"""
     value = value.strip()
     if not value:
         raise ValidationError("PARAMVALUE 不能为空")
+    # 三种类型统一先过基础校验（长度/控制字符/危险字符），
+    # 避免 NUM/CODE 的正则命中导致长度限制被绕过
+    validate_paramvalue(value)
     if re.match(r"^\d+(?:\|\d+)*$", value):
         return value, "NUM"
     if re.match(r"^[A-Za-z0-9]+(?:\|[A-Za-z0-9]+)*$", value):

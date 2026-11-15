@@ -213,6 +213,33 @@ def _playbook_timeout(timeout: Optional[int]) -> int:
         return 600
 
 
+def _display_cmd(cmd: List[str], extra_vars: Dict[str, Any]) -> str:
+    """生成可打印的命令行：extra vars 的敏感键先脱敏。
+
+    评审：``XHM_VERBOSE=1`` 时原实现整条命令原样回显，``config_block`` 等
+    可能含口令/密钥的内容会被打到终端并镜像进日志文件。
+    """
+    masked = cmd
+    try:
+        from common.framework_config import redact_config
+        # 配置内容本身可能含口令（如 datasource.password=xxx），键名又不像
+        # 敏感键，因此回显时整体打码（仅影响展示，不影响真正传给 ansible 的值）
+        _extra_for_display = {
+            k: ("***" if k in ("config_line", "config_block") else v)
+            for k, v in extra_vars.items()
+        }
+        masked_json = json.dumps(
+            redact_config(_extra_for_display), ensure_ascii=False)
+        masked = list(cmd)
+        for idx, token in enumerate(masked[:-1]):
+            if token == "-e":
+                masked[idx + 1] = masked_json
+                break
+    except Exception:
+        pass
+    return " ".join(masked)
+
+
 def _run_playbook(playbook: str, extra_vars: Dict[str, Any],
                   check: bool = False, diff: bool = False,
                   limit: Optional[str] = None,
@@ -247,7 +274,9 @@ def _run_playbook(playbook: str, extra_vars: Dict[str, Any],
     # 命令行默认不打印（extra vars 是整串 JSON，会把正常输出刷得很长）；
     # 排障时 XHM_VERBOSE=1 可临时打开
     if not quiet and os.environ.get("XHM_VERBOSE") == "1":
-        safe_print("[执行] {}".format(" ".join(cmd)))
+        # 评审：extra_vars 里可能带 config_line/config_block 等敏感内容，
+        # 原实现直接 `" ".join(cmd)` 会把它打进终端和 XHM_LOG_FILE。
+        safe_print("[执行] {}".format(_display_cmd(cmd, extra_vars)))
     ok, out, err = run_command(cmd, timeout=_playbook_timeout(timeout),
                                env=get_ansible_env())
     return 0 if ok else 1, out, err

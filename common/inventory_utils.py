@@ -409,10 +409,26 @@ def clear_config_cache() -> None:
 
 
 def is_valid_ip(ip: str) -> bool:
-    """Return whether a string is a valid IPv4 address."""
+    """Return whether a string is a valid IPv4 address.
+
+    评审 L4：原实现只用 ``int()`` 判断数值范围，``" 1"``、``"+5"``、``"010"``
+    乃至全角数字都能通过，随后被当作 SSH 目标或网段后缀使用。
+    这里要求每段是**规范十进制**（无符号、无前导零、无空白），并优先用
+    ipaddress 标准库复核。
+    """
     try:
-        parts = ip.split(".")
-        return len(parts) == 4 and all(0 <= int(part) <= 255 for part in parts)
+        parts = str(ip).split(".")
+        if len(parts) != 4:
+            return False
+        for part in parts:
+            # isascii + isdigit：排除全角数字（int() 会接受 "１"）
+            if not (part.isascii() and part.isdigit()):
+                return False
+            if len(part) > 1 and part[0] == "0":
+                return False
+            if not 0 <= int(part) <= 255:
+                return False
+        return True
     except Exception:
         return False
 
@@ -491,6 +507,9 @@ def _resolve_ip_part(
         return [hosts_addr_map[part]]
     if re.match(r"^\d+-\d+$", part):
         start, end = map(int, part.split("-"))
+        # 评审 L5：限制展开数量，避免 1-1000000 之类输入把内存打满
+        if end - start + 1 > 10000:
+            raise ValueError("主机范围展开数量过大: {}".format(part))
         return ["{}{}".format(base, number) for number in range(start, end + 1)]
     if re.match(r"^[^\[]+\[\d+:\d+\].*$", part):
         return [_resolve_host_ip(host, hosts_addr_map, hosts_by_group, host_vars)

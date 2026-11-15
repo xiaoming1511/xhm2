@@ -26,21 +26,36 @@ RISK_HIGH = "HIGH"
 # DDL 语句正则（隐式提交，事务不可回滚）
 # 评审 P1-3：TRUNCATE 后的 TABLE 在 MySQL 中可省略（`TRUNCATE t;` 合法），
 # 且 DROP 还可作用于 TRIGGER/PROCEDURE/FUNCTION/EVENT/USER，一并纳入。
+# 评审 M6：GRANT/REVOKE/SET PASSWORD 等权限语句在 MySQL 中同样隐式提交，
+# 且属于提权面，必须与 DDL 同档处理。
 _DDL_PATTERN = re.compile(
-    r'\b(?:CREATE\s+(?:TABLE|DATABASE|INDEX|VIEW)|'
-    r'ALTER\s+(?:TABLE|DATABASE)|'
-    r'DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER)|'
+    r'\b(?:CREATE\s+(?:TABLE|DATABASE|INDEX|VIEW|USER|ROLE)|'
+    r'ALTER\s+(?:TABLE|DATABASE|USER)|'
+    r'DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
     r'TRUNCATE(?:\s+TABLE)?|'
-    r'RENAME\s+TABLE)\b',
+    r'RENAME\s+(?:TABLE|USER)|'
+    r'GRANT\b|REVOKE\b|SET\s+PASSWORD)\b',
     re.IGNORECASE
 )
 
 # 高风险操作正则
 _HIGH_RISK_DDL_PATTERN = re.compile(
-    r'\b(?:DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER)|'
+    r'\b(?:DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
     r'TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)\b',
     re.IGNORECASE
 )
+
+# 评审 M6：权限/账号类语句单独识别为高风险。
+# 原实现只覆盖 DROP/TRUNCATE/ALTER TABLE，`GRANT ALL ON *.* TO ...`、
+# `CREATE USER`、`SET PASSWORD` 会被判成 LOW，绕过 --allow-ddl 与人工确认。
+_PRIVILEGE_PATTERN = re.compile(
+    r'\b(?:GRANT\b|REVOKE\b|SET\s+PASSWORD|CREATE\s+USER|ALTER\s+USER|'
+    r'DROP\s+USER|RENAME\s+USER|CREATE\s+ROLE|DROP\s+ROLE)\b',
+    re.IGNORECASE
+)
+
+# 评审 M6：CALL 可能执行存储过程里的任意 DDL/DML，文本级检查看不到内部逻辑
+_CALL_STMT_PATTERN = re.compile(r'^\s*CALL\b', re.IGNORECASE)
 
 # DELETE / UPDATE 语句识别（按语句切分后逐条判断 WHERE，不再依赖结尾分号）
 _DELETE_STMT_PATTERN = re.compile(r'^\s*DELETE\s+FROM\b', re.IGNORECASE)
@@ -132,11 +147,16 @@ def classify_risk(sql_content: str) -> Tuple[str, List[str]]:
         (风险级别, 命中的风险描述列表)
     """
     hits: List[str] = []
+    medium_hits: List[str] = []
     stripped = _prepare_for_scan(sql_content)
 
     # 高风险：DROP / TRUNCATE / ALTER TABLE
     for m in _HIGH_RISK_DDL_PATTERN.finditer(stripped):
         hits.append("{}".format(m.group(0)))
+
+    # 评审 M6：权限/账号语句（提权面）按高风险处理
+    for m in _PRIVILEGE_PATTERN.finditer(stripped):
+        hits.append("权限/账号语句: {}".format(re.sub(r"\s+", " ", m.group(0)).upper()))
 
     # 高风险：DELETE / UPDATE 无 WHERE
     # 按语句切分后逐条判断，末句不带分号也能命中（评审 P1-3）
@@ -147,9 +167,14 @@ def classify_risk(sql_content: str) -> Tuple[str, List[str]]:
         elif _UPDATE_STMT_PATTERN.match(stmt):
             if not _has_top_level_where(stmt):
                 hits.append("UPDATE 无 WHERE")
+        elif _CALL_STMT_PATTERN.match(stmt):
+            # 评审 M6：存储过程内部逻辑不可见，至少按中风险处理
+            medium_hits.append("CALL 存储过程（内部语句不可见）")
 
     if hits:
         return RISK_HIGH, hits
+    if medium_hits:
+        return RISK_MEDIUM, medium_hits
     if _DDL_PATTERN.search(stripped):
         return RISK_MEDIUM, ["DDL 语句"]
     return RISK_LOW, []

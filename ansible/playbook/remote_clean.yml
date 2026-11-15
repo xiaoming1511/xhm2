@@ -52,6 +52,37 @@
   vars:
     forbidden_keyword: "log"
 
+    # 评审 H2：允许清理的目录前缀白名单（可用 -e clean_allow_prefixes='["/tmp","/x"]' 覆盖）
+    clean_allow_prefixes:
+      - /tmp
+      - /projects
+      - /app
+      - /data
+      - /opt/app
+      - /home
+    _allow_re: "^({{ clean_allow_prefixes | map('regex_escape') | join('|') }})($|/)"
+    # 精确匹配即拒绝的目录：清理它们等于删库/删系统
+    _clean_deny_exact:
+      - /
+      - /etc
+      - /usr
+      - /bin
+      - /sbin
+      - /lib
+      - /lib64
+      - /boot
+      - /dev
+      - /proc
+      - /sys
+      - /root
+      - /var
+      - /opt
+      - /home
+      - /tmp
+      - /projects
+      - /app
+      - /data
+
     # -e "clean_path='/tmp/*.tmp'" 会带上首尾单引号，先剥引号再 trim
     _clean_path_raw: >-
       {{ clean_path | default('') | regex_replace("^'|'$", '') | trim }}
@@ -65,6 +96,18 @@
     _has_single: "{{ clean_path is defined and not _has_glob and not _has_multi }}"
 
   tasks:
+    # 评审 H2：原 hosts 为 `target | default('all')`，漏写 target 时会在
+    # **全部清单主机**上执行删除。现要求必须显式给出 target 或 -l。
+    - name: "目标主机校验"
+      ansible.builtin.assert:
+        that:
+          - (target is defined and target | string | trim | length > 0) or ansible_limit is defined
+        fail_msg: >-
+          [安全拦截] 必须显式指定目标：-e target=<组名/别名/逗号列表>
+          或使用 -l <主机/IP>。禁止隐式作用于全部清单主机。
+        success_msg: "目标校验通过"
+        quiet: true
+
     # --- 安全拦截 ---
     - name: "安全检查"
       when: clean_path is defined or clean_dir is defined
@@ -80,6 +123,32 @@
           when:
             - clean_pattern is defined
             - forbidden_keyword in clean_pattern | lower
+
+        # 评审 H2：唯一防线原来是「关键字 log + 逐台 YES」，路径本身不受限，
+        # clean_path=/etc 或 clean_dir=/projects 都能通过。现增加：
+        #   绝对路径 / 无 '..' / 不在系统目录黑名单 / 命中允许前缀白名单。
+        - name: "计算待校验路径列表"
+          ansible.builtin.set_fact:
+            _clean_targets: >-
+              {{ (_clean_path_raw.split(',') | map('trim') | list)
+                 if clean_path is defined else [clean_dir | default('')] }}
+
+        - name: "校验清理路径白名单"
+          ansible.builtin.assert:
+            that:
+              - _p is match('^/')
+              - "'..' not in _p"
+              - _p not in _clean_deny_exact
+              - _p is search(_allow_re)
+            fail_msg: >-
+              [安全拦截] 路径不在允许清理范围内: {{ _p }}
+              （要求绝对路径、无 '..'、命中 {{ clean_allow_prefixes | join(', ') }}，
+              且不能是系统/顶层目录本身）
+            quiet: true
+          loop: "{{ _clean_targets }}"
+          loop_control:
+            loop_var: _p
+          when: _p | length > 0
 
     # ============================================
     # 方式一：清理单个文件

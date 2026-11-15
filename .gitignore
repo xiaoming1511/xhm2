@@ -33,8 +33,41 @@ bin/ansible-bin/
 *.log
 *.tmp
 .DS_Store
-
 # 临时/手工备份文件（不属于源码，且可能残留旧口令）
 *_bak
 *_ceshi
 modules/sql/execute_sql/clickhouse/clickhoust_config.json20261015
+
+# ============================================================
+# 通用敏感文件兜底（评审 L6）
+# 之前只靠 *_bak / *_ceshi 这类 ad-hoc 规则挡住明文口令文件，
+# 任何私钥、凭据文件放进仓库都会直接入库。
+# ============================================================
+# 私钥 / 证书 / 密钥库
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+# 凭据与环境文件
+.env
+.env.*
+*.env
+*credentials*
+*secret*.yml
+*secret*.yaml
+*vault*.yml
+*vault*.yaml
+.mylogin.cnf
+.my.cnf
+.netrc
+.kubeconfig
+# 云厂商 / CI 凭据
+.aws/
+.azure/
+.ssh/

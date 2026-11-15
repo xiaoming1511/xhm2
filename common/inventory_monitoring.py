@@ -274,6 +274,25 @@ def _check_host_active(
     process_name = layered.get("process_name", "nginx")
     ports = layered.get("ports", [])
 
+    # 评审（性能）：原实现 1 次 pgrep + 每端口最多 2 次 SSH（ss 失败退 netstat），
+    # 一台机 2 个端口就是 5 次连接。改用 batch_probe_host，一台机只建 1 次 SSH。
+    probe = batch_probe_host(
+        ip,
+        exact_names=[process_name] if layered.get("process_match") == "exact" else None,
+        fuzzy_names=[process_name] if layered.get("process_match") != "exact" else None,
+        ports=list(ports or []) if check_ports else [],
+    )
+    if probe.get("ok"):
+        proc_ok = bool(probe.get("processes", {}).get(process_name))
+        if not proc_ok:
+            return None
+        if check_ports and ports:
+            listening = probe.get("listening", set())
+            if not any(int(p) in listening for p in ports):
+                return None
+        return group.split("_")[-1]
+
+    # 批量探测失败时回退到逐项探测，保持原有语义
     proc_ok, _ = check_remote_process(
         ip, process_name, exact=(layered.get("process_match") == "exact"))
     if not proc_ok:

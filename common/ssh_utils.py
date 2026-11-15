@@ -182,11 +182,17 @@ def run_remote_command(
     command: str,
     user: Optional[str] = None,
     timeout: int = 60,
+    stdin_data: Optional[str] = None,
 ) -> Tuple[bool, str]:
-    """执行 SSH 远程命令并获取输出"""
+    """执行 SSH 远程命令并获取输出
+
+    Args:
+        stdin_data: 需要写入远端命令 stdin 的内容（评审 L8：口令等敏感数据
+            走管道，不进 argv，远端 ``ps`` 看不到）。
+    """
     user = _resolve_user(user)
     ssh_cmd = build_ssh_command(host, command, user=user)
-    ok, out, err = run_command(ssh_cmd, timeout=timeout)
+    ok, out, err = run_command(ssh_cmd, timeout=timeout, stdin_data=stdin_data)
     if not ok and os.environ.get("XHM_DEBUG"):
         safe_print("[DEBUG] SSH 失败 host={}, user={}, stderr={}, stdout={}".format(
             host, user, err, out[:200]))
@@ -211,7 +217,9 @@ def run_scp_command(
     user = _resolve_user(user)
     remote_target = remote_path
     if host:
-        remote_target = "{}@{}:{}".format(user, host, remote_path)
+        # 评审 H7：scp 的远程侧路径由**远程 shell** 解析，必须加引号，
+        # 否则路径中的空格/`;`/`$()` 会在目标主机被拆分或执行。
+        remote_target = "{}@{}:{}".format(user, host, shlex.quote(remote_path))
     cmd = ["scp"]
     if recursive:
         cmd.append("-r")

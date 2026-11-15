@@ -128,7 +128,7 @@ def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> boo
         是否拉取成功
     """
     pull_cmd = ["rsync", "-avz", "-e", build_rsync_ssh_e_option(),
-                "{}:{}".format(remote_src_host, src_path), tmp_base]
+                "{}:{}".format(remote_src_host, shlex.quote(src_path)), tmp_base]
     ok, _, err = run_command(pull_cmd, timeout=_get_rsync_timeout())
     if not ok:
         _debug("  [-] 拉取失败: {}".format(err))
@@ -271,7 +271,7 @@ def _sync_one(ip: str, local_src: str, dest_path: str, bak_suffix: str,
 
     rsync_cmd = [
         "rsync", "-avz", "-e", build_rsync_ssh_e_option(),
-        local_src, "{}@{}:{}".format(DEFAULT_USER, ip, dest_path),
+        local_src, "{}@{}:{}".format(DEFAULT_USER, ip, shlex.quote(dest_path)),
     ]
     ok, _, err = _run_with_cleanup(rsync_cmd, timeout)
     if not ok:

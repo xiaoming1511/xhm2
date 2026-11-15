@@ -99,8 +99,13 @@ def _execute_ansible(
         if input("\n回车执行，输入 n 取消: ").strip().lower() == "n":
             return False, "用户取消"
 
+    # 评审 M7：超时统一读 framework.yaml defaults.playbook_timeout（默认 600）。
+    # 原硬编码 300 小于 playbook 内部重试预算（启动 20×3s、redis 端口 3×130s），
+    # 大批量场景会在 ansible 未完成时被杀，服务停在半启动/半停止状态。
+    from common.framework_config import get as get_config
+    playbook_timeout = int(get_config("defaults", "playbook_timeout", 600))
     success, stdout, stderr = utils.run_command(
-        cmd, timeout=300, env=get_ansible_env())
+        cmd, timeout=playbook_timeout, env=get_ansible_env())
     log_audit(
         "service.{}".format(action),
         target or cluster or "all",

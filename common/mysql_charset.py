@@ -101,10 +101,18 @@ def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> str:
     探测失败时回退到配置默认值（utf8mb4）。
     """
     # 延迟导入避免循环依赖
-    from common.mysql_client import get_mysql_cmd
+    from common.mysql_client import get_mysql_cmd, _DB_IDENT_PATTERN
 
-    database = task.get("database") or get_config("sql", "default_database", "default")
+    database = str(task.get("database") or get_config("sql", "default_database", "default"))
     login_path = task.get("login_path") or get_config("sql", "default_login_path", "default")
+
+    # 评审 H1：database 会被拼进 SQL 字符串字面量，且探测路径在
+    # build_mysql_cmd() 的 _safe_positional() 校验**之前**执行，
+    # 因此必须在这里独立校验，否则 `x'; DROP TABLE t; -- ` 可执行任意 SQL。
+    if not _DB_IDENT_PATTERN.match(database):
+        safe_print("[!] 数据库名含非法字符，已跳过字符集探测（使用默认值 {}）: {!r}".format(
+            default_charset, database))
+        return default_charset
 
     probe_sql = (
         "SELECT DEFAULT_CHARACTER_SET_NAME FROM "
@@ -113,13 +121,12 @@ def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> str:
     sql_bytes = (probe_sql + "\n").encode("ascii")
 
     # 探测时强制用 utf8mb4 启动（ASCII 安全），不经过 _get_task_charset 避免递归
-    probe_cmd = [
-        get_mysql_cmd(),
-        "--login-path={}".format(login_path),
-        "--default-character-set=utf8mb4",
-        "-N", "-B",
-    ]
-    probe_cmd.append("information_schema")
+    probe_cmd = [get_mysql_cmd()]
+    # 评审 M-9：login_path 为空时不能拼 `--login-path=`，否则探测必然鉴权失败，
+    # 白白付出一次连接超时（最长 15s）；与 build_mysql_cmd 的真值判断保持一致。
+    if login_path:
+        probe_cmd.append("--login-path={}".format(login_path))
+    probe_cmd.extend(["--default-character-set=utf8mb4", "-N", "-B", "information_schema"])
 
     result = _execute_charset_probe(probe_cmd, sql_bytes, default_charset)
     if result != default_charset:

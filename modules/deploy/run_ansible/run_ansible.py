@@ -10,11 +10,28 @@ Ansible JAR 服务管理工具 (全功能恢复版)
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))))
 import json
+import re
 from typing import Dict, List, Optional, Tuple
 
 import common.utils as utils
 safe_print = utils.safe_print
 safe_main = utils.safe_main
+
+# 评审 H3：JAR 名会进入 playbook 的 bash `check_list="..."`，必须做白名单校验。
+# jar 文件名语义上只需要字母/数字/下划线/点/连字符。
+_JAR_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validate_jars(jars: List[str]) -> None:
+    """校验 JAR 名，非法直接抛 ValidationError（不进入 playbook）。
+
+    Raises:
+        utils.ValidationError: 含空格、引号、$()、分号等 shell 元字符
+    """
+    for jar in jars or []:
+        if not _JAR_NAME_RE.match(str(jar)):
+            raise utils.ValidationError(
+                "非法 JAR 名 {!r}：只允许字母/数字/下划线/点/连字符".format(jar))
 
 def _get_playbook_path() -> str:
     """惰性读取 JAR 管理 playbook 路径（兼容脚本模式，评审 P2-14）。"""
@@ -118,27 +135,36 @@ def extract_task_block(output: str, action: str) -> str:
     result_lines = []
     in_target_task = False
     
+    # 评审 M1：任务名以 playbook 实际中文名为准，英文名作为历史兼容兜底；
+    # 原实现只认英文名，与 tasks/*.yml 的中文任务名不匹配，过滤恒不命中。
     task_keywords = {
-        'status': "Display .jar runtime status",
-        'start': "Start specific JARs",
-        'stop': "Show stop result"
+        'status': ("显示运行状态", "Display .jar runtime status"),
+        'start': ("显示启动验证结果", "Start specific JARs"),
+        'stop': ("显示停止结果", "Show stop result"),
     }
-    
+
     skip_keywords = [
+        "执行启动任务",
+        "执行停止任务",
+        "执行状态查询任务",
         "Include stop tasks",
         "Include status tasks",
         "verify relevant",
         "Identify and stop running JARs"
     ]
 
-    keyword = task_keywords.get(action, "TASK [")
+    keyword = task_keywords.get(action, ("TASK [",))
+
+    def _is_target_task(text: str) -> bool:
+        """任务行是否命中目标任务名。"""
+        return "TASK [" in text and any(k in text for k in keyword)
     
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
 
-        if keyword in stripped and "TASK [" in stripped:
+        if _is_target_task(stripped):
             in_target_task = True
 
         if in_target_task:
@@ -260,10 +286,16 @@ def _execute_ansible(action: str, target_alias: str, jars: List[str], batch_mode
         (成功与否, 输出内容) 元组
     """
     from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
+    from common.framework_config import get as get_config
 
-    # 整体 JSON 传参：k=v 形式会被 Ansible 的 parse_kv 再分词，target_jars 这类
-    # 含空格的 JSON 字符串会被截断
-    extra_vars = {"jar": action}
+    # 评审 H3：入口侧白名单校验（playbook 内还有一层 assert 兜底）
+    _validate_jars(jars)
+
+    # 评审 M1：manage_jar.yml 读的是 svc_action / target，原实现传 `jar` 且只给
+    # `-l`，导致 Play 1 的 target 断言必然失败（功能整体不可用）。
+    # 整体 JSON 传参：k=v 形式会被 Ansible 的 parse_kv 再分词，
+    # target_jars 这类含空格的 JSON 字符串会被截断。
+    extra_vars = {"svc_action": action, "target": target_alias}
     if jars:
         extra_vars["target_jars"] = jars
 
@@ -277,16 +309,33 @@ def _execute_ansible(action: str, target_alias: str, jars: List[str], batch_mode
         if input("\n回车执行，输入 n 取消: ").strip().lower() == 'n':
             return False, "用户取消"
 
+    # 评审 M7：超时统一读 framework.yaml 的 defaults.playbook_timeout，
+    # 不再硬编码 300（小于 playbook 内部重试预算，会中途杀死进程）。
+    timeout = int(get_config("defaults", "playbook_timeout", 600))
     success, stdout, stderr = utils.run_command(
-        cmd, timeout=300, env=get_ansible_env())
+        cmd, timeout=timeout, env=get_ansible_env())
     output = extract_task_block(stdout, action) if success else (stderr or stdout)
     return success, output
 
 
 def _run_batch_mode(args, inv_data, fmt):
-    """批处理模式执行"""
+    """批处理模式执行
+
+    评审 H6：批处理会跳过交互确认，因此 `stop`（停服务）必须显式 `--yes`，
+    与 manage_service.py 的 _validate_batch_request 口径保持一致。
+    """
     target_alias = parse_ip_input(args.target, inv_data)
+    if not target_alias:
+        raise utils.ValidationError("目标解析失败，已拦截: {!r}".format(args.target))
+
     jars = args.jars or []
+    _validate_jars(jars)
+
+    if args.action == "stop" and not getattr(args, "yes", False):
+        raise utils.ValidationError(
+            "批量停止服务会中断业务，必须显式加 --yes 确认"
+            "（例: xhm ansible --batch --action stop --target {} --yes）".format(args.target))
+
     ok, output = _execute_ansible(args.action, target_alias, jars, batch_mode=True)
     fmt.success("Ansible 执行完成", data={
         "action": args.action,
@@ -343,6 +392,8 @@ def main():
     parser.add_argument("--action", choices=["start", "stop", "status"], help="操作类型")
     parser.add_argument("--target", help="目标主机或主机组")
     parser.add_argument("--jars", nargs="*", help="JAR 包列表")
+    parser.add_argument("--yes", "-y", action="store_true",
+                        help="批处理下执行 stop 必须显式确认")
     parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
     args = parser.parse_args()
     fmt = create_formatter(json_mode=args.json_mode, command="ansible")

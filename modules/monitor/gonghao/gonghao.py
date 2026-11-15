@@ -20,17 +20,31 @@ from common.inventory_monitoring import get_active_cluster_jar_hosts
 
 
 def fetch_remote_logs(host: str, start_ts: str, end_ts: str) -> str:
-    """通过 SSH 连接远程主机，读取指定时间范围内的日志。"""
+    """通过 SSH 连接远程主机，读取指定时间范围内的日志。
+
+    评审 M4：原实现每 10 分钟把**整个** mpaasEnd 日志 ``cat`` 过 SSH、
+    在控制机上再按时间戳过滤。日志量增长后，传输耗时与内存占用线性膨胀，
+    很容易撑爆 cron 窗口。
+
+    现在把时间窗口下推到远端用 awk 过滤（只回传命中行），本地再按原逻辑
+    复核一遍（防止 awk 缺失/格式差异导致误收）。
+    """
+    import shlex
     from modules.monitor.gonghao.config import REMOTE_LOG_PATH
-    cat_cmd = "cat {path} 2>/dev/null".format(path=REMOTE_LOG_PATH)
+
+    start_int, end_int = int(start_ts), int(end_ts)
+    # 第 12 列为毫秒时间戳；$12+0 让非数字行自然落选
+    awk_prog = (
+        "awk -F'|' -v s={s} -v e={e} "
+        "'$12+0 > s && $12+0 <= e' {path} 2>/dev/null"
+    ).format(s=start_int, e=end_int, path=shlex.quote(REMOTE_LOG_PATH))
     ok, raw_output = run_remote_command(
-        host, cat_cmd, user=DEFAULT_REMOTE_USER, timeout=COMMAND_TIMEOUT
+        host, awk_prog, user=DEFAULT_REMOTE_USER, timeout=COMMAND_TIMEOUT
     )
     if not ok:
         safe_print("[WARN] SSH 执行失败 host={}, err={}".format(host, raw_output[:200]))
         return ""
 
-    start_int, end_int = int(start_ts), int(end_ts)
     filtered_lines = []
     for line in raw_output.splitlines():
         if not line.strip():
@@ -43,6 +57,36 @@ def fetch_remote_logs(host: str, start_ts: str, end_ts: str) -> str:
 
     safe_print("[INFO] {} 采集日志: {} 行".format(host, len(filtered_lines)))
     return "\n".join(filtered_lines)
+
+
+def _fetch_all_parallel(hosts: List[str], start_ts: str, end_ts: str) -> List[str]:
+    """并行采集多台主机的日志片段（评审 M4）。
+
+    单台失败只打印告警并返回空串，不影响其它主机（与原串行行为一致）。
+    并发度取 framework.yaml defaults.parallel_workers，默认 4。
+    """
+    if not hosts:
+        return []
+
+    from concurrent.futures import ThreadPoolExecutor
+    from common.framework_config import get as get_config
+
+    try:
+        workers = max(1, int(get_config("defaults", "parallel_workers", 4)))
+    except (TypeError, ValueError):
+        workers = 4
+    workers = min(workers, len(hosts))
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(fetch_remote_logs, h, start_ts, end_ts) for h in hosts]
+        chunks: List[str] = []
+        for future in futures:
+            try:
+                chunks.append(future.result())
+            except Exception as exc:  # 单台异常不影响整体
+                safe_print("[WARN] 采集异常: {}".format(exc))
+                chunks.append("")
+    return chunks
 
 
 def parse_and_count(all_log: str, threshold: int) -> list:
@@ -462,7 +506,8 @@ def main():
     hosts = get_active_cluster_jar_hosts()
     safe_print("[INFO] 时间范围: {} ~ {} ({}台主机)".format(start_ts, end_ts, len(hosts)))
 
-    all_log = "\n".join([fetch_remote_logs(host, start_ts, end_ts) for host in hosts]).strip()
+    # 评审 M4：主机间并行采集（原来串行 SSH，单台抖动会拖长整轮巡检）
+    all_log = "\n".join(_fetch_all_parallel(hosts, start_ts, end_ts)).strip()
     results = parse_and_count(all_log, THRESHOLD)
     if not results:
         safe_print("[INFO] 未发现异常高频条目")

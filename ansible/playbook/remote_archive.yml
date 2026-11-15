@@ -63,6 +63,47 @@
       when: src_check.stat.exists
 
     # --- 可选：压缩后删除源 ---
+    # 评审 H4：remove_source 是递归删除（file state=absent），原实现无任何
+    # 确认与路径校验，`xhm remote archive ... remove_source=true` 可删任意目录。
+    # 现在：绝对路径 + 无 '..' + 非系统/顶层目录，并要求二次确认。
+    - name: "删除源前置校验"
+      ansible.builtin.assert:
+        that:
+          - src is match('^/')
+          - "'..' not in src"
+          - src not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
+                        '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
+                        '/projects', '/app', '/data', '/opt']
+        fail_msg: "[安全拦截] remove_source=true 时源路径不合法: {{ src }}"
+        quiet: true
+      when:
+        - remove_source | default(false) | bool
+        - src_check.stat.exists
+
+    - name: "[确认] 即将递归删除源"
+      ansible.builtin.pause:
+        prompt: |
+          ============================================
+          操作: 打包后删除源（不可逆）
+          源:   {{ src }}
+          主机: {{ inventory_hostname }}
+          ============================================
+          请输入 YES 确认，其他内容取消:
+      when:
+        - remove_source | default(false) | bool
+        - src_check.stat.exists
+        - not (confirm | default(false) | bool)
+      register: rm_confirm
+
+    - name: "检查删除确认结果"
+      ansible.builtin.fail:
+        msg: "用户取消删除源。"
+      when:
+        - remove_source | default(false) | bool
+        - src_check.stat.exists
+        - not (confirm | default(false) | bool)
+        - rm_confirm.user_input | default('') != 'YES'
+
     - name: "删除源文件/目录"
       ansible.builtin.file:
         path: "{{ src }}"

@@ -41,18 +41,37 @@ def close_http_client() -> None:
 
 
 def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[bool, str]:
-    """curl 回退：POST 表单，密码经临时文件传递避免 ps 泄露。"""
+    """curl 回退：POST 表单。
+
+    评审 M3：
+    - 值用 ``urlencode`` 预编码后写入 0600 临时文件，再用 ``-d @file``，
+      既避免口令出现在 argv（ps 可见），也修复了原来手工拼
+      ``k=v&k=v`` 不编码导致口令含 ``&``/``=``/``%`` 时登录必然失败的问题；
+    - 临时文件权限显式收紧到 0600，用完即删。
+    """
     import tempfile
-    tmp = tempfile.NamedTemporaryFile(mode="w", delete=False, encoding="utf-8")
-    tmp.write("&".join("{}={}".format(k, v) for k, v in data.items()))
+    from urllib.parse import urlencode
+
+    body = urlencode(data)
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", delete=False, encoding="utf-8", suffix=".form")
+    try:
+        os.chmod(tmp.name, 0o600)
+    except OSError:
+        pass
+    tmp.write(body)
     tmp.close()
     try:
         cmd = ["curl", "-s", "--max-time", str(timeout), "-X", "POST",
+               "-H", "Content-Type: application/x-www-form-urlencoded",
                "-d", "@{}".format(tmp.name), url]
         ok, out, _err = run_command(cmd, timeout=timeout)
         return ok, out
     finally:
-        os.unlink(tmp.name)
+        try:
+            os.unlink(tmp.name)
+        except OSError:
+            pass
 
 
 def _curl_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
@@ -90,7 +109,10 @@ def _http_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
 
 # --- 配置常量 ---
 # 评审 P2-11：端口/命名空间/账号配置化（framework.yaml check_nacos 节，环境变量可覆盖）
-NACOS_PASS = os.environ.get("NACOS_PASS")
+# 评审 L-4：不再在 import 时取值，改为每次调用读取，支持运行期注入/热更新。
+def _nacos_pass() -> Optional[str]:
+    """Nacos 口令（每次实时读环境变量，避免 import 后修改 env 失效）。"""
+    return os.environ.get("NACOS_PASS")
 
 
 def _nacos_user() -> str:
@@ -201,12 +223,15 @@ def _login_nacos(nacos_ips: List[str]) -> Tuple[Optional[str], Optional[str]]:
     访问协议取 framework.yaml check_nacos.scheme（默认 http，可配 https）。
     """
     scheme = _nacos_scheme()
+    # 评审 M3：http 下账号/口令/accessToken 明文过网，至少显式告警一次
+    if scheme == "http":
+        safe_print("[!] Nacos 使用 http 明文传输账号口令与 token，建议在 framework.yaml 改为 https")
     url_tpl = "{0}://{1}/nacos/v1/auth/users/login"
     for ip in nacos_ips:
         addr = "{}:{}".format(ip, _nacos_port())
         ok, out = _http_post_form(
             url_tpl.format(scheme, addr),
-            {"username": _nacos_user(), "password": NACOS_PASS},
+            {"username": _nacos_user(), "password": _nacos_pass()},
         )
         if ok and out:
             try:
@@ -316,7 +341,7 @@ def main() -> None:
     """main"""
     from common.output import create_formatter
 
-    if not NACOS_PASS:
+    if not _nacos_pass():
         raise ConfigParseError("环境变量 NACOS_PASS 未设置，请先配置后再运行。")
 
     parser = argparse.ArgumentParser(description="Nacos 实例状态巡检工具")

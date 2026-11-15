@@ -380,12 +380,17 @@ def run_command(
     timeout: int = 30,
     cwd: Optional[str] = None,
     env: Optional[Dict[str, str]] = None,
+    stdin_data: Optional[Union[str, bytes]] = None,
 ) -> Tuple[bool, str, str]:
     """
     在本地执行系统命令
     :return: (是否成功, 标准输出, 标准错误)
+
+    stdin_data: 需要写入子进程 stdin 的内容（评审 L8：用于把口令等敏感
+    数据经管道传递，避免出现在 argv/ps 里）。
     """
     cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
+    payload = stdin_data.encode("utf-8") if isinstance(stdin_data, str) else stdin_data
     try:
         p = subprocess.run(
             cmd_arg,
@@ -395,6 +400,7 @@ def run_command(
             timeout=timeout,
             cwd=cwd,
             env=env,
+            input=payload,
             check=False,
         )
     except Exception as exc:
@@ -445,6 +451,7 @@ def run_command_streaming(
     *,
     env: Optional[Dict[str, str]] = None,
     source_encoding: str = "utf-8",
+    timeout: Optional[int] = None,
 ) -> int:
     """执行命令并把输出**实时**转成本进程终端编码后打印，返回退出码。
 
@@ -456,13 +463,18 @@ def run_command_streaming(
     check-files 读 marker），本函数**边跑边转码打印**（适合给人看执行过程），
     长输出不会全压在内存里。
 
+    评审 L2：补 ``timeout`` 与子进程注册。原实现既没有超时（子进程挂死会永久
+    阻塞调用方），也不进 ``_ACTIVE_PROCS``（Ctrl-C 后无法被 cleanup 回收，
+    留下孤儿进程继续占着 SSH 连接）。
+
     Args:
         cmd: 命令参数列表（不走 shell，避免引号二次解析）
         env: 子进程环境变量
         source_encoding: 子进程输出编码（ansible 由 UTF-8 locale 决定）
+        timeout: 超时秒数；None 表示不限制（保持旧行为）
 
     Returns:
-        子进程退出码；启动失败返回 127，Ctrl-C 中断返回 130
+        子进程退出码；启动失败返回 127，Ctrl-C 中断返回 130，超时返回 124
     """
     try:
         proc = subprocess.Popen(
@@ -476,15 +488,39 @@ def run_command_streaming(
         sys.stderr.write("[!] 命令启动失败: {}\n".format(exc))
         return 127
 
+    timer = None
+    timed_out = {"flag": False}
+
+    def _on_timeout() -> None:
+        timed_out["flag"] = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    if timeout and timeout > 0:
+        timer = threading.Timer(timeout, _on_timeout)
+        timer.daemon = True
+        timer.start()
+
+    register_proc(proc)
     try:
         assert proc.stdout is not None
         for raw_line in iter(proc.stdout.readline, b""):
             _emit_transcoded(raw_line, source_encoding)
         proc.stdout.close()
-        return int(proc.wait())
+        rc = int(proc.wait())
+        if timed_out["flag"]:
+            sys.stderr.write("[!] 命令超时（{}s）已终止: {}\n".format(timeout, cmd[0]))
+            return 124
+        return rc
     except KeyboardInterrupt:
         proc.terminate()
         return 130
+    finally:
+        if timer is not None:
+            timer.cancel()
+        unregister_proc(proc)
 
 
 # --- SSH/SCP 操作：从 ssh_utils 导入（保持向后兼容）---

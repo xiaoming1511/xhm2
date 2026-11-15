@@ -8,9 +8,16 @@
 
 import json
 import os
+import tempfile
+import threading
 from datetime import datetime
 
 from common.utils import safe_print
+
+# 评审 M5：execute_sql 用线程池并发跑任务，每个成功任务都会 mark_task_run，
+# 原实现「读-改-写」无锁且原地覆盖，并发时互相丢更新，写一半崩溃还会留下
+# 损坏的 JSON（之后 should_run_task 视所有任务为「从未执行」，节奏全乱）。
+_STATE_LOCK = threading.RLock()
 
 
 def _get_state_path(config_path):
@@ -31,13 +38,33 @@ def _load_state(config_path):
 
 
 def _save_state(config_path, state):
-    """保存状态文件。"""
+    """保存状态文件（临时文件 + os.replace 原子替换，权限 0600）。
+
+    评审 M5：原地 ``open(..., "w")`` 会在写入过程中清空文件，
+    并发/异常退出时可能留下半截 JSON。
+    """
     state_path = _get_state_path(config_path)
+    directory = os.path.dirname(state_path) or "."
+    tmp_path = None
     try:
-        with open(state_path, "w", encoding="utf-8", newline="\n") as f:
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".runtime_", suffix=".tmp", dir=directory)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, state_path)
+        tmp_path = None
     except IOError as e:
         safe_print("[!] 无法写入调度状态文件 {}: {}".format(state_path, e))
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def should_run_task(config_path, task_key, cron_minutes):
@@ -55,9 +82,9 @@ def should_run_task(config_path, task_key, cron_minutes):
     if not cron_minutes or cron_minutes <= 0:
         return True
 
-    state = _load_state(config_path)
-    last_run_str = state.get(task_key, {}).get("last_run", "")
-
+    with _STATE_LOCK:
+        state = _load_state(config_path)
+        last_run_str = state.get(task_key, {}).get("last_run", "")
     if not last_run_str:
         return True
 
@@ -75,6 +102,8 @@ def mark_task_run(config_path, task_key):
     Args:
         task_key: 任务标识（取自 _comment 字段，支持中文）。
     """
-    state = _load_state(config_path)
-    state[task_key] = {"last_run": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-    _save_state(config_path, state)
+    # 评审 M5：读-改-写整体持锁，避免并发任务互相覆盖 last_run
+    with _STATE_LOCK:
+        state = _load_state(config_path)
+        state[task_key] = {"last_run": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        _save_state(config_path, state)

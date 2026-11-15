@@ -6,10 +6,17 @@
 使用方式: 在 _rollback_execute 中新增回滚模式分支
 """
 
+import re
 import shlex
 from typing import Any, Dict, List, Optional, Tuple
 
+from common.importer import lazy_module
 from common.utils import run_remote_command, safe_print
+
+# 评审 M2：脚本模式下 beifen_deploy 以裸名加载，包模式（python -m xhm）下
+# 只有 modules.deploy.beifen.beifen_deploy，裸名 import 会 ModuleNotFoundError。
+# 统一走 lazy_module（本包其它模块同款），两种模式都能解析。
+_deploy_mod = lazy_module("beifen_deploy")
 
 
 def _get_default_deploy_base() -> str:
@@ -24,10 +31,18 @@ def _list_backups(
     remote_user: str,
     timestamp_val: Optional[str] = None,
 ) -> List[Dict[str, str]]:
-    """列出远端主机上的备份文件。"""
+    """列出远端主机上的备份文件。
+
+    评审 M1：原实现把 glob 模式也交给 ``shlex.quote``，单引号会抑制远程
+    shell 的路径展开，``ls`` 实际查找的是名为 ``*.jar_2*`` 的文件，
+    导致 ``_list_backups`` 恒为空、回滚功能整体失效。
+    现只引用目录，模式在通过字符校验后保持未引用以便展开。
+    """
+    if timestamp_val and not re.match(r"^[0-9]{8,14}$", str(timestamp_val)):
+        return []
     pattern = "*.jar_2*" if not timestamp_val else "*.jar_{}*".format(timestamp_val)
     cmd = "ls -1 {}/{} 2>/dev/null".format(
-        shlex.quote(remote_dir.rstrip("/")), shlex.quote(pattern),
+        shlex.quote(remote_dir.rstrip("/")), pattern,
     )
     success, output = run_remote_command(host_ip, cmd, user=remote_user, timeout=15)
     if not success or not output.strip():
@@ -122,8 +137,8 @@ def rollback_execute(
         ", ".join(ip_to_name.get(ip, ip) for ip in target_ips), len(target_ips),
     ))
 
-    from beifen_deploy import _check_ssh_batch
-    reachable = _check_ssh_batch(target_ips, remote_user)
+    # 评审 M2：不再裸名 import，走模块级 lazy_module（包/脚本两种模式通用）
+    reachable = _deploy_mod._check_ssh_batch(target_ips, remote_user)
     active_hosts = [ip for ip in target_ips if reachable.get(ip)]
     if not active_hosts:
         safe_print("[!] 无可用主机，退出")

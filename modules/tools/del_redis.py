@@ -241,8 +241,11 @@ def _build_redis_cli_cmd(host: str, password: str, action: str, full_key: str,
     Notes:
         口令通过 ``REDISCLI_AUTH`` 环境变量传递，不再用 ``-a``：``-a`` 会把
         明文口令留在远端 argv 上，同机任意用户 ``ps aux`` 即可读到
-        （评审 P2-⑤）。环境变量只对该条命令生效，且需要同用户或 root
-        才能从 /proc 读取。
+        （评审 P2-⑤）。
+
+        评审 L8：``REDISCLI_AUTH=xxx cmd`` 这种前缀写法同样会进远端 shell 的
+        argv，因此该命令字符串**不再直接作为 ssh 命令**，而是经 stdin 交给
+        远端 ``sh -s`` 执行（见 ``execute_remote_redis``），口令只存在于管道里。
 
         要求 redis-cli >= 5.0；更低版本不支持该变量，会表现为认证失败，
         可按提示核对版本后临时改用 ``-a``。
@@ -334,11 +337,16 @@ def execute_remote_redis(host: str, password: str, redis_action: str, cache_key:
     full_key = "{prefix}{key}".format(prefix=_REDIS_KEY_PREFIX, key=cache_key)
     redis_cmd = _build_redis_cli_cmd(host_ip, password, redis_action, full_key, port, cli_path)
 
+    # 评审 L8：命令体经 stdin 交给远端 `sh -s` 执行。
+    # 原实现把 `REDISCLI_AUTH=<明文>` 拼进命令字符串，sshd 会以
+    # `sh -c 'REDISCLI_AUTH=... redis-cli ...'` 启动，口令因此出现在
+    # **远端** ps 的 argv 里。改走 stdin 后，远端进程表只看到 `sh -s`。
     ok, output = run_remote_command(
         host=host_ip,
-        command=redis_cmd,
+        command="sh -s",
         user=DEFAULT_REMOTE_USER,
         timeout=60,
+        stdin_data=redis_cmd + "\n",
     )
 
     # 过滤 redis-cli 的 WARNING 安全提示

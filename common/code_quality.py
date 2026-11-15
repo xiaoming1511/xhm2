@@ -91,6 +91,11 @@ class CodeQualityChecker:
         """Initialize the checker."""
         self._project_dir = project_dir or os.getcwd()
         self._base_dir = os.path.abspath(self._project_dir)
+        # 评审（性能）：同一文件在 run_all_checks 里会被 8~10 个检查项反复解析，
+        # 这里按路径缓存 AST，避免重复 IO + 解析。
+        self._tree_cache: Dict[str, Optional[ast.AST]] = {}
+        # 父指针表按 tree 缓存：原来每个 ImportFrom 节点都重建一次全树映射（O(k×N)）
+        self._parent_map_cache: Dict[int, Dict[ast.AST, ast.AST]] = {}
 
     def _iter_python_files(self, path: Optional[str] = None) -> Iterable[str]:
         """Yield Python source files that belong to the active quality scope."""
@@ -106,12 +111,20 @@ class CodeQualityChecker:
                 yield filepath
 
     def _parse_file(self, filepath: str) -> Optional[ast.AST]:
-        """Parse one Python source file, returning None on failure."""
+        """Parse one Python source file, returning None on failure.
+
+        AST 结果按路径缓存（评审：性能），同一轮检查内只解析一次。
+        """
+        key = os.path.abspath(filepath)
+        if key in self._tree_cache:
+            return self._tree_cache[key]
         try:
             with open(filepath, "r", encoding="utf-8") as handle:
-                return ast.parse(handle.read(), filename=filepath)
+                tree = ast.parse(handle.read(), filename=filepath)
         except Exception:
-            return None
+            tree = None
+        self._tree_cache[key] = tree
+        return tree
 
     def _relpath(self, filepath: str) -> str:
         """Return a normalized relative path for exclusion checks."""
@@ -422,18 +435,24 @@ class CodeQualityChecker:
                         "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(node.module)))
         return issues
 
-    @staticmethod
-    def _is_at_module_scope(tree: ast.AST, node: ast.AST) -> bool:
+    def _is_at_module_scope(self, tree: ast.AST, node: ast.AST) -> bool:
         """判断 ImportFrom 节点是否处于模块顶层（祖先链上无函数定义）。
 
         构建父指针表后沿祖先上溯：若途中经过 FunctionDef/AsyncFunctionDef
         则为函数内导入（非模块作用域）；否则视为模块级。
+
+        评审（性能）：父指针表按 tree 缓存，避免每个 ImportFrom 节点都重建
+        一次全树映射（原为 O(k×N)）。
         """
-        parent_map = {
-            child: parent
-            for parent in ast.walk(tree)
-            for child in ast.iter_child_nodes(parent)
-        }
+        cache_key = id(tree)
+        parent_map = self._parent_map_cache.get(cache_key)
+        if parent_map is None:
+            parent_map = {
+                child: parent
+                for parent in ast.walk(tree)
+                for child in ast.iter_child_nodes(parent)
+            }
+            self._parent_map_cache[cache_key] = parent_map
         current = node
         while current in parent_map:
             parent = parent_map[current]

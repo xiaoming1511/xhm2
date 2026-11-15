@@ -41,15 +41,21 @@ def _audit_file(dt: Optional[datetime.datetime] = None) -> str:
 
 
 def _current_user() -> str:
-    """返回操作人（优先 LOGNAME/USER 环境变量，其次 getpass）。"""
-    for var in ("LOGNAME", "USER", "USERNAME"):
-        value = os.environ.get(var)
-        if value:
-            return value
+    """返回操作人。
+
+    评审：原实现优先读 ``LOGNAME``/``USER`` 环境变量，``LOGNAME=root xhm ...``
+    就能把高危操作记到别人头上（审计不可信）。改为以内核态 uid 为准
+    （POSIX 下 ``pwd.getpwuid(os.getuid())``），环境变量只作为兜底展示。
+    """
+    try:
+        import pwd  # POSIX only
+        return pwd.getpwuid(os.getuid()).pw_name
+    except Exception:
+        pass
     try:
         return getpass.getuser()
     except Exception:
-        return "unknown"
+        return os.environ.get("USERNAME") or "unknown"
 
 
 def log_audit(action: str, target: str, command: str,

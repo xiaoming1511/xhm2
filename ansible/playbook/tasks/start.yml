@@ -13,6 +13,19 @@
   ansible.builtin.set_fact:
     all_apps: "{{ (apps_base | default([])) + (apps_extra | default([])) }}"
 
+# 评审 H3：target_jars 会被拼进 bash 的 `check_list="..."`，jar 名里的
+# `"` 可闭合引号、`$()`/反引号在双引号内仍会执行，等于命令注入。
+# jar 名语义上不需要任何 shell 元字符，这里做白名单校验（Python 入口同样校验）。
+- name: 校验 target_jars 合法性
+  ansible.builtin.assert:
+    that:
+      - target_jars | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+    fail_msg: >-
+      [安全拦截] target_jars 只允许字母/数字/下划线/点/连字符，
+      收到: {{ target_jars | join(', ') }}
+    quiet: true
+  when: target_jars is defined and target_jars | length > 0
+
 - name: 显示待启动的应用列表
   ansible.builtin.debug:
     msg: >-

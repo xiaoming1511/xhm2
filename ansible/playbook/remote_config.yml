@@ -44,7 +44,30 @@
     _backup: "{{ config_backup | default(true) | bool }}"
     _mode: "{{ config_mode | default('replace') | string | trim | lower }}"
 
+    # 评审 M8：config_path 原先完全由调用方给定，可写 ~/.ssh/authorized_keys、
+    # ~/.bashrc 等，等于提供一条「被审计系统记为 Ansible 操作」的持久化通道。
+    # 这里限制为业务配置目录白名单，并显式拒绝用户级启动/免密文件。
+    config_allow_prefixes:
+      - /app
+      - /projects/mpass
+      - /data
+      - /opt/app
+    _cfg_allow_re: "^({{ config_allow_prefixes | map('regex_escape') | join('|') }})($|/)"
+
   tasks:
+    - name: "配置文件路径白名单校验"
+      ansible.builtin.assert:
+        that:
+          - config_path is match('^/')
+          - "'..' not in config_path"
+          - config_path is not search('(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)')
+          - config_path is search(_cfg_allow_re)
+        fail_msg: >-
+          [安全拦截] 不允许修改该路径: {{ config_path }}
+          （仅允许 {{ config_allow_prefixes | join(', ') }} 下的文件，
+          且禁止 .ssh/.bashrc/.profile 等用户级启动文件）
+        quiet: true
+
     - name: "检查配置文件是否存在"
       ansible.builtin.stat:
         path: "{{ config_path }}"

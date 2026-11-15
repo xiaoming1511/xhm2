@@ -126,11 +126,14 @@ def _run_playbook(sub: str, extra_vars: Dict[str, object]) -> int:
     # 输出要经管道转码（ansible 出 UTF-8，终端是 GBK），ansible 会因此认为
     # 自己不在 TTY 上而关掉颜色；终端场景显式打开，保持可读性。
     from common.utils import run_command_streaming
+    from common.framework_config import get as get_config
 
     env = get_ansible_env()
     if sys.stdout.isatty():
         env.setdefault("ANSIBLE_FORCE_COLOR", "1")
-    return run_command_streaming(cmd, env=env)
+    # 评审 L2：streaming 现在支持超时，避免 playbook 挂死永久阻塞
+    timeout = int(get_config("defaults", "playbook_timeout", 600))
+    return run_command_streaming(cmd, env=env, timeout=timeout)
 
 
 def run(argv: Sequence[str]) -> int:
@@ -169,7 +172,100 @@ def run(argv: Sequence[str]) -> int:
         if rc is not None:
             return rc
 
-    return _run_playbook(sub, _normalize_targets(extra_vars))
+    if sub == "archive":
+        rc = _apply_archive_guard(extra_vars, argv)
+        if rc is not None:
+            return rc
+
+    resolved = _normalize_targets(extra_vars)
+    rc = _run_playbook(sub, resolved)
+    _audit_remote(sub, resolved, rc)
+    return rc
+
+
+def _audit_remote(sub: str, extra_vars: Dict[str, object], rc: int) -> None:
+    """记录一次远程操作审计（评审 H5）。
+
+    旧实现整条 ``xhm remote`` 链路（cmd/clean/cfg/copy/fetch/archive）
+    没有任何审计，恰恰是最高危的任意命令/删除通道，事后无法追溯。
+    敏感键（含 pass/secret/token 等）先脱敏再落盘。
+    """
+    try:
+        from common.audit import log_audit
+        from common.framework_config import redact_config
+
+        target = "-"
+        for key in ("target", "src_host", "dest_host"):
+            if extra_vars.get(key):
+                target = str(extra_vars[key])
+                break
+
+        safe_vars = redact_config(extra_vars)
+        log_audit(
+            action="remote.{}".format(sub),
+            target=target,
+            command=json.dumps(safe_vars, ensure_ascii=False),
+            ok=(rc == 0),
+            detail="rc={}".format(rc),
+        )
+    except Exception as exc:  # 审计失败不阻塞主流程
+        sys.stderr.write("[!] 审计写入失败（不影响主流程）: {}\n".format(exc))
+
+
+# 删除源/清理时必须拒绝的系统与顶层目录（与 playbook 侧黑名单保持一致）
+_DENY_EXACT_PATHS = frozenset({
+    "/", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev",
+    "/proc", "/sys", "/root", "/var", "/home", "/tmp", "/projects", "/app",
+    "/data", "/opt",
+})
+
+
+def _apply_archive_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> Optional[int]:
+    """archive 子命令的安全校验（评审 H4）。
+
+    ``remote_archive.yml`` 支持 ``remove_source=true``：打包成功后**递归删除源**。
+    旧实现只对 ``clean`` 子命令做校验，archive 链路可借 ``k=v`` 透传绕过全部
+    拦截（含「禁止删除 log 路径」这条硬规则），且不需要任何确认。
+
+    现在：一旦请求删除源，就按 clean 的口径校验 src 路径，并强制确认。
+
+    Returns:
+        None 表示继续执行，否则为应返回的退出码
+    """
+    from common.ansible_ops import validate_clean_args
+
+    remove_source = str(extra_vars.get("remove_source", "")).strip().lower()
+    if remove_source not in ("1", "true", "yes", "on"):
+        return None
+
+    src = str(extra_vars.get("src") or "")
+    rejection = validate_clean_args(src or None, None, None)
+    if rejection:
+        sys.stderr.write("[!] remove_source=true 时源路径校验失败: {}\n".format(rejection))
+        return 2
+
+    # 评审 H4：系统/顶层目录一律拒绝（即使给了 --yes），避免 "打包 /etc 再删掉"
+    normalized = src.rstrip("/") or "/"
+    if normalized in _DENY_EXACT_PATHS:
+        sys.stderr.write("[!] 拒绝删除系统/顶层目录: {}\n".format(src))
+        return 2
+    if not normalized.startswith("/") or ".." in normalized.split("/"):
+        sys.stderr.write("[!] 源路径必须是绝对路径且不含 '..': {}\n".format(src))
+        return 2
+
+    if "--yes" in argv or "-y" in argv:
+        extra_vars["confirm"] = "true"
+        return None
+    if not sys.stdin.isatty():
+        sys.stderr.write(
+            "[!] 非交互环境下删除源必须显式 --yes（remove_source=true 会递归删除源）\n")
+        return 2
+    answer = input("remove_source=true 将在打包后递归删除 {}，输入 YES 确认: ".format(src))
+    if answer.strip() != "YES":
+        sys.stderr.write("[!] 用户取消\n")
+        return 2
+    extra_vars["confirm"] = "true"
+    return None
 
 
 def _apply_clean_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> Optional[int]:

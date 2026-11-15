@@ -64,11 +64,33 @@ def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
 
 
 def _check_host(task: Tuple[str, str, str, str, List[int], str]) -> Tuple[str, str, str, str, List[str], bool, List[Tuple[int, bool]]]:
-    """检查单台主机（端口结果为 (端口, 是否监听) 的结构化列表）"""
+    """检查单台主机（端口结果为 (端口, 是否监听) 的结构化列表）
+
+    评审（性能）：原实现每台主机 1 次 ``pgrep`` + 每端口最多 2 次 SSH
+    （ss 失败再退 netstat），一台机 2 个端口就是 5 次连接。
+    改用 ``batch_probe_host``：同一主机只建一次 SSH，进程与端口一起取回。
+    """
     group, host_name, ip, process_name, ports, process_match = task
     default_user = utils.DEFAULT_USER
-    # 默认按命令行匹配；nginx.yml 配 process_match: exact 后改为按进程名精确匹配，
-    # 否则 pgrep -f nginx 会误命中 nginx-prometheus-exporter
+
+    from common.inventory_monitoring import batch_probe_host
+
+    # exact 走 pgrep -x（comm），否则按命令行模糊匹配
+    probe = batch_probe_host(
+        ip,
+        exact_names=[process_name] if process_match == "exact" else None,
+        fuzzy_names=[process_name] if process_match != "exact" else None,
+        ports=list(ports or []),
+        user=default_user,
+    )
+    if probe.get("ok"):
+        pids = probe.get("processes", {}).get(process_name, [])
+        proc_ok = bool(pids)
+        listening = probe.get("listening", set())
+        port_results = [(p, int(p) in listening) for p in (ports or [])]
+        return (group, host_name, ip, process_name, pids, proc_ok, port_results)
+
+    # 批量探测失败（SSH 不可达/脚本异常）时回退到逐项探测，保持原有语义
     proc_ok, pids = utils.check_remote_process(
         ip, process_name, default_user, exact=(process_match == "exact"))
     port_results: List[Tuple[int, bool]] = []

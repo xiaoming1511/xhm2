@@ -244,7 +244,9 @@ class MetricCollector(BaseCollector):
                 ))
             return
 
-        cpu_percent = psutil.cpu_percent(interval=1)
+        # 评审 L3：interval=None 非阻塞（取距上次调用的增量），
+        # 原来 interval=1 会让每次采集串行阻塞 1 秒。
+        cpu_percent = psutil.cpu_percent(interval=None)
         self.collect(Metric(
             name="cpu_usage",
             value=cpu_percent,
@@ -272,7 +274,9 @@ class AlertManager:
     def __init__(self) -> None:
         """init"""
         self._rules: List[AlertRule] = []
-        self._alerts: List[Alert] = []
+        # 评审 L1：原来是无上限 list，长驻巡检进程每次触发都 append，内存只增不减。
+        # 与 _alert_history 保持一致用 deque 限长（最近 10000 条足够排查）。
+        self._alerts: deque = deque(maxlen=10000)
         self._alert_history: deque = deque(maxlen=10000)
         self._handlers: List[BaseAlertHandler] = []
     

@@ -9,6 +9,7 @@ profiler.py - 性能分析工具
 import os
 import time
 import socket
+from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime
 from dataclasses import dataclass, field
@@ -76,7 +77,8 @@ class SystemProfiler:
     
     def __init__(self) -> None:
         """init"""
-        self._history: List[SystemMetrics] = []
+        # 评审 L1：限长，避免长驻进程内存只增不减
+        self._history: deque = deque(maxlen=1000)
     
     def collect_metrics(self) -> SystemMetrics:
         """收集系统指标
@@ -88,7 +90,9 @@ class SystemProfiler:
             _warn_no_psutil()
             metrics = SystemMetrics(available=False)
         else:
-            cpu_percent = psutil.cpu_percent(interval=1)
+            # 评审 L3：interval=None 取「距上次调用」的增量，非阻塞；
+            # 原来 interval=1 每次采集都会把调用线程卡住整整 1 秒。
+            cpu_percent = psutil.cpu_percent(interval=None)
             memory = psutil.virtual_memory()
             disk = psutil.disk_usage("/")
 
@@ -221,7 +225,8 @@ class NetworkProfiler:
     
     def __init__(self) -> None:
         """init"""
-        self._history: List[NetworkMetrics] = []
+        # 评审 L1：限长，避免长驻进程内存只增不减
+        self._history: deque = deque(maxlen=1000)
     
     def collect_metrics(self) -> NetworkMetrics:
         """收集网络指标

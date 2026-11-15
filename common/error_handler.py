@@ -197,7 +197,11 @@ class ErrorHandler:
         
         # 输出到文件
         if output_path:
-            os.makedirs(os.path.dirname(output_path), exist_ok=True)
+            # 评审：dirname("report.txt") == ""，os.makedirs("") 会抛 FileNotFoundError，
+            # 生成错误报告时反而崩在错误报告逻辑里。
+            _dir = os.path.dirname(output_path)
+            if _dir:
+                os.makedirs(_dir, exist_ok=True)
             # 错误报告是给运维看的输出文件，编码跟随 logging.output_encoding（默认 GBK）
             from common.settings import get_output_encoding
             with open(output_path, "w", encoding=get_output_encoding(),

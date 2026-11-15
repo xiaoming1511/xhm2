@@ -167,15 +167,20 @@ def _probe_workers(count: int) -> int:
 
 
 def _probe_hosts(items: List[Tuple[str, Dict[str, str]]], probe_fn,
-                 label: str) -> List[Any]:
+                 label: str, executor: Any = None) -> List[Any]:
     """并发探测多台主机，结果顺序与 ``items`` 一致。
 
     只并行「采集」阶段，日志仍按原顺序串行输出，避免多主机输出交织。
+
+    评审 P2-6：``--all`` 时 6 个服务组原本各建一个线程池、组间串行，
+    墙钟时间等于各组耗时之和。传入 ``executor`` 后所有组共用一个池，
+    总并发仍由池大小（``_MAX_PROBE_WORKERS``）封顶，但组间不再排队。
 
     Args:
         items: [(ip, inventory_item), ...]
         probe_fn: 单主机探测函数 ``(ip, item) -> probe``
         label: 出错时用于提示的集群标识
+        executor: 可选的共享线程池；None 时为本轮单独建池
 
     Returns:
         与 items 等长的 probe 列表；单台异常时该位置为 None
@@ -190,14 +195,20 @@ def _probe_hosts(items: List[Tuple[str, Dict[str, str]]], probe_fn,
             safe_print("[!] [{}] {} 探测异常: {}".format(label, ip, exc))
             return None
 
+    def _run(pair: Tuple[str, Dict[str, str]]) -> Any:
+        return _safe(*pair)
+
+    if executor is not None:
+        return list(executor.map(_run, items))
+
     workers = _probe_workers(len(items))
     if workers <= 1:
         return [_safe(ip, item) for ip, item in items]
 
     from concurrent.futures import ThreadPoolExecutor
 
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        return list(executor.map(lambda pair: _safe(*pair), items))
+    with ThreadPoolExecutor(max_workers=workers) as own:
+        return list(own.map(_run, items))
 
 
 """ =============== JAR 监控 =============== """
@@ -345,7 +356,8 @@ def monitor_jar_cluster(cluster_name: str, group_hosts: List[Dict[str, str]],
                         logging_config: Dict[str, Any],
                         enable_console: bool, enable_file: bool,
                         module_type: str = "jar",
-                        skip_ips: Optional[set] = None) -> None:
+                        skip_ips: Optional[set] = None,
+                        executor: Any = None) -> None:
     """ 针对 JAR 应用（service_port_map 策略）的监控逻辑 """
     pending = _pending_hosts(group_hosts, skip_ips)
     if not pending:
@@ -358,7 +370,8 @@ def monitor_jar_cluster(cluster_name: str, group_hosts: List[Dict[str, str]],
 
     # 先并发采集（每台主机一次 SSH），再按原顺序输出
     probes = _probe_hosts(
-        pending, lambda ip, _item: _probe_jar_host(ip, jar_clusters), cluster_name)
+        pending, lambda ip, _item: _probe_jar_host(ip, jar_clusters), cluster_name,
+        executor=executor)
     for (ip, _item), probe in zip(pending, probes):
         _monitor_jar_node(cluster_name, ip, jar_clusters, logger, default_user,
                           module_type, probe=probe)
@@ -424,7 +437,8 @@ def _monitor_generic_node(module_type: str, cluster_name: str, ip: str,
 def monitor_generic_cluster(module_type: str, cluster_name: str, group_hosts: List[Dict[str, str]],
                             default_user: str, logging_config: Dict[str, Any],
                             enable_console: bool, enable_file: bool,
-                            skip_ips: Optional[set] = None) -> None:
+                            skip_ips: Optional[set] = None,
+                            executor: Any = None) -> None:
     """ 统一处理基于进程名和端口列表的集群监控 """
     pending = _pending_hosts(group_hosts, skip_ips)
     if not pending:
@@ -437,7 +451,7 @@ def monitor_generic_cluster(module_type: str, cluster_name: str, group_hosts: Li
     probes = _probe_hosts(
         pending,
         lambda ip, item: _probe_generic_host(ip, item, module_type, cluster_name),
-        cluster_name)
+        cluster_name, executor=executor)
     for (ip, item), probe in zip(pending, probes):
         _monitor_generic_node(module_type, cluster_name, ip, item, default_user,
                               probe=probe)
@@ -495,19 +509,19 @@ def _select_finest_groups(group_names: List[str],
     return [name for name in group_names if name in keep]
 
 
-def _monitor_specified_services(specified_services: Dict[str, str], services: Dict, hosts_by_group: Dict, cfg: Dict, default_user: str, logging_config: Dict, enable_console: bool, enable_file: bool) -> None:
+def _monitor_specified_services(specified_services: Dict[str, str], services: Dict, hosts_by_group: Dict, cfg: Dict, default_user: str, logging_config: Dict, enable_console: bool, enable_file: bool, executor: Any = None) -> None:
     """监控指定的服务"""
     jar_clusters = cfg.get("jar_clusters", {}) or {}
     for svc_name, cluster_name in specified_services.items():
         if cluster_name in hosts_by_group:
             strategy = services[svc_name].get("strategy", "layered_config")
             if strategy == "service_port_map":
-                monitor_jar_cluster(cluster_name, hosts_by_group[cluster_name], jar_clusters, default_user, logging_config, enable_console, enable_file, svc_name)
+                monitor_jar_cluster(cluster_name, hosts_by_group[cluster_name], jar_clusters, default_user, logging_config, enable_console, enable_file, svc_name, executor=executor)
             else:
-                monitor_generic_cluster(svc_name, cluster_name, hosts_by_group[cluster_name], default_user, logging_config, enable_console, enable_file)
+                monitor_generic_cluster(svc_name, cluster_name, hosts_by_group[cluster_name], default_user, logging_config, enable_console, enable_file, executor=executor)
 
 
-def _monitor_all_services(services: Dict, hosts_by_group: Dict, cfg: Dict, default_user: str, logging_config: Dict, enable_console: bool, enable_file: bool) -> None:
+def _monitor_all_services(services: Dict, hosts_by_group: Dict, cfg: Dict, default_user: str, logging_config: Dict, enable_console: bool, enable_file: bool, executor: Any = None) -> None:
     """监控所有服务（聚合父组自动剔除，同一主机同一服务只监控一次）"""
     jar_clusters = cfg.get("jar_clusters", {}) or {}
 
@@ -528,13 +542,19 @@ def _monitor_all_services(services: Dict, hosts_by_group: Dict, cfg: Dict, defau
         strategy = services[matched_svc].get("strategy", "layered_config")
         skip_ips = seen_ips.setdefault(matched_svc, set())
         if strategy == "service_port_map":
-            monitor_jar_cluster(g, hosts, jar_clusters, default_user, logging_config, enable_console, enable_file, matched_svc, skip_ips)
+            monitor_jar_cluster(g, hosts, jar_clusters, default_user, logging_config, enable_console, enable_file, matched_svc, skip_ips, executor=executor)
         else:
-            monitor_generic_cluster(matched_svc, g, hosts, default_user, logging_config, enable_console, enable_file, skip_ips)
+            monitor_generic_cluster(matched_svc, g, hosts, default_user, logging_config, enable_console, enable_file, skip_ips, executor=executor)
 
 
 def _write_temp_results(logging_config: Dict) -> None:
-    """写入临时结果"""
+    """写入临时结果
+
+    评审 P2-3：``alert`` 的规则 glob 是 ``jar_*/jar_*.txt``，会同时命中本函数
+    写出的 ``<module>_temp.txt``。原实现用 ``write_lines``（先截断再写），
+    告警恰好在写入窗口扫描时会读到半行 JSON → 解析失败 → 该条漏报。
+    与 ``output_store.write_results`` 口径统一，改走 ``atomic_write_lines``。
+    """
     output_root = logging_config["output_dir"]
     # 评审 P2-12：输出编码统一走配置（原 gbk 写死，与同模块 utf-8 日志混用）
     encoding = str(logging_config.get("encoding") or "utf-8")
@@ -546,8 +566,27 @@ def _write_temp_results(logging_config: Dict) -> None:
         cluster_dir = os.path.join(output_root, base_subdir, cluster_name)
         utils.ensure_dir(cluster_dir)
         temp_path = os.path.join(cluster_dir, "{}_temp.txt".format(module_name))
-        utils.write_lines(temp_path, [line + "\n" for line in lines], encoding=encoding)
+        utils.atomic_write_lines(temp_path, [line + "\n" for line in lines],
+                                 encoding=encoding)
         safe_print("{}/{} 实时结果已写入: {}".format(module_name, cluster_name, temp_path))
+
+
+def _close_cluster_loggers() -> None:
+    """关闭并移除本轮建立的所有 handler（评审 P3-15）。
+
+    ``FileHandler`` 常开直到进程退出，一次 ``--all`` 会按集群数累积句柄；
+    同进程反复调用 ``main()``（测试/调度器内联调用）时更会持续增长。
+    所有结果此时都已落盘，收尾关闭是安全的。
+    """
+    for logger in list(_cluster_loggers.values()):
+        for handler in logger.handlers[:]:
+            try:
+                handler.flush()
+                handler.close()
+            except Exception:
+                pass
+            logger.removeHandler(handler)
+    _cluster_loggers.clear()
 
 
 def _setup_parser(service_names: List[str]) -> argparse.Namespace:
@@ -656,19 +695,27 @@ def main() -> None:
     specified_services = _resolve_requested_services(
         args, service_names, services, hosts_by_group)
 
-    if args.all and not specified_services:
-        _monitor_all_services(services, hosts_by_group, cfg, default_user,
-                              logging_config, enable_console, enable_file)
-    elif specified_services:
-        _monitor_specified_services(
-            specified_services, services, hosts_by_group, cfg, default_user,
-            logging_config, enable_console, enable_file)
-    else:
-        _warn_nothing_selected(fmt, args)
+    # 评审 P2-6：整个监控过程共用一个线程池。原实现每组各建一个、组间串行，
+    # --all 的墙钟时间等于各组探测耗时之和；共用后总并发仍由
+    # _MAX_PROBE_WORKERS 封顶，但组与组之间不再排队。
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=_MAX_PROBE_WORKERS) as executor:
+        if args.all and not specified_services:
+            _monitor_all_services(services, hosts_by_group, cfg, default_user,
+                                  logging_config, enable_console, enable_file,
+                                  executor=executor)
+        elif specified_services:
+            _monitor_specified_services(
+                specified_services, services, hosts_by_group, cfg, default_user,
+                logging_config, enable_console, enable_file, executor=executor)
+        else:
+            _warn_nothing_selected(fmt, args)
 
     _write_temp_results(logging_config)
+    _close_cluster_loggers()
 
-    # 收集所有监控结果
+    # 收集所有监控结果（依赖 _cluster_temp_lines，与 logger 无关）
     all_results = _collect_results()
     fmt.success("监控完成", data={"results": all_results, "temp_files": list(_cluster_temp_lines.keys())})
     fmt.output_result()

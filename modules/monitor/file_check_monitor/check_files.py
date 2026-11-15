@@ -452,8 +452,8 @@ def _finalize_results(fmt, rows: List[Dict[str, Any]],
         suffix = "" if abnormal == 0 else " (存在 {} 项异常)".format(abnormal)
         safe_print("[+] 监控完成" + suffix)
     if json_mode and abnormal > 0:
-        fmt._data["success"] = False
-        fmt._data["errors"].append("存在 {} 项异常".format(abnormal))
+        # 评审 P3-8：走公开 API，不再直接改 formatter 的私有 _data
+        fmt.add_error("存在 {} 项异常".format(abnormal))
     exit_code = fmt.output_result()
     sys.exit(1 if abnormal > 0 else exit_code)
 

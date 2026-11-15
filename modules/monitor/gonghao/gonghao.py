@@ -18,6 +18,10 @@ from common.settings import get_output_encoding
 from common.config import COMMAND_TIMEOUT, DEFAULT_REMOTE_USER
 from common.inventory_monitoring import get_active_cluster_jar_hosts
 
+# 同时打开的工号结果文件上限（评审 P3-10）：异常工号可能上百个，
+# 每个工号常开一个句柄会逼近 ulimit -n，按此值分块扫描。
+_MAX_OPEN_TARGETS = 256
+
 
 def fetch_remote_logs(host: str, start_ts: str, end_ts: str) -> str:
     """通过 SSH 连接远程主机，读取指定时间范围内的日志。
@@ -225,32 +229,58 @@ def save_anomaly_logs(all_log: str, target_gonghao: str, output_path: str) -> in
 
 def save_anomaly_logs_multi(all_log: str, targets: List[str], base_dir: str,
                             period: str) -> Dict[str, int]:
-    """一次扫描把日志按工号分发到各自文件（评审 P2-10）。
+    """把日志按工号分发到各自文件（分块单遍扫描，评审 P2-10 / P3-10）。
 
-    旧实现每个异常工号都完整重扫一遍日志（O(工号数 × 日志量)），
-    这里只扫一遍，边扫边写各工号文件。
+    旧实现每个异常工号都完整重扫一遍日志（O(工号数 × 日志量)）；上一版改成
+    一次扫描边扫边写，但同时为**每个**工号常开一个文件句柄 —— 异常工号上百个
+    时会逼近 ``ulimit -n``。这里按 ``_MAX_OPEN_TARGETS`` 分块：每块内只扫一遍、
+    只开这一块的句柄，块数 = ⌈工号数 / 256⌉，句柄数与内存都封顶。
 
     Returns:
         {工号: 写入行数}
     """
     counts: Dict[str, int] = {target: 0 for target in targets}
+    unique_targets = list(dict.fromkeys(targets))
+    for start in range(0, len(unique_targets), _MAX_OPEN_TARGETS):
+        chunk = unique_targets[start:start + _MAX_OPEN_TARGETS]
+        for target, written in _scan_chunk_to_files(
+                all_log, chunk, base_dir, period).items():
+            counts[target] = written
+    return counts
+
+
+def _scan_chunk_to_files(all_log: str, targets: List[str], base_dir: str,
+                         period: str) -> Dict[str, int]:
+    """单遍扫描日志，把这一批工号的匹配行分别写入各自 item.txt。
+
+    Args:
+        all_log: 汇总日志路径
+        targets: 本批工号（数量不超过 _MAX_OPEN_TARGETS）
+        base_dir: 输出根目录
+        period: 时间片目录名
+
+    Returns:
+        {工号: 本批写入行数}
+    """
+    counts: Dict[str, int] = {target: 0 for target in targets}
     handles: Dict[str, Any] = {}
     try:
         for target in targets:
-            if target in handles:
-                continue
-            path = os.path.join(base_dir, "logs", period, _safe_component(target), "item.txt")
+            path = os.path.join(base_dir, "logs", period,
+                                _safe_component(target), "item.txt")
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            handles[target] = open(path, "w", encoding=get_output_encoding(), newline="\n")
+            handles[target] = open(path, "w", encoding=get_output_encoding(),
+                                   newline="\n")
         for line in _iter_lines(all_log):
             fields = line.split("|")
             if len(fields) < 10:
                 continue
-            handle = handles.get(fields[9].strip())
+            key = fields[9].strip()
+            handle = handles.get(key)
             if handle is None:
                 continue
             handle.write(line + "\n")
-            counts[fields[9].strip()] += 1
+            counts[key] += 1
     finally:
         for handle in handles.values():
             handle.close()
@@ -312,7 +342,12 @@ def _read_file_batch(host: str, batch: List[str],
     if timeout_per_batch is None:
         timeout_per_batch = READ_BATCH_TIMEOUT
     files_str = "\n".join(batch)
-    cmd = """while read f; do if [[ $f == *.gz ]]; then zcat "$f"; else cat "$f"; fi; done 2>/dev/null << 'EOF'\n{}\nEOF""".format(files_str)
+    # 评审 P3-11：原用 bash 专有语法 ``[[ $f == *.gz ]]``。ssh 走的是**登录
+    # shell**，dash/busybox 环境下 ``[[`` 直接语法错误，而输出又被
+    # 2>/dev/null 吞掉 —— 表现为「命令成功、日志为空」，工号监控静默失效。
+    # 改用 POSIX case，sh/bash 都能跑。
+    cmd = ("""while read f; do case "$f" in *.gz) zcat "$f" ;; *) cat "$f" ;; """
+           """esac; done 2>/dev/null << 'EOF'\n{}\nEOF""").format(files_str)
     ok, result = run_remote_command(host, cmd, user=LOG_BACKUP_USER, timeout=timeout_per_batch)
     return result if ok else ""
 

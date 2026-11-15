@@ -484,17 +484,33 @@ class ConfigCandidateTrustTest(unittest.TestCase):
         me, other = 1000, 2000
         cases = [
             # (目录 mode, 文件 mode, 文件 uid, 期望)
-            (0o40755, 0o100644, other, True),    # 私有目录：不额外校验
+            # OCR 批次十五：语义收紧——文件属主非本人一律不可信（属主
+            # 仍可改写自己的文件）；组写位(0o020)与其他写位同档。
+            (0o40755, 0o100644, other, False),   # 私有目录 + 他人的文件
+            (0o40755, 0o100644, me, True),       # 私有目录 + 我的文件
             (0o41777, 0o100644, me, True),       # 共享目录 + 我自己的文件
             (0o41777, 0o100644, other, False),   # 共享目录 + 他人的文件
             (0o41777, 0o100666, me, False),      # 我的文件但他人可改写
             (0o41777, 0o100600, me, True),       # 我的文件且不可被他人写
-            (0o40770, 0o100666, other, True),    # 组可写但不含 o+w：仍信任
+            (0o40770, 0o100666, other, False),   # 组可写：不再放行
+            (0o40770, 0o100600, me, False),      # 组可写目录：我的文件也不信任
         ]
         for dir_mode, file_mode, uid, expected in cases:
             self.assertEqual(
                 _trust_by_mode(dir_mode, file_mode, uid, me), expected,
                 "dir={:o} file={:o} uid={}".format(dir_mode, file_mode, uid))
+
+    def test_dir_owner_check(self):
+        """OCR：目录属主是他人（私有 0755）时，属主可预置同名文件 → 拒绝。"""
+        from common.config_path import _trust_by_mode
+        me, other = 1000, 2000
+        # 他人私有目录（无组/他人写位）里我的文件：目录属主不可信 → 拒绝
+        self.assertFalse(_trust_by_mode(0o40755, 0o100644, me, me, dir_uid=other))
+        # root 目录 / 本人目录 → 信任
+        self.assertTrue(_trust_by_mode(0o40755, 0o100644, me, me, dir_uid=0))
+        self.assertTrue(_trust_by_mode(0o40755, 0o100644, me, me, dir_uid=me))
+        # dir_uid 未知（None）时跳过目录属主检查，保持旧行为兼容
+        self.assertTrue(_trust_by_mode(0o40755, 0o100644, me, me, dir_uid=None))
 
     def test_resolve_skips_untrusted_candidate(self):
         """候选存在但不可信时，要回退到下一个目录而不是采用它。"""

@@ -138,13 +138,21 @@ def validate_file_integrity(content: str, file_name: str) -> Tuple[bool, str]:
 
 
 def _strip_comments(sql: str) -> str:
-    """剥离 SQL 注释（行注释 -- 和 #，块注释 /* */）。"""
+    """剥离 SQL 注释（行注释 -- 和 #，块注释 /* */）。
+
+    OCR：MySQL 只把后随空白/控制符的 ``--`` 当注释（``a--1`` 是减法），
+    原实现无条件按注释切分会改写合法表达式。
+    """
     # 块注释
     s = re.sub(r'/\*[\s\S]*?\*/', ' ', sql)
-    # 行注释
-    s = re.sub(r'--[^\n]*', ' ', s)
+    # 行注释：MySQL 只把后随空白/控制符的 -- 当注释（a--1 是减法）；
+    # 确认是注释后剥到行尾（不能只替换 -- 本身，否则注释内容残留）
+    s = re.sub(r'--[ \t][^\n]*|--$', ' ', s, flags=re.MULTILINE)
     s = re.sub(r'#[^\n]*', ' ', s)
     return s
+
+
+_MYSQL_EXEC_COMMENT = re.compile(r"/\*![0-9]{0,5}([\s\S]*?)\*/")
 
 
 def _prepare_for_scan(sql_content: str) -> str:
@@ -158,8 +166,18 @@ def _prepare_for_scan(sql_content: str) -> str:
     会被当成注释起点，把该行后面的内容整段吃掉。
     ``UPDATE t SET note='a -- b'; DROP TABLE x;`` 会退化成 ``UPDATE t SET note='a``，
     尾部 DROP 消失，DDL 闸门随之被绕过。
+
+    OCR：``/*!50000 DROP TABLE t */`` 是 MySQL **真正执行**的可执行注释，
+    直接剥掉会让其中的语句对 DDL/黑名单检查隐形。这里把注释体提取出来
+    拼回扫描文本，使其同样进入风险匹配。
     """
-    return _strip_comments(_STRING_LITERAL_PATTERN.sub("''", sql_content))
+    masked = _STRING_LITERAL_PATTERN.sub("''", sql_content)
+    if "/*!" in masked:
+        extracted = " ".join(_MYSQL_EXEC_COMMENT.findall(masked))
+        masked = _MYSQL_EXEC_COMMENT.sub(" ", masked)
+        if extracted.strip():
+            masked = masked + " " + extracted
+    return _strip_comments(masked)
 
 
 # [EXTENSION]: 新增风险识别规则时，在 classify_risk 中添加检测模式

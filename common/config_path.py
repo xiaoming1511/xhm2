@@ -89,7 +89,8 @@ def _not_found_message(name: str, dirs: List[str], label: str) -> Tuple[str, str
 
 
 def _trust_by_mode(dir_mode: int, file_mode: int,
-                   file_uid: int, my_uid: int) -> bool:
+                   file_uid: int, my_uid: int,
+                   dir_uid: Optional[int] = None) -> bool:
     """按权限位判断候选配置是否可信（纯函数，便于跨平台测试）。
 
     Args:
@@ -97,15 +98,34 @@ def _trust_by_mode(dir_mode: int, file_mode: int,
         file_mode: 候选文件的 st_mode
         file_uid: 候选文件属主 uid
         my_uid: 当前进程 uid
+        dir_uid: 候选所在目录的属主 uid（None 表示未知，跳过目录属主检查）
 
     Returns:
         True 表示可以使用该候选
+
+    OCR：原判定只看「他人可写」位（0o002），漏掉两种同样能让他人放置/
+    篡改配置的情况：
+    1. 目录属主是其他用户（如他人私有的 0755 目录）——目录虽不可被
+       others 写，属主可随意放入同名文件劫持候选；
+    2. 仅同组可写（0o020）——同组账号同样能预置/改写。
+    因此写权限位扩展到 0o022，并要求目录属主为当前用户或 root。
     """
-    if not (dir_mode & 0o002):
-        return True          # 目录不可被他人写，无需进一步校验
+    if dir_mode & 0o022:
+        # 共享目录：无 sticky 位时他人/组员可删除并**替换**同名文件
+        # （比改写更彻底，文件权限救不回来）→ 一律不可信；有 sticky
+        # （如 /tmp 的 1777）时他人不能删我的文件，再按文件权限判断
+        if not (dir_mode & 0o1000):
+            return False
+        if file_uid != my_uid:
+            return False
+        return not (file_mode & 0o022)
+    # 目录本身安全：仍要求目录属主是本人或 root（防他人私有目录预置）
+    if dir_uid is not None and dir_uid not in (my_uid, 0):
+        return False
+    # 文件属主非本人时，属主仍可改写自己的文件 → 不可信
     if file_uid != my_uid:
-        return False         # 他人放在共享目录里的同名文件
-    return not (file_mode & 0o002)
+        return False
+    return not (file_mode & 0o022)
 
 
 def _candidate_is_trusted(base_dir: str, candidate: str) -> bool:
@@ -128,11 +148,12 @@ def _candidate_is_trusted(base_dir: str, candidate: str) -> bool:
     if os.name == "nt":
         return True
     try:
-        dir_mode = os.stat(base_dir).st_mode
+        dir_stat = os.stat(base_dir)
         st = os.stat(candidate)
     except OSError:
         return False
-    return _trust_by_mode(dir_mode, st.st_mode, st.st_uid, os.getuid())
+    return _trust_by_mode(dir_stat.st_mode, st.st_mode, st.st_uid,
+                          os.getuid(), dir_stat.st_uid)
 
 
 def resolve_config_path(

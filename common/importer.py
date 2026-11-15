@@ -76,13 +76,20 @@ def import_from_root(module_name: str) -> Any:
     """
     project_root = os.path.abspath(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-    if project_root not in sys.path:
-        sys.path.insert(0, project_root)
-    try:
-        return importlib.import_module(module_name)
-    except ImportError:
-        sys.path.remove(project_root)
-        raise
+    # OCR：sys.path 全局变更必须持 _IMPORT_LOCK（与 _import_with_dir 的
+    # P3-13 规则一致）——并发线程会交错 insert/remove；remove 未守护时
+    # ValueError 会顶替原始 ImportError。
+    with _IMPORT_LOCK:
+        inserted = project_root not in sys.path
+        if inserted:
+            sys.path.insert(0, project_root)
+        try:
+            return importlib.import_module(module_name)
+        except ImportError:
+            if inserted:
+                with contextlib.suppress(ValueError):
+                    sys.path.remove(project_root)
+            raise
 
 
 def _import_with_dir(module_name: str, base_dir: str) -> Any:

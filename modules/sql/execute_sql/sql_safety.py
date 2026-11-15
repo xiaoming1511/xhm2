@@ -82,6 +82,14 @@ def _validate_functions_by_config(sql: str, label: str, config_section: str) -> 
     if not disallowed:
         return True
 
+    # OCR：normalize 会剥离注释——`/*!50000 load_file(...) */` 是 MySQL
+    # 真正执行的可执行注释，剥离后内容对黑名单隐形。本函数是文档声明的
+    # 独立扩展点（新数据源可能只走这里、不经 validate_sql_safety），
+    # 必须在规范化**之前**拒绝可执行注释与行注释。
+    if _MYSQL_EXECUTABLE_COMMENT.search(sql):
+        safe_print("[!] {} 安全拒绝: 含 MySQL 可执行注释 '/*! ... */'".format(label))
+        return False
+
     # 规范化：剥离字符串和注释，防止 load_/**/file() 等注释分割绕过
     normalized = normalize_sql_for_validation(sql)
     sql_lower = normalized.lower()
@@ -189,6 +197,13 @@ def validate_sql_safety(sql: str, label: str) -> bool:
     comment = _SQL_COMMENT_MARKERS.search(prepared)
     if comment:
         safe_print("[!] {} 安全拒绝: SQL 含注释标记 '{}'".format(label, comment.group(0)))
+        return False
+    # OCR：掩码正则把 \' 当转义引号；若服务端 sql_mode 为
+    # NO_BACKSLASH_ESCAPES，`'x\'; payload` 的 \' 实际是闭引号，payload
+    # 逃出字面量却被掩进。客户端无法预知 sql_mode，含 \' 的输入保守拒绝。
+    if re.search(r"\\'", prepared):
+        safe_print("[!] {} 安全拒绝: 字面量含反斜杠转义引号（\\'），"
+                   "与 NO_BACKSLASH_ESCAPES 模式语义冲突".format(label))
         return False
 
     # 规范化：剥离字符串字面量和所有注释，防止注释绕过

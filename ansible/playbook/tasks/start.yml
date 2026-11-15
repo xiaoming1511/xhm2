@@ -26,6 +26,20 @@
     quiet: true
   when: target_jars is defined and target_jars | length > 0
 
+# OCR：target_jars 有白名单，但未指定时走 all_apps（inventory/group_vars/
+# host_vars 提供）的 jar——同样拼进 check_list 与 process_restart.sh，
+# 含 `"`/$()/反引号的条目同样命令注入。inventory 是内部信任源，但作为
+# 纵深防御与 target_jars 同口径校验。
+- name: 校验 all_apps 中 jar 名合法性
+  ansible.builtin.assert:
+    that:
+      - all_apps | map(attribute='jar') | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+    fail_msg: >-
+      [安全拦截] all_apps 中存在含非法字符的 jar 名（只允许字母/数字/下划线/点/连字符）:
+      {{ all_apps | map(attribute='jar') | reject('match', '^[A-Za-z0-9._-]+$') | list | join(', ') }}
+    quiet: true
+  when: all_apps | length > 0
+
 - name: 显示待启动的应用列表
   ansible.builtin.debug:
     msg: >-

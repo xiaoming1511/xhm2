@@ -37,7 +37,10 @@
 # ============================================================
 
 - name: "远程命令执行"
-  hosts: "{{ target | default('all') }}"
+  # OCR：default('all') 会把 target 缺失解析成全部清单主机，后续 assert
+  # 拦不住（且 target 写错时 play 因无匹配主机整体跳过、assert 不执行，
+  # 以 rc=0 静默成功）。改成不可能匹配的哨兵，配合下方断言拒绝 all/*。
+  hosts: "{{ target | default('__no_target__') }}"
   gather_facts: false
   any_errors_fatal: false
 
@@ -51,7 +54,10 @@
       ansible.builtin.assert:
         that:
           - _cmd | trim | length > 0
-        fail_msg: "缺少必要参数。用法: -e target=<主机> cmd='命令'"
+          - target is not defined or (target | string | trim not in ['all', '*', ''])
+        fail_msg: >-
+          缺少必要参数或目标非法。用法: -e target=<主机/组> cmd='命令'；
+          禁止 target=all / *（任意命令不允许广播到全部主机，请用 -l 显式限定）
         success_msg: "参数校验通过"
         quiet: true
 

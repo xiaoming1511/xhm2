@@ -55,7 +55,14 @@
       if echo " {{ existing_jar_files | default([]) | join(' ') }} " | grep -qw "$jar_file" && [[ -z "${seen[$key]+x}" ]]; then
         seen[$key]=1
 
-        ps_line=$(echo "$ps_snapshot" | grep -F "$jar_file" | grep -F "port=${cfg_port}" | head -n 1)
+        # 评审：port 为 null 时 cfg_port 渲染成空串，grep -F "port=" 会匹配
+        # 任意含 port= 的 JVM 参数（如 -Dserver.port=xxxx），配错 pid/port。
+        # 空端口时直接退回 jar 匹配。
+        if [ -n "$cfg_port" ]; then
+          ps_line=$(echo "$ps_snapshot" | grep -F "$jar_file" | grep -F "port=${cfg_port}" | head -n 1)
+        else
+          ps_line=""
+        fi
 
         if [ -z "$ps_line" ]; then
           known_ports="{{ apps_sel | selectattr('jar', 'equalto', app.jar) | map(attribute='port') | reject('equalto', none) | unique | sort | list | join(',') }}"

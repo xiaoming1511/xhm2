@@ -41,7 +41,10 @@ export LANG=C.UTF-8
 
 ROOT="$(resolve_root || true)"
 if [ -n "$ROOT" ]; then
-  export ANSIBLE_CONFIG="${XHM_ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}"
+  # 评审：调用方显式导出的 ANSIBLE_CONFIG 此前被静默覆盖——只有
+# XHM_ANSIBLE_CONFIG 有优先级，用户指向其他/校验用配置会被丢弃。
+# 标准环境变量作为第二优先级。
+export ANSIBLE_CONFIG="${XHM_ANSIBLE_CONFIG:-${ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}}"
 fi
 
 if [ ! -x "$BIN" ]; then

@@ -46,7 +46,15 @@ xhm_lock_*/
 # 临时/手工备份文件（不属于源码，且可能残留旧口令）
 *_bak
 *_ceshi
-modules/sql/execute_sql/clickhouse/clickhoust_config.json20261015
+# 评审：原规则 ...clickhoust_config.json20261015 是字面匹配，只能挡住
+# 恰好叫这个名字的文件；真实的带日期备份（.20261015 后缀 / _日期.json）
+# 仍会连明文凭据一起入库。改为模式匹配覆盖各种命名习惯。
+# 注意：真实配置文件 clickhoust_config.json 本身已被版本库跟踪
+# （是否移出仓库需单独决策，ignore 对已跟踪文件无效）。
+modules/sql/execute_sql/clickhouse/clickhoust_config.json.*
+modules/sql/execute_sql/clickhouse/clickhoust_config_*.json
+clickhoust_config*.bak
+clickhoust_config*_bak*
 
 # ============================================================
 # 通用敏感文件兜底（评审 L6）

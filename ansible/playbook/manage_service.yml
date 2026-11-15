@@ -221,11 +221,22 @@
           changed_when: false
           failed_when: false
 
+        # 评审：stop 命令 failed_when: false，验证也只是 debug 打印
+        # 「仍在运行！」就绿灯结束——与端口型服务（wait_for handler 会失败）
+        # 口径不一致，pkill 失败时 playbook 报成功而服务还活着。
+        # 进程仍在 → 本 task 显式失败，让整轮 stop 如实非零退出。
         - name: "停止结果确认"
-          ansible.builtin.debug:
+          ansible.builtin.fail:
             msg: >-
-              {{ inventory_hostname }}: {{ svc.name_field }}
-              {{ '仍在运行！' if stop_check.stdout | default('') | trim != '' else '已成功停止' }}
+              {{ inventory_hostname }}: {{ svc.name_field }} 停止失败，
+              进程仍在运行（pgrep_pattern={{ svc.pgrep_pattern }}），请人工处理
+          when: stop_check.stdout | default('') | trim != ''
+          # 上面 pgrep 用了 `|| true`，这里只需要识别"有输出=仍有进程"
+
+        - name: "停止成功提示"
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }}: {{ svc.name_field }} 已成功停止"
+          when: stop_check.stdout | default('') | trim == ''
 
     # ============================================
     # 状态

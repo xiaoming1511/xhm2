@@ -77,15 +77,26 @@ def _check_locale() -> _Result:
     return False, "UTF-8 locale", "C.UTF-8 不可用（输出: {}）".format(text or "空")
 
 
-def _ansible_version(binary: str) -> str:
-    """取 ansible 可执行文件 ``--version`` 首行。"""
+def _ansible_version(binary: str) -> Tuple[bool, str]:
+    """取 ansible 可执行文件 ``--version`` 首行。
+
+    Returns:
+        (成功与否, 版本首行或错误描述)。评审：失败不能把错误文本当版本行
+        返回——错误串里常带版本形路径（如 Permission denied:
+        '/opt/ansible-2.21.5/bin/...'），无锚点的版本正则会从路径里提出
+        "2.21" 当有效版本，把不可执行的二进制报成 OK。
+    """
     try:
         proc = subprocess.run([binary, "--version"], env=get_ansible_env(),
                               capture_output=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
-        return "调用失败: {}".format(exc)
+        return False, "调用失败: {}".format(exc)
+    if proc.returncode != 0:
+        err_first = ((proc.stderr or b"").decode("utf-8", "replace").strip()
+                     .splitlines() or ["(无 stderr)"])[0]
+        return False, "退出码 {}，{}".format(proc.returncode, err_first)
     out = (proc.stdout or b"").decode("utf-8", "replace").strip()
-    return out.splitlines()[0] if out else "(无输出)"
+    return True, (out.splitlines()[0] if out else "(无输出)")
 
 
 def _parse_version(text: str) -> Optional[Tuple[int, int]]:
@@ -102,8 +113,12 @@ def _check_ansible(kind: str) -> _Result:
     binary = get_ansible_bin(kind)
     if not os.path.isfile(binary) and "/" in binary:
         return False, name, "{}（文件不存在，检查 ansible-current 软链）".format(binary)
+    if "/" in binary and not os.access(binary, os.X_OK):
+        return False, name, "{}（无执行权限）".format(binary)
 
-    headline = _ansible_version(binary)
+    ok_version, headline = _ansible_version(binary)
+    if not ok_version:
+        return False, name, "{}（{}）".format(binary, headline)
     parsed = _parse_version(headline)
     if parsed is None:
         return False, name, "{}（无法识别版本：{}）".format(binary, headline)

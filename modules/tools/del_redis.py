@@ -462,7 +462,10 @@ def _process_single_node(ip_num: str, idx: int, total: int,
     ))
 
     safe_print("--- 获取缓存值 ---")
-    _, get_result = execute_remote_redis(node_host, pwd, "GET", cache_key, port, cli_path)
+    # 评审：预读的成功标志此前被丢弃（_）。SSH/连接失败等非认证错误会让
+    # get_result 拿着 stderr 文本继续往下走并照样 DEL——读都读不成功就删，
+    # 真实根因被 DEL 的结果掩盖。读失败时中止该节点。
+    ok_get, get_result = execute_remote_redis(node_host, pwd, "GET", cache_key, port, cli_path)
     if _is_auth_error(get_result):
         safe_print(
             "[!] 节点 {0}({1}) Redis 认证失败：当前口令与该节点不匹配。\n"
@@ -470,6 +473,10 @@ def _process_single_node(ip_num: str, idx: int, total: int,
             "         2) 与节点 1({2}) 对比上面的口令指纹，确认是否两节点口令不同。".format(
                 ip_num, node_ip, IP_MAP.get("1", "?"))
         )
+        return False
+    if not ok_get:
+        safe_print("[!] 节点 {0}({1}) 预读缓存值失败，中止删除: {2}".format(
+            ip_num, node_ip, (get_result or "").strip()[:200]))
         return False
 
     safe_print("--- 删除缓存 ---")
@@ -483,7 +490,10 @@ def _process_single_node(ip_num: str, idx: int, total: int,
     for retry in range(1, _RELOAD_MAX_RETRIES + 1):
         time.sleep(_RELOAD_WAIT_SEC)
         ok_get, result = execute_remote_redis(node_host, pwd, "GET", cache_key, port, cli_path)
-        if ok_get and result:
+        # 评审：(nil) 是非空字符串，真值判断会在 DEL 后第一次 GET（缓存
+        # 惰性重建前通常返回 (nil)）就误报「已重新加载」；反之真实重载成
+        # 的空串值 "" 被当成未加载一直重试到超时。显式比对哨兵。
+        if ok_get and result is not None and result.strip() != "(nil)":
             safe_print("[+] 缓存已重新加载（第{0}次重试）".format(retry))
             return True
         if retry < _RELOAD_MAX_RETRIES:

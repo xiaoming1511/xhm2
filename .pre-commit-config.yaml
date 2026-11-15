@@ -37,5 +37,10 @@ repos:
       - id: detect-private-key
       # JSON/YAML 语法错误在提交前就拦住（本仓配置几乎都是 JSON）
       - id: check-json
+      # check-yaml 对 Ansible playbook 里的裸 Jinja2 表达式误报：
+      # `值: {{ var }}` 会被 PyYAML 当 flow mapping 解析直接报错，
+      # 而这是 Ansible 的合法语法（经 templar 才展开）。排除
+      # ansible/ 目录，只对非 Ansible 的 YAML 生效。
       - id: check-yaml
+        exclude: '^ansible/'
       - id: check-merge-conflict

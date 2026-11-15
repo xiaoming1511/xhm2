@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # 新树启动器：自带环境，不依赖调用者的 shell 配置
 # 用法：/projects/xhm2/bin/xhm <command> [args...]
-set -euo pipefail
+set -e
 XHM_ROOT="$(readlink -f "$(dirname "${BASH_SOURCE[0]}")/..")"
 # shellcheck disable=SC1091
 . "$XHM_ROOT/bin/xhm-env"
+# 评审：xhm-env 明确要求不能在 set -u 下 source（内部有未守护的
+# ${PYTHONPATH%%:*} 等展开），环境未设 PYTHONPATH 时启动器直接
+# "PYTHONPATH: unbound variable" 中止。先 source，再开 nounset/pipefail。
+set -uo pipefail
 
 if [ ! -x "$XHM_PY" ]; then
   echo "错误：找不到新解释器 $XHM_PY" >&2

@@ -78,12 +78,20 @@ send_alert() {
 }
 
 # 获取单台主机上一分钟的请求量
+# 评审：原实现远程命令里 2>/dev/null 吞掉了 grep 的退出状态——LOG_PATH 写错
+# 或不可读时 grep 退出 2、什么都不输出，wc -l 回 0，照样通过 ^[0-9]+$ 校验，
+# 该主机被记成「成功采集 0 请求」，峰值告警永远不触发。
+# 改用 grep -c 直接输出计数，退出码语义天然是 0=有匹配、1=无匹配（记 0）、
+# >=2=真实失败（本地输出置空，由调用方按采集失败处理）。
+# 注意不能用 `grep | wc -l` 管道——$? 取的是 wc 的退出码，grep 的 2 会被吞掉。
 get_minute_count() {
   local host="$1"
   local keyword="$2"
   # shellcheck disable=SC2086
   ssh ${SSH_OPTS} "${SSH_USER}@${host}" \
-    "grep '${keyword}' ${LOG_PATH} 2>/dev/null | wc -l" 2>/dev/null
+    "n=\$(grep -c '${keyword}' ${LOG_PATH} 2>/dev/null); rc=\$?;
+     if [ \"\$rc\" -ge 2 ]; then exit \$rc; fi;
+     printf '%s\n' \"\${n:-0}\"" 2>/dev/null
 }
 
 # ==================== 主逻辑 ====================

@@ -114,7 +114,10 @@ def _align_stdio_encoding() -> None:
     if not encoding or encoding.lower().replace("_", "-") in ("utf-8", "utf8"):
         return
     for stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError, OSError):
+        # 评审：LookupError（未知编码名，如 XHM_PYTHONIO_ENCODING=gb2312x）
+        # 不在抑制列表里，无效 codec 会在启动时直接抛 traceback——违背本
+        # 函数 best-effort 的定位。
+        with contextlib.suppress(AttributeError, ValueError, LookupError, OSError):
             stream.reconfigure(encoding=encoding, errors="replace")
 
 
@@ -278,12 +281,19 @@ def _cmd_search(argv: Sequence[str]) -> int:
             pattern = argv[index + 1]
             index += 2
             continue
-        if arg == "--recent" and index + 1 < len(argv):
-            recent = int(argv[index + 1])
-            index += 2
-            continue
-        if arg == "--lines" and index + 1 < len(argv):
-            max_lines = int(argv[index + 1])
+        if arg in ("--recent", "--lines") and index + 1 < len(argv):
+            # 评审：int() 裸抛——`xhm search foo --recent abc` 直接 traceback
+            # 而不是用法提示。坏值按 usage 错误处理（exit 2）。
+            try:
+                value = int(argv[index + 1])
+            except ValueError:
+                sys.stderr.write("[!] {} 需要整数参数: {}\n".format(
+                    arg, argv[index + 1]))
+                return 2
+            if arg == "--recent":
+                recent = value
+            else:
+                max_lines = value
             index += 2
             continue
         if arg.startswith("-"):

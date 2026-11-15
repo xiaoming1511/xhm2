@@ -21,7 +21,10 @@ for name in ansible221 ansible-playbook221 ansible-inventory221; do
     cp -a "$DEST/$name" "$DEST/$name.bak.$STAMP"
     echo "[备份] $DEST/$name -> $DEST/$name.bak.$STAMP"
   fi
-  cp "$HERE/$name" "$DEST/$name"
+  # --remove-destination：目标若是符号链接（~/bin 下 ansible* 包装脚本
+  # 常见），默认 cp 会写穿链接覆盖它指向的文件；用该选项始终替换为
+  # 常规文件。chmod 同理不再作用于链接目标。
+  cp --remove-destination -- "$HERE/$name" "$DEST/$name"
   chmod 755 "$DEST/$name"
   echo "[OK] $DEST/$name"
 done

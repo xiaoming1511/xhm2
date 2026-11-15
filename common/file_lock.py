@@ -77,8 +77,12 @@ def pid_alive(pid: int) -> bool:
         # 进程存在但无权限发信号
         return True
     except OSError:
-        # 非 POSIX 环境或其他错误，保守视为不存活以允许接管
-        return False
+        # Windows 上 os.kill 对不存在 PID 抛的是普通 OSError（ESRCH 不映射
+        # 成 ProcessLookupError），只能视为已死以允许接管；POSIX 上存活
+        # 状态无法判定时（EINVAL/资源耗尽等瞬时错误）不能假定"已死"——
+        # 那会把仍在运行的持有者锁当陈旧锁删掉、放行第二个进程，正是本
+        # 模块要防的并发访问。保守按"存活"处理，交由人工/超时机制解决。
+        return os.name != "nt"
 
 
 def _proc_starttime(pid: int) -> Optional[int]:
@@ -98,11 +102,17 @@ def _proc_starttime(pid: int) -> Optional[int]:
     try:
         with open("/proc/{}/stat".format(pid), "r", encoding="utf-8",
                   errors="replace") as f:
-            parts = f.read().split()
-        # stat 首字段为 pid，第 3 字段（comm）可能含空格（括号内）
-        if len(parts) < 22:
+            raw = f.read()
+        # OCR：comm 字段（第 2 字段，括号内）可含空格甚至 ')'，按空白
+        # split 会使后续字段整体错位——进程名带空格时 parts[21] 不是
+        # starttime，PID 复用检测基于错误值。先取最后一个 ')' 之后的部分
+        # 再切分，保证字段对齐。
+        tail = raw[raw.rfind(")") + 1:] if ")" in raw else raw
+        parts = tail.split()
+        if len(parts) < 20:
             return None
-        return int(parts[21])
+        # 去掉 comm 后 fields[0]=state(3), starttime 是原第 22 字段 → 偏移 19
+        return int(parts[19])
     except (OSError, ValueError, IndexError):
         return None
 
@@ -242,8 +252,16 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]
             return None
         try:
             os.write(fd, _lock_payload().encode("ascii"))
-        finally:
+        except OSError as exc:
+            # OCR：写入失败（ENOSPC/EIO）时返回 None，但刚创建的空/半截
+            # 锁文件必须删掉——否则后续进程都要先按损坏锁接管才能继续。
+            # 此刻文件必然是本进程的（O_EXCL 刚创建），可直接清理。
             os.close(fd)
+            with contextlib.suppress(OSError):
+                os.remove(lock_file)
+            safe_print("[!] 锁内容写入失败，已回滚: {}".format(exc))
+            return None
+        os.close(fd)
 
         atexit.register(release_lock, lock_file)
         return lock_file
@@ -253,9 +271,23 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]
 
 
 def release_lock(lock_file: str) -> None:
-    """释放锁文件。"""
+    """释放锁文件。
+
+    OCR：纯按路径删除有误删风险——陈旧锁接管路径存在后，另一进程可能
+    已合法重建同路径锁；本进程随后的 atexit/显式释放会把**别人的锁**
+    删掉，放行第三个进程并发。删除前校验内容仍是本进程的 PID+启动时间。
+    """
     try:
         if os.path.exists(lock_file):
+            try:
+                with open(lock_file, "r", encoding="utf-8", errors="replace") as f:
+                    data = json.loads(f.read())
+                mine = (data.get("pid") == os.getpid()
+                        and data.get("start") == _proc_starttime(os.getpid()))
+            except (ValueError, OSError):
+                mine = False
+            if not mine:
+                return
             os.remove(lock_file)
     except OSError:
         pass

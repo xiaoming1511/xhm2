@@ -179,7 +179,10 @@ def _append_log_line(text: str, log_file: str) -> None:
             # 保持「tail -f 实时可见」，只 flush 不再重开文件
             _log_file_handle.flush()
         except (OSError, ValueError):
-            pass  # 日志写入失败不影响主流程
+            # OCR：句柄已失效（fd 被关闭 → ValueError、磁盘满/只读 → 持续
+            # OSError）时保留缓存会让 need_reopen 恒为 False——此后进程
+            # 生命周期内所有日志静默丢弃。清缓存让下次调用重新 open。
+            _close_log_file()
 
 
 atexit.register(_close_log_file)
@@ -243,8 +246,12 @@ def cleanup_active_procs() -> None:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
-            except Exception:
-                pass
+                    # OCR：kill 后必须 wait 收尸，否则子进程成僵尸直到 GC
+                    with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                        proc.wait(timeout=3)
+            except Exception as exc:
+                # OCR：全吞会让清理失效完全不可见，至少留痕
+                safe_print("[!] 子进程清理失败: {}".format(exc))
 
 
 def install_signal_handlers() -> None:
@@ -381,6 +388,15 @@ def group_by_time_and_key(
     return groups
 
 
+def _reject_shell_with_sequence(cmd: Union[Iterable[str], str], shell: bool) -> None:
+    """OCR：cmd 为序列且 shell=True 时，POSIX 只执行 cmd[0]、其余元素
+    变成 $0/$1...（如 (["cp", src, dst], shell=True) 实际跑裸 cp）。
+    直接拒绝这种组合，避免静默丢参数。
+    """
+    if shell and not isinstance(cmd, str):
+        raise ValueError("shell=True 只接受字符串命令；序列命令请去掉 shell=True")
+
+
 def run_command(
     cmd: Union[Iterable[str], str],
     *,
@@ -397,6 +413,7 @@ def run_command(
     stdin_data: 需要写入子进程 stdin 的内容（评审 L8：用于把口令等敏感
     数据经管道传递，避免出现在 argv/ps 里）。
     """
+    _reject_shell_with_sequence(cmd, shell)
     cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
     payload = stdin_data.encode("utf-8") if isinstance(stdin_data, str) else stdin_data
     try:
@@ -446,6 +463,7 @@ def run_command_rc(
         ``(exit_code, stdout, stderr)``；进程无法启动（二进制不存在等）时
         ``exit_code`` 为 ``-1``，便于与命令自身的非零退出区分。
     """
+    _reject_shell_with_sequence(cmd, shell)
     cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
     payload = stdin_data.encode("utf-8") if isinstance(stdin_data, str) else stdin_data
     try:
@@ -460,6 +478,13 @@ def run_command_rc(
             input=payload,
             check=False,
         )
+    except subprocess.TimeoutExpired as exc:
+        # OCR：超时与"进程根本没起来"（二进制缺失/cwd/env 错）此前同返
+        # -1，docstring 承诺 -1=无法启动；用 124（与 GNU timeout 一致）
+        # 区分，并尽力带回已产生的输出
+        out = decode_bytes(getattr(exc, "stdout", None) or b"").strip()
+        err = decode_bytes(getattr(exc, "stderr", None) or b"").strip()
+        return 124, out, err or "命令超时（{}s）".format(timeout)
     except Exception as exc:
         return -1, "", str(exc)
 
@@ -478,6 +503,7 @@ def run_foreground_command(
     timeout: Optional[int] = None,
 ) -> int:
     """在前台执行命令（输出直接重定向到终端），返回退出码"""
+    _reject_shell_with_sequence(cmd, shell)
     cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
     cp = subprocess.run(cmd_arg, shell=shell, cwd=cwd, env=env, check=False, timeout=timeout)
     if check and cp.returncode != 0:

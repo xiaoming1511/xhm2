@@ -35,16 +35,32 @@ def expand(name):
     if not m:
         return [name]
     prefix, lo, hi, suffix = m.groups()
+    # OCR 批次二十四：零填充范围必须保留宽度（web[01:05] -> web01..web05），
+    # 否则与 YAML 侧展开结果比较时会出现假差异。
+    width = max(len(lo), len(hi))
     lo, hi = int(lo), int(hi)
     step = 1 if hi >= lo else -1
-    return ["%s%d%s" % (prefix, i, suffix) for i in range(lo, hi + step, step)]
+    return ["%s%0*d%s" % (prefix, width, i, suffix)
+            for i in range(lo, hi + step, step)]
+
+
+# OCR 批次二十四：Ansible 原生把 true/True/TRUE/yes/on/1 视为同一布尔，
+# INI 侧只能拿到字符串，必须归一化后再与 YAML 布尔比较，否则
+# enabled=yes（INI）与 enabled: true（YAML）会产生假不匹配。
+TRUTHY = {"true", "yes", "on", "1"}
+FALSEY = {"false", "no", "off", "0"}
 
 
 def norm(value):
     """把 INI 的字符串与 YAML 的布尔/数字统一成可比较的字符串。"""
     if isinstance(value, bool):
         return "true" if value else "false"
-    return str(value)
+    text = str(value).strip().lower()
+    if text in TRUTHY:
+        return "true"
+    if text in FALSEY:
+        return "false"
+    return text
 
 
 # ----------------------------------------------------------------------------

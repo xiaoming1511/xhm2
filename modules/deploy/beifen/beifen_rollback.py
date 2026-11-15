@@ -61,7 +61,9 @@ def _list_backups(
             # "<dir>/<dir>/x.jar" 而恢复失败。
             "jar": os.path.basename("_".join(name_parts)),
             "timestamp": backup_ts,
-            "file": line,
+            # OCR 批次二十四：file 同样只保留文件名——_restore_single 会
+            # 用 remote_dir 重新拼接，留着完整路径会得到 "<dir>/<dir>/x.jar_..."
+            "file": os.path.basename(line),
         })
     return backups
 

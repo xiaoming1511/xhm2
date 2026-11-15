@@ -129,7 +129,11 @@
       {% endif %}
 
       for jar in $check_list; do
-          if ! pgrep -f "$jar" > /dev/null; then
+          # OCR 批次二十四：pgrep -f "$jar" 会匹配到本任务自身的
+          # /bin/bash -c 进程（脚本文本里含 check_list="... <jar> ..."），
+          # JVM 根本没起来也判成功，until+retries 形同虚设。
+          # 与上方 stop 段同一口径：java 作用域 + 固定串匹配。
+          if ! ps -ef | grep "[j]ava" | grep -qF -- "$jar"; then
               echo "错误: $jar 未运行"
               failed="$failed $jar"
           fi

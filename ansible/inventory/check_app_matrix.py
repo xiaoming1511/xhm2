@@ -14,6 +14,7 @@
   E3 应用主机（jar*/public* 组）上一个应用都没解析出来
   E4 非应用主机组却出现在 role_* 白名单里（会静默不生效）
   E5 apps_extra 与角色 apps_base 出现同名应用（端口会被覆盖）
+  E6 主机同属多个角色且声明了同名应用端口不一致（first-wins 前先上报）
   E7 group_vars 里声明的 host_subset_of 不成立（主机区间漂移）
 
 提示项（不算缺陷）：
@@ -51,16 +52,19 @@ APP_PREFIXES = ("jar", "public")
 # ---------------------------------------------------------------- 清单读取
 
 def load_hosts():
-    """返回 (组名 -> [主机名], 主机名 -> IP)。优先 hosts.yml，回退 hosts.ini。"""
+    """返回 (组名 -> [主机名], 主机名 -> IP, 显式登记的主机名集合)。
+
+    优先 hosts.yml，回退 hosts.ini。
+    """
     yml = os.path.join(BASE, "hosts.yml")
     if os.path.exists(yml):
         with open(yml, "r", encoding="utf-8") as fh:
             doc = yaml.safe_load(fh) or {}
         groups, addr = {}, {}
-        _walk(doc.get("all", doc), "all", groups, addr)
+        declared = _walk(doc.get("all", doc), "all", groups, addr)
         groups.pop("all", None)
         groups.pop("ungrouped", None)
-        return groups, addr
+        return groups, addr, declared
     return _load_ini(os.path.join(BASE, "hosts.ini"))
 
 
@@ -82,6 +86,10 @@ def _expand(token):
 def _walk(node, name, groups, addr):
     """两遍：先收集 direct/kids，再按 children 递归展开（带记忆，避免重复展开）。"""
     direct, kids = {}, {}
+    # OCR 批次二十四：显式登记的主机名集合。addr 含 setdefault(h, h)
+    # 的兜底项，不能用来判断「主机是否真的在清单里登记过」，E1 需要
+    # 与显式声明集合比较才能发现拼写/删除遗漏。
+    declared = set()
 
     def collect(n, gname):
         n = n or {}
@@ -90,6 +98,7 @@ def _walk(node, name, groups, addr):
         for host, hv in (n.get("hosts") or {}).items():
             for h in _expand(str(host)):
                 direct[gname].append(h)
+                declared.add(h)
                 if isinstance(hv, dict) and hv.get("ansible_host"):
                     addr[h] = str(hv["ansible_host"])
                 else:
@@ -100,7 +109,11 @@ def _walk(node, name, groups, addr):
                     addr[h] = str(val)
         for child, cnode in (n.get("children") or {}).items():
             kids[gname].append(child)
-            collect(cnode, child)
+            # OCR 批次二十四：同一子组被多个父组引用时只收集一次，
+            # 否则组级 ansible_host 会按遍历顺序互相覆盖、resolved 列表
+            # 出现重复主机。
+            if child not in direct:
+                collect(cnode, child)
 
     collect(node, name)
 
@@ -118,11 +131,19 @@ def _walk(node, name, groups, addr):
         return out
 
     for gname in direct:
-        groups[gname] = resolve(gname)
+        seen, uniq = set(), []
+        for h in resolve(gname):
+            if h not in seen:
+                seen.add(h)
+                uniq.append(h)
+        groups[gname] = uniq
+    return declared
 
 
 def _load_ini(path):
     groups, children, addr = {}, {}, {}
+    # OCR 批次二十四：显式登记的主机名（hosts 段出现过的），E1 以此为准。
+    declared = set()
     cur = None
     with open(path, "r", encoding="utf-8") as fh:
         for raw in fh:
@@ -144,16 +165,25 @@ def _load_ini(path):
                 children[cur].append(parts[0])
                 continue
             for h in _expand(parts[0]):
+                declared.add(h)
                 groups.setdefault(cur, []).append(h)
                 ip = h
                 for item in parts[1:]:
                     if item.startswith("ansible_host="):
                         ip = item.split("=", 1)[1]
                 addr[h] = ip
-    for parent, kids in children.items():
-        bucket = groups.setdefault(parent, [])
-        for kid in kids:
-            bucket.extend(groups.get(kid, []))
+    # OCR 批次二十四：children 展开到不动点。原先只单遍展开一遍，
+    # 嵌套 :children（孙组在父组之后才定义）会被静默漏掉。
+    changed = True
+    while changed:
+        changed = False
+        for parent, kids in children.items():
+            bucket = groups.setdefault(parent, [])
+            for kid in kids:
+                for h in groups.get(kid, []):
+                    if h not in bucket:
+                        bucket.append(h)
+                        changed = True
     for k, v in groups.items():
         seen, uniq = set(), []
         for h in v:
@@ -161,7 +191,7 @@ def _load_ini(path):
                 seen.add(h)
                 uniq.append(h)
         groups[k] = uniq
-    return groups, addr
+    return groups, addr, declared
 
 
 def _role_files():
@@ -268,7 +298,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     try:
-        groups, addr = load_hosts()
+        groups, addr, declared = load_hosts()
         roles, multi = load_role_apps()
         assertions = load_subset_assertions()
         extras = load_host_extras()
@@ -279,10 +309,12 @@ def main(argv=None):
     all_hosts = sorted({h for hs in groups.values() for h in hs})
     issues = []
 
-    # E1 角色组里登记了清单中不存在的主机
+    # E1 角色组里登记了清单中未显式声明的主机（OCR 批次二十四：
+    # 原先与 addr 比较，但 addr 对未写 ansible_host 的主机做了
+    # setdefault(h, h) 兜底，导致 E1 永远不触发，拼写错误静默通过）
     for gname, hosts in groups.items():
         for h in hosts:
-            if h not in addr:
+            if h not in declared:
                 issues.append(("E1", gname, h, "组内主机在清单中无地址定义"))
 
     # E2 空角色
@@ -292,13 +324,20 @@ def main(argv=None):
         if apps and n == 0:
             issues.append(("E2", role, "", "apps_base 有 {} 个应用但无主机承载".format(len(apps))))
 
-    # E3 应用主机无任何应用 + E5 apps_extra 覆盖角色应用
+    # E3 应用主机无任何应用 + E5/E6 应用端口冲突
     matrix = {}
     for host in all_hosts:
         app_roles = host_roles(host, groups, list(roles))
         resolved = {}
         for role in app_roles:
             for name, port in roles.get(role, {}).items():
+                # OCR 批次二十四：主机同属两个角色且都声明同名应用时，
+                # setdefault 静默丢弃后到角色的端口，输出矩阵可能显示
+                # 对部分主机错误的端口。冲突必须上报（E6）。
+                if name in resolved and resolved[name] != port:
+                    issues.append(("E6", host, name,
+                                   "角色 {} 声明端口 {}，与已解析的 {} 冲突".format(
+                                       role, _fmt_port(port), _fmt_port(resolved[name]))))
                 resolved.setdefault(name, port)
         for name, port in extras.get(host, {}).items():
             if name in resolved:

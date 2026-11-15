@@ -365,7 +365,10 @@ def _deploy_single_jar_distribution(
             safe_print("  [DRY-RUN] {} -> {} 准备上传".format(jar_name, host_ip))
         return len(reachable_ips), 0, fail
 
-    success = skip = fail = 0
+    # OCR 批次二十四：不可达主机已计入 fail，这里不能再清零——
+    # 原写法 success = skip = fail = 0 会把 SSH 预检阶段统计的
+    # 不可达失败抹掉，JAR 目标 A、B 而 B 宕机时报 success=1/fail=0。
+    success = skip = 0
     # 并发度取配置（deploy.parallel_workers），与 _check_ssh_batch 同一口径。
     # 原来硬编码 4：运维把 parallel_workers 调到 8 之后，SSH 预检按 8 跑、
     # 真正的上传仍按 4 跑，配置项只在预检阶段生效 —— 属于"配置不生效"而非性能问题。

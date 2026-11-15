@@ -117,13 +117,38 @@
         - src_check.stat.exists
 
     # --- 可选：压缩后传输到其他主机 ---
+    # OCR 批次二十四：原实现 copy + remote_src=true + delegate_to=transfer_to，
+    # remote_src 的 src 会在受委托机（transfer_to）上解析——Ansible 去
+    # transfer_to 上找 {{ dest }}，结果要么 "Source ... not found" 要么拷贝
+    # 同路径的无关文件。改为 fetch + copy 两步经控制机中转（不依赖
+    # posix.synchronize 集合），与 remote_copy.yml 的中转模式保持一致。
+    - name: "拉取压缩包到控制机（中转）"
+      ansible.builtin.fetch:
+        src: "{{ dest }}"
+        dest: "/tmp/xhm_archive_transfer/{{ inventory_hostname }}/"
+        flat: true
+      when:
+        - transfer_to is defined
+        - src_check.stat.exists
+
     - name: "传输压缩包到目标主机"
       ansible.builtin.copy:
-        src: "{{ dest }}"
+        src: "/tmp/xhm_archive_transfer/{{ inventory_hostname }}/{{ dest | basename }}"
         # 末尾斜杠表示「按目录处理、文件名沿用源文件名」，去掉重复斜杠
         dest: "{{ transfer_dest | regex_replace('/+$', '') }}/"
-        remote_src: true
       delegate_to: "{{ transfer_to }}"
+      when:
+        - transfer_to is defined
+        - src_check.stat.exists
+
+    - name: "清理控制机中转文件"
+      ansible.builtin.file:
+        path: "/tmp/xhm_archive_transfer/{{ inventory_hostname }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      # 中转文件清理失败不应导致传输结果误判
+      failed_when: false
       when:
         - transfer_to is defined
         - src_check.stat.exists

@@ -46,6 +46,16 @@ _REMOTE_USAGE = """\
 # 每个子命令要求的最少位置参数
 _MIN_ARGS = {"cmd": 2, "cfg": 2, "copy": 4, "fetch": 3, "clean": 2, "archive": 3}
 
+# OCR 批次二十四：k=v 只对用法里声明了 [k=v...] 的子命令解析。
+# cmd/copy/fetch 的载荷里完全可以出现 a=b（echo a=b、sh -c 'export X=1'、
+# 含 = 的路径），把它们当 extra vars 会覆盖 playbook 变量名；
+# 这三个子命令一律按位置参数原样透传。
+_KV_EXTRAS_SUBS = frozenset({"cfg", "clean", "archive"})
+
+# 本入口自己的选项（由 _apply_clean_guard/_apply_archive_guard 从 argv 读取），
+# 不进入载荷
+_OWN_FLAGS = frozenset({"--yes", "-y"})
+
 # 需要转成清单主机名的 extra vars 键
 _TARGET_KEYS = ("target", "src_host", "dest_host")
 
@@ -164,8 +174,19 @@ def run(argv: Sequence[str]) -> int:
         sys.stderr.write("[!] 未知子命令: {}\n\n{}".format(sub, _REMOTE_USAGE))
         return 2
 
-    positional = [arg for arg in argv[1:] if not arg.startswith("-")]
-    extras = [arg for arg in argv[1:] if "=" in arg and not arg.startswith("-")]
+    # OCR 批次二十四：先分离本入口的选项，再按子命令语义区分载荷与 k=v。
+    # 原实现对全部 token 一刀切：startswith("-") 把 cmd 透传的 -l/-n 等
+    # flag 静默丢弃（剩余位置参数不够时还会误报 usage）；"=" in arg 把
+    # echo a=b、sh -c 'export X=1' 这类载荷误解析成 ansible extra vars。
+    payload = [arg for arg in argv[1:] if arg not in _OWN_FLAGS]
+    if sub in _KV_EXTRAS_SUBS:
+        positional = [arg for arg in payload
+                      if "=" not in arg or arg.startswith("-")]
+        extras = [arg for arg in payload
+                  if "=" in arg and not arg.startswith("-")]
+    else:
+        positional = payload
+        extras = []
 
     if len(positional) < _MIN_ARGS[sub]:
         print(_REMOTE_USAGE)

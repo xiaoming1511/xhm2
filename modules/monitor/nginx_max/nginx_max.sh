@@ -134,6 +134,18 @@ done
 
 log "INFO: 汇总: 总请求数=${total_count}, 阈值=${THRESHOLD}, 成功=${host_ok}台, 失败=${host_fail}台"
 
+# OCR 批次二十四：聚合守卫。若所有主机采集失败（ssh 断网 / 密钥失效 /
+# LOG_PATH 全部写错），total_count 停在 0，走「正常」分支——监控盲区
+# 与「无流量」无法区分，全量失联时面板依旧绿灯。全失败必须告警。
+if (( host_ok == 0 )); then
+  now=$(timestamp)
+  blind_msg="和商汇Nginx请求量采集全失败告警 时间:${now} 失败主机数:${host_fail}/${#HOSTS[@]} 周期:${prev_keyword}"
+  log "ERROR: 所有主机采集失败（${host_fail}/${#HOSTS[@]}），监控盲区，强制告警"
+  send_alert "${blind_msg}"
+  log "INFO: ========== 检测结束（采集全失败） =========="
+  exit 1
+fi
+
 if (( total_count > THRESHOLD )); then
   now=$(timestamp)
   alert_msg="和商汇Nginx请求量峰值告警 时间:${now} 汇总请求量:${total_count} 阈值:${THRESHOLD}"

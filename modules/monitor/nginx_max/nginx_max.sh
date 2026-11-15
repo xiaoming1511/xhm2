@@ -132,7 +132,9 @@ for host in "${HOSTS[@]}"; do
   log "INFO: ${host} ${prev_keyword} 请求数=${count}"
 done
 
-log "INFO: 汇总: 总请求数=${total_count}, 阈值=${THRESHOLD}, 成功=${host_ok}台, 失败=${host_fail}台"
+# OCR 批次二十八：detail（逐主机计数/失败标记）原先只累积从不消费，属死代码；
+# 追加到汇总日志行——运维定位是哪台机器造成峰值/哪台采集失败时无需翻上方逐行日志
+log "INFO: 汇总: 总请求数=${total_count}, 阈值=${THRESHOLD}, 成功=${host_ok}台, 失败=${host_fail}台, 明细: ${detail}"
 
 # OCR 批次二十四：聚合守卫。若所有主机采集失败（ssh 断网 / 密钥失效 /
 # LOG_PATH 全部写错），total_count 停在 0，走「正常」分支——监控盲区

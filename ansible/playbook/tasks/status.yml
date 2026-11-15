@@ -32,10 +32,13 @@
 - name: 解析已存在的 JAR 文件集合
   ansible.builtin.set_fact:
     existing_jar_files: "{{ existing_jars_output.stdout | trim | split() | map('basename') | list | unique }}"
+  # OCR 批次二十八：删除 `stdout | trim | length > 0` 条件——Ansible fact
+  # 在整个 play 内持久，若本 include 前同一主机算过旧的 existing_jar_files
+  # （如 target_jars 变更后），跳过赋值会让不存在的 jar 误判为存在。
+  # stdout 为空时无条件下方用空列表兜底，事实总是本次的新鲜值。
   when:
     - existing_jars_output is defined
     - existing_jars_output.stdout is defined
-    - existing_jars_output.stdout | trim | length > 0
 
 - name: 查询每个应用的运行状态（支持同 JAR 多端口，shell 层去重）
   ansible.builtin.shell:

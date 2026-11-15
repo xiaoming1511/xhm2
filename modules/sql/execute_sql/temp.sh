@@ -60,6 +60,9 @@ SELECT
     -- 实际是「系统可用率」（只排除系统级失败，业务失败码 1/2/100/... 计入分子）。
     -- 若下游需要真实业务成功率，应改为 success_count 只含 '0' 并用
     -- success_count/total_count——涉及列语义变更，需与 dpzs_temp.py 消费方确认后调整。
+    -- OCR 批次二十八（仅备注，不改口径）：success/fail/sysfail 三个 countIf 的
+    -- ret_code 码值集合在一条 SQL 里重复出现三次，后续增删码值时极易漏改导致
+    -- 统计口径互相矛盾；如需消除重复（CTE/标记列方案）须与消费方确认口径后另行修改。
     countIf(ret_code IN ('0', '1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS success_count,
     round((total_count - sysfail_count) * 1.0 / nullIf(total_count, 0), 4) AS chenggonglv,
     countIf(ret_code IN ('1','2','100','988001','981053','920120','981004','981020','981063','986000')) AS fail_count,
@@ -132,6 +135,10 @@ trap - EXIT
 echo "$(date '+%Y-%m-%d %H:%M:%S') - SQL 执行完成，结果已写入 ${OUTPUT_FILE}"
 
 if [ -f "${OUTPUT_FILE}" ]; then
+    # OCR 批次二十八（仅备注，未改行为）：bak 目录目前没有清理/保留策略——
+    # 本脚本按 5 分钟粒度运行时每天新增约 288 份全量 CSV 副本，长期运行会
+    # 持续占用磁盘直至写满。建议（需运维确认保留窗口后实施）：
+    #   find "${bak_dir}" -name 'temp_*.csv' -type f -mtime +7 -delete
     bak_dir="${XHM_ROOT}/dpzs_data/bak"
     mkdir -p "${bak_dir}" || exit 1
     cp -f "${OUTPUT_FILE}" "${bak_dir}/temp_$(date +%Y%m%d_%H%M%S).csv" || exit 1

@@ -37,12 +37,31 @@
   hosts: "{{ src_host | default('localhost') }}"
   gather_facts: false
 
+  # OCR 批次二十八：删除 play vars 里写死的 `cleanup: true`——它使
+  # `cleanup | default(true)` 的 default 成为死代码，且 play vars 优先级高于
+  # inventory 的 group_vars/host_vars，运维无法在清单层统一设 cleanup=false。
+  # 现完全依赖 `-e cleanup=...` 与下方 `_cleanup` 的 default 兜底。
   vars:
-    cleanup: true
     _cleanup: "{{ cleanup | default(true) | bool }}"
     # 比较表达式本身即布尔值；2.19+ 模板不再做隐式真值转换，必须保持原生 bool
     _is_src_local: "{{ src is defined and src == 'local' }}"
     _is_dest_local: "{{ dest is defined and dest == 'local' }}"
+
+  pre_tasks:
+    # OCR 批次二十八：必填参数前置校验——缺失时 delegate_to: "{{ dest_host }}"
+    # 渲染成空串、深层任务里才报出难定位的错误，现在在 play 开头即失败。
+    - name: "必填参数前置校验（按模式）"
+      ansible.builtin.assert:
+        that:
+          - src_path is defined and src_path | string | length > 0
+          - dest_path is defined and dest_path | string | length > 0
+          # 模式一（控制机→远程）与模式三（远程→远程）都需要 dest_host
+          - not (_is_src_local | bool) or (dest_host is defined and dest_host | string | length > 0)
+          - (_is_src_local | bool) or (_is_dest_local | bool) or (dest_host is defined and dest_host | string | length > 0)
+        fail_msg: >-
+          [参数校验失败] src_path/dest_path 必填；模式一/三还需 dest_host
+          （用法见文件头部注释）
+        quiet: true
 
   tasks:
     # 中转目录名必须在本 play 内只求值一次。写在 vars 里会被每个引用它的

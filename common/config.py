@@ -27,6 +27,11 @@ _DYNAMIC = {
 }
 
 
+def __dir__() -> list:
+    """OCR 批次二十八：暴露惰性属性名，保证 dir() / import * / IDE 补全可见。"""
+    return sorted(set(globals()) | set(_SPEC) | set(_DYNAMIC))
+
+
 def __getattr__(name: str) -> object:
     """惰性读取框架级配置常量（PEP 562）。"""
     if name in _SPEC:

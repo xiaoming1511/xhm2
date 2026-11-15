@@ -20,7 +20,11 @@
 line-length = 100
 # requirements.txt 声明支持 Python 3.8+，规则集按最低版本判定可用语法。
 target-version = "py38"
-extend-exclude = ["archive", ".venv", "build", "dist", ".tools"]
+# OCR 批次二十八：archive/ 不再整体排除——归档目录里有真实可执行的 Python
+# 模块（如 archive/dpzs_data_backup/，导入 common.utils 且带 CLI 入口），
+# 排除后这些脚本会随共享模块变更静默漂移。改为在 per-file-ignores 里
+# 只放宽少量规则（.venv/build/dist 本就在 ruff 默认排除列表）。
+extend-exclude = [".venv", "build", "dist", ".tools"]
 
 [tool.ruff.lint]
 select = [
@@ -51,16 +55,18 @@ ignore = [
 # 测模块（E402）；用类属性存放用例数据（RUF012，测试不做原地修改）；
 # 嵌套 with 便于分段断言（SIM117）。
 "tests/**" = ["N806", "N812", "N803", "E402", "RUF012", "SIM117"]
+# 归档代码：只放宽函数内局部变量命名（历史脚本风格），其余规则照常检查
+"archive/**" = ["N806"]
 # 包入口按惯例用 __all__ / 显式导入做重导出，不算未使用
 "**/__init__.py" = ["F401"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["common", "modules", "xhm", "menus"]
 
-[tool.ruff.lint.flake8-bugbear]
-# 允许 `except Exception as exc` 这类宽捕获（框架需要兜底），
-# 但保留 B904（raise 必须带 from）以保留异常链。
-extend-immutable-calls = []
+# OCR 批次二十八：删除原 [tool.ruff.lint.flake8-bugbear] 死配置——
+# extend-immutable-calls = [] 是 no-op，其注释描述的宽捕获（BLE001）并不在
+# select 中，B904 的保留也与该节无关（select 含 "B" 且 ignore 未列 B904 即生效）。
+# 如需放行宽泛捕获，应从 [tool.ruff.lint] 的 select 中加入 "BLE" 后再按需 ignore。
 
 [tool.ruff.format]
 quote-style = "double"

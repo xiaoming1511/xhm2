@@ -70,7 +70,12 @@ def main() -> None:
 
     input_source = args[0]
     user_channel = args[1]
-    user_code = args[2] if len(args) > 2 else "10086120"
+    # OCR 批次二十八：默认短信代码不再硬编码在入口，收敛到
+    # modules/alert/sendsms/config.py 的 DEFAULT_SMS_CODE
+    # （framework.yaml sendsms.default_code / 环境变量 SMS_DEFAULT_CODE 可覆盖），
+    # 不同环境的默认代码不同时 CLI 直调不再发错。
+    from modules.alert.sendsms.config import DEFAULT_SMS_CODE
+    user_code = args[2] if len(args) > 2 else str(DEFAULT_SMS_CODE)
 
     # OCR：exists 对目录同样 True——目录输入会让 read_text_auto 抛
     # IsADirectoryError 被归为「未知异常」而非用法错误。isfile 才读文件。

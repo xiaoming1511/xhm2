@@ -216,7 +216,9 @@
           until: start_check.stdout | default('') | trim != ''
           retries: 10
           delay: 2
-          failed_when: start_check.stdout | default('') | trim == ''
+          # OCR 批次二十八：failed_when 与 until 条件完全重复，属冗余——
+          # until+retries 在重试耗尽后本来就会失败；删掉以免重试语义
+          # （中间失败是否短路）变得含糊。只保留 until/retries。
           when:
             - svc.ports | length == 0
             - pre_check.stdout | default('') | trim == ''

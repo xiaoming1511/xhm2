@@ -9,16 +9,22 @@ from typing import Dict, List, Optional, Tuple
 from common.framework_config import get_ssh_user
 from common.utils import run_remote_command, safe_print
 
+# OCR 批次二十八：把「缓存的默认 SSH 用户」做成真实的模块级缓存——
+# 原实现 refresh_runtime_config 写 DEFAULT_USER 但 _resolve_user 直读配置，
+# 该全局变量只写不读，刷新是空操作。现在 _resolve_user 优先用缓存，
+# 未刷新（None）时回退实时读取，行为兼容且 refresh 语义成立。
+_user_cache: Optional[str] = None
+
 
 def refresh_runtime_config() -> None:
     """Refresh cached SSH defaults after config reload."""
-    global DEFAULT_USER
-    DEFAULT_USER = get_ssh_user()
+    global _user_cache
+    _user_cache = get_ssh_user()
 
 
 def _resolve_user(user: Optional[str]) -> str:
     """Return the effective SSH user for one search call."""
-    return user or get_ssh_user()
+    return user or _user_cache or get_ssh_user()
 
 
 def _build_search_cmd(

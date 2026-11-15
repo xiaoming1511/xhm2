@@ -40,7 +40,10 @@ def _load_module(module_import: str):
     if module_import in _loaded:
         return _loaded[module_import]
     if _XHM_ROOT not in sys.path:
-        sys.path.insert(0, _XHM_ROOT)
+        # OCR 批次二十八：改用 append——insert(0) 会让仓库根目录的顶层名字
+        # 遮蔽 stdlib/第三方同名包；包模式下根目录本就在 sys.path 上，
+        # append 足够且对库层路径改动更安全。
+        sys.path.append(_XHM_ROOT)
     module = importlib.import_module(module_import)
     _loaded[module_import] = module
     return module

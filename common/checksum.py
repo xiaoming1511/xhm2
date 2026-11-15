@@ -4,7 +4,7 @@
 
 原实现散落于：
 - ``modules/deploy/beifen/beifen_checksum.py``：单文件本地/远程 MD5；
-- ``tools/update_xhm.py``：目录清单 MD5 + 三路差异比较。
+- ``tools/update_xhm.py``（已下线）：目录清单 MD5 + 三路差异比较。
 
 收敛后：
 - ``compute_md5`` / ``compute_remote_md5``：单文件 MD5（本地分块 / 远程 ssh md5sum）；
@@ -117,19 +117,32 @@ def compare_file_lists(
 ) -> Tuple[List[str], List[str], List[str]]:
     """比较本地与远程文件 MD5 清单，返回三路差异。
 
+    待下线：当前仓库无调用方（原计划的 ``tools/update_xhm.py`` 已不存在），
+    仅为兼容保留；若确认无需求，后续版本将移除。
+
     Args:
         local_files: {相对路径: md5} 本地清单
         remote_files: {相对路径: md5} 远程清单
 
     Returns:
         (to_update, to_delete, to_create)：需更新/删除/新增的路径列表
+
+    Raises:
+        ValueError: 任一 md5 为 None（哈希失败）时显式报错，
+            避免把「哈希失败」静默当作「已变更」进入 to_update。
     """
     to_update: List[str] = []
     to_delete: List[str] = []
     to_create: List[str] = []
 
     for path, local_md5 in local_files.items():
+        # OCR 批次二十八：md5 为 None 说明哈希失败，不能与远端值比较后
+        # 静默进入 to_update，必须显式报错。
+        if local_md5 is None:
+            raise ValueError("本地文件 MD5 未知（哈希失败）: {}".format(path))
         if path in remote_files:
+            if remote_files[path] is None:
+                raise ValueError("远程文件 MD5 未知（哈希失败）: {}".format(path))
             if local_md5 != remote_files[path]:
                 to_update.append(path)
         else:

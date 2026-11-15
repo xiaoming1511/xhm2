@@ -116,7 +116,10 @@
     executable: /bin/bash
   when: (target_jars is defined and target_jars | length > 0) or (all_apps | length > 0)
   register: start_result
-  failed_when: false
+  # OCR 批次二十八：重启脚本失败（缺 jar/权限/脚本报错）不再静默吞掉——
+  # 原先 failed_when: false 让 Play 报成功，唯一信号只剩（自匹配的）进程检查。
+  # 非零 rc 显式失败并保留 stdout/stderr 定位信息。
+  failed_when: start_result.rc is defined and start_result.rc != 0
 
 - name: 验证进程是否启动成功
   ansible.builtin.shell:
@@ -147,13 +150,21 @@
   until: check_started.rc == 0
   retries: 20
   delay: 3
-  failed_when: check_started.rc != 0
+  # OCR 批次二十八：验证任务本身不再直接判失败——until 重试耗尽即中止
+  # 的话，下方输出每个 jar「错误: ... 未运行」的 debug 永远不会执行，
+  # 运维只能看到 retry 信息。改为先展示详情、再显式 fail。
+  failed_when: false
   changed_when: false
   when: (target_jars is defined and (target_jars | length > 0)) or (all_apps | length > 0)
 
-- name: 显示启动验证结果
+- name: 显示启动验证结果（失败时也输出详情）
   ansible.builtin.debug:
     msg: "{{ check_started.stdout_lines | default(['无输出']) }}"
   when:
     - check_started is defined
     - check_started.stdout_lines is defined
+
+- name: 启动验证失败则显式报错
+  ansible.builtin.fail:
+    msg: "启动验证未通过（重试耗尽），详见上方「显示启动验证结果」输出"
+  when: check_started.rc is defined and check_started.rc != 0

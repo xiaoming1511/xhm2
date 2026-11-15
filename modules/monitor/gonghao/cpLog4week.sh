@@ -52,8 +52,12 @@ if [ "${missing}" -gt 0 ]; then
     echo "[!] 警告：缺 ${missing} 天源文件，本次仅汇总实际存在的天数。" >&2
 fi
 
-# BatchMode：cron 无 tty，首次连接不能卡在 host key 确认
-scp -o BatchMode=yes -o ConnectTimeout=10 "${output_file}" \
-    ftpuser@10.252.186.191:/hsh/hzx/JH_zb
+# 上传目标（用户@主机:路径）支持环境变量覆盖，默认值与原硬编码一致：
+# xhm / xhm2 等多套部署各自 export XHM_FTP_TARGET 即可，无需改脚本。
+# OCR 批次二十八：BatchMode=yes 并不会绕过主机密钥校验——首次连接前需
+# 预先写入 known_hosts（scp 会以 "Host key verification failed" 失败而非挂起）；
+# BatchMode 的作用是 cron 无 tty 时不卡在交互式确认。
+FTP_TARGET="${XHM_FTP_TARGET:-ftpuser@10.252.186.191:/hsh/hzx/JH_zb}"
+scp -o BatchMode=yes -o ConnectTimeout=10 "${output_file}" "${FTP_TARGET}"
 
 echo "已上传: ${output_file}"

@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # ============================================================================
-# xhm È«¾Ö°ü×°£ºansible-inventory£¨ansible-core 2.21£©
+# xhm å…¨å±€åŒ…è£…ï¼ˆansible-inventoryï¼Œansible-core 2.21ï¼‰
 #
-# ÓëÁíÍâÁ½¸ö°ü×°Í¬¹¹£¬µ«**²»½Ó zm**£º--list µÄ JSON ¾­³£±» jq/python Ïû·Ñ£¬
-# ×ª³É GBK »áÆÆ»µÏÂÓÎ½âÎö¡£ÐèÒªÖÕ¶Ë¿´ÖÐÎÄÊ±×ÔÐÐ¼Ó | zm¡£
-# ²»Ó°ÏìÏµÍ³×Ô´øµÄ /usr/bin/ansible-inventory¡£
+# ä¸Žé¡¹ç›®å†…å®‰è£…åŒåä½†**ä¸èµ° zm**ï¼š--list çš„ JSON ç»“æžœä¾› jq/python æ¶ˆè´¹ï¼Œ
+# è½¬æˆ GBK åè€Œç ´åè§£æžï¼ˆéœ€è¦ç»ˆç«¯å¯è¯»æ—¶ä¸­é—´åŠ  | zmï¼‰ã€‚
+# ä¸å½±å“ç³»ç»Ÿè‡ªå¸¦ /usr/bin/ansible-inventoryã€‚
 #
-# ÓÃ·¨£º
+# ç”¨æ³•ï¼š
 #   ansible-inventory221 --host jara1
 #   ansible-inventory221 --graph jar_a
 #   ansible-inventory221 --list | python3 -c "import json,sys;print(len(json.load(sys.stdin)))"
 # ============================================================================
 set -u
 
-BIN=/projects/venvs/ansible-current/bin/ansible-inventory
+# OCR æ‰¹æ¬¡äºŒåå…«ï¼švenv è·¯å¾„æ”¯æŒçŽ¯å¢ƒå˜é‡è¦†ç›–ï¼ˆé»˜è®¤å€¼ä¿æŒä¸å˜ï¼‰â€”â€”å®‰è£…å™¨æ˜¯
+# æ‹·è´è€Œéžè½¯é“¾ï¼Œç¡¬ç¼–ç è·¯å¾„ä¼šè®©è¿ç§» venv å¿…é¡»æ”¹ ~/bin é‡Œçš„å·²å®‰è£…å‰¯æœ¬ã€‚
+BIN="${XHM_ANSIBLE_BIN:-/projects/venvs/ansible-current/bin/ansible-inventory}"
 FALLBACK_ROOT=/projects/xhm-current
 
 resolve_root() {
@@ -45,7 +47,7 @@ if [ -n "$ROOT" ]; then
 fi
 
 if [ ! -x "$BIN" ]; then
-  echo "[!] ÕÒ²»µ½ $BIN£¬Çë¼ì²é /projects/venvs/ansible-current ÈíÁ´" >&2
+  echo "[!] æ‰¾ä¸åˆ° $BINï¼ˆæ£€æŸ¥ /projects/venvs/ansible-current æ˜¯å¦å­˜åœ¨ï¼Œæˆ–ç”¨ XHM_ANSIBLE_BIN è¦†ç›–ï¼‰" >&2
   exit 127
 fi
 

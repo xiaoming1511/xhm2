@@ -19,6 +19,14 @@ STATUS_OK = "1"
 STATUS_BIZ_FAIL = "0"
 STATUS_ENV_FAIL = "2"
 
+# OCR 批次二十八：全局常量名硬编码了「业务失败 vs 环境失败」的二分法，但
+# docstring 已明确 0/2 的语义按模块定义——check_nginx 的 "2" 是**业务**异常
+# （进程存活但端口未监听），让调用方 import STATUS_ENV_FAIL 表达业务失败
+# 会自相矛盾。为 check_nginx 提供语义显式的别名常量；既有全局常量保留
+# （check_files 的口径与全局命名一致，不受影响）。
+NGINX_OFFLINE = "0"    # check_nginx：进程不存在（离线）
+NGINX_BIZ_FAIL = "2"   # check_nginx：进程存活但端口未监听
+
 LABELS = {
     STATUS_OK: "正常",
     STATUS_BIZ_FAIL: "异常",

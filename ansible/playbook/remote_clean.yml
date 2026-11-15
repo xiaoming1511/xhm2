@@ -236,9 +236,23 @@
           changed_when: false
           failed_when: false
 
+        # OCR 批次二十八：与上方头部校验的 `| lower` 口径对齐——过滤改为
+        # ignorecase=true，否则两层对「禁止关键字」的判断不一致。
         - name: "过滤违规关键字"
           ansible.builtin.set_fact:
-            safe_glob_files: "{{ glob_files.stdout_lines | default([]) | reject('search', forbidden_keyword) | list }}"
+            safe_glob_files: "{{ glob_files.stdout_lines | default([]) | reject('search', forbidden_keyword, ignorecase=true) | list }}"
+
+        # OCR 批次二十八：被关键字过滤掉的文件显式留痕——原实现静默丢弃，
+        # [完成] 消息却声称清理了全部文件，运维以为 a.log 已删实际没动。
+        - name: "报告被关键字过滤跳过的文件"
+          ansible.builtin.debug:
+            msg: >-
+              [跳过] 以下文件命中禁止关键字 '{{ forbidden_keyword }}'，本次未清理:
+              {{ glob_files.stdout_lines | default([])
+              | select('search', forbidden_keyword, ignorecase=true) | list | join(', ') }}
+          when: >-
+            glob_files.stdout_lines | default([])
+            | select('search', forbidden_keyword, ignorecase=true) | list | length > 0
 
         - name: "无匹配文件"
           ansible.builtin.debug:
@@ -295,9 +309,18 @@
                             | map('regex_replace', '/$', '')
                             | list }}"
 
+        # OCR 批次二十八：同样改为 ignorecase=true 并报告被过滤文件
         - name: "过滤违规关键字"
           ansible.builtin.set_fact:
-            safe_multi_files: "{{ multi_files | reject('search', forbidden_keyword) | list }}"
+            safe_multi_files: "{{ multi_files | reject('search', forbidden_keyword, ignorecase=true) | list }}"
+
+        - name: "报告被关键字过滤跳过的文件（多文件模式）"
+          ansible.builtin.debug:
+            msg: >-
+              [跳过] 以下文件命中禁止关键字 '{{ forbidden_keyword }}'，本次未清理:
+              {{ multi_files | select('search', forbidden_keyword, ignorecase=true) | list | join(', ') }}
+          when: >-
+            multi_files | select('search', forbidden_keyword, ignorecase=true) | list | length > 0
 
         - name: "[确认] 即将清理以下文件"
           ansible.builtin.pause:
@@ -346,9 +369,20 @@
             recurse: false
           register: found_files
 
+        # OCR 批次二十八：ignorecase=true 与头部校验口径对齐，并报告被过滤文件
         - name: "过滤违规关键字"
           ansible.builtin.set_fact:
-            safe_files: "{{ found_files.files | rejectattr('path', 'search', forbidden_keyword) | list }}"
+            safe_files: "{{ found_files.files | rejectattr('path', 'search', forbidden_keyword, ignorecase=true) | list }}"
+
+        - name: "报告被关键字过滤跳过的文件（目录模式）"
+          ansible.builtin.debug:
+            msg: >-
+              [跳过] 以下文件命中禁止关键字 '{{ forbidden_keyword }}'，本次未清理:
+              {{ found_files.files | selectattr('path', 'search', forbidden_keyword, ignorecase=true)
+              | map(attribute='path') | list | join(', ') }}
+          when: >-
+            found_files.files | selectattr('path', 'search', forbidden_keyword, ignorecase=true)
+            | list | length > 0
 
         - name: "无匹配文件"
           ansible.builtin.debug:

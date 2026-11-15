@@ -53,8 +53,15 @@ def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
 
     for group in sorted_groups:
         for host_item in hosts_by_group[group]:
-            host_name = host_item.get("name")
+            # OCR 批次二十七：name 缺失时 host_name 为 None 会连环出错——
+            # build_layered_service_config 查 host_vars[None]、None 进
+            # checked_ips 让后续无名主机被当重复跳过、abnormal 汇总 join(None)
+            # 抛 TypeError。与其他模块的空值保护保持一致，缺名按空串处理，
+            # 连 IP 都没有的条目直接跳过。
+            host_name = host_item.get("name") or ""
             ip = host_item.get("ansible_host") or host_name
+            if not ip:
+                continue
             if ip in checked_ips:
                 continue
             checked_ips.add(ip)
@@ -92,7 +99,13 @@ def _check_host(task: Tuple[str, str, str, str, List[int], str]) -> Tuple[str, s
         port_results = [(p, int(p) in listening) for p in (ports or [])]
         return (group, host_name, ip, process_name, pids, proc_ok, port_results)
 
-    # 批量探测失败（SSH 不可达/脚本异常）时回退到逐项探测，保持原有语义
+    # OCR 批次二十七：SSH 失败 ≠ nginx 离线。批量探测失败进入逐项回退前，
+    # 先用一条轻量命令确认主机可达；连不上时抛出异常交给 main 记为 error，
+    # 避免「SSH 连不上」与「nginx 真没起」同码掩盖网络/凭据故障。
+    from common.ssh_utils import run_remote_command
+    ssh_ok, _ssh_out = run_remote_command(ip, "true", default_user, timeout=30)
+    if not ssh_ok:
+        raise RuntimeError("SSH 连接失败，主机不可达: {}".format(ip))
     proc_ok, pids = utils.check_remote_process(
         ip, process_name, default_user, exact=(process_match == "exact"))
     port_results: List[Tuple[int, bool]] = []
@@ -181,6 +194,16 @@ def main() -> None:
                 info = _build_host_info(*future.result())
             except Exception as e:
                 fmt.error("{} 检查异常: {}".format(futures[future][2], e))
+                # OCR 批次二十七：异常主机也要写进 hosts（带 error 字段），
+                # 否则 JSON 的 hosts 数量小于待检查主机数，下游按 hosts 统计
+                # 会静默漏报。
+                hosts.append({
+                    "group": futures[future][0],
+                    "host": futures[future][1],
+                    "ip": futures[future][2],
+                    "status": "error",
+                    "error": str(e),
+                })
                 continue
             _print_host_result(info, emit)
             hosts.append(info)
@@ -214,6 +237,6 @@ if __name__ != "__main__":
     register_module_entry(
         command="check-nginx",
         module_import="modules.monitor.check_nginx.check_nginx",
-    aliases=["nginx"],
+        aliases=["nginx"],  # OCR 批次二十八：对齐同级关键字参数缩进
         help_text="Nginx 状态检测",
     )

@@ -122,6 +122,14 @@ def _lock_payload() -> str:
     return json.dumps({"pid": os.getpid(), "start": _proc_starttime(os.getpid())})
 
 
+# OCR 批次二十八：记录已注册 atexit 回调的锁路径 -> 回调对象。长驻进程反复
+# acquire/release 同一把锁时，旧实现每次 acquire 都注册新回调且从不注销，
+# 回调与 lock_file 字符串会无限累积，shutdown 时还会对早已删除的路径重跑删除。
+# 存回调对象是为了 release_lock 时能精确 unregister（atexit.unregister 只按
+# 函数对象匹配，release_lock 直接注册会连其他锁的回调一起摘掉）。
+_atexit_registered: dict = {}
+
+
 def _remove_stale_lock(lock_file: str) -> bool:
     """原子接管残留锁文件。
 
@@ -263,7 +271,11 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]
             return None
         os.close(fd)
 
-        atexit.register(release_lock, lock_file)
+        # OCR 批次二十八：同一锁路径只注册一次 shutdown 回调
+        if lock_file not in _atexit_registered:
+            callback = lambda: release_lock(lock_file)  # noqa: E731
+            atexit.register(callback)
+            _atexit_registered[lock_file] = callback
         return lock_file
 
     safe_print("[!] 锁竞争激烈，多次接管失败，放弃获取（资源: {}）".format(resource_path))
@@ -288,6 +300,12 @@ def release_lock(lock_file: str) -> None:
                 mine = False
             if not mine:
                 return
-            os.remove(lock_file)
+            # OCR 批次二十八：锁确认仍归属本进程，先注销 shutdown 回调再删除，
+            # 防止回调集合无限累积（成功路径与文件已消失路径都注销）。
+            callback = _atexit_registered.pop(lock_file, None)
+            if callback is not None:
+                atexit.unregister(callback)
+            with contextlib.suppress(OSError):
+                os.remove(lock_file)
     except OSError:
         pass

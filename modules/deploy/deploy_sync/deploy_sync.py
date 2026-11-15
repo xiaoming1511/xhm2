@@ -64,7 +64,11 @@ def main() -> None:
         data = {
             "source": src_path,
             "target": target_input,
-            "success": success_count,
+            # OCR 批次二十八：统一两种模式的 --json schema——success 固定为
+            # 布尔值（远程分支即如此），成功主机数放独立键 success_hosts，
+            # 消费方不再需要猜测 success 是计数还是标志位。
+            "success": not failed,
+            "success_hosts": success_count,
             "fail": len(failed),
             "failed_hosts": [ip for ip, _ in failed],
         }
@@ -108,6 +112,6 @@ if __name__ != "__main__":
     register_module_entry(
         command="deploy-sync",
         module_import="modules.deploy.deploy_sync.deploy_sync",
-    aliases=["sync"],
+        aliases=["sync"],  # OCR 批次二十八：对齐同级关键字参数缩进
         help_text="文件同步分发",
     )

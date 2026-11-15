@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
 # ============================================================================
-# xhm-env ¡ª xhm ÔËÐÐ»·¾³±äÁ¿£¬±» bin/xhm source
+# xhm-env â€” xhm è¿è¡ŒçŽ¯å¢ƒå˜é‡ï¼Œè¢« bin/xhm source
 #
-# Ìá¹©£º
-#   XHM_ROOT  ²Ö¿â¸ù£¨framework.yaml / ansible/ ËùÔÚ£©
-#   XHM_PKG   Èë¿Ú°üÄ¿Â¼£¨xhm/£¬º¬ __main__.py£©
-#   XHM_PY    ½âÊÍÆ÷£¨venv > Éú²ú¹Ì¶¨Â·¾¶ > PATH ÖÐµÄ python3£©
-#   PYTHONPATH ×¢Èë²Ö¿â¸ù£¬±£Ö¤ `from common.*` / `from modules.*` ¿É½âÎö
+# æä¾›ï¼š
+#   XHM_ROOT  ä»“åº“æ ¹ï¼ˆframework.yaml / ansible/ æ‰€åœ¨ï¼‰
+#   XHM_PKG   å…¥å£åŒ…ç›®å½•ï¼ˆxhm/ï¼Œå« __main__.pyï¼‰
+#   XHM_PY    è§£é‡Šå™¨ï¼ˆç”¨æˆ·é¢„è®¾ > venv > ç”Ÿäº§å›ºå®šè·¯å¾„ > PATH ä¸­çš„ python3ï¼‰
+#   PYTHONPATH æ³¨å…¥ä»“åº“æ ¹ï¼Œä¿è¯ `from common.*` / `from modules.*` å¯è§£æž
 #
-# ×¢Òâ£º±¾ÎÄ¼þ»á±» `source`£¬Òò´Ë½ûÖ¹ set -e / exit£¬±ÜÃâÎÛÈ¾µ÷ÓÃ·½ shell¡£
+# æ³¨æ„ï¼šæœ¬æ–‡ä»¶ä¼šè¢« `source`ï¼Œå› æ­¤ç¦æ­¢ set -e / exitï¼Œé¿å…æ±¡æŸ“è°ƒç”¨æ–¹ shellã€‚
 # ============================================================================
 
 XHM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 XHM_PKG="$XHM_ROOT/xhm"
 
-# --- ½âÊÍÆ÷Ì½²â£ºvenv ÓÅÏÈ£¬Æä´ÎÉú²ú¹Ì¶¨Â·¾¶£¬×îºóÍË»Ø PATH -----------------
+# --- è§£é‡Šå™¨æŽ¢æµ‹ï¼šç”¨æˆ·é¢„è®¾ä¼˜å…ˆï¼Œå…¶æ¬¡ venvï¼Œå†æ¬¡ç”Ÿäº§å›ºå®šè·¯å¾„ï¼Œæœ€åŽé€€å›ž PATH ----
+# OCR æ‰¹æ¬¡äºŒåå…«ï¼šè§£é‡Šå™¨å€™é€‰è·¯å¾„åŽŸä¸ºç¡¬ç¼–ç ä¸” XHM_PY çš„è®¡ç®—ç»“æžœæ€»æ˜¯è¦†ç›–ç”¨æˆ·
+# å·²å¯¼å‡ºçš„å€¼ï¼Œæ–‡ä»¶ä¸ŽçŽ¯å¢ƒå¼ºè€¦åˆâ€”â€”æ²¡æœ‰è¯¥ç²¾ç¡®è·¯å¾„çš„ä¸»æœºä¸Šä¼šé™é»˜é€€å›ž PATH é‡Œ
+# ç‰ˆæœ¬å¯èƒ½ä¸å…¼å®¹çš„ python3ã€‚çŽ°åœ¨ï¼šé¢„ç½®çš„ XHM_PY ä¼˜å…ˆè¢«é‡‡çº³ï¼›ç”Ÿäº§å›ºå®šè·¯å¾„
+# ç§»å…¥å¯è¦†ç›–å˜é‡ XHM_PYTHON_FALLBACKï¼ˆé»˜è®¤å€¼ä¿æŒä¸å˜ï¼‰ã€‚
 _pick_python() {
   local candidate
   for candidate in \
+    "${XHM_PY:-}" \
     "$XHM_ROOT/venv/bin/python" \
-    "/projects/python3.13.17/bin/python3.13" \
+    "${XHM_PYTHON_FALLBACK:-/projects/python3.13.17/bin/python3.13}" \
     "$(command -v python3 2>/dev/null)" \
     "$(command -v python 2>/dev/null)"
   do
@@ -35,26 +40,29 @@ XHM_PY="$(_pick_python || printf 'python3\n')"
 unset -f _pick_python
 export XHM_ROOT XHM_PKG XHM_PY
 
-# --- ²Ö¿â¸ù¼ÓÈë PYTHONPATH£¨ÒµÎñÄ¿Â¼ÔÚ¸ù£¬²»ÔÚ xhm/ °üÄÚ£©-------------------
-# guard checks FIRST segment only: an old copy path listed earlier must not win
-if [ "${PYTHONPATH%%:*}" != "$XHM_ROOT" ]; then
-  export PYTHONPATH="$XHM_ROOT${PYTHONPATH:+:$PYTHONPATH}"
-fi
+# --- ä»“åº“æ ¹åŠ å…¥ PYTHONPATHï¼ˆä¸šåŠ¡ç›®å½•åœ¨æ ¹ï¼Œä¸åœ¨ xhm/ åŒ…å†…ï¼‰-------------------
+# OCR æ‰¹æ¬¡äºŒåå…«ï¼šguard åŽŸå…ˆåªæ£€æŸ¥ç¬¬ä¸€ä¸ªæ®µï¼Œ$XHM_ROOT å‡ºçŽ°åœ¨åˆ—è¡¨åŽéƒ¨æ—¶ä¼šè¢«
+# å†æ¬¡å‰æ’ï¼›ä¸åŒé¡ºåºä¸‹åå¤ source ä¼šè®© PYTHONPATH æ— é™ç´¯ç§¯é‡å¤æ¡ç›®å¹¶ä¼ æŸ“ç»™
+# å­è¿›ç¨‹ã€‚æ”¹ç”¨å…¨åˆ—è¡¨æˆå‘˜æµ‹è¯•ï¼ˆé¡ºåºæ— å…³ï¼Œé‡å¤ source å¹‚ç­‰ï¼‰ã€‚
+case ":${PYTHONPATH:-}:" in
+  *":$XHM_ROOT:"*) ;;
+  *) export PYTHONPATH="$XHM_ROOT${PYTHONPATH:+:$PYTHONPATH}" ;;
+esac
 
-# --- Êä³ö±àÂë£ºÉú²úÖÕ¶ËÎª GBK£¬Python Êä³öÍ³Ò» GBK ---------------------------
-# ÐèÒª UTF-8 Ê±ÓÃ XHM_PYTHONIO_ENCODING=utf-8 ¸²¸Ç£¨±¾µØµ÷ÊÔÓÃ£©¡£
+# --- è¾“å‡ºç¼–ç ï¼šç”Ÿäº§ç»ˆç«¯ä¸º GBKï¼ŒPython è¾“å‡ºç»Ÿä¸€ GBK ---------------------------
+# éœ€è¦ UTF-8 æ—¶ç”¨ XHM_PYTHONIO_ENCODING=utf-8 è¦†ç›–ï¼ˆæœ¬åœ°è°ƒè¯•ç”¨ï¼‰ã€‚
 #
-# ×¢Òâ£º´Ë´¦**²»ÔÙÈ«¾Ö export LC_ALL**¡£Ô­ÊµÏÖÎªÂú×ã ansible-core 2.x °Ñ LC_ALL
-# ÇÐ³É UTF-8£¬µ« Python µÄ print ±àÂë¸úËæ LC_ALL£¬µ¼ÖÂ GBK ÖÕ¶ËÀïÖÐÎÄÈ«ÂÒÂë¡£
-# ansible ÐèÒªµÄ UTF-8 locale ÓÉ common/ansible_ops.get_ansible_env() ÔÚ
-# **×Ó½ø³Ì**×¢Èë£¬Ö»Ó°Ïì ansible£¬Óë±¾½ø³ÌÊä³ö»¥²»¸ÉÈÅ¡£
+# æ³¨æ„ï¼šæ­¤å¤„**ä¸å†å…¨å±€ export LC_ALL**ã€‚åŽŸå®žçŽ°ä¸ºæ»¡è¶³ ansible-core 2.x æŠŠ LC_ALL
+# åˆ‡æˆ UTF-8ï¼Œä½† Python çš„ print ç¼–ç è·Ÿéš LC_ALLï¼Œå¯¼è‡´ GBK ç»ˆç«¯é‡Œä¸­æ–‡å…¨ä¹±ç ã€‚
+# ansible éœ€è¦çš„ UTF-8 locale ç”± common/ansible_ops.get_ansible_env() åœ¨
+# **å­è¿›ç¨‹**æ³¨å…¥ï¼Œåªå½±å“ ansibleï¼Œä¸Žæœ¬è¿›ç¨‹è¾“å‡ºäº’ä¸å¹²æ‰°ã€‚
 XHM_PYTHONIO_ENCODING="${XHM_PYTHONIO_ENCODING:-gbk}"
 export XHM_PYTHONIO_ENCODING
 
-# --- ansible.cfg ¹Ì¶¨Ö¸ÏòÏîÄ¿ÄÚÅäÖÃ£¬±ÜÃâ cwd ±ä»¯µ¼ÖÂ¶Á´íÇåµ¥ --------------
+# --- ansible.cfg å›ºå®šæŒ‡å‘é¡¹ç›®å†…é…ç½®ï¼Œé¿å… cwd å˜åŒ–å¯¼è‡´è¯»é”™æ¸…å• --------------
 if [ -f "$XHM_ROOT/ansible/ansible.cfg" ] && [ -z "${ANSIBLE_CONFIG:-}" ]; then
   export ANSIBLE_CONFIG="$XHM_ROOT/ansible/ansible.cfg"
 fi
 
-# ±» source Ê±Õý³£·µ»Ø£»±»Ö±½ÓÖ´ÐÐÊ±Ò²²»±¨´í
+# è¢« source æ—¶æ­£å¸¸è¿”å›žï¼›è¢«ç›´æŽ¥æ‰§è¡Œæ—¶ä¹Ÿä¸æŠ¥é”™
 return 0 2>/dev/null || true

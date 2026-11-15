@@ -15,12 +15,12 @@ import os
 import shutil
 from typing import Any, Dict, List, Tuple
 
-from common import mysql_client
 from common.framework_config import get as get_config
 from common.framework_config import resolve_env_placeholder
 from common.mysql_client import (
     _cleanup_on_exception,
     _finalize_mysql_proc,
+    _remove_tmp_file,
     _start_proc,
     _stream_output_to_file,
     create_secure_tmp,
@@ -160,7 +160,9 @@ def run_ch_streaming(task: Dict[str, Any], sql: str, output_path: str,
                 proc, timer, stderr_thread, stderr_buffer)
 
         if returncode != 0:
-            mysql_client._remove_tmp_file(tmp_path)
+            # OCR 批次二十八：_remove_tmp_file 改为与其他复用函数一致的
+            # 显式导入，不再穿透 mysql_client 的私有命名空间
+            _remove_tmp_file(tmp_path)
             return False, rows, stderr_text or "clickhouse-client 退出码 {}".format(returncode)
 
         os.replace(tmp_path, output_path)

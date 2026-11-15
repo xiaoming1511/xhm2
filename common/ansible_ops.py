@@ -26,31 +26,18 @@ from common.framework_config import get as get_config
 from common.paths import get_playbook_path
 from common.utils import run_command_rc, safe_print
 
-# Playbook 目录
-_PLAYBOOK_DIR = get_playbook_path("")
-
 # ansible 可执行文件名：多版本共存时由 framework.yaml ansible.*_bin 固定版本
 _BIN_KEYS = {
     "playbook": ("playbook_bin", "ansible-playbook"),
     "inventory": ("inventory_bin", "ansible-inventory"),
 }
 
-# Playbook 路径映射
-_PLAYBOOKS = {
-    "command": get_playbook_path("remote_command.yml"),
-    "config": get_playbook_path("remote_config.yml"),
-    "fetch": get_playbook_path("remote_copy.yml"),
-    "copy": get_playbook_path("remote_copy.yml"),
-    "clean": get_playbook_path("remote_clean.yml"),
-    "archive": get_playbook_path("remote_archive.yml"),
-}
 
-
-def refresh_runtime_config() -> None:
-    """Refresh cached playbook paths after config reload."""
-    global _PLAYBOOK_DIR, _PLAYBOOKS
-    _PLAYBOOK_DIR = get_playbook_path("")
-    _PLAYBOOKS = {
+def _build_playbooks() -> Dict[str, str]:
+    """构造 Playbook 路径映射（模块初始化与配置刷新共用同一构造，避免漏改）。"""
+    # OCR 批次二十八：原 refresh_runtime_config 整体复制模块顶层的映射字面量，
+    # 新增 playbook 时容易漏改一处；提取为单一构造函数。
+    return {
         "command": get_playbook_path("remote_command.yml"),
         "config": get_playbook_path("remote_config.yml"),
         "fetch": get_playbook_path("remote_copy.yml"),
@@ -58,6 +45,17 @@ def refresh_runtime_config() -> None:
         "clean": get_playbook_path("remote_clean.yml"),
         "archive": get_playbook_path("remote_archive.yml"),
     }
+
+
+# Playbook 路径映射
+_PLAYBOOKS = _build_playbooks()
+
+
+def refresh_runtime_config() -> None:
+    """Refresh cached playbook paths after config reload."""
+    global _PLAYBOOKS
+    # OCR 批次二十八：删除只写不读的死状态 _PLAYBOOK_DIR，刷新复用 _build_playbooks()
+    _PLAYBOOKS = _build_playbooks()
 
 
 def is_executable(name: str) -> bool:

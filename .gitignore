@@ -40,8 +40,11 @@ bin/ansible-bin/
 *.tmp
 .DS_Store
 # 测试临时目录（tempfile 泄漏产物；合法测试目录均带 xhm_test_ 前缀且自动清理）
-tmp*/
-xhm_lock_*/
+# OCR 批次二十八：原 tmp*/ 与 xhm_lock_*/ 未锚定，会隐藏仓库任意层级下
+# 同名前缀目录（如未来的 tmp_utils/ 源码目录将永远无法被跟踪）；
+# 锚定到泄漏实际发生的 tests/ 下
+tests/tmp*/
+tests/xhm_lock_*/
 
 # 临时/手工备份文件（不属于源码，且可能残留旧口令）
 *_bak
@@ -76,6 +79,11 @@ id_ed25519*
 .env
 .env.*
 *.env
+# OCR 批次二十八：环境文件**模板**必须可提交（新贡献者据此知道要配哪些
+# 变量），显式重新包含；真实凭据文件仍被上面三条规则忽略
+!.env.example
+!.env.template
+!.env.sample
 *credentials*
 *secret*.yml
 *secret*.yaml
@@ -92,7 +100,7 @@ id_ed25519*
 
 # 代码规范工具缓存
 .ruff_cache/
-.pytest_cache/
+# OCR 批次二十八：删除重复的 .pytest_cache/（文件顶部 Python 段已声明）
 
 # Open Code Review 全量扫描产物（本地查阅，不入库）
 ocr-report*.txt

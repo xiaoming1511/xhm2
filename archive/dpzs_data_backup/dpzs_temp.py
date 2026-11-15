@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import os
-import glob
 import configparser
 import datetime
+import glob
+import os
 import socket
 from typing import Dict, List
 
+from common.push import LocalCopyChannel, PushManager, ScpChannel
 from common.utils import (
-    safe_print, read_text_auto, write_text, safe_main, ensure_dir,
+    ensure_dir,
+    read_text_auto,
+    safe_main,
+    safe_print,
+    write_text,
 )
-from common.push import PushManager, LocalCopyChannel, ScpChannel
 
 """
 逻辑核心说明：
@@ -214,23 +218,20 @@ def _parse_csv_line(line: str) -> dict:
     parts = line.strip().split(',')
     if len(parts) < 6:
         return None
-    
+
     # 检测是否为表头
     first = _strip_quotes(parts[0].strip())
     if first.lower() == 'time_bucket_end':
         return None
-    
+
     try:
         cap_code = _strip_quotes(parts[1].strip())
-        
+
         # 解析成功率，如果值小于 10 则认为是小数形式（如 0.99），需要乘以 100 转换为百分比
         raw_chenggonglv = float(_strip_quotes(parts[4].strip())) if parts[4].strip() else 0.0
         # 0.01 ~ 0.99 范围的值认为是小数形式，需要乘以 100
-        if 0.01 <= raw_chenggonglv < 10.0:
-            chenggonglv = raw_chenggonglv * 100
-        else:
-            chenggonglv = raw_chenggonglv
-        
+        chenggonglv = raw_chenggonglv * 100 if 0.01 <= raw_chenggonglv < 10.0 else raw_chenggonglv
+
         return {
             'time_bucket_end': _format_datetime(parts[0]),
             'capability_code': cap_code,
@@ -250,12 +251,12 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
     FILE_V3 = os.path.join(output_dir, file_name) if output_dir else file_name
     if output_dir:
         ensure_dir(output_dir)
-    
+
     capability_map = {
         'odchkorderinfo_echannel': 'odchkorderinfo',
         'mixproductorder_pre': 'mixorderchkinfo',
     }
-    
+
     v3_content = []
     for row in csv_data:
         raw_code = row['capability_code']
@@ -264,7 +265,7 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
         chenggonglv = row['chenggonglv']
         success_count = row['success_count']
         time_val = row['time_bucket_end']
-        
+
         # 成功率行 - 格式化为两位小数（如 99.00）
         v3_content.append("YX*HSH*{}|success_rate_table|{:.2f}|{}\n".format(
             capability_code, chenggonglv, time_val
@@ -273,7 +274,7 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
         v3_content.append("YX*HSH*{}|process_volume_table|{}|{}\n".format(
             capability_code, success_count, time_val
         ))
-    
+
     write_text(FILE_V3, "".join(v3_content), encoding="gbk")
     safe_print("已生成CSV模式指标文件: " + FILE_V3)
     return FILE_V3
@@ -284,14 +285,14 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
     csv_files = _scan_csv_files(src_dir)
     if not csv_files:
         return
-    
+
     config = load_config(config_path)
-    
+
     # 读取输出目录配置
     output_dir = ""
     if config.has_section('OUTPUT'):
         output_dir = dict(config.items('OUTPUT')).get('output_dir', '').strip()
-    
+
     csv_data = []
     for f in csv_files:
         safe_print("正在解析CSV: " + os.path.basename(f))
@@ -300,17 +301,17 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
             parsed = _parse_csv_line(line)
             if parsed:
                 csv_data.append(parsed)
-    
+
     safe_print("共解析 {} 个CSV文件，提取 {} 条记录".format(
         len(csv_files), len(csv_data)))
-    
+
     now = datetime.datetime.now()
     ts_min = now.strftime("%Y%m%d%H%M")
     ts_long = now.strftime("%Y%m%d%H%M%S")
     h_name, h_ip = get_host_info()
-    
+
     file_v3 = _write_format_v3(csv_data, ts_min, ts_long, h_name, h_ip, output_dir=output_dir)
-    
+
     push_mgr = _build_push_manager(config)
     _push_report_files(push_mgr, [file_v3])
 
@@ -417,12 +418,13 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
 
     # 配置权限并推送到指定目录（通过 PushManager 多渠道分发）
     push_mgr = _build_push_manager(config)
-    _push_report_files(push_mgr, files_v1 + [file_v2])
+    _push_report_files(push_mgr, [*files_v1, file_v2])
 
 @safe_main
 def main():
     """main"""
     import argparse
+
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="报表数据处理")
@@ -434,12 +436,12 @@ def main():
     fmt = create_formatter(json_mode=args.json_mode, command="dpzs")
 
     fmt.info("处理数据目录: {} -> 配置: {} [CSV模式: {}]".format(args.src_dir, args.config, args.csv_mode))
-    
+
     if args.csv_mode:
         process_data_by_csv(args.src_dir, args.config)
     else:
         process_data_by_category_summary(args.src_dir, args.config)
-    
+
     fmt.success("报表生成完成", data={"src_dir": args.src_dir, "config": args.config, "csv_mode": args.csv_mode})
     fmt.output_result()
 

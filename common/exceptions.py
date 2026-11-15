@@ -21,11 +21,17 @@ class XhmError(Exception):
         """init"""
         self.context = context
         self.message = message
-        full_msg = message
-        if context:
-            ctx_str = ", ".join("{}={}".format(k, v) for k, v in context.items())
-            full_msg = "{} [{}]".format(message, ctx_str)
-        super().__init__(full_msg)
+        super().__init__(self._format())
+
+    def _format(self) -> str:
+        """OCR 批次二十八：统一格式化，__init__ 与 __str__ 共用同一份实现，
+        避免 context/message 后续被改动时 str(exc) 与 args[0] 口径分叉。"""
+        if self.context:
+            return "{} [{}]".format(
+                self.message,
+                ", ".join("{}={}".format(k, v) for k, v in self.context.items()),
+            )
+        return self.message
 
     def __reduce__(self) -> Any:
         """pickle 重建时保留 message 与 context（OCR 批次二十五）。
@@ -41,12 +47,7 @@ class XhmError(Exception):
 
     def __str__(self) -> str:
         """str"""
-        if self.context:
-            return "{} [{}]".format(
-                self.message,
-                ", ".join("{}={}".format(k, v) for k, v in self.context.items()),
-            )
-        return self.message
+        return self._format()
 
 
 # --- SSH / 远程执行相关 ---

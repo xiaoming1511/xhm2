@@ -94,7 +94,9 @@ def log_audit(action: str, target: str, command: str,
         detail: 详情摘要（可选，截断至 500 字符防爆库）
     """
     record: Dict[str, Any] = {
-        "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+        # OCR 批次二十八：带本地时区偏移（aware timestamp），跨时区/夏令时期间
+        # 的审计记录仍可可靠排序与关联；按日滚动的文件名仍用本地日期。
+        "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "user": _current_user(),
         "action": action,
         "target": str(target or "-"),

@@ -53,6 +53,10 @@
       common: "role_common"
       gateway: "role_gateway"
       business: "role_business"
+    # OCR 批次二十八：短 IP 网段前缀抽成可覆盖变量（-e ip_prefix=...）——
+    # 环境换网段时写死的 10.108.232. 会让 `-e target=134` 静默解析成
+    # 不存在的主机空跑成功。
+    _ip_prefix: "{{ ip_prefix | default('10.108.232.') }}"
 
     # 统一归一化为字符串：-e 传 134 是 str，传 JSON 数字会是 int，
     # 直接 length / match 会抛类型错误，这里显式 string 化。
@@ -80,7 +84,7 @@
         _target_host: >-
           {{ ('cluster_' ~ _target) if _target in ['a', 'b']
              else (_role_groups[_target] if _target in _role_groups
-             else ('10.108.232.' ~ _target if _target is match('^[0-9]+$')
+             else (_ip_prefix ~ _target if _target is match('^[0-9]+$')
              else _target)) }}
 
     - name: 显示解析结果
@@ -99,7 +103,9 @@
     PYTHONIOENCODING: "utf-8"
 
   vars:
-    jar_dir: "/projects/mpass"
+    # OCR 批次二十八：部署目录改为引用 inventory 变量 deploy_base
+    # （group_vars/jar.yml），默认值保持原硬编码兜底——两处不再需要同步维护。
+    jar_dir: "{{ deploy_base | default('/projects/mpass') }}"
     target_jars: []
     # target_jars 归一化为列表：同时兼容
     #   -e '{"target_jars": ["hsh-mini-service-gateway.jar"]}'   （JSON 列表）
@@ -136,6 +142,18 @@
     - name: 结束本机
       ansible.builtin.meta: end_host
       when: apps_sel | length == 0
+
+    # OCR 批次二十八：enabled 为假时显式输出跳过原因并结束本机——
+    # 原实现既不提示也不设 should_run，整个 Play 2 以「成功」结束，
+    # 运维执行 svc_action=start 会误以为操作已完成。
+    - name: 主机未启用服务管理，跳过
+      ansible.builtin.debug:
+        msg: "[跳过] {{ inventory_hostname }} 的 enabled 为 false，未执行任何操作"
+      when: not _enabled
+
+    - name: 结束本机（未启用）
+      ansible.builtin.meta: end_host
+      when: not _enabled
 
     - name: 根据 enabled 状态设置执行标记
       ansible.builtin.set_fact:

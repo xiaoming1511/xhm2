@@ -116,11 +116,19 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
             env={"PATH": os.environ.get("PATH", ""),
                  "HOME": os.environ.get("HOME", "")},
         )
-    except Exception:
+    except (OSError, ValueError) as exc:
+        # OCR 批次二十八：Popen 失败不再静默吞掉——留下探测失败痕迹便于排查
+        safe_print("[!] 字符集探测进程启动失败，回退默认值 {}: {}".format(default_charset, exc))
         return default_charset, False
     try:
         stdout_bytes, _stderr_bytes = proc.communicate(input=sql_bytes, timeout=15)
         if proc.returncode != 0:
+            # OCR 批次二十八：非零退出码附带 stderr 摘要，永久性探测失败
+            # （如鉴权失败）不再与瞬时失败不可区分
+            stderr_hint = (_stderr_bytes or b"")[:200].decode("utf-8", "replace").strip()
+            safe_print("[!] 字符集探测退出码 {}，回退默认值 {}{}{}".format(
+                proc.returncode, default_charset,
+                ": " if stderr_hint else "", stderr_hint))
             return default_charset, False
         charset_name = stdout_bytes.decode("ascii", errors="ignore").strip().lower()
         if charset_name and charset_name in (
@@ -131,9 +139,11 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
     except subprocess.TimeoutExpired:
         _terminate_process_tree(proc)
         return default_charset, False
-    except Exception:
+    except (OSError, subprocess.SubprocessError) as exc:
+        # OCR 批次二十八：收窄捕获范围并留痕，不再无条件吞掉所有异常
         if proc.poll() is None:
             _terminate_process_tree(proc)
+        safe_print("[!] 字符集探测失败，回退默认值 {}: {}".format(default_charset, exc))
         return default_charset, False
     return default_charset, False
 

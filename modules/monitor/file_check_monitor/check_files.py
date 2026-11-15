@@ -120,28 +120,41 @@ def _warn_rule_fields(rules: List[Dict[str, Any]]) -> None:
         if error:
             safe_print("[!] 规则 {} 配置有误: {}".format(
                 rule.get("name", "<未命名>"), error))
+            continue
+        # not_before 写错只告警并按「不设门槛」处理（模块文档约定），
+        # 不能升级成 status=2 把一条提示性写法变成环境异常告警。
+        raw = str(rule.get("not_before", "") or "").strip()
+        if raw and _defer_threshold(rule) is None:
+            safe_print("[!] 规则 {} 的 not_before 格式非法: {}（应为 HH:MM），"
+                       "已按不设门槛处理".format(rule.get("name", "<未命名>"), raw))
 
 
 def _rule_config_error(rule: Dict[str, Any]) -> Optional[str]:
     """检查单条规则的字段合法性，返回错误描述（合法返回 None）。
 
-    ``expected`` 非整数不能按 0 处理：文件数为 0 时 ``0 == 0`` 会被判「正常」，
-    把配置错误变成假阴性。因此这类规则一律判 ``status=2``（环境/配置异常）。
+    这里只判「会让核心判断失效」的字段：check_dir / pattern / expected /
+    operator，命中即 ``status=2``（环境/配置异常）。
+
+    ``expected`` 缺失或非整数不能按 0 处理：文件数为 0 时 ``0 == 0`` 会被判
+    「正常」，把配置错误变成假阴性；配置里没写 expected 同样按缺项报错，
+    否则运行时又被当成「期望 0 个文件」。
+
+    ``not_before`` 不在此列：它只是可选的判定门槛，格式写错时降级为「不设门槛」
+    仍能正确比对文件数，按模块文档约定只告警（见 :func:`_warn_rule_fields`）。
     """
-    raw = str(rule.get("not_before", "") or "").strip()
-    if raw:
-        try:
-            hour, minute = raw.split(":")
-            time(int(hour), int(minute))
-        except (TypeError, ValueError):
-            return "not_before 格式非法: {}（应为 HH:MM）".format(raw)
+    for field in ("check_dir", "pattern"):
+        value = rule.get(field)
+        if not isinstance(value, str) or not value.strip():
+            return "缺少必填项 {}（非空字符串）".format(field)
 
     operator = rule.get("operator", "==")
     if operator not in _OPS:
         return "operator 非法: {}（可选 {}）".format(operator, "|".join(_OPS))
 
+    if rule.get("expected") is None:
+        return "缺少必填项 expected（期望文件数）"
     try:
-        int(rule.get("expected", 0))
+        int(rule.get("expected"))
     except (TypeError, ValueError):
         return "expected 不是整数: {}".format(rule.get("expected"))
     return None
@@ -292,8 +305,10 @@ def _build_result_row(
 def _prepare_context(rule: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     """计算单条规则的检查上下文（日期、模式、完整 glob）。"""
     check_date = _rule_date(rule, now)
-    pattern = _format_pattern(rule.get("pattern", ""), check_date)
-    check_dir = rule.get("check_dir", "")
+    # 配置写 null 时 .get(key, "") 会返回 None，后续 replace/isdir 直接抛
+    # AttributeError/TypeError；这里统一兜底成空串，由 _rule_config_error 报缺项。
+    pattern = _format_pattern(str(rule.get("pattern") or ""), check_date)
+    check_dir = str(rule.get("check_dir") or "")
     return {
         "check_date": check_date,
         "check_dir": check_dir,

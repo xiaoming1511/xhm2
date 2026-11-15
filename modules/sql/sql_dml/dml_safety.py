@@ -27,10 +27,14 @@ RISK_HIGH = "HIGH"
 # 且 DROP 还可作用于 TRIGGER/PROCEDURE/FUNCTION/EVENT/USER，一并纳入。
 # 评审 M6：GRANT/REVOKE/SET PASSWORD 等权限语句在 MySQL 中同样隐式提交，
 # 且属于提权面，必须与 DDL 同档处理。
+# OCR 批次四：动词与对象之间允许修饰符，否则 `CREATE TEMPORARY TABLE`、
+# `CREATE UNIQUE INDEX`、`CREATE OR REPLACE VIEW`、`DROP TEMPORARY TABLE`
+# 识别不到，会绕过 --allow-ddl 闸门，也逃过隐式提交检测。
 _DDL_PATTERN = re.compile(
-    r'\b(?:CREATE\s+(?:TABLE|DATABASE|INDEX|VIEW|USER|ROLE)|'
+    r'\b(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMPORARY\s+)?(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?'
+    r'(?:TABLE|DATABASE|INDEX|VIEW|USER|ROLE)|'
     r'ALTER\s+(?:TABLE|DATABASE|USER)|'
-    r'DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
+    r'DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
     r'TRUNCATE(?:\s+TABLE)?|'
     r'RENAME\s+(?:TABLE|USER)|'
     r'GRANT\b|REVOKE\b|SET\s+PASSWORD)\b',
@@ -39,7 +43,7 @@ _DDL_PATTERN = re.compile(
 
 # 高风险操作正则
 _HIGH_RISK_DDL_PATTERN = re.compile(
-    r'\b(?:DROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
+    r'\b(?:DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
     r'TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)\b',
     re.IGNORECASE
 )
@@ -71,7 +75,9 @@ _IMPLICIT_COMMIT_PATTERN = re.compile(
 )
 
 # DELETE / UPDATE 语句识别（按语句切分后逐条判断 WHERE，不再依赖结尾分号）
-_DELETE_STMT_PATTERN = re.compile(r'^\s*DELETE\s+FROM\b', re.IGNORECASE)
+# OCR 批次四：只认 `DELETE FROM` 会漏掉多表删除 `DELETE t1 FROM t1 JOIN t2`，
+# 这类语句会抹掉 t1 全部行却被判成 LOW（连 WHERE 检查都进不去）。改为匹配动词本身。
+_DELETE_STMT_PATTERN = re.compile(r'^\s*DELETE\b', re.IGNORECASE)
 _UPDATE_STMT_PATTERN = re.compile(r'^\s*UPDATE\b', re.IGNORECASE)
 
 # 字符串字面量（用于 WHERE 检测前遮蔽，避免 'where' 出现在字符串里造成漏判）
@@ -142,13 +148,18 @@ def _strip_comments(sql: str) -> str:
 
 
 def _prepare_for_scan(sql_content: str) -> str:
-    """风险扫描前的预处理：剥离注释 + 遮蔽字符串字面量。
+    """风险扫描前的预处理：遮蔽字符串字面量 + 剥离注释。
 
     字符串里出现的 ``drop table`` / ``where`` 不会被执行，参与匹配只会造成
     误判（把普通 SELECT 判成 HIGH，或把全表 UPDATE 判成已限定）。保留标识符
     与关键字本身不变。
+
+    顺序必须先掩码再剥注释：反过来的话，字面量里的 ``--`` / ``#`` / ``/*``
+    会被当成注释起点，把该行后面的内容整段吃掉。
+    ``UPDATE t SET note='a -- b'; DROP TABLE x;`` 会退化成 ``UPDATE t SET note='a``，
+    尾部 DROP 消失，DDL 闸门随之被绕过。
     """
-    return _STRING_LITERAL_PATTERN.sub("''", _strip_comments(sql_content))
+    return _strip_comments(_STRING_LITERAL_PATTERN.sub("''", sql_content))
 
 
 # [EXTENSION]: 新增风险识别规则时，在 classify_risk 中添加检测模式
@@ -221,9 +232,12 @@ def has_implicit_commit(sql_content: str) -> bool:
 def split_statements(sql_content: str) -> List[str]:
     """粗略切分 SQL 语句（按分号）。
 
-    仅用于计数和语法校验，不处理字符串字面量中的分号。
+    用于计数和语法校验。切分前先遮蔽字符串字面量，否则
+    ``UPDATE t SET a='x;y' WHERE id=1`` 会被切成两半，前半段缺 WHERE 被误判
+    HIGH、后半段又被送去 EXPLAIN 报出并不存在的语法错误。
     """
-    stripped = _strip_comments(sql_content)
+    masked = _STRING_LITERAL_PATTERN.sub("''", sql_content)
+    stripped = _strip_comments(masked)
     stmts = [s.strip() for s in stripped.split(";") if s.strip()]
     return stmts
 

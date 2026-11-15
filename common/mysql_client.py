@@ -294,13 +294,10 @@ def _start_proc(cmd: List[str], timeout: int,
     if timer:
         timer.start()
 
-    if stdin_data is not None and proc.stdin is not None:
-        try:
-            proc.stdin.write(stdin_data)
-            proc.stdin.close()
-        except Exception:
-            pass
-
+    # OCR 批次四：stderr 读取线程必须早于 stdin 写入启动。
+    # 大 SQL（超过管道容量 64KB）写 stdin 时，若子进程先往 stderr 输出
+    # （解析报错、连接告警），stderr 管道填满后子进程阻塞、不再读 stdin，
+    # 父进程又阻塞在 write —— 双向死锁；timeout=0 时连计时器都没有，永久挂死。
     stderr_buffer: dict = {}
     stderr_thread = threading.Thread(
         target=_read_stream_to_bytes,
@@ -308,6 +305,14 @@ def _start_proc(cmd: List[str], timeout: int,
         daemon=True,
     )
     stderr_thread.start()
+
+    if stdin_data is not None and proc.stdin is not None:
+        try:
+            proc.stdin.write(stdin_data)
+            proc.stdin.close()
+        except Exception:
+            pass
+
     return proc, timer, stderr_thread, stderr_buffer
 
 
@@ -321,9 +326,13 @@ def _detect_stream_codec(data: bytes) -> str:
         可解码的编码名，全部失败时回退 latin-1（永不抛错）
     """
     sample = data[:64 * 1024]
+    # OCR 批次四：用增量解码器（final=False）容忍尾部半个多字节字符。
+    # 直接 decode 时 64KB 截断若正好切在 UTF-8 中文字符中间会失败，回退到
+    # gbk；而 UTF-8 中文字节序列又常能被 GBK 成功解码，于是被误判成 gbk，
+    # 后续按 errors="replace" 写出大片乱码。
     for enc in ("utf-8", "gbk", "gb18030", "latin-1"):
         try:
-            sample.decode(enc)
+            codecs.getincrementaldecoder(enc)().decode(sample, final=False)
             return enc
         except UnicodeDecodeError:
             continue
@@ -433,6 +442,11 @@ def _stream_raw_to_file(proc: subprocess.Popen, out_f: BinaryIO, label: str) -> 
     return rows
 
 
+# 收尾阶段等待子进程退出的兜底秒数。此处超时计时器已被取消，
+# 若子进程卡在 DB 锁或已关闭管道上，无超时的 wait 会让工作线程永久挂死。
+_FINALIZE_WAIT_SECONDS = 30
+
+
 def _finalize_mysql_proc(proc: subprocess.Popen, timer: Optional[threading.Timer],
                          stderr_thread: threading.Thread, stderr_buffer: dict
                          ) -> Tuple[int, str]:
@@ -448,7 +462,15 @@ def _finalize_mysql_proc(proc: subprocess.Popen, timer: Optional[threading.Timer
     # 等待 stderr 读取线程结束，确保拿到完整错误信息
     stderr_thread.join(timeout=10)
     stderr_bytes = stderr_buffer.get("data", b"")
-    proc.wait()
+    # OCR 批次四：wait 必须带兜底超时。本函数也会从异常路径进入（stdout 写入
+    # 失败等），此时计时器已取消，子进程若因等待 DB 锁/管道异常而不退出，
+    # 无超时的 wait 会永久挂死工作线程，配置的 timeout 形同虚设。
+    try:
+        proc.wait(timeout=_FINALIZE_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(Exception):
+            proc.kill()
+        proc.wait()
     unregister_proc(proc)
     stderr_text = decode_bytes(stderr_bytes).strip()
     return proc.returncode, stderr_text

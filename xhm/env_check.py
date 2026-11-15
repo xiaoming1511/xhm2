@@ -18,6 +18,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unicodedata
@@ -61,11 +62,18 @@ def _check_python() -> _Result:
 
 
 def _check_locale() -> _Result:
-    """检查 C.UTF-8 是否真的可用（ansible-core 2.x 启动即校验）。"""
+    """检查生效 locale 是否为 UTF-8（ansible-core 2.x 启动即校验）。
+
+    OCR 批次三十：探测环境改由 ``get_ansible_env()`` 构造，与本框架实际
+    交给 ansible 的环境完全一致——它「仅在生效 locale 非 UTF-8 时才注入
+    C.UTF-8」。原实现无条件强制 LC_ALL/LANG=C.UTF-8，在当前 locale 已是
+    UTF-8（如 en_US.UTF-8）但系统未装 C.UTF-8 的主机上会误报 FAIL，
+    而 ansible 实际运行完全正常；且原先并没有验证 ansible 真正拿到的环境。
+    """
     probe = "import locale;print(locale.getpreferredencoding(False))"
-    env = dict(os.environ)
-    env["LC_ALL"] = "C.UTF-8"
-    env["LANG"] = "C.UTF-8"
+    env = get_ansible_env()
+    effective = (env.get("LC_ALL") or env.get("LC_CTYPE")
+                 or env.get("LANG") or "(未设置)")
     try:
         proc = subprocess.run([sys.executable, "-c", probe], env=env,
                               capture_output=True, timeout=15, check=False)
@@ -73,8 +81,10 @@ def _check_locale() -> _Result:
         return False, "UTF-8 locale", "探测失败: {}".format(exc)
     text = (proc.stdout or b"").decode("utf-8", "replace").strip()
     if "UTF-8" in text.upper():
-        return True, "UTF-8 locale", "C.UTF-8 可用（ansible 子进程按此注入）"
-    return False, "UTF-8 locale", "C.UTF-8 不可用（输出: {}）".format(text or "空")
+        return True, "UTF-8 locale", "生效 locale {} -> {}（与 ansible 子进程一致）".format(
+            effective, text.strip() or "UTF-8")
+    return False, "UTF-8 locale", "生效 locale {} 的编码为 {}（非 UTF-8）".format(
+        effective, text or "(空)")
 
 
 def _ansible_version(binary: str) -> Tuple[bool, str]:
@@ -126,7 +136,11 @@ def _check_ansible(kind: str) -> _Result:
         return False, name, "{}（{}，低于 2.9，不认 ansible.builtin.*）".format(
             binary, headline)
 
-    real = os.path.realpath(binary)
+    # OCR 批次三十：binary 可能是 get_ansible_bin 的 PATH 回退裸名——
+    # 直接 realpath 会按 cwd 解析出 /cwd/<name> 的假路径。先用 shutil.which
+    # 按 PATH 解析出绝对路径再取真实目标；显式路径（含 /）原样处理。
+    resolved = binary if "/" in binary else (shutil.which(binary) or binary)
+    real = os.path.realpath(resolved)
     detail = binary if real == binary else "{} -> {}".format(binary, real)
     return True, name, "{}（{}）".format(detail, headline)
 

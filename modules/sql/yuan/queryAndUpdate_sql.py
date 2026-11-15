@@ -32,12 +32,15 @@ _MYSQL_CHARSET = "utf8mb4"
 
 def usage() -> None:
     """usage"""
+    # OCR 批次三十：绑定真实入口名（原先硬编码不存在的 temp.py，照抄示例
+    # 会报 No such file or directory），并补充受支持的 --json 旗标。
+    prog = os.path.basename(sys.argv[0]) or "queryAndUpdate_sql.py"
     safe_print("用法:")
-    safe_print("  python3 temp.py query  <PARAMNAME>")
-    safe_print("  python3 temp.py update <PARAMNAME> <PARAMVALUE>")
+    safe_print("  python3 {} query  <PARAMNAME> [--json]".format(prog))
+    safe_print("  python3 {} update <PARAMNAME> <PARAMVALUE> [--json]".format(prog))
     safe_print("示例:")
-    safe_print("  python3 temp.py q PHOTO_OUTOCHECK_SWITCH")
-    safe_print("  python3 temp.py u PHOTO_OUTOCHECK_SWITCH 2")
+    safe_print("  python3 {} q PHOTO_OUTOCHECK_SWITCH".format(prog))
+    safe_print("  python3 {} u PHOTO_OUTOCHECK_SWITCH 2".format(prog))
 
 
 def build_mysql_cmd(sql: str) -> List[str]:
@@ -165,16 +168,36 @@ def normalize_paramvalue(value: str) -> Tuple[str, str]:
     return value, "STR"
 
 
+def _sanitize_col(col_expr: str, sep_literal: str) -> str:
+    """把输出列中出现的分隔符替换成空格，防止数据本身含 SEP 时列错位。
+
+    OCR 批次三十（与 modules/sql/queryAndUpdate_sql.py 批次二十七同口径）。
+    """
+    return "REPLACE({}, {}, ' ')".format(col_expr, sep_literal)
+
+
 def build_query_sql(paramname: str) -> str:
-    """build query sql"""
+    """build query sql
+
+    OCR 批次三十：CONCAT 任一列为 NULL 时整体返回 NULL，mysql -N -s 打出
+    无分隔符的 "NULL"，parse_rows 按「行内无 SEP」丢弃该行，有效记录
+    静默变成 (无数据)；值/描述本身含 SEP 时还会拆出多余的列。各列用
+    IFNULL 兜底并用 REPLACE 清洗 SEP。
+    """
     sep = _config.SEP
     table = _config.TABLE
     pn = sql_quote(paramname)
-    return "SELECT CONCAT(PARAMNAME, '{}', PARAMDESC, '{}', PARAMVALUE) FROM {} WHERE PARAMNAME = {};".format(
-        sep,
-        sep,
-        table,
-        pn,
+    sep_lit = sql_quote(sep)
+    return (
+        "SELECT CONCAT({name_col}, '{sep}', {desc_col}, '{sep}', {value_col}) "
+        "FROM {table} WHERE PARAMNAME = {pn};".format(
+            name_col=_sanitize_col("IFNULL(PARAMNAME, '')", sep_lit),
+            desc_col=_sanitize_col("IFNULL(PARAMDESC, '')", sep_lit),
+            value_col=_sanitize_col("IFNULL(PARAMVALUE, '')", sep_lit),
+            sep=sep,
+            table=table,
+            pn=pn,
+        )
     )
 
 
@@ -188,12 +211,17 @@ def build_update_sql(paramname: str, value_raw: str) -> str:
     # 本身转义安全，无必要为 NUM 特判。
     val_expr = sql_quote(value_norm)
     pn = sql_quote(paramname)
+    sep_lit = sql_quote(sep)
+    # OCR 批次三十：回读 SELECT 与 build_query_sql 同口径（IFNULL + SEP 清洗）
     return (
         "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "
         "COMMIT; "
-        "SELECT CONCAT(PARAMNAME, '{sep}', PARAMDESC, '{sep}', PARAMVALUE) "
+        "SELECT CONCAT({name_col}, '{sep}', {desc_col}, '{sep}', {value_col}) "
         "FROM {table} WHERE PARAMNAME = {param};"
-    ).format(table=table, value=val_expr, param=pn, sep=sep)
+    ).format(table=table, value=val_expr, param=pn, sep=sep,
+             name_col=_sanitize_col("IFNULL(PARAMNAME, '')", sep_lit),
+             desc_col=_sanitize_col("IFNULL(PARAMDESC, '')", sep_lit),
+             value_col=_sanitize_col("IFNULL(PARAMVALUE, '')", sep_lit))
 
 
 def print_switch(rows: List[List[str]]) -> None:

@@ -245,8 +245,15 @@ def _coerce_float(raw: str, env_name: str, original: Any) -> Any:
 
 
 def _coerce_list(raw: str, env_name: str, original: Any) -> List[str]:
-    """环境变量列表转换（逗号分隔）。"""
-    return [x.strip() for x in raw.split(",")]
+    """环境变量列表转换（逗号分隔）。
+
+    OCR：空串产生 ['']、`a,,b` 产生 ['a', '', 'b']——空字符串条目会被
+    当成真实（相对）路径，静默放宽 allowed_output_dirs/mysql_paths
+    白名单。剔除空白项，空值返回 []。
+    """
+    if not raw or not raw.strip():
+        return []
+    return [x.strip() for x in raw.split(",") if x.strip()]
 
 
 def _coerce_dict(raw: str, env_name: str, original: Any) -> Any:
@@ -301,6 +308,11 @@ def _load_yaml_config(filepath: str) -> Tuple[Optional[Dict[str, Any]], Optional
         return None, "framework.yaml 内容不是有效的字典格式"
     except yaml.YAMLError as e:
         return None, "YAML 解析失败: {}".format(str(e))
+    except (OSError, UnicodeDecodeError) as e:
+        # OCR：exists() 检查与 open() 之间的竞态、权限不足/目录占位/
+        # 非 UTF-8 文件——异常冲出会让导入配置模块直接中止，内置默认
+        # 兜底永不生效。统一走 error_msg 通道。
+        return None, "framework.yaml 读取失败: {}".format(str(e))
 
 
 def _resolve_config_placeholders(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -327,10 +339,29 @@ def _resolve_config_placeholders_inner(config: Dict[str, Any], path: str) -> Non
         key_path = "{}.{}".format(path, key)
         if isinstance(value, dict):
             _resolve_config_placeholders_inner(value, key_path)
+        elif isinstance(value, list):
+            # OCR：list 里的 "${MYSQL_BIN}/mysql" 此前保持字面量——
+            # docstring 承诺"递归解析所有字符串值"，补列表（含嵌套列表）
+            config[key] = [
+                _resolve_config_placeholders_value(item, key_path)
+                for item in value
+            ]
         elif isinstance(value, str):
             config[key] = _resolve_env_placeholder(
                 value, key_path, strict=False)
 
+
+
+def _resolve_config_placeholders_value(value: Any, key_path: str) -> Any:
+    """对单个值递归解析占位符（str/嵌套 list/dict）。"""
+    if isinstance(value, str):
+        return _resolve_env_placeholder(value, key_path, strict=False)
+    if isinstance(value, list):
+        return [_resolve_config_placeholders_value(v, key_path) for v in value]
+    if isinstance(value, dict):
+        return {k: _resolve_config_placeholders_value(v, key_path)
+                for k, v in value.items()}
+    return value
 
 def _resolve_env_placeholder(value: str, key_path: str = "config",
                              strict: bool = True) -> str:
@@ -443,7 +474,10 @@ def load_config() -> Dict[str, Any]:
     """加载并缓存框架配置。"""
     global _cache
     if _cache is not None:
-        return _cache
+        # OCR：直接交出模块级缓存对象——任何调用方修改返回值（含嵌套节）
+        # 都会永久污染共享缓存，reload_config 也无法恢复。交出深拷贝，
+        # 缓存本身保持模块私有不可变语义。
+        return copy.deepcopy(_cache)
 
     config = copy.deepcopy(_DEFAULTS)
     load_error = None

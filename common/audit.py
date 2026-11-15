@@ -33,17 +33,34 @@ def audit_dir() -> str:
     return str(get_config("audit", "log_dir", DEFAULT_AUDIT_DIR) or DEFAULT_AUDIT_DIR)
 
 
-def _audit_file(dt: Optional[datetime.datetime] = None) -> str:
-    """计算某天的审计文件路径（按日滚动）。"""
+def _audit_file_path(dt: Optional[datetime.datetime] = None) -> str:
+    """纯计算某天的审计文件路径（按日滚动），无副作用。"""
     day = (dt or datetime.datetime.now()).strftime("%Y%m%d")
     directory = os.path.expanduser(audit_dir())
+    return os.path.join(directory, "audit-{}.jsonl".format(day))
+
+
+def _ensure_audit_dir() -> None:
+    """确保审计目录存在且 0700。
+
+    OCR：读路径不应触发写副作用（查询不存在的日期不该建目录），且
+    makedirs/chmod 的 OSError 不能让查询带 traceback 崩掉——写路径
+    调用本函数并捕获，读路径只算路径不建目录。
+    """
+    directory = os.path.dirname(_audit_file_path())
     # 目录 0700（评审 P3-12）：文件本身是 0600，但目录若是 0755，同机其他
     # 用户可 listdir 看到「谁在哪天做过什么」的文件清单与操作频率。
     # 目录已存在时 makedirs 不改权限，因此再显式 chmod 一次（失败不致命）。
     os.makedirs(directory, mode=0o700, exist_ok=True)
     with contextlib.suppress(OSError):
         os.chmod(directory, 0o700)
-    return os.path.join(directory, "audit-{}.jsonl".format(day))
+
+
+def _audit_file(dt: Optional[datetime.datetime] = None) -> str:
+    """计算并确保某天的审计文件路径（写路径使用）。"""
+    path = _audit_file_path(dt)
+    _ensure_audit_dir()
+    return path
 
 
 def _current_user() -> str:
@@ -91,7 +108,14 @@ def log_audit(action: str, target: str, command: str,
         path = _audit_file()
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
-            os.write(fd, (line + "\n").encode("utf-8", errors="replace"))
+            # OCR：os.write 可能短写（信号中断/磁盘满），返回值被忽略会
+            # 产生截断的 JSONL 行、破坏审计链。循环写满全部字节。
+            data = (line + "\n").encode("utf-8", errors="replace")
+            while data:
+                written = os.write(fd, data)
+                if written <= 0:
+                    raise OSError("os.write 返回 {}，写入未推进".format(written))
+                data = data[written:]
         finally:
             os.close(fd)
     except OSError as exc:
@@ -111,7 +135,9 @@ def query_audit(limit: int = 100, action: Optional[str] = None,
         审计记录列表（按写入顺序）
     """
     records: List[Dict[str, Any]] = []
-    path = _audit_file(dt)
+    # OCR：查询走纯路径计算（不建目录、不 chmod），log_dir 配置错误时
+    # 也不再带 traceback 崩掉查询
+    path = _audit_file_path(dt)
     if not os.path.exists(path):
         return records
     try:
@@ -123,6 +149,10 @@ def query_audit(limit: int = 100, action: Optional[str] = None,
                 try:
                     record = json.loads(line)
                 except ValueError:
+                    continue
+                # OCR：截断行/手工编辑/合法非对象 JSON（123、"x"、[...]）会让
+                # record.get 抛 AttributeError 中断整个查询
+                if not isinstance(record, dict):
                     continue
                 if action and record.get("action") != action:
                     continue

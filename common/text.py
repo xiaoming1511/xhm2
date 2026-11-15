@@ -62,11 +62,17 @@ def read_text_auto(
             with open(path, "r", encoding=enc) as f:
                 content = f.read()
             return content.strip() if strip else content
-        except (UnicodeDecodeError, OSError) as exc:
+        except UnicodeDecodeError as exc:
+            # OCR：只对编码错误换候选重试；OSError（文件不存在/权限/
+            # 中途 I/O 失败）不是编码问题，重试每个候选只会徒劳打开多次，
+            # 且 read 中途 I/O 失败落到 latin-1 会静默返回残缺内容。
             last_error = exc
+        except OSError:
+            raise
 
     if last_error is not None:
-        raise last_error
+        raise IOError("无法识别文件编码（已尝试 {}）: {}".format(
+            ", ".join(encs), path)) from last_error
     raise IOError("failed to read file: {}".format(path))
 
 
@@ -89,7 +95,14 @@ def open_file_with_encoding(
     Raises:
         IOError: 无法以任何编码打开文件
     """
+    # OCR：编码校验此前只对字面 "r" 生效——"rt"/"r+" 等合法读模式会静默
+    # 跳过验证（GBK 文件当 utf-8 句柄返回，读到中文才炸）；二进制模式
+    # （rb）会让 open(encoding=...) 抛 ValueError 裸出。
+    read_mode = mode.startswith("r") and "b" not in mode
+    if "b" in mode:
+        raise ValueError("二进制模式 {} 不需要编码探测，请直接 open()".format(mode))
     encs = encodings or DEFAULT_ENCODINGS
+    last_error: Optional[Exception] = None
 
     for enc in encs:
         fp = None
@@ -98,14 +111,20 @@ def open_file_with_encoding(
             # 验证编码是否正确：整文件流式解码一遍再回到开头。
             # 只 readline() 不够——TextIOWrapper 按块解码，块内若无中文就会被判为
             # 合规（如首行是纯 ASCII 的 JSON、后面才是 GBK 中文），读到后面才炸。
-            if mode == "r":
+            if read_mode:
                 while fp.read(65536):
                     pass
                 fp.seek(0)
             return fp, enc
-        except (UnicodeDecodeError, OSError):
+        except UnicodeDecodeError as exc:
             if fp is not None:
                 fp.close()
+            last_error = exc
             continue
+        except OSError:
+            # 打开失败（不存在/权限）不是编码问题，不逐候选重试
+            if fp is not None:
+                fp.close()
+            raise
 
-    raise IOError("无法识别文件编码: {}".format(path))
+    raise IOError("无法识别文件编码: {}".format(path)) from last_error

@@ -59,7 +59,13 @@ def reset_cancel() -> None:
 
 
 def _create_batches(items: List[Any], batch_size: int) -> List[List[Any]]:
-    """将列表分批"""
+    """将列表分批。
+
+    OCR：batch_size<=0 时 range(0, n, 0) 抛晦涩 ValueError、负数静默
+    零工作——入口先校验。
+    """
+    if batch_size <= 0:
+        raise ValueError("batch_size 必须为正整数，当前为: {}".format(batch_size))
     return [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
 
 
@@ -161,10 +167,13 @@ def _report_sync_result(success_count: int, failed: List[Tuple[str, str]],
     """
     duration = time.time() - start_time
     if failed:
+        # OCR：failed 是 (文件, 主机) 粒度的任务列表——单台主机失败 N 个
+        # 文件会在汇总里重复出现（"3/2 台同步失败"）。按 IP 去重后计数。
+        failed_hosts = sorted({ip for ip, _ in failed})
         _debug("\n [!] {}/{} 台同步失败: {}".format(
-            len(failed), total, ", ".join(ip for ip, _ in failed)))
+            len(failed_hosts), total, ", ".join(failed_hosts)))
         _debug("\n [√] 分发结束，总耗时: {:.2f}秒（成功 {} 台，失败 {} 台）".format(
-            duration, success_count, len(failed)))
+            duration, success_count, len(failed_hosts)))
         return 1
     _debug("\n [√] 全部 {} 台同步成功，总耗时: {:.2f}秒".format(success_count, duration))
     return 0
@@ -332,7 +341,11 @@ def dispatch_files(local_files: List[str], ips: List[str], dest_path: str,
 
     tasks = [(local_src, ip) for local_src in local_files for ip in ips]
     if not tasks:
-        return len(set(ips)), failed
+        # OCR：local_files 为空（如 glob 空匹配）时 tasks 空——原实现把
+        # 全部 IP 报成功、实际什么都没传。空输入返回 0 成功，与
+        # parallel_sync 的空匹配显式失败口径对齐。
+        _debug("  [-] 无待分发文件（local_files 为空），不执行任何传输")
+        return 0, [("all", "源文件列表为空，未分发任何文件")]
 
     _debug("\n>>> 并行同步 {} 个文件到 {} 台主机（共 {} 个任务，并发 {}）".format(
         len(local_files), len(ips), len(tasks), max_procs))

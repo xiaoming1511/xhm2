@@ -167,6 +167,22 @@ clickhouse:
   default_host: "10.108.240.164"
   default_port: 9000
   default_user: produser
+  # 口令三种填法（优先级从高到低，详见 common/clickhouse_client.resolve_task_password）：
+  #   1) encrypted_password：密文经 decrypt_tool 解密（推荐，明文不进 Git/ps/日志）
+  #   2) default_password  ：明文或 ${ENV} 占位符
+  #   3) 两者都留空        ：不设置 CLICKHOUSE_PASSWORD，由 clickhouse-client
+  #                          自身配置（~/.clickhouse-client/config.xml）兜底
+  #
+  # encrypted_password 的生成与还原都用同一个工具（只输出一行）：
+  #   加密：/home/wasadmin/tools/DesEncryptOrDesDecrypt -e '明文口令'   -> 密文
+  #   解密：/home/wasadmin/tools/DesEncryptOrDesDecrypt '密文'          -> 明文（运行时自动调用）
+  # 安全边界：密文与解密工具同机，能读本文件的人也能解密——它防的是明文泄露
+  # （Git/备份/ps/日志），不是同机提权。
+  # decrypt_stdin：该工具只认命令行参数、不支持 stdin，保持 false；
+  # 换成支持 stdin 的工具时可置 true，密文不再出现在 ps aux 里。
+  decrypt_tool: /home/wasadmin/tools/DesEncryptOrDesDecrypt
+  decrypt_stdin: false
+  encrypted_password: ""          # 加密后的口令；留空则回退 default_password
   default_password: "${XHM_CLICKHOUSE_PASSWORD}"
   default_database: "nginx_logs"
   default_timeout: 7200
@@ -309,5 +325,28 @@ menus:
     "1": "Redis节点1(10.108.232.189)"
     "2": "Redis节点2(10.108.232.197)"
     "3": "所有节点"
+
+# --- 常用 ClickHouse 查询菜单（ch_query 模块） ---
+# SQL 全部在 menus/ch_query/sql/ 下，本段只控制执行与展示行为。
+ch_query:
+  # 单次查询超时（秒）；0 = 不限制
+  timeout: 60
+  # 终端最多展示行数（超出只提示，不打印）
+  max_display_rows: 200
+  # 单元格最大显示宽度；0 = 不截断（默认，完整展示字段内容）
+  # 设成 40 之类的值会重新按宽度截断（超出显示 ...），一般不需要
+  max_cell_width: 0
+  # 模板里 {{limit}} 的默认取值（模板未使用该占位符时忽略）
+  default_limit: 200
+  # 单次查询时间范围上限（小时），超出直接拒绝，防误查全表；0 = 不限制
+  max_range_hours: 24
+  # 写进 SQL 的时间格式（Python strftime）：默认标准写法 2026-11-23 14:00:00
+  # （日志表时间列多为该形态，模板里可直接 WHERE 时间列 >= '{{start_time}}'）
+  # 需要紧凑参数时改成 "%Y%m%d%H%M"（202611231400）。
+  # 注意：命令行**输入**始终接受 202611231400 / 20261123 / 20261123140000
+  # 以及 2026-11-23 14:00，不受本项影响。
+  sql_time_format: "%Y-%m-%d %H:%M:%S"
+  # 查询库名；留空 = 使用上方 clickhouse.default_database
+  default_database: ""
 
 

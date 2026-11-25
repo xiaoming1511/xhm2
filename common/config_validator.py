@@ -145,6 +145,7 @@ FRAMEWORK_SCHEMA = ConfigSchema(
         "check_files": dict,
         "check_nacos": dict,
         "sendsms": dict,
+        "ch_query": dict,
     },
     nested_schemas={
         "defaults": ConfigSchema(
@@ -199,6 +200,11 @@ FRAMEWORK_SCHEMA = ConfigSchema(
                 "default_database": str,
                 "default_timeout": int,
                 "disallow_functions": list,
+            },
+            optional_fields={
+                "decrypt_tool": str,
+                "encrypted_password": str,
+                "decrypt_stdin": bool,
             },
         ),
         "redis": ConfigSchema(
@@ -296,6 +302,17 @@ FRAMEWORK_SCHEMA = ConfigSchema(
         "sendsms": ConfigSchema(
             optional_fields={
                 "remote_cmd_prefix": str,
+            },
+        ),
+        "ch_query": ConfigSchema(
+            optional_fields={
+                "timeout": int,
+                "max_display_rows": int,
+                "max_cell_width": int,
+                "default_limit": int,
+                "max_range_hours": int,
+                "sql_time_format": str,
+                "default_database": str,
             },
         ),
     },

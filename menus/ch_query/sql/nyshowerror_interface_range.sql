@@ -1,0 +1,34 @@
+-- ============================================================
+-- 命令：nyshowerror <接口名称> <开始时间> <结束时间>
+-- 用途：查询指定接口在指定时间范围内的失败原因
+-- 状态：待接入（写入真实 SQL 后，删除本文件中的 XHM-TEMPLATE-PENDING 行）
+--
+-- 可用占位符（渲染时按纯文本替换，使用时不要自己再加引号）：
+--   {{interface}}   接口名称，已校验为字母/数字/下划线/中划线/点/斜杠/冒号/星号
+--   {{start_time}}  开始时间，格式 2026-11-23 10:00:00
+--   {{end_time}}    结束时间，格式 2026-11-23 10:00:00
+--   {{limit}}       结果行数上限（framework.yaml -> ch_query.default_limit）
+--
+-- 规则：只允许 SELECT / WITH 开头的只读语句（执行前会校验）。
+--       数据库取 framework.yaml -> clickhouse.default_database，
+--       需要指定库时在表名前加 "库名."。
+-- ============================================================
+-- XHM-TEMPLATE-PENDING
+
+-- 下面是写法参考（全部注释，替换时整体删掉）：
+-- 时间列是 '2026-11-23 10:00:00' 形态（字符串或 DateTime）时直接比较即可；
+-- 若把 ch_query.sql_time_format 改成紧凑写法，这里要配套加 parseDateTime。
+-- SELECT
+--     error_code,
+--     error_msg,
+--     count()                        AS fail_cnt,
+--     min(event_time)                AS first_time,
+--     max(event_time)                AS last_time
+-- FROM your_db.your_table
+-- WHERE interface_name = '{{interface}}'
+--   AND status != 'SUCCESS'
+--   AND event_time >= '{{start_time}}'
+--   AND event_time <  '{{end_time}}'
+-- GROUP BY error_code, error_msg
+-- ORDER BY fail_cnt DESC
+-- LIMIT {{limit}}

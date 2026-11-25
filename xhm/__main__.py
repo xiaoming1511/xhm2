@@ -64,6 +64,8 @@ _SPEC: Tuple[Tuple[str, Sequence[str], str, str, Optional[str]], ...] = (
      "menus.hshyj.hshyj"),
     ("menu-hshsz", ("hshsz",), "菜单", "应用上载菜单",
      "menus.hshsz.hshsz"),
+    ("menu-ch", ("chq",), "菜单", "常用 ClickHouse 查询（nycx / nyshowerror）",
+     "menus.ch_query.ch_query"),
     ("help", (), "内置", "显示本帮助", None),
     ("version", (), "内置", "显示版本号", None),
 )

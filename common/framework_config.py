@@ -119,6 +119,11 @@ _DEFAULTS: Dict[str, Any] = {
         "default_password": "",
         "default_database": "",
         "default_timeout": 7200,
+        # 口令密文方案（与 redis 段同源）：encrypted_password 优先于
+        # default_password；decrypt_stdin=true 时密文经 stdin 传给解密工具
+        "decrypt_tool": "/home/wasadmin/tools/DesEncryptOrDesDecrypt",
+        "encrypted_password": "",
+        "decrypt_stdin": False,
         "disallow_functions": [
             "url", "file", "remote", "remoteSecure", "cluster", "clusterAllReplicas"
         ],
@@ -210,6 +215,17 @@ _DEFAULTS: Dict[str, Any] = {
     },
     "sendsms": {
         "remote_cmd_prefix": ". ~/.profile; perl /projects/tools/execute/sendsms",
+    },
+    "ch_query": {
+        "timeout": 60,
+        "max_display_rows": 200,
+        # 0 = 不截断单元格（完整展示）；>0 按宽度截断
+        "max_cell_width": 0,
+        "default_limit": 200,
+        "max_range_hours": 24,
+        # 写进 SQL 的时间格式（strftime），默认与日志表时间列同形
+        "sql_time_format": "%Y-%m-%d %H:%M:%S",
+        "default_database": "",
     },
 
 }

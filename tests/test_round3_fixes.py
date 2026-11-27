@@ -18,6 +18,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -223,15 +224,66 @@ class ExitCodeTest(unittest.TestCase):
 
 
 class RedisCmdTest(unittest.TestCase):
-    """P2-⑤：口令不进 argv。"""
+    """rediscli 是交互式入口：命令必须喂给 stdin，且不带连接参数。"""
 
-    def test_uses_env(self):
-        from modules.tools.del_redis import _build_redis_cli_cmd, _masked_cmd
+    def test_feed_via_stdin_without_credentials(self):
+        from modules.tools.del_redis import _build_feed_line
 
-        cmd = _build_redis_cli_cmd("10.0.0.1", "s3cret", "DEL", "k", 6379, "cli")
-        self.assertIn("REDISCLI_AUTH=", cmd)
-        self.assertNotIn(" -a ", cmd)
-        self.assertNotIn("s3cret", _masked_cmd(cmd, "s3cret"))
+        line = _build_feed_line("rediscli", [], ["DEL", "HSH:SYSTEMPARAM:K"])
+        self.assertIn("printf '%s\\n'", line)
+        self.assertIn("DEL HSH:SYSTEMPARAM:K", line)
+        self.assertIn("bash -lc", line)
+        # 不再拼连接参数与口令
+        self.assertNotIn(" -a ", line)
+        self.assertNotIn(" -h ", line)
+        self.assertNotIn(" -p ", line)
+        self.assertNotIn("REDISCLI_AUTH", line)
+
+    def test_with_auth_uses_env(self):
+        from modules.tools.del_redis import _build_feed_line, _masked_cmd
+
+        line = _build_feed_line("rediscli", [], ["GET", "k"], "s3cret")
+        self.assertIn("REDISCLI_AUTH=", line)
+        self.assertNotIn(" -a ", line)
+        self.assertNotIn("s3cret", _masked_cmd(line, "s3cret"))
+        self.assertIn("****", _masked_cmd(line, "s3cret"))
+
+
+class RemoteExecCompatTest(unittest.TestCase):
+    """生产混装：旧版 ssh_utils 无 stdin_data 形参时不能直接崩。"""
+
+    def test_old_signature_degrades_to_heredoc(self):
+        from modules.tools import del_redis
+
+        seen = {}
+
+        def _old_remote(host, command, user=None, timeout=60):
+            seen.update(host=host, command=command, user=user)
+            return True, "PONG"
+
+        with mock.patch.object(del_redis, "run_remote_command", _old_remote):
+            ok, out = del_redis._remote_exec(
+                "10.0.0.2", "sh -s", user="wasadmin", timeout=30,
+                stdin_data="REDISCLI_AUTH='p' cli PING\n")
+        self.assertTrue(ok)
+        self.assertEqual(out, "PONG")
+        self.assertTrue(seen["command"].startswith("sh -s <<'__XHM_EOF__'"))
+        self.assertIn("REDISCLI_AUTH='p' cli PING", seen["command"])
+        self.assertTrue(seen["command"].rstrip().endswith("__XHM_EOF__"))
+
+    def test_new_signature_passes_stdin(self):
+        from modules.tools import del_redis
+
+        seen = {}
+
+        def _new_remote(host, command, user=None, timeout=60, stdin_data=None):
+            seen.update(command=command, stdin_data=stdin_data)
+            return True, "PONG"
+
+        with mock.patch.object(del_redis, "run_remote_command", _new_remote):
+            del_redis._remote_exec("10.0.0.2", "sh -s", stdin_data="X\n")
+        self.assertEqual(seen["command"], "sh -s")
+        self.assertEqual(seen["stdin_data"], "X\n")
 
 
 class LocalMd5Test(unittest.TestCase):

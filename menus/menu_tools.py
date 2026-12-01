@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import common.terminal_ui as tui
 import common.utils as utils
+from menus.menu_registry import get_param_collector, get_task_runner
 
 safe_print = utils.safe_print
 
@@ -164,22 +165,27 @@ def run_command(cmd: List[str], *, check: bool, cwd: Optional[str]) -> int:
 
 
 def build_cmd(task: Task, dyn_args: List[str]) -> List[str]:
-    """build cmd"""
-    if task.ttype == "python":
-        if not task.script:
-            raise ValueError("task.type=python 必须提供 script")
-        # OCR：只 expanduser 不 resolve——相对 script 会被子进程的 cwd
-        # （task.cwd）解析，解释器报 No such file or directory。启动前
-        # 解析成绝对路径。
-        script_path = str(Path(task.script).expanduser().resolve())
-        return [sys.executable, script_path, *task.fixed_args, *dyn_args]
+    """按 task.type 构建命令行（执行方式见 menu_registry 注册表）。"""
+    builder = get_task_runner(task.ttype)
+    return builder(task, dyn_args)
 
-    if task.ttype == "cmd":
-        if not task.cmd:
-            raise ValueError("task.type=cmd 必须提供 cmd(list)")
-        return list(task.cmd) + task.fixed_args + dyn_args
 
-    raise ValueError(f"未知 task.type：{task.ttype}")
+def _build_cmd_python(task: Task, dyn_args: List[str]) -> List[str]:
+    """task.type=python：用当前解释器跑脚本。"""
+    if not task.script:
+        raise ValueError("task.type=python 必须提供 script")
+    # OCR：只 expanduser 不 resolve——相对 script 会被子进程的 cwd
+    # （task.cwd）解析，解释器报 No such file or directory。启动前
+    # 解析成绝对路径。
+    script_path = str(Path(task.script).expanduser().resolve())
+    return [sys.executable, script_path, *task.fixed_args, *dyn_args]
+
+
+def _build_cmd_command(task: Task, dyn_args: List[str]) -> List[str]:
+    """task.type=cmd：直接执行配置的命令列表。"""
+    if not task.cmd:
+        raise ValueError("task.type=cmd 必须提供 cmd(list)")
+    return list(task.cmd) + task.fixed_args + dyn_args
 
 
 def _collect_int(p: Prompt, out: List[str]) -> bool:
@@ -216,30 +222,33 @@ def _collect_choice(p: Prompt, out: List[str]) -> bool:
     return True
 
 
+def _collect_str(p: Prompt, out: List[str]) -> bool:
+    """收集 str 类型参数。"""
+    v = ask_str(p.label, p.default, example=p.example, required=p.required)
+    # OCR 批次八：可选提示留空时 ask_str 返回 ""，原样追加会让下游
+    # 收到空参数而不是「未提供」，任务侧 default 兜底随之失效。
+    if v or p.required:
+        out.append(v)
+    return True
+
+
+def _collect_line(p: Prompt, out: List[str]) -> bool:
+    """收集 line 类型参数（整行按 shell 规则切分成多个参数）。"""
+    # OCR：line 分支此前写死 required=False，配置里 required: true
+    # 仍接受空答案且不产出参数——与其他分支口径一致化
+    line = ask_str(p.label, p.default, example=p.example, required=p.required)
+    if line.strip():
+        out.extend(shlex.split(line))
+    return True
+
+
 def collect_task_args(prompts: List[Prompt]) -> Optional[List[str]]:
-    """交互式收集 Task 所需的动态参数。"""
+    """交互式收集 Task 所需的动态参数（参数类型见 menu_registry 注册表）。"""
     out: List[str] = []
     for p in prompts:
-        if p.ptype == "str":
-            v = ask_str(p.label, p.default, example=p.example, required=p.required)
-            # OCR 批次八：可选提示留空时 ask_str 返回 ""，原样追加会让下游
-            # 收到空参数而不是「未提供」，任务侧 default 兜底随之失效。
-            if v or p.required:
-                out.append(v)
-        elif p.ptype == "int":
-            if not _collect_int(p, out):
-                return None
-        elif p.ptype == "choice":
-            if not _collect_choice(p, out):
-                return None
-        elif p.ptype == "line":
-            # OCR：line 分支此前写死 required=False，配置里 required: true
-            # 仍接受空答案且不产出参数——与其他分支口径一致化
-            line = ask_str(p.label, p.default, example=p.example, required=p.required)
-            if line.strip():
-                out.extend(shlex.split(line))
-        else:
-            raise ValueError(f"未知 prompt.type：{p.ptype}")
+        collector = get_param_collector(p.ptype)
+        if not collector(p, out):
+            return None
 
     return out
 

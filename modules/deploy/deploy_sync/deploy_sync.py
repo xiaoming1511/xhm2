@@ -109,9 +109,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="deploy-sync",
-        module_import="modules.deploy.deploy_sync.deploy_sync",
-        aliases=["sync"],  # OCR 批次二十八：对齐同级关键字参数缩进
-        help_text="文件同步分发",
-    )
+    register_module_entry("deploy-sync")

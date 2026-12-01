@@ -189,9 +189,78 @@ def resolve_inventory_file(base_dir: str) -> str:
     return os.path.join(base_dir, INVENTORY_FILE_NAMES[0])
 
 
+# ============ 清单格式注册表（扩展点） ============
+#
+# 一种格式 = 三个回调：``match``（能否处理该文件）、``read_sections``（分组/子组/
+# 地址映射）与 ``read_enabled``（主机 enabled 标记）。原先「是不是 YAML」的判断
+# 分散在 load_inventory_file / read_enabled_flags 两处、各自再 if/else 选实现，
+# 想加第三种格式（如 JSON 清单）就得同时改这两个函数。现在只要
+# register_inventory_format() 登记一次，两个入口都自动支持。
+#
+# 登记顺序即匹配优先级；``ini`` 作为兜底（match 恒真）排在最后。
+InventorySectionsReader = Callable[
+    [str], Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]]
+InventoryEnabledReader = Callable[[str], Dict[str, bool]]
+_FORMATS: Dict[str, Dict[str, Any]] = {}
+_DEFAULT_FORMAT = "ini"
+
+
+def register_inventory_format(name: str, *, match: Callable[[str], bool],
+                              read_sections: InventorySectionsReader,
+                              read_enabled: InventoryEnabledReader,
+                              replace: bool = False) -> None:
+    """登记一种清单格式。
+
+    Args:
+        name: 格式名（如 ``yaml`` / ``ini``），用于提示与自检
+        match: ``match(file_path) -> bool``，按登记顺序取第一个命中的格式
+        read_sections: 解析分组/子组/地址映射
+        read_enabled: 解析主机 enabled 标记
+        replace: 重名时是否覆盖（覆盖不会改变优先级顺序）
+
+    Raises:
+        ValueError: 参数非法或重名且 ``replace=False``
+    """
+    key = str(name or "").strip()
+    if not key or not callable(match) or not callable(read_sections) \
+            or not callable(read_enabled):
+        raise ValueError(
+            "register_inventory_format: 格式名、match、read_sections、read_enabled 都必须合法")
+    if key in _FORMATS and not replace:
+        raise ValueError(
+            "register_inventory_format: 格式 {} 已登记（如需覆盖请传 replace=True）".format(key))
+    _FORMATS[key] = {
+        "match": match,
+        "read_sections": read_sections,
+        "read_enabled": read_enabled,
+    }
+
+
+def available_inventory_formats() -> List[str]:
+    """返回已登记的清单格式名（按匹配优先级排序）。"""
+    return list(_FORMATS)
+
+
+def detect_inventory_format(file_path: str) -> str:
+    """返回该清单文件的格式名；未命中任何格式时回退默认格式。"""
+    for name, entry in _FORMATS.items():
+        try:
+            if entry["match"](file_path):
+                return name
+        except (TypeError, AttributeError):
+            # 畸形路径（None 等）按不匹配处理，继续尝试下一种格式
+            continue
+    return _DEFAULT_FORMAT
+
+
+def _format_entry(file_path: str) -> Dict[str, Any]:
+    """取该文件对应的格式登记项（含兜底默认格式）。"""
+    return _FORMATS[detect_inventory_format(file_path)]
+
+
 def _is_yaml_inventory(file_path: str) -> bool:
-    """按扩展名判断清单是否为 YAML 格式。"""
-    return file_path.lower().endswith((".yml", ".yaml"))
+    """按扩展名判断清单是否为 YAML 格式（兼容保留，内部走格式注册表）。"""
+    return detect_inventory_format(file_path) == "yaml"
 
 
 def _as_dict(value: Any) -> Dict[str, Any]:
@@ -316,26 +385,21 @@ def _enabled_flags_ini(file_path: str) -> Dict[str, bool]:
 
 
 def read_enabled_flags(file_path: str) -> Dict[str, bool]:
-    """读取主机 enabled 标记，自动适配 ini / yaml 两种清单格式。"""
+    """读取主机 enabled 标记，自动适配已登记的清单格式。"""
     if not file_path or not os.path.exists(file_path):
         return {}
-    if _is_yaml_inventory(file_path):
-        return _enabled_flags_yaml(file_path)
-    return _enabled_flags_ini(file_path)
+    return _format_entry(file_path)["read_enabled"](file_path)
 
 
 def load_inventory_file(
     file_path: str,
     warn: Optional[Callable[[str], None]] = None,
 ) -> Tuple[HostGroups, List[str], Dict[str, str]]:
-    """加载清单文件（自动识别 ini/yaml），返回分组/主机/地址映射。"""
+    """加载清单文件（按格式注册表自动识别），返回分组/主机/地址映射。"""
     if not os.path.exists(file_path):
         return {}, [], {}
     try:
-        if _is_yaml_inventory(file_path):
-            direct, children, addr_map = read_inventory_sections_yaml(file_path)
-        else:
-            direct, children, addr_map = read_inventory_sections(file_path)
+        direct, children, addr_map = _format_entry(file_path)["read_sections"](file_path)
         hosts_by_group = resolve_inventory_groups(direct, children, addr_map)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         # OCR 批次二十八：只把预期失败（文件 IO / range 展开 / YAML 语法）
@@ -363,3 +427,19 @@ def load_inventory_file(
 
 # 兼容旧名：历史脚本/crontab 可能仍按 load_hosts_ini_file 引用
 load_hosts_ini_file = load_inventory_file
+
+
+# ============ 内置格式登记（顺序即优先级） ============
+# yaml 先匹配（扩展名 .yml/.yaml）；ini 作为兜底恒真，必须最后登记。
+register_inventory_format(
+    "yaml",
+    match=lambda path: str(path or "").lower().endswith((".yml", ".yaml")),
+    read_sections=read_inventory_sections_yaml,
+    read_enabled=_enabled_flags_yaml,
+)
+register_inventory_format(
+    "ini",
+    match=lambda path: True,
+    read_sections=read_inventory_sections,
+    read_enabled=_enabled_flags_ini,
+)

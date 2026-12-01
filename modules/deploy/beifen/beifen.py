@@ -426,9 +426,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="deploy-beifen",
-        module_import="modules.deploy.beifen.beifen",
-    aliases=["beifen"],
-        help_text="JAR 包增量部署（MD5 校验）",
-    )
+    register_module_entry("deploy-beifen")

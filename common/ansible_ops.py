@@ -33,29 +33,77 @@ _BIN_KEYS = {
 }
 
 
-def _build_playbooks() -> Dict[str, str]:
-    """构造 Playbook 路径映射（模块初始化与配置刷新共用同一构造，避免漏改）。"""
-    # OCR 批次二十八：原 refresh_runtime_config 整体复制模块顶层的映射字面量，
-    # 新增 playbook 时容易漏改一处；提取为单一构造函数。
-    return {
-        "command": get_playbook_path("remote_command.yml"),
-        "config": get_playbook_path("remote_config.yml"),
-        "fetch": get_playbook_path("remote_copy.yml"),
-        "copy": get_playbook_path("remote_copy.yml"),
-        "clean": get_playbook_path("remote_clean.yml"),
-        "archive": get_playbook_path("remote_archive.yml"),
-    }
+# ============ Playbook 操作注册表（扩展点） ============
+#
+# 操作名 -> playbook 文件名。**新增一种远程操作时只在这里登记一行**
+# （或调用 register_playbook），不需要改本模块的调用链、也不需要改
+# xhm/remote_cmd.py —— 后者直接复用这里的登记表。
+#
+# 注：``fetch`` 与 ``copy`` 复用同一个 ``remote_copy.yml``，只是 extra_vars 不同，
+# 因此登记的是「操作名」而不是「playbook 名」。
+PLAYBOOK_FILES: Dict[str, str] = {
+    "command": "remote_command.yml",
+    "config": "remote_config.yml",
+    "fetch": "remote_copy.yml",
+    "copy": "remote_copy.yml",
+    "clean": "remote_clean.yml",
+    "archive": "remote_archive.yml",
+}
 
 
-# Playbook 路径映射
-_PLAYBOOKS = _build_playbooks()
+def register_playbook(op: str, filename: str, *, replace: bool = False) -> None:
+    """登记（或替换）一种远程操作对应的 playbook 文件名。
+
+    Args:
+        op: 操作名（``_run_playbook`` 的第一个参数）
+        filename: ``ansible/`` 下的 playbook 文件名，如 ``remote_command.yml``
+        replace: 已存在同名操作时是否覆盖
+
+    Raises:
+        ValueError: 操作名/文件名为空，或重名且 ``replace=False``
+    """
+    name = str(op or "").strip()
+    target = str(filename or "").strip()
+    if not name or not target:
+        raise ValueError("register_playbook: 操作名与文件名都不能为空")
+    if name in PLAYBOOK_FILES and not replace:
+        raise ValueError(
+            "register_playbook: 操作 {} 已登记为 {}（如需覆盖请传 replace=True）".format(
+                name, PLAYBOOK_FILES[name]))
+    PLAYBOOK_FILES[name] = target
+
+
+def available_playbook_ops() -> List[str]:
+    """返回已登记的远程操作名（排序后，便于提示与自检）。"""
+    return sorted(PLAYBOOK_FILES)
+
+
+def get_playbook_op_path(op: str) -> str:
+    """返回某个操作对应的 playbook 绝对路径。
+
+    **每次调用实时解析**（不缓存）：playbook 路径由仓库根派生，配置热加载
+    （``refresh_runtime_config``）后无需额外失效逻辑，也就不存在「缓存忘了刷
+    新导致读到旧项目 playbook」的可能。
+
+    Args:
+        op: 已登记的操作名
+
+    Returns:
+        绝对路径；操作未登记时返回空字符串
+    """
+    filename = PLAYBOOK_FILES.get(op)
+    if not filename:
+        return ""
+    return get_playbook_path(filename)
 
 
 def refresh_runtime_config() -> None:
-    """Refresh cached playbook paths after config reload."""
-    global _PLAYBOOKS
-    # OCR 批次二十八：删除只写不读的死状态 _PLAYBOOK_DIR，刷新复用 _build_playbooks()
-    _PLAYBOOKS = _build_playbooks()
+    """配置热加载钩子（保持向后兼容）。
+
+    历史实现缓存了 ``_PLAYBOOKS`` 字典，热加载后需要重建；现在
+    :func:`get_playbook_op_path` 每次实时解析，这里已无缓存可刷，
+    仅保留函数以兼容 ``common/framework_config.py`` 的统一刷新清单。
+    """
 
 
 def is_executable(name: str) -> bool:
@@ -266,12 +314,13 @@ def _run_playbook(playbook: str, extra_vars: Dict[str, Any],
     Returns:
         (退出码, stdout, stderr)
     """
-    pb_path = _PLAYBOOKS.get(playbook)
+    pb_path = get_playbook_op_path(playbook)
     if not pb_path or not os.path.exists(pb_path):
         # OCR 批次二十五：quiet=True（JSON 输出模式）时告警只进 stderr
         # 返回值，不再污染 stdout 导致调用方 JSON 解析失败
         if not quiet:
-            safe_print("[!] Playbook 不存在: {}".format(playbook))
+            safe_print("[!] Playbook 不存在: {}（已登记的操作: {}）".format(
+                playbook, ", ".join(available_playbook_ops())))
         return -1, "", "playbook not found: {}".format(playbook)
 
     cmd = _build_playbook_cmd(pb_path, extra_vars, check, diff, limit, quiet)
@@ -293,6 +342,36 @@ def _run_playbook(playbook: str, extra_vars: Dict[str, Any],
     return rc, out, err
 
 
+def run_playbook_checked(playbook: str, extra_vars: Dict[str, Any],
+                         *, check: bool = False, diff: bool = False,
+                         limit: Optional[str] = None,
+                         timeout: Optional[int] = None,
+                         quiet: bool = False) -> Tuple[bool, str]:
+    """执行 playbook 并返回 ``(是否成功, 输出)``，失败时用 stderr 兜底输出。
+
+    这是**所有对外操作函数共用的唯一出口**：退出码 → 布尔的转换、以及
+    「失败时 stdout 常为空（例如可执行文件不存在），把 stderr 带给调用方」
+    这条兜底规则原先在 6 个函数里各写一遍，容易漏改。
+
+    Args:
+        playbook: 已登记的操作名（见 :func:`register_playbook`）
+        extra_vars: extra vars 字典
+        check: ``--check``
+        diff: ``--diff``
+        limit: ``-l`` 主机限制
+        timeout: 超时秒数（缺省取配置）
+        quiet: 不打印告警（JSON 输出模式）
+
+    Returns:
+        (是否成功, 输出文本)
+    """
+    rc, out, err = _run_playbook(playbook, extra_vars, check=check, diff=diff,
+                                 limit=limit, timeout=timeout, quiet=quiet)
+    if rc != 0 and not out:
+        out = err
+    return rc == 0, out
+
+
 def run_command_on(target: str, cmd: str, workdir: str = "/",
                    quiet: bool = False) -> Tuple[bool, str]:
     """在远程主机执行命令。
@@ -303,16 +382,11 @@ def run_command_on(target: str, cmd: str, workdir: str = "/",
         workdir: 远程工作目录
         quiet: 不打印命令行（JSON 输出模式用）
     """
-    rc, out, err = _run_playbook("command", {
+    return run_playbook_checked("command", {
         "target": target,
         "cmd": cmd,
         "workdir": workdir,
     }, quiet=quiet)
-    # 失败时 stdout 常为空（例如可执行文件不存在），把 stderr 带给调用方，
-    # 否则上层只能看到「无输出」而无法定位。
-    if rc != 0 and not out:
-        out = err
-    return rc == 0, out
 
 
 def modify_config(target: str, config_path: str,
@@ -335,43 +409,31 @@ def modify_config(target: str, config_path: str,
     if regexp:
         extra_vars["config_regexp"] = regexp
 
-    rc, out, err = _run_playbook("config", extra_vars)
-    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底，调用方能定位原因
-    if rc != 0 and not out:
-        out = err
-    return rc == 0, out
+    return run_playbook_checked("config", extra_vars)
 
 
 def fetch_file(target: str, remote_path: str, local_dir: str) -> Tuple[bool, str]:
     """从远程主机拉取文件到本地控制机。"""
     os.makedirs(local_dir, exist_ok=True)
-    rc, out, err = _run_playbook("fetch", {
+    return run_playbook_checked("fetch", {
         "src_host": target,
         "src_path": remote_path,
         "dest": "local",
         "dest_path": local_dir,
     })
-    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
-    if rc != 0 and not out:
-        out = err
-    return rc == 0, out
 
 
 def transfer_file(src_host: str, src_path: str,
                   dest_host: str, dest_path: str,
                   cleanup: bool = True) -> Tuple[bool, str]:
     """在远程主机之间传输文件。"""
-    rc, out, err = _run_playbook("copy", {
+    return run_playbook_checked("copy", {
         "src_host": src_host,
         "src_path": src_path,
         "dest_host": dest_host,
         "dest_path": dest_path,
         "cleanup": "yes" if cleanup else "no",
     })
-    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
-    if rc != 0 and not out:
-        out = err
-    return rc == 0, out
 
 
 _LOG_KEYWORD = "log"
@@ -525,11 +587,7 @@ def clean_files(target: str,
         path, directory, pattern, older_than_days))
     # 评审 P2-④：此前从不传 confirm，playbook 的 pause 在自动化场景必然阻塞
     extra_vars["confirm"] = "true" if confirm else "false"
-    rc, out, err = _run_playbook("clean", extra_vars, limit=limit)
-    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
-    if rc != 0 and not out:
-        out = err
-    return rc == 0, out
+    return run_playbook_checked("clean", extra_vars, limit=limit)
 
 
 def archive_files(target: str, src: str, dest: str,
@@ -549,11 +607,7 @@ def archive_files(target: str, src: str, dest: str,
         extra_vars["transfer_to"] = transfer_to
         extra_vars["transfer_dest"] = transfer_dest
 
-    rc, out, err = _run_playbook("archive", extra_vars)
-    # OCR 批次二十五：失败且 stdout 为空时用 stderr 兜底
-    if rc != 0 and not out:
-        out = err
-    return rc == 0, out
+    return run_playbook_checked("archive", extra_vars)
 
 
 # Re-export from log_search for backward compatibility
@@ -561,3 +615,10 @@ from common.log_search import (  # noqa: E402,F401  再导出，勿删
     search_logs,
     search_logs_parallel,
 )
+
+# 配置热更新钩子登记（见 common/runtime_refresh.py）：reload_config() 只遍历
+# 登记表，不再由 framework_config 写死模块名——新增带快照的模块在自己的文件
+# 里加这一行即可，底层文件无需再改。
+from common.runtime_refresh import register_refresh_hook  # noqa: E402
+
+register_refresh_hook("common.ansible_ops", refresh_runtime_config)

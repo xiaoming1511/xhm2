@@ -16,7 +16,6 @@ import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from shutil import get_terminal_size
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import common.terminal_ui as tui
@@ -256,9 +255,8 @@ def run_query(request: QueryRequest, *, limit: Optional[int] = None,
 # ============================================================
 
 def _cell_width(text: str, width: int) -> str:
-    """按显示宽度截断并右侧补空格。"""
-    cell = tui.truncate_to_width(text, width)
-    return cell + " " * max(0, width - tui.display_width(cell))
+    """按显示宽度截断并右侧补空格（对齐逻辑复用 ``terminal_ui.pad_text``）。"""
+    return tui.pad_text(tui.truncate_to_width(text, width), width)
 
 
 def format_table(headers: Sequence[str], rows: Sequence[Sequence[str]],
@@ -332,8 +330,7 @@ def format_vertical(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> Li
         cells = list(row) + [""] * (column_count - len(row))
         lines.append("---- 第 {} 条 ----".format(index))
         for name, value in zip(names, cells):
-            pad = " " * max(0, name_width - tui.display_width(name))
-            lines.append("{} : {}".format(name + pad, value))
+            lines.append("{} : {}".format(tui.pad_text(name, name_width), value))
         lines.append("")
     return lines or ["(无数据)"]
 
@@ -370,8 +367,6 @@ def print_result(result: QueryResult, *, show_sql: bool = False,
     else:
         lines = format_table(result.headers, result.rows, cell_limit=cell_limit)
         # 表格比终端宽时不再截断内容，只提示可以换竖排看
-        widest = max((tui.display_width(line) for line in lines), default=0)
-        term_width = get_terminal_size(fallback=(120, 24)).columns
         for line in lines:
             safe_print(line)
 

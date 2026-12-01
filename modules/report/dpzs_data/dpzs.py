@@ -7,7 +7,7 @@ import glob
 import importlib
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from common.importer import import_sibling
 from common.utils import (
@@ -278,6 +278,69 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
     return file_v3
 
 
+# ============ 报表模式注册表（扩展点） ============
+#
+# 新增一种报表入口（输入解析 + 生成 + 推送的完整流程）时，写一个
+# ``handler(args, config_path)`` 并注册一次即可，main() 的分派不再需要改动：
+#
+#     from modules.report.dpzs_data.dpzs import register_report_mode
+#     register_report_mode("excel", excel_handler)
+#
+# handler 约定：第一个参数是 argparse.Namespace（--* 全部选项），第二个是
+# 定位后的配置文件路径；与 ``process_data_by_collect`` 签名一致。
+ReportModeHandler = Callable[[Any, str], None]
+
+_REPORT_MODES: Dict[str, ReportModeHandler] = {}
+
+
+def _handler_collect(args: Any, config_path: str) -> None:
+    """collect 模式适配器：延迟导入，常规报表路径不加载采集子系统。"""
+    from modules.report.dpzs_data.dpzs_collect import process_data_by_collect
+    process_data_by_collect(args, config_path)
+
+
+def register_report_mode(name: str, handler: ReportModeHandler,
+                         *, replace: bool = False) -> None:
+    """注册一种报表处理模式。
+
+    Args:
+        name: 模式名（cli 侧 ``--mode <name>`` 触发）
+        handler: ``(args, config_path) -> None`` 处理函数
+        replace: 已存在同名模式时是否覆盖
+
+    Raises:
+        ValueError/TypeError: 模式名已存在（未 replace）或 handler 不可调用
+    """
+    if not callable(handler):
+        raise TypeError("报表模式处理函数必须可调用: {!r}".format(handler))
+    key = str(name or "").strip().lower()
+    if not key:
+        raise ValueError("报表模式名不能为空")
+    if key in _REPORT_MODES and not replace:
+        raise ValueError("报表模式 {!r} 已注册（如需覆盖请传 replace=True）".format(key))
+    _REPORT_MODES[key] = handler
+
+
+def available_report_modes() -> List[str]:
+    """返回已注册的报表模式名（排序后）。"""
+    return sorted(_REPORT_MODES)
+
+
+def run_report_mode(name: str, args: Any, config_path: str) -> None:
+    """按模式名分派到对应处理函数；未知模式抛 XhmError。"""
+    handler = _REPORT_MODES.get(str(name or "").strip().lower())
+    if handler is None:
+        raise XhmError("未知报表模式 {!r}（可用: {}）".format(
+            name, ", ".join(available_report_modes())))
+    handler(args, config_path)
+
+
+# 内置三个模式：collect / csv / category（category 是缺省模式）
+register_report_mode("collect", _handler_collect)
+register_report_mode("csv", lambda args, cfg: process_data_by_csv(args.src_dir, cfg))
+register_report_mode("category", lambda args, cfg: process_data_by_category_summary(args.src_dir, cfg))
+
+
 def process_data_by_csv(src_dir: str, config_path: str) -> None:
     """扫描目录下所有 *.csv，直接提取字段生成指标文件"""
     csv_files = _scan_csv_files(src_dir)
@@ -399,6 +462,9 @@ def main():
     # --- 采集模式（collect）：逻辑在 dpzs_collect.py，与 v1/v2/v3 完全隔离 ---
     parser.add_argument("--collect", action="store_true", dest="collect_mode",
                         help="通用字段采集模式：执行采集配置文件里的任务")
+    parser.add_argument("--mode", default=None,
+                        help="报表模式名（可用: {}）；缺省按 --collect/--csv 自动选择，否则为 category".format(
+                            ", ".join(available_report_modes())))
     parser.add_argument("--collect-config", default=None,
                         help="采集任务配置文件（键=值；缺省取 framework.yaml dpzs.collect.config_ini，默认 collect.ini）")
     parser.add_argument("--profile", default=None,
@@ -426,14 +492,14 @@ def main():
     fmt.info("处理数据目录: {} -> 配置: {} [CSV模式: {}] [采集模式: {}]".format(
         args.src_dir, args.config, args.csv_mode, args.collect_mode))
 
-    if args.collect_mode:
-        # 延迟导入：常规报表路径不加载采集子系统
-        from modules.report.dpzs_data.dpzs_collect import process_data_by_collect
-        process_data_by_collect(args, args.config)
+    if args.mode:
+        run_report_mode(args.mode, args, args.config)
+    elif args.collect_mode:
+        run_report_mode("collect", args, args.config)
     elif args.csv_mode:
-        process_data_by_csv(args.src_dir, args.config)
+        run_report_mode("csv", args, args.config)
     else:
-        process_data_by_category_summary(args.src_dir, args.config)
+        run_report_mode("category", args, args.config)
 
     fmt.success("报表生成完成", data={"src_dir": args.src_dir, "config": args.config,
                                       "csv_mode": args.csv_mode, "collect_mode": args.collect_mode})
@@ -444,11 +510,7 @@ def main():
 if __name__ != "__main__":
     # 包模式（python -m xhm dpzs）：导入时自注册到 cli 路由
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="dpzs",
-        module_import="modules.report.dpzs_data.dpzs",
-        help_text="DPZS 数据报表生成与推送",
-    )
+    register_module_entry("dpzs")
 else:
     # 脚本模式（crontab：python3 dpzs.py [args]）保持不变
     main()

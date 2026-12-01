@@ -313,3 +313,10 @@ def shell_quote(s: str) -> str:
 def cmd_to_str(cmd: List[str]) -> str:
     """将命令列表转换为转义后的单行 Shell 字符串"""
     return " ".join(shell_quote(x) for x in cmd)
+
+# 配置热更新钩子登记（见 common/runtime_refresh.py）：reload_config() 只遍历
+# 登记表，不再由 framework_config 写死模块名——新增带快照的模块在自己的文件
+# 里加这一行即可，底层文件无需再改。
+from common.runtime_refresh import register_refresh_hook  # noqa: E402
+
+register_refresh_hook("common.ssh_utils", refresh_runtime_config)

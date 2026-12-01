@@ -477,9 +477,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="deploy-ansible",
-        module_import="modules.deploy.run_ansible.run_ansible",
-    aliases=["ansible"],
-        help_text="Ansible JAR 管理",
-    )
+    register_module_entry("deploy-ansible")

@@ -14,12 +14,10 @@
 
     if __name__ != "__main__":
         from common.entrypoint import register_module_entry
-        register_module_entry(
-            command="monitor",
-            aliases=["mon"],
-            help_text="进程监控",
-            module_import="modules.monitor.process_monitor.monitor",
-        )
+        register_module_entry("monitor")
+
+命令名/别名/说明/模块路径都来自 :mod:`common.command_catalog`（唯一来源），
+模块这里只写命令名，不再重复抄别名和说明。
 """
 
 import importlib
@@ -77,20 +75,40 @@ def _make_entry(module_import: str) -> Callable[[List[str]], Any]:
 
 
 def register_module_entry(command: str,
-                          module_import: str,
+                          module_import: Optional[str] = None,
                           aliases: Optional[List[str]] = None,
-                          help_text: str = "") -> Callable:
+                          help_text: Optional[str] = None) -> Callable:
     """注册业务模块到 cli.py 路由（模块 import 时调用）。
+
+    参数缺省时从 :mod:`common.command_catalog` 取——命令名/别名/说明/模块
+    路径只维护那一份，模块底部写 ``register_module_entry("alert")`` 即可，
+    不必再把别名和说明抄一遍（两处不一致会导致 help 显示与路由各认一套）。
 
     Args:
         command: 命令名（如 "monitor"）
-        module_import: 该模块的完整导入路径（如 "modules.monitor.process_monitor.monitor"）
-        aliases: 别名列表
-        help_text: 帮助文本
+        module_import: 该模块的完整导入路径；``None`` 时按命令目录解析
+        aliases: 别名列表；``None`` 时按命令目录解析（传 ``[]`` 表示显式无别名）
+        help_text: 帮助文本；``None`` 时按命令目录解析
 
     Returns:
         register_command 装饰结果（便于链式使用）
+
+    Raises:
+        ValueError: 命令目录未登记该命令且未显式给出 ``module_import``
     """
+    from common.command_catalog import get_command_spec
+
+    spec = get_command_spec(command)
+    if module_import is None:
+        if spec is None or not spec.module:
+            raise ValueError(
+                "命令 {!r} 未在 common.command_catalog 登记模块路径，"
+                "请先登记或显式传入 module_import".format(command))
+        module_import = spec.module
+    if aliases is None:
+        aliases = list(spec.aliases) if spec is not None else []
+    if help_text is None:
+        help_text = spec.help_text if spec is not None else ""
     return _register_command(
         command, aliases=aliases or [], help_text=help_text,
     )(_make_entry(module_import))

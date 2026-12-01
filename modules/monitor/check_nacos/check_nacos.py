@@ -446,9 +446,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="check-nacos",
-        module_import="modules.monitor.check_nacos.check_nacos",
-    aliases=["nacos"],
-        help_text="Nacos 巡检",
-    )
+    register_module_entry("check-nacos")

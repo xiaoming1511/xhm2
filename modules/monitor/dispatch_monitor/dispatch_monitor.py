@@ -194,8 +194,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="dispatch",
-        module_import="modules.monitor.dispatch_monitor.dispatch_monitor",
-        help_text="并发监控调度",
-    )
+    register_module_entry("dispatch")

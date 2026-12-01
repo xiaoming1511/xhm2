@@ -18,7 +18,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from common.clickhouse_client import build_ch_cmd  # noqa: E402
+from common.clickhouse_client import build_ch_cmd
 
 
 def _config(default_host, default_database="nginx_logs"):

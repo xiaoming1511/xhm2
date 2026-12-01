@@ -57,7 +57,8 @@
 import configparser
 import datetime
 import os
-from typing import Any, Dict, List, Optional, Tuple
+import warnings
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from common.exceptions import ValidationError
 from common.importer import import_sibling
@@ -76,7 +77,63 @@ locate_config = _common.locate_config
 # 默认采集源文件：相对仓库根，避免写死 /projects/xhm 导致切项目后读错目录
 _COLLECT_DEFAULT_FILE = "modules/monitor/ato_monitor/ato.txt"
 _COLLECT_DEFAULT_INI = "collect.ini"
-_COLLECT_VALUE_TYPES = ("int", "float2", "raw")
+# ============ 采集字段类型注册表（扩展点） ============
+#
+# 字段规格 ``"<列序号>:<指标名>:<类型>"`` 里的类型由下表解析；新增一种
+# 采集格式/值变换（如 ``percent``、``duration_ms``）只需注册一次：
+#
+#     register_collect_value_type("duration_ms", lambda raw: str(parse_duration(raw)))
+#
+# 未注册的类型在 _parse_field_spec 里回退 ``raw``（不格式化、宽容输出），
+# 保证新配置在旧版本代码上不会崩溃。
+CollectValueFormatter = Callable[[str], str]
+
+
+def _fmt_int(raw: str) -> str:
+    """int：值无法直接解析为整数时，退化为 float 取整（历史行为）。"""
+    try:
+        return str(int(raw))
+    except ValueError:
+        return str(int(float(raw)))
+
+
+def _fmt_float2(raw: str) -> str:
+    """float2：保留 2 位小数。"""
+    return "{:.2f}".format(float(raw))
+
+
+_COLLECT_VALUE_TYPES: Dict[str, CollectValueFormatter] = {
+    "int": _fmt_int,
+    "float2": _fmt_float2,
+    "raw": lambda raw: raw,
+}
+
+
+def register_collect_value_type(name: str, formatter: CollectValueFormatter,
+                                *, replace: bool = False) -> None:
+    """注册一种采集字段值格式（fields 规格里的类型）。
+
+    Args:
+        name: 类型名（小写；fields 规格第三段触发）
+        formatter: ``str -> str`` 值格式化函数（如 ``"99.5" -> "99.50"``）
+        replace: 已存在同名类型时是否覆盖
+
+    Raises:
+        ValueError/TypeError: 类型名已存在（未 replace）或 formatter 不可调用
+    """
+    if not callable(formatter):
+        raise TypeError("采集字段格式化函数必须可调用: {!r}".format(formatter))
+    key = str(name or "").strip().lower()
+    if not key:
+        raise ValueError("采集字段类型名不能为空")
+    if key in _COLLECT_VALUE_TYPES and not replace:
+        raise ValueError("采集字段类型 {!r} 已注册（如需覆盖请传 replace=True）".format(key))
+    _COLLECT_VALUE_TYPES[key] = formatter
+
+
+def available_collect_value_types() -> List[str]:
+    """返回已注册的采集字段类型名（排序后）。"""
+    return sorted(_COLLECT_VALUE_TYPES)
 _COLLECT_RESERVED_SECTIONS = ("collect", "default")
 _COLLECT_FILENAME_DEFAULT = "{host}_{ip}_{ts}.tok"
 # 采集源文件编码探测顺序：utf-8-sig 先行，自动剥掉 Windows 常见的 UTF-8 BOM
@@ -106,26 +163,29 @@ def _parse_field_spec(spec: Any) -> Optional[Tuple[int, str, str]]:
         return None
     vtype = parts[2].lower() if len(parts) >= 3 and parts[2] else "int"
     if vtype not in _COLLECT_VALUE_TYPES:
-        vtype = "int"
+        # 未注册类型回退 raw（不格式化、宽容输出），并提示一次，避免静默丢格式
+        warnings.warn("未注册的采集字段类型 {!r} 已回退为 raw（可注册的: {}）".format(
+            vtype, ", ".join(available_collect_value_types())), stacklevel=2)
+        vtype = "raw"
     return index, parts[1], vtype
 
 
 def _format_field_value(raw: str, vtype: str) -> str:
-    """按类型格式化采集字段的值。
+    """按类型格式化采集字段的值（查 ``_COLLECT_VALUE_TYPES`` 注册表）。
 
     - ``raw`` 不校验，原样返回；
-    - ``int`` / ``float2`` 值无法解析为数值时抛 ``ValueError``；
-      是否因此报错由调用方按 ``strict_value`` 决定（宽容模式回退原值）。
+    - 已注册类型（如 ``int`` / ``float2``）按对应格式化函数输出，
+      值无法解析为数值时抛 ``ValueError``；是否因此报错由调用方按
+      ``strict_value`` 决定（宽容模式回退原值）；
+    - 未注册类型按 ``raw`` 宽容处理（新配置在旧版代码上不崩溃）。
     """
     value = _strip_quotes(str(raw or "").strip())
-    if vtype == "raw":
+    formatter = _COLLECT_VALUE_TYPES.get(vtype)
+    if formatter is None:
+        e = f"未注册的采集字段类型 {vtype!r}，按 raw 原样输出"
+        warnings.warn(e, stacklevel=2)
         return value
-    if vtype == "float2":
-        return "{:.2f}".format(float(value))
-    try:
-        return str(int(value))
-    except ValueError:
-        return str(int(float(value)))
+    return formatter(value)
 
 
 def _parse_field_time(raw: str) -> Optional[str]:

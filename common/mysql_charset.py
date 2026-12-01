@@ -18,6 +18,21 @@ from common.utils import safe_print
 _charset_cache: Dict[Tuple[str, str], str] = {}
 _charset_cache_lock = threading.Lock()
 
+# MySQL 字符集名 → Python codec 名。同时充当「支持的字符集白名单」：
+# 探测结果与映射表共用同一份数据，新增字符集只改这里一处。
+# 注意：MySQL 字符集名与 Python codec 名不同（utf8mb4/utf8mb3 → utf-8），
+# 不能直接拿去 encode()；映射后只用于本地编解码，传 mysql 命令行仍用原始名。
+_MYSQL_CHARSET_CODECS: Dict[str, str] = {
+    "utf8mb4": "utf-8",
+    "utf8mb3": "utf-8",
+    "utf8": "utf-8",
+    "gbk": "gbk",
+    "gb18030": "gb18030",
+    "latin1": "latin-1",
+    "ascii": "ascii",
+    "binary": "latin-1",
+}
+
 
 def _get_task_charset(task: Dict[str, Any]) -> str:
     """获取任务字符集，优先级：task.charset 显式指定 > 自动探测 > 配置默认值。
@@ -60,18 +75,7 @@ def _mysql_charset_to_codec(charset: str) -> str:
     直接用于 str.encode() 会触发 LookupError: unknown encoding。
     映射后用于 encode/decode，传 mysql 命令行时仍使用原始 MySQL 名。
     """
-    # OCR 批次二十五：映射表提升为模块常量，避免每次调用重建 dict
-    mapping = {
-        "utf8mb4": "utf-8",
-        "utf8mb3": "utf-8",
-        "utf8": "utf-8",
-        "gbk": "gbk",
-        "gb18030": "gb18030",
-        "latin1": "latin-1",
-        "ascii": "ascii",
-        "binary": "latin-1",
-    }
-    codec = mapping.get(charset.lower())
+    codec = _MYSQL_CHARSET_CODECS.get(charset.lower())
     if codec is None:
         # OCR 批次二十五：未知字符集静默回退 utf-8 会用错误 codec 解码，
         # 输出乱码且无任何信号（typo 如 sjis/big5/utf16 都会走到这）
@@ -131,10 +135,8 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
                 ": " if stderr_hint else "", stderr_hint))
             return default_charset, False
         charset_name = stdout_bytes.decode("ascii", errors="ignore").strip().lower()
-        if charset_name and charset_name in (
-            "utf8mb4", "utf8", "gbk", "gb18030", "latin1",
-            "utf8mb3", "ascii", "binary",
-        ):
+        # 白名单复用映射表的键（新增字符集只改 _MYSQL_CHARSET_CODECS 一处）
+        if charset_name and charset_name in _MYSQL_CHARSET_CODECS:
             return ("utf8" if charset_name == "utf8mb3" else charset_name), True
     except subprocess.TimeoutExpired:
         _terminate_process_tree(proc)

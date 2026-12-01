@@ -38,6 +38,9 @@ bin/ansible-bin/
 # 日志与临时文件
 *.log
 *.tmp
+# 本地排查探针（.tmp_xxx.py / .tmp_out.txt）：评审时随手写的一次性脚本，
+# 常被 pytest 按 *_test.py 规则误收集，且容易连着运行输出一起入库
+.tmp_*
 .DS_Store
 # 测试临时目录（tempfile 泄漏产物；合法测试目录均带 xhm_test_ 前缀且自动清理）
 # OCR 批次二十八：原 tmp*/ 与 xhm_lock_*/ 未锚定，会隐藏仓库任意层级下

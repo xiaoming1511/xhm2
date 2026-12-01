@@ -132,6 +132,22 @@ def parallel_batch_execute(
     return results, errors
 
 
+def _rsync_cmd(src: str, dest: str) -> List[str]:
+    """构造 rsync 命令（拉取与推送共用，统一沿用 ControlMaster 复用连接）。
+
+    ``src``/``dest`` 里带主机的一侧由调用方自行拼好并 ``shlex.quote``——
+    两端语义不同（远端路径 vs 本地临时目录），这里只固定公共选项。
+
+    Args:
+        src: rsync 源（本地路径或 ``host:path``）
+        dest: rsync 目标（本地路径或 ``user@host:path``）
+
+    Returns:
+        可直接交给 ``run_command`` 的 argv
+    """
+    return ["rsync", "-avz", "-e", build_rsync_ssh_e_option(), src, dest]
+
+
 def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> bool:
     """从中转源 rsync 拉取到临时目录。
 
@@ -143,8 +159,8 @@ def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> boo
     Returns:
         是否拉取成功
     """
-    pull_cmd = ["rsync", "-avz", "-e", build_rsync_ssh_e_option(),
-                "{}:{}".format(remote_src_host, shlex.quote(src_path)), tmp_base]
+    pull_cmd = _rsync_cmd(
+        "{}:{}".format(remote_src_host, shlex.quote(src_path)), tmp_base)
     ok, _, err = run_command(pull_cmd, timeout=_get_rsync_timeout())
     if not ok:
         _debug("  [-] 拉取失败: {}".format(err))
@@ -288,10 +304,9 @@ def _sync_one(ip: str, local_src: str, dest_path: str, bak_suffix: str,
     if not ok:
         return ip, "备份失败: {}".format(err or "未知错误")
 
-    rsync_cmd = [
-        "rsync", "-avz", "-e", build_rsync_ssh_e_option(),
-        local_src, "{}@{}:{}".format(DEFAULT_USER, ip, shlex.quote(dest_path)),
-    ]
+    rsync_cmd = _rsync_cmd(
+        local_src,
+        "{}@{}:{}".format(DEFAULT_USER, ip, shlex.quote(dest_path)))
     ok, _, err = _run_with_cleanup(rsync_cmd, timeout)
     if not ok:
         return ip, "rsync 失败: {}".format(err or "未知错误")

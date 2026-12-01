@@ -59,6 +59,54 @@ def display_width(text: str) -> int:
     return width
 
 
+def pad_text(text: str, width: int) -> str:
+    """按显示宽度右补空格（中文/emoji 按实际占位对齐）。
+
+    Args:
+        text: 原始文本
+        width: 目标显示宽度（已足够宽时不截断）
+
+    Returns:
+        补齐后的文本
+    """
+    return str(text) + " " * max(0, width - display_width(str(text)))
+
+
+def print_table(rows, headers, empty_text: str = "(无数据)") -> None:
+    """打印 ASCII 表格（按显示宽度对齐，支持中文/ANSI 颜色）。
+
+    统一各业务的表格输出，避免每个模块各写一套对齐逻辑（宽字符算错位）。
+
+    Args:
+        rows: 二维行数据，缺列自动补空
+        headers: 表头
+        empty_text: 无数据时的占位文案
+    """
+    cols = len(headers)
+    widths = [display_width(str(h)) for h in headers]
+    for row in rows:
+        for i in range(cols):
+            cell = str(row[i]) if i < len(row) else ""
+            widths[i] = max(widths[i], display_width(cell))
+
+    line = "+-" + "-+-".join("-" * w for w in widths) + "-+"
+    _safe_print(line)
+    _safe_print("| " + " | ".join(pad_text(str(headers[i]), widths[i])
+                                 for i in range(cols)) + " |")
+    _safe_print(line)
+
+    if not rows:
+        _safe_print("| " + pad_text(empty_text, sum(widths) + (3 * (cols - 1))) + " |")
+        _safe_print(line)
+        return
+
+    for row in rows:
+        row = list(row) + [""] * (cols - len(row))
+        _safe_print("| " + " | ".join(pad_text(str(row[i]), widths[i])
+                                     for i in range(cols)) + " |")
+    _safe_print(line)
+
+
 def truncate_to_width(text: str, max_w: int, ellipsis: str = "...") -> str:
     """truncate to width"""
     if max_w <= 0:

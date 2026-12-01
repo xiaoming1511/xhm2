@@ -31,7 +31,6 @@ _EXCLUDED_FILE_NAMES = {
 
 
 _ANNOTATION_CORE_FILES = {
-    "__main__.py",
     "common/ansible_ops.py",
     "common/audit.py",
     "common/clickhouse_client.py",
@@ -42,10 +41,8 @@ _ANNOTATION_CORE_FILES = {
     "common/output.py",
     "common/parallel_utils.py",
     "common/path_validator.py",
+    "common/secret_tool.py",
     "common/ssh_utils.py",
-    "jiekou/tongji.py",
-    "luopan/luopan.py",
-    "luopan/monitor_luopan.py",
     "menus/hshyj/hshyj.py",
     "menus/menu_tools.py",
     "modules/alert/sendsms/alert.py",
@@ -62,9 +59,38 @@ _ANNOTATION_CORE_FILES = {
     "modules/sql/sql_dml/dml_safety.py",
     "modules/tools/del_redis.py",
     "modules/tools/manage_service.py",
-    "tools/deploy_xhm.py",
-    "tools/update_xhm.py",
+    "xhm/__main__.py",
+    "xhm/remote_cmd.py",
 }
+
+#: 仓库根（用于把白名单路径解析成真实文件，判断名单是否还可信）
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def annotation_core_files(repo_root: Optional[str] = None) -> List[str]:
+    """返回白名单中**当前真实存在**的文件（相对仓库根，排序）。
+
+    白名单是手写的，模块改名/删除后会留下失效条目。以前这种失效是「静默
+    不匹配」，规则看起来在生效、实际漏检；这里显式过滤，并让
+    :func:`stale_annotation_core_files` 把失效条目报出来。
+
+    Args:
+        repo_root: 仓库根，默认本模块所在的仓库
+
+    Returns:
+        存在的白名单文件相对路径列表
+    """
+    root = repo_root or _REPO_ROOT
+    return sorted(rel for rel in _ANNOTATION_CORE_FILES
+                  if os.path.isfile(os.path.join(root, rel)))
+
+
+def stale_annotation_core_files(repo_root: Optional[str] = None) -> List[str]:
+    """返回白名单里已不存在于仓库中的条目（应当删除或改名）。"""
+    root = repo_root or _REPO_ROOT
+    return sorted(rel for rel in _ANNOTATION_CORE_FILES
+                  if not os.path.isfile(os.path.join(root, rel)))
+
 
 # 函数节点（普通函数 + 异步函数）
 # OCR：isinstance 第二参必须是类元组——typing.Union 别名在
@@ -363,16 +389,18 @@ class CodeQualityChecker:
     def check_missing_annotations(self, path: Optional[str] = None) -> List[QualityIssue]:
         """检查核心模块白名单内的类型注解缺口（评审 P1-15）。
 
-        只对 _ANNOTATION_CORE_FILES 内文件生效；规则：顶层/嵌套函数缺少返回注解，
+        只对 _ANNOTATION_CORE_FILES 内**存在**的文件生效（失效条目见
+        :func:`stale_annotation_core_files`）；规则：顶层/嵌套函数缺少返回注解，
         或任一参数（self/cls 除外）缺少注解。
 
         Returns:
             问题列表
         """
         issues: List[QualityIssue] = []
+        core_files = set(annotation_core_files())
         for filepath in self._iter_python_files(path):
             rel = self._relpath(filepath)
-            if rel not in _ANNOTATION_CORE_FILES:
+            if rel not in core_files:
                 continue
             tree = self._parse_file(filepath)
             if tree is None:

@@ -16,9 +16,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from common.exceptions import XhmError  # noqa: E402
-from menus.ch_query import ch_runner, ch_templates  # noqa: E402
-from menus.ch_query.ch_commands import (  # noqa: E402
+from common.exceptions import XhmError
+from menus.ch_query import ch_runner, ch_templates
+from menus.ch_query.ch_commands import (
     RECENT_MINUTES,
     VARIANTS,
     parse_command,
@@ -255,12 +255,13 @@ class OutputParseTest(unittest.TestCase):
     """TabSeparatedWithNames 输出解析与表格渲染。"""
 
     def _write(self, content):
-        handle = tempfile.NamedTemporaryFile(
-            "w", suffix=".tsv", delete=False, encoding="utf-8", newline="")
-        handle.write(content)
-        handle.close()
-        self.addCleanup(os.remove, handle.name)
-        return handle.name
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".tsv", delete=False, encoding="utf-8",
+                newline="") as handle:
+            handle.write(content)
+            name = handle.name
+        self.addCleanup(os.remove, name)
+        return name
 
     def test_parse_header_and_rows(self):
         path = self._write("iface\ttotal\n/a\t10\n/b\t20\n")

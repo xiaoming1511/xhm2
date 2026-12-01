@@ -15,7 +15,7 @@ import configparser
 import datetime
 import os
 import socket
-from typing import Dict
+from typing import Callable, Dict, List
 
 from common.push import LocalCopyChannel, PushManager, ScpChannel
 from common.utils import read_text_auto, safe_print
@@ -163,29 +163,105 @@ def build_push_manager(config) -> PushManager:
     return PushManager(channels)
 
 
+# ============================================================
+# 推送路由登记表（新增报表文件类型不必改本文件的推送逻辑）
+# ============================================================
+
+#: 一条推送路由：拿到管理器与文件路径，自行决定推哪个渠道
+PushRoute = Callable[[PushManager, str], None]
+
+#: 兜底路由的键（未单独登记的扩展名都走它）
+DEFAULT_PUSH_ROUTE_KEY = "*"
+
+#: 扩展名（含点、小写）或 ``*`` → 路由
+_PUSH_ROUTES: Dict[str, PushRoute] = {}
+
+
+def _normalize_ext(ext: str) -> str:
+    """把 ``tok`` / ``.TOK`` / ``*`` 统一成路由键。"""
+    text = str(ext or "").strip().lower()
+    if not text or text == DEFAULT_PUSH_ROUTE_KEY:
+        return DEFAULT_PUSH_ROUTE_KEY
+    return text if text.startswith(".") else "." + text
+
+
+def _route_single_channel(channel: str, label: str) -> PushRoute:
+    """生成「只推某个渠道，渠道未配置则告警跳过」的路由。"""
+
+    def route(mgr: PushManager, path: str) -> None:
+        if mgr.get_channel(channel):
+            mgr.push_to(channel, path)
+        else:
+            safe_print("[!] 警告: 未配置 {} 渠道，跳过 {} 推送: {}".format(
+                channel, label, path))
+
+    return route
+
+
+def _route_all_channels(mgr: PushManager, path: str) -> None:
+    """兜底路由：推送所有已配置渠道。"""
+    mgr.push_all(path)
+
+
+def register_push_route(ext: str, route: PushRoute, *, replace: bool = False) -> PushRoute:
+    """登记一个扩展名的推送路由。
+
+    Args:
+        ext: 扩展名，``".json"`` / ``"json"`` / ``"*"``（``*`` = 兜底路由）
+        route: ``route(manager, path)``，自己决定推哪个渠道
+        replace: 已有同名登记时是否覆盖（默认报错）
+
+    Raises:
+        ValueError: 扩展名为空、路由不可调用或重复登记
+        TypeError: ``route`` 不是可调用对象
+    """
+    key = _normalize_ext(ext)
+    if not callable(route):
+        raise TypeError("推送路由必须可调用，收到 {!r}".format(route))
+    if key in _PUSH_ROUTES and not replace:
+        raise ValueError("推送路由 {!r} 已登记，如需覆盖请传 replace=True".format(key))
+    _PUSH_ROUTES[key] = route
+    return route
+
+
+def get_push_route(ext: str) -> PushRoute:
+    """取扩展名对应的路由；未登记则回退兜底路由（未登记兜底则为「推所有渠道」）。"""
+    key = _normalize_ext(ext)
+    return _PUSH_ROUTES.get(key) or _PUSH_ROUTES.get(
+        DEFAULT_PUSH_ROUTE_KEY, _route_all_channels)
+
+
+def available_push_routes() -> List[str]:
+    """已登记的推送路由键（``*`` 排在最前）。"""
+    return sorted(_PUSH_ROUTES, key=lambda k: (k != DEFAULT_PUSH_ROUTE_KEY, k))
+
+
+def route_report_file(mgr: PushManager, path: str) -> None:
+    """按扩展名选出路由并推送单个文件。"""
+    if not path:
+        return
+    ext = os.path.splitext(path)[1]
+    get_push_route(ext)(mgr, path)
+
+
 def push_report_files(mgr: PushManager, files) -> None:
     """推送生成的报表文件。
 
-    分发规则：
+    分发规则来自推送路由登记表（见 ``register_push_route``），默认：
+
       .tok 文件 → 仅推送到本地渠道（local）
       .txt 文件 → 仅推送到远程渠道（scp）
       其他类型  → 推送所有渠道
+
+    新增一种报表文件要单独指定渠道时，在模块内
+    ``register_push_route(".json", 自定义路由)`` 即可，本函数不用改。
     """
     if not files:
         return
     for path in files:
-        if not path:
-            continue
-        ext = os.path.splitext(path)[1].lower()
-        if ext == ".tok":
-            if mgr.get_channel("local"):
-                mgr.push_to("local", path)
-            else:
-                safe_print("[!] 警告: 未配置 local 渠道，跳过 tok 推送: " + path)
-        elif ext == ".txt":
-            if mgr.get_channel("scp"):
-                mgr.push_to("scp", path)
-            else:
-                safe_print("[!] 警告: 未配置 scp 渠道，跳过 txt 推送: " + path)
-        else:
-            mgr.push_all(path)
+        route_report_file(mgr, path)
+
+
+register_push_route(".tok", _route_single_channel("local", "tok"))
+register_push_route(".txt", _route_single_channel("scp", "txt"))
+register_push_route(DEFAULT_PUSH_ROUTE_KEY, _route_all_channels)

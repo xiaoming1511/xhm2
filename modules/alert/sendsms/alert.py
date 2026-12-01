@@ -12,7 +12,7 @@ import shutil
 import sys
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from common.config_path import resolve_config_path
 from common.text import decode_bytes, open_file_with_encoding, read_text_auto
@@ -323,22 +323,104 @@ def _parse_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Dict
 
     OCR 批次八：合法 JSON 但不是对象（数组/数字/字符串/null）时不能直接
     当 dict 用——``data_context["raw_line"]`` 会 TypeError 一路冒出解析链路。
+
+    行格式由 ``rule.format`` 决定（注册表分派）：
+      - 未配置/``auto``：兼容旧行为 —— 先试 JSON，失败按字段位置切分；
+      - 其余值（``json``/``delim``/``tok``/自定义注册名）：查行格式注册表，
+        查不到时 safe_print 告警并按 ``auto`` 兜底，保证老配置零影响。
     """
-    parsed = None
+    fmt = rule.get("format", "auto")
+    parser = _LINE_FORMATS.get(fmt) if fmt not in (None, "auto") else None
+    if parser is None:
+        if fmt not in (None, "auto"):
+            safe_print("[!] 未知的行格式 '{}'（可用: {}），按 auto 解析".format(
+                fmt, ", ".join(available_line_formats())))
+        parsed = _parse_json_or_delim(line, config, rule)
+    else:
+        parsed = parser(line, config, rule)
+    if not isinstance(parsed, dict):
+        parsed = {"value": parsed}
+    parsed["raw_line"] = line
+    return parsed
+
+
+def _parse_json_or_delim(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Any:
+    """auto 兜底解析：先试 JSON，非对象/失败按 fields 位置切分。
+
+    返回值可能是 dict / 标量 / 数组，由调用方统一收口为 dict。
+    """
     try:
         parsed = json.loads(line)
     except Exception:
         parsed = None
     if isinstance(parsed, dict):
-        data_context: Dict[str, Any] = parsed
-    elif parsed is None:
+        return parsed
+    if parsed is None:
         fields = config.get("fields", [])
         sep = rule.get("separator", "|")
-        data_context = dict(zip(fields, line.split(sep)))
+        return dict(zip(fields, line.split(sep)))
+    return parsed
+
+
+LineFormatParser = Callable[[str, Dict[str, Any], Dict[str, Any]], Any]
+
+
+def register_line_format(name: str, parser: LineFormatParser, *, replace: bool = False) -> None:
+    """注册一个行格式解析器（扩展点）。
+
+    ``parser(line, config, rule)`` 返回 dict 直接作为 data_context；
+    返回非 dict（标量/数组）时统一包装为 ``{"value": ...}``。
+
+    Args:
+        name: 格式名，对应规则里的 ``rule.format``。
+        parser: 解析函数，签名见上。
+        replace: True 允许覆盖已注册的同名格式；默认重名抛 ValueError。
+
+    Raises:
+        ValueError: 格式名已存在且未指定 replace=True。
+    """
+    if name in _LINE_FORMATS and not replace:
+        raise ValueError("行格式 {!r} 已注册（如需覆盖请传 replace=True）".format(name))
+    if not callable(parser):
+        raise TypeError("行格式解析器必须是可调用对象: {!r}".format(parser))
+    _LINE_FORMATS[name] = parser
+
+
+def available_line_formats() -> List[str]:
+    """返回已注册的行格式名列表（自动解析除外）。"""
+    return sorted(_LINE_FORMATS)
+
+
+def _parse_tok_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Dict[str, Any]:
+    """tok 行格式：``<前缀><key>|<指标名>|<值>|<时间戳>``。
+
+    典型来源为 dpzs 采集输出。值字段取第 3 段（可被 float_fields 转型），
+    key 段与指标名作为身份字段（``data_context["key"]``/``data_context["name"]``），
+    供 ``_alert_identity`` 与模板引用。字段不足 4 段时按可用段数回退。
+    """
+    parts = line.split(rule.get("separator", "|"))
+    data: Dict[str, Any] = {}
+    if len(parts) >= 4:
+        data["key"] = parts[0]
+        data["name"] = parts[1]
+        data["value"] = parts[2]
+        data["event_time"] = parts[3]
+    elif len(parts) == 3:
+        data["key"] = parts[0]
+        data["name"] = parts[1]
+        data["value"] = parts[2]
     else:
-        data_context = {"value": parsed}
-    data_context["raw_line"] = line
-    return data_context
+        data["value"] = line
+    return data
+
+
+# 行格式注册表（默认内置两种）+ 向后兼容的 auto 解析
+_LINE_FORMATS: Dict[str, LineFormatParser] = {
+    "json": _parse_json_or_delim,
+    "delim": lambda line, config, rule: dict(
+        zip(config.get("fields", []), line.split(rule.get("separator", "|")))),
+    "tok": _parse_tok_line,
+}
 
 
 _TIMESTAMP_FORMATS = ["%Y-%m-%d %H:%M:%S", "%Y%m%d%H%M%S", "%Y%m%d%H%M"]
@@ -699,8 +781,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="alert",
-        module_import="modules.alert.sendsms.alert",
-        help_text="告警触发",
-    )
+    register_module_entry("alert")

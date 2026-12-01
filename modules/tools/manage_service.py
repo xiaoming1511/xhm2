@@ -326,9 +326,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="service",
-        module_import="modules.tools.manage_service",
-    aliases=["svc"],
-        help_text="统一服务管理（Nacos/Nginx/Redis）",
-    )
+    register_module_entry("service")

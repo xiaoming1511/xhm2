@@ -582,3 +582,10 @@ def parse_ips(ip_input: str) -> List[str]:
 
 # 兼容旧名：common/utils.py 等历史引用仍可用 _load_hosts_ini
 _load_hosts_ini = _load_inventory
+
+# 配置热更新钩子登记（见 common/runtime_refresh.py）：reload_config() 只遍历
+# 登记表，不再由 framework_config 写死模块名——新增带快照的模块在自己的文件
+# 里加这一行即可，底层文件无需再改。
+from common.runtime_refresh import register_refresh_hook  # noqa: E402
+
+register_refresh_hook("common.inventory_utils", refresh_runtime_config)

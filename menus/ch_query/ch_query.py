@@ -292,9 +292,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="menu-ch",
-        module_import="menus.ch_query.ch_query",
-        aliases=["chq"],
-        help_text="常用 ClickHouse 查询菜单",
-    )
+    register_module_entry("menu-ch")

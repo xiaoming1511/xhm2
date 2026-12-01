@@ -237,9 +237,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="menu-hshyj",
-        module_import="menus.hshyj.hshyj",
-    aliases=["hshyj"],
-        help_text="应急参数管理菜单",
-    )
+    register_module_entry("menu-hshyj")

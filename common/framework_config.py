@@ -15,6 +15,7 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
 from common.exceptions import ConfigParseError
+from common.runtime_refresh import refresh_runtime_snapshots
 
 # 配置文件路径：xhm/framework.yaml
 _CONFIG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -229,6 +230,15 @@ _DEFAULTS: Dict[str, Any] = {
     },
 
 }
+
+
+def default_section_names() -> List[str]:
+    """返回默认值表里登记的全部顶层配置节名（排序）。
+
+    [EXTENSION] 新增业务配置节只需在 ``_DEFAULTS`` 加一段：配置校验器的
+    可选节白名单、文档生成等下游都从这里派生，不用再逐处补名单。
+    """
+    return sorted(_DEFAULTS)
 
 
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
@@ -616,38 +626,17 @@ def get_encodings() -> Sequence[str]:
     )
 
 
-def _refresh_module_snapshots() -> None:
-    """刷新各模块 import 时快照的默认值（评审 P2-*）。
-
-    ssh_utils / log_search / ansible_ops / inventory_utils 在模块导入时对
-    默认 SSH 用户等配置做了快照，reload_config 后若不刷新则热更新不生效。
-    此处统一调度各模块的 refresh_runtime_config。
-    """
-    import importlib
-    for module_name in ("common.ssh_utils", "common.log_search",
-                        "common.ansible_ops"):
-        try:
-            module = importlib.import_module(module_name)
-            refresh = getattr(module, "refresh_runtime_config", None)
-            if callable(refresh):
-                refresh()
-        except Exception as exc:
-            print("[!] 刷新配置快照失败 {}: {}".format(module_name, exc), file=sys.stderr)
-    try:
-        from common.inventory_utils import refresh_runtime_config
-        refresh_runtime_config()
-    except Exception as exc:
-        print("[!] 刷新清单配置快照失败: {}".format(exc), file=sys.stderr)
-
-
 def reload_config() -> None:
     """强制重新加载配置（用于测试或配置热更新）。
 
     模块级 config 常量已收敛为惰性读取（common.settings / common.config），
-    访问时实时读取最新配置；ssh/ansible/日志搜索侧 import 时快照由
-    _refresh_module_snapshots 统一刷新（评审 P2-*）。
+    访问时实时读取最新配置；其余在 import 时把配置快照成常量的模块，各自在
+    自己的文件里向 :mod:`common.runtime_refresh` 登记刷新钩子，这里统一回调。
+
+    这样本模块不再 ``import`` 具体工具模块（依赖方向不再倒置），新增带快照
+    的模块也无需回来改这个文件。
     """
     global _cache
     _cache = None
     load_config()
-    _refresh_module_snapshots()
+    refresh_runtime_snapshots()

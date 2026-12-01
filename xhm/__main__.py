@@ -9,65 +9,34 @@
 2. **自注册兼容**：业务模块被导入时自行调用 ``register_module_entry``，本入口
    随后从 ``common.cli`` 注册表取 handler，参数经 sys.argv 透传，行为与
    ``python3 modules/xxx.py`` 脚本模式完全一致。
-3. **内置命令**：help / version / config / env / services / code_quality / remote / search
+3. **内置命令**：help / version / config / env / services / code_quality / impact / remote / search
    由本文件直接实现，不依赖业务模块。
 
 脚本模式（crontab）不受影响：直接 ``python3 模块路径.py`` 时本文件不参与。
 """
 from __future__ import annotations
 
-import contextlib
 import importlib
 import json
-import os
 import sys
-import unicodedata
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from common.cli import get_command
+from common.command_catalog import (
+    all_command_names,
+    commands_in_group,
+    get_command_spec,
+    group_order,
+    iter_commands,
+)
 
 # 命令规格：(命令, 别名, 分组, 说明, 模块导入路径 | None=内置)
-_SPEC: Tuple[Tuple[str, Sequence[str], str, str, Optional[str]], ...] = (
-    ("monitor", (), "监控", "进程监控（jar/nginx/redis/nacos）",
-     "modules.monitor.process_monitor.monitor"),
-    ("check-nacos", ("nacos",), "监控", "Nacos 实例/配置一致性巡检",
-     "modules.monitor.check_nacos.check_nacos"),
-    ("check-nginx", ("nginx",), "监控", "Nginx 进程与端口存活检测",
-     "modules.monitor.check_nginx.check_nginx"),
-    ("check-files", ("filecheck",), "监控", "文件存在性监控（配置驱动）",
-     "modules.monitor.file_check_monitor.check_files"),
-    ("dispatch", (), "监控", "并发监控调度分发",
-     "modules.monitor.dispatch_monitor.dispatch_monitor"),
-    ("sql-execute", ("sql",), "数据", "SQL / ClickHouse 批量执行导出",
-     "modules.sql.execute_sql.execute_sql"),
-    ("sql-query", ("query",), "数据", "业务参数开关查询/修改",
-     "modules.sql.queryAndUpdate_sql"),
-    ("dpzs", (), "数据", "DPZS 数据报表（v1/v2/v3/collect）",
-     "modules.report.dpzs_data.dpzs"),
-    ("deploy-beifen", ("beifen",), "部署", "JAR 包增量部署（MD5 校验）",
-     "modules.deploy.beifen.beifen"),
-    ("deploy-sync", ("sync",), "部署", "多主机并行 rsync 分发",
-     "modules.deploy.deploy_sync.deploy_sync"),
-    ("deploy-ansible", ("ansible",), "部署", "Ansible JAR 服务管理",
-     "modules.deploy.run_ansible.run_ansible"),
-    ("alert", (), "告警", "监控结果扫描与短信告警",
-     "modules.alert.sendsms.alert"),
-    ("service", ("svc",), "工具", "统一服务管理（Nacos/Nginx/Redis）",
-     "modules.tools.manage_service"),
-    ("remote", (), "工具", "远程操作（cmd/cfg/copy/fetch/clean/archive）", None),
-    ("search", (), "工具", "跨主机日志关键字检索", None),
-    ("config", (), "工具", "查看/校验框架配置（--validate）", None),
-    ("env", ("doctor",), "工具", "运行环境自检（ansible/清单/locale）", None),
-    ("services", (), "工具", "列出监控服务类型", None),
-    ("code_quality", (), "工具", "仓库代码质量静态检查", None),
-    ("menu-hshyj", ("hshyj",), "菜单", "应急参数管理菜单",
-     "menus.hshyj.hshyj"),
-    ("menu-hshsz", ("hshsz",), "菜单", "应用上载菜单",
-     "menus.hshsz.hshsz"),
-    ("menu-ch", ("chq",), "菜单", "常用 ClickHouse 查询（nycx / nyshowerror）",
-     "menus.ch_query.ch_query"),
-    ("help", (), "内置", "显示本帮助", None),
-    ("version", (), "内置", "显示版本号", None),
+# 唯一来源是 common.command_catalog：加命令只改那里 + 模块底部一行自注册，
+# 本文件不再维护第二份表（原先别名/说明在 __main__ 与各模块里各写一遍，
+# 两处不一致时 help 显示一个名字、路由认另一个名字）。
+_SPEC: Tuple[Tuple[str, Sequence[str], str, str, Optional[str]], ...] = tuple(
+    (item.name, item.aliases, item.group, item.help_text, item.module)
+    for item in iter_commands()
 )
 
 # 命令名 -> 规格；别名 -> 正式命令名
@@ -78,19 +47,14 @@ _ALIASES: Dict[str, str] = {
     alias: item[0] for item in _SPEC for alias in item[1]
 }
 
-_GROUP_ORDER = ("监控", "数据", "部署", "告警", "工具", "菜单", "内置")
-
-def _display_width(text: str) -> int:
-    """按终端显示宽度计算字符串长度（中文/全角记 2 列）。"""
-    width = 0
-    for char in text:
-        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
-    return width
+_GROUP_ORDER = group_order()
 
 
 def _pad(text: str, width: int) -> str:
-    """右侧补空格到指定显示宽度。"""
-    return text + " " * max(0, width - _display_width(text))
+    """右侧补空格到指定显示宽度（实现见 ``common.terminal_ui.pad_text``）。"""
+    from common.terminal_ui import pad_text
+
+    return pad_text(text, width)
 
 
 def _version() -> str:
@@ -109,51 +73,98 @@ def _align_stdio_encoding() -> None:
     ``common`` 包初始化时也会做一次同样的对齐，但那只在 ``common`` 被导入时生效；
     入口层再设一遍的好处是：即使 ``common/__init__.py`` 是旧版本（没有该逻辑），
     或者未来有子命令在导入 ``common`` 之前就产生输出，CLI 仍按 GBK 输出。
-    重设是幂等的，不会影响已对齐的流。需要 UTF-8 时用
-    ``XHM_PYTHONIO_ENCODING=utf-8`` 覆盖。
+    重设是幂等的。实现唯一来源是 :func:`common.text.align_stdio_encoding`。
     """
-    encoding = (os.environ.get("XHM_PYTHONIO_ENCODING") or "gbk").strip()
-    if not encoding or encoding.lower().replace("_", "-") in ("utf-8", "utf8"):
-        return
-    for stream in (sys.stdout, sys.stderr):
-        # 评审：LookupError（未知编码名，如 XHM_PYTHONIO_ENCODING=gb2312x）
-        # 不在抑制列表里，无效 codec 会在启动时直接抛 traceback——违背本
-        # 函数 best-effort 的定位。
-        with contextlib.suppress(AttributeError, ValueError, LookupError, OSError):
-            stream.reconfigure(encoding=encoding, errors="replace")
+    from common.text import align_stdio_encoding
+
+    align_stdio_encoding()
 
 
 def _cmd_help(argv: Sequence[str]) -> int:
-    """打印分组命令表。"""
+    """打印分组命令表。
+
+    支持三个查询开关（供补全脚本与自检使用，都不需要导入业务模块以外的
+    额外状态）：
+
+    - ``--commands``：输出全部补全候选（命令名+别名，空格分隔），
+      ``completions/xhm.bash`` 现取，避免第三份静态命令表过期；
+    - ``--check``：校验「命令目录 vs 模块自注册」是否一致；
+    - ``<命令名>``：打印单条命令详情。
+    """
+    if argv and str(argv[0]) in ("--commands", "--names"):
+        print(" ".join(all_command_names()))
+        return 0
+    if argv and str(argv[0]) == "--check":
+        return _check_catalog()
+
     if argv and not str(argv[0]).startswith("-"):
-        target = _ALIASES.get(argv[0], argv[0])
-        item = _BY_NAME.get(target)
-        if item is None:
+        spec = get_command_spec(argv[0])
+        if spec is None:
             sys.stderr.write("[!] 未知命令: {}\n".format(argv[0]))
             return 2
-        print("{} — {}".format(item[0], item[3]))
-        if item[1]:
-            print("别名: {}".format(", ".join(item[1])))
-        if item[4]:
-            print("模块: {}".format(item[4]))
-        print("\n详细参数请执行: xhm {} --help".format(item[0]))
+        print("{} — {}".format(spec.name, spec.help_text))
+        if spec.aliases:
+            print("别名: {}".format(", ".join(spec.aliases)))
+        if spec.module:
+            print("模块: {}".format(spec.module))
+        print("\n详细参数请执行: xhm {} --help".format(spec.name))
         return 0
 
     print("xhm 自动化运维框架 {}".format(_version()))
     print("用法: xhm <command> [args...]\n")
 
     for group in _GROUP_ORDER:
-        rows = [item for item in _SPEC if item[2] == group]
+        rows = commands_in_group(group)
         if not rows:
             continue
         print(group)
-        for name, aliases, _, help_text, _module in rows:
-            label = name if not aliases else "{}, {}".format(name, aliases[0])
-            print("  {} {}".format(_pad(label, 30), help_text))
+        for spec in rows:
+            label = spec.name if not spec.aliases else "{}, {}".format(
+                spec.name, spec.aliases[0])
+            print("  {} {}".format(_pad(label, 30), spec.help_text))
         print()
 
     print("提示: `xhm <command> --help` 查看单个命令的完整参数。")
     print("      脚本模式等价于 `python3 <模块路径>.py <args>`，参数完全一致。")
+    return 0
+
+
+def _check_catalog(argv: Sequence[str] = ()) -> int:
+    """校验命令目录与业务模块自注册是否一致。
+
+    命令名/别名/说明现在只在 :mod:`common.command_catalog` 维护，但模块仍要
+    自己 ``register_module_entry(...)``——漏调用时 ``xhm help`` 里能看到命令、
+    执行却报「模块未注册」。这个自检把这类静默漂移变成一条可见的失败。
+    """
+    from common.cli import list_commands, resolve_command
+
+    problems: List[str] = []
+    for spec in iter_commands():
+        if not spec.module:
+            continue
+        try:
+            importlib.import_module(spec.module)
+        except ImportError as exc:
+            problems.append("模块导入失败: {} ({})".format(spec.module, exc))
+            continue
+        if get_command(spec.name) is None:
+            problems.append("命令未自注册: {}（模块 {} 缺少 "
+                            "register_module_entry）".format(spec.name, spec.module))
+        for alias in spec.aliases:
+            if resolve_command(alias) != spec.name:
+                problems.append("别名路由不一致: {} -> {}（应为 {}）".format(
+                    alias, resolve_command(alias), spec.name))
+
+    known = {spec.name for spec in iter_commands()}
+    for name in list_commands():
+        if name not in known:
+            problems.append("命令未登记到 command_catalog: {}".format(name))
+
+    if problems:
+        for line in problems:
+            sys.stderr.write("[!] {}\n".format(line))
+        return 1
+    print("[OK] 命令目录与模块自注册一致（{} 个命令）".format(len(known)))
     return 0
 
 
@@ -336,6 +347,13 @@ def _cmd_search(argv: Sequence[str]) -> int:
     return 0 if all(ok for ok, _ in results.values()) else 1
 
 
+def _cmd_impact(argv: Sequence[str]) -> int:
+    """列出某个底层符号的全部调用点（实现见 xhm/impact.py）。"""
+    from xhm.impact import run
+
+    return run(list(argv))
+
+
 def _cmd_remote(argv: Sequence[str]) -> int:
     """远程操作（实现见 xhm/remote_cmd.py）。"""
     from xhm.remote_cmd import run
@@ -350,6 +368,7 @@ _BUILTINS: Dict[str, Callable[[Sequence[str]], int]] = {
     "config": _cmd_config,
     "env": _cmd_env,
     "code_quality": _cmd_code_quality,
+    "impact": _cmd_impact,
     "search": _cmd_search,
     "remote": _cmd_remote,
 }

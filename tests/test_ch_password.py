@@ -17,12 +17,12 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from common.clickhouse_client import (  # noqa: E402
+from common.clickhouse_client import (
     _DECRYPT_CACHE,
     decrypt_secret,
     resolve_task_password,
 )
-from common.exceptions import XhmError  # noqa: E402
+from common.exceptions import XhmError
 
 CIPHER = "U2FsdGVkX1+FakeCipherText=="
 PLAIN = "s3cr3t-P@ss"

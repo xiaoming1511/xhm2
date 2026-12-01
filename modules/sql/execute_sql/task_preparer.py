@@ -25,6 +25,9 @@ from common.importer import import_sibling, lazy_module  # noqa: E402  (sys.path
 from common.path_validator import validate_path_whitelist  # noqa: E402  (sys.path 就绪后再导入)
 from common.utils import ensure_dir, safe_print, write_text  # noqa: E402  (sys.path 就绪后再导入)
 
+# 任务类型注册表：新增 type 只需登记，_validate_task/_prepare_task 都不用改
+from modules.sql.execute_sql.task_types import get_task_type  # noqa: E402  (sys.path 就绪后再导入)
+
 # ================================================
 # 动态导入模块（统一处理脚本模式和包模式，评审 P2-8 样板收敛）
 # ================================================
@@ -86,7 +89,8 @@ def _validate_task(index: int, task: Dict[str, Any]) -> bool:
     task_type = task.get("type", "select")
     required_keys = ["output_path"]
     missing_keys = [key for key in required_keys if key not in task]
-    if task_type != "dump" and "sql" not in task and "sqls" not in task:
+    # 「要不要 sql/sqls」由任务类型声明（requires_sql），不再写死 != "dump"
+    if get_task_type(task_type).requires_sql and "sql" not in task and "sqls" not in task:
         missing_keys.append("sql|sqls")
     output_path = task.get("output_path")
     if "output_path" in task and not (isinstance(output_path, str) and output_path.strip()):
@@ -351,7 +355,7 @@ def _finish_select_prepare(final_sql: str, final_output_path: str,
 
 
 def _prepare_dump(index: int, task: Dict[str, Any], time_params: Dict[str, str],
-                  label: str) -> Optional[Dict[str, Any]]:
+                  label: str, auto_hint: bool = False) -> Optional[Dict[str, Any]]:
     """准备 dump 任务：校验表名、输出路径。"""
     _, final_output_path = _render_task_values(index, task, time_params)
     # OCR 批次二十七：tables 先规范化并强制校验为字符串数组——裸字符串
@@ -389,7 +393,7 @@ def _prepare_dump(index: int, task: Dict[str, Any], time_params: Dict[str, str],
 
 
 def _prepare_clickhouse(index: int, task: Dict[str, Any], time_params: Dict[str, str],
-                        label: str) -> Optional[Dict[str, Any]]:
+                        label: str, auto_hint: bool = False) -> Optional[Dict[str, Any]]:
     """准备 ClickHouse 任务：校验、渲染、安全检查。
 
     ClickHouse 使用 UTF-8 编码，无需 charset 探测；不注入 MySQL hint。
@@ -435,7 +439,7 @@ def _prepare_clickhouse(index: int, task: Dict[str, Any], time_params: Dict[str,
 
 def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
                   auto_hint: bool) -> Optional[Dict[str, Any]]:
-    """准备任务：校验、渲染、注入 hint、安全检查。
+    """准备任务：校验后按任务类型分派（类型表见 task_types 注册表）。
 
     Returns:
         准备好的任务信息 dict，或 None（校验失败），或 {"skipped": True, ...}（禁用）。
@@ -446,12 +450,14 @@ def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
     if not _validate_task(index, task):
         return None
 
-    task_type = task.get("type", "select")
-    if task_type == "dump":
-        return _prepare_dump(index, task, time_params, label)
-    if task_type == "clickhouse":
-        return _prepare_clickhouse(index, task, time_params, label)
+    # 新增任务类型只需登记 prepare 回调，这里不用再加 if 分支
+    spec = get_task_type(task.get("type"))
+    return spec.prepare(index, task, time_params, label, auto_hint)
 
+
+def _prepare_select(index: int, task: Dict[str, Any], time_params: Dict[str, str],
+                    label: str, auto_hint: bool = False) -> Optional[Dict[str, Any]]:
+    """默认类型（MySQL 查询导出，sql/sqls）的准备逻辑。"""
     statements = _render_sql_statements(index, task, time_params)
     final_output_path = _render_output_path(index, task, time_params)
     separator = task.get("separator", "|")

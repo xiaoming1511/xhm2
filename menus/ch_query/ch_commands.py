@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from common.framework_config import get as get_config
 from common.utils import ValidationError
@@ -89,6 +89,8 @@ class Variant:
     summary: str                   # 一行说明
     template: str                  # SQL 模板文件名（menus/ch_query/sql/ 下）
     params: Tuple[str, ...]        # 模板必须提供的参数（limit 单独由执行层注入）
+    #: 非空表示「最近 N 分钟」类查询，摘要里按「最近 N 分钟」描述（不用写死 vid）
+    recent_minutes: Optional[int] = None
 
 
 VARIANTS: Tuple[Variant, ...] = (
@@ -99,6 +101,7 @@ VARIANTS: Tuple[Variant, ...] = (
         summary="查询近五分钟库表数据",
         template="nycx_5min.sql",
         params=("start_time", "end_time"),
+        recent_minutes=RECENT_MINUTES,
     ),
     Variant(
         vid="nycx_range",
@@ -145,9 +148,9 @@ class QueryRequest:
         """生成人读摘要（用于执行前后展示）。"""
         start = self.params.get("start_time", "-")
         end = self.params.get("end_time", "-")
-        if self.vid == "nycx_5min":
+        if self.variant.recent_minutes:
             return "{}（最近 {} 分钟：{} ~ {}）".format(
-                self.variant.usage, RECENT_MINUTES, start, end)
+                self.variant.usage, self.variant.recent_minutes, start, end)
         return "{} {}（{} ~ {}）".format(
             self.command, self.params.get("interface", "-"), start, end)
 
@@ -357,8 +360,56 @@ def parse_command(argv: Sequence[str],
 
     name = tokens[0].lower()
     rest = tokens[1:]
-    if name == "nycx":
-        return _parse_nycx(rest, now)
-    if name == "nyshowerror":
-        return _parse_nyshowerror(rest, now)
-    raise ValidationError("未知命令：{}。\n{}".format(name, usage_text()))
+    parser = get_command_parser(name)
+    if parser is None:
+        raise ValidationError("未知命令：{}。\n{}".format(name, usage_text()))
+    return parser(rest, now)
+
+
+# ============================================================
+# 命令解析器登记表（新增查询命令不必改 parse_command）
+# ============================================================
+
+#: 一个命令名的解析器：``(除命令名外的 token, now) -> QueryRequest``
+CommandParser = Callable[[Sequence[str], Optional[datetime]], QueryRequest]
+
+#: 命令名（小写）→ 解析器
+_COMMAND_PARSERS: Dict[str, CommandParser] = {}
+
+
+def register_command_parser(name: str, parser: CommandParser, *,
+                            replace: bool = False) -> CommandParser:
+    """登记一个命令名的解析器。
+
+    Args:
+        name: 命令名（大小写不敏感，内部统一小写）
+        parser: ``parser(rest, now)``，负责校验参数并返回 QueryRequest
+        replace: 已有同名登记时是否覆盖（默认报错）
+
+    Raises:
+        ValueError: 命令名为空或重复登记
+        TypeError: ``parser`` 不是可调用对象
+    """
+    key = str(name or "").strip().lower()
+    if not key:
+        raise ValueError("命令名不能为空")
+    if not callable(parser):
+        raise TypeError("命令解析器必须可调用，收到 {!r}".format(parser))
+    if key in _COMMAND_PARSERS and not replace:
+        raise ValueError("命令 {!r} 已登记解析器，如需覆盖请传 replace=True".format(key))
+    _COMMAND_PARSERS[key] = parser
+    return parser
+
+
+def get_command_parser(name: str) -> Optional[CommandParser]:
+    """取命令名对应的解析器；未登记返回 None（由调用方决定报错文案）。"""
+    return _COMMAND_PARSERS.get(str(name or "").strip().lower())
+
+
+def available_commands() -> List[str]:
+    """已登记的查询命令名（排好序，供帮助/补全使用）。"""
+    return sorted(_COMMAND_PARSERS)
+
+
+register_command_parser("nycx", _parse_nycx)
+register_command_parser("nyshowerror", _parse_nyshowerror)

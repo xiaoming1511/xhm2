@@ -1,32 +1,49 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""业务参数查询/修改：基于 MCI_SA_SYSTEMPARAM 表。"""
+"""业务参数查询/修改：基于 MCI_SA_SYSTEMPARAM 表（生产入口）。
 
-import re
+校验、拼 SQL、解析输出、命令流编排统一复用 :mod:`modules.sql.param_core`
+（与演练副本 ``modules/sql/yuan/queryAndUpdate_sql.py`` 共用同一份内核）；
+本文件只保留**生产入口专属**的两件事：
+
+1. 连接方式：``mysql --login-path=<name>``（口令由 ``~/.mylogin.cnf`` 提供）；
+2. 渲染风格：ASCII 表格（复用 ``common.terminal_ui.print_table``）。
+
+需要改表名/分隔符 → 改 ``modules/sql/config.py``（framework.yaml 的
+``query_and_update`` 节），不必动本文件。
+"""
+
+import os
 import sys
-from typing import List, Tuple
 
-from common.terminal_ui import display_width
-from common.utils import MySQLQueryError, ValidationError, run_command, safe_main, safe_print
+from common.terminal_ui import print_table
+from common.utils import MySQLQueryError, run_command, safe_main, safe_print
+from modules.sql import param_core
+
+# 兼容旧引用（历史代码/测试按模块内私有名取用）
+_PARAMVALUE_MAX_LEN = param_core.PARAMVALUE_MAX_LEN
+validate_paramname = param_core.validate_paramname
+validate_paramvalue = param_core.validate_paramvalue
+normalize_paramvalue = param_core.normalize_paramvalue
+sql_quote = param_core.sql_quote
+sanitize_col = param_core.sanitize_col
 
 
 def usage() -> None:
-    """usage"""
-    safe_print("用法:")
-    safe_print("  python3 temp.py query  <PARAMNAME>")
-    safe_print("  python3 temp.py update <PARAMNAME> <PARAMVALUE>")
-    safe_print("示例:")
-    safe_print("  python3 temp.py q PHOTO_OUTOCHECK_SWITCH")
-    safe_print("  python3 temp.py u PHOTO_OUTOCHECK_SWITCH 2")
+    """打印用法（入口名取真实脚本名，避免提示里出现不存在的文件名）。"""
+    prog = os.path.basename(sys.argv[0]) or "queryAndUpdate_sql.py"
+    for line in param_core.build_usage(prog, json_flag=True):
+        safe_print(line)
 
 
 def run_mysql(sql: str) -> str:
-    """run mysql
+    """执行 SQL 并返回标准输出。
 
     不使用 ``--force``：出错必须让 mysql 以非 0 退出，否则 UPDATE 失败会被
     后续 SELECT 掩盖成「执行成功」（评审 P1-1）。
     """
     from modules.sql.config import LOGIN_PATH
+
     cmd = [
         "mysql",
         "--login-path={}".format(LOGIN_PATH),
@@ -41,204 +58,45 @@ def run_mysql(sql: str) -> str:
     return str(out)
 
 
-def sql_quote(s: str) -> str:
-    r"""sql quote
-
-    反斜杠必须先于单引号转义：MySQL 默认把 ``\`` 当作转义符，
-    只翻倍单引号时 ``\'`` 会吃掉收尾引号，令字面量越界（SQL 注入）。
-    """
-    return "'" + str(s).replace("\\", "\\\\").replace("'", "''") + "'"
-
-
-# 值校验（评审 P1-1）：出现以下字符直接拒绝，不依赖服务端 sql_mode
-#   \  —— MySQL 默认转义符，是字面量越界的入口
-#   '  " —— 字面量边界 / 标识符边界
-#   ;  —— 多语句分隔符
-#   --  #  /*  */ —— 注释起始符
-_PARAMVALUE_FORBIDDEN = ("\\", "'", '"', ";", "--", "#", "/*", "*/")
-_PARAMVALUE_MAX_LEN = 200
-
-
-def validate_paramname(paramname: str) -> None:
-    """validate paramname"""
-    # OCR：^...$ 的 $ 会匹配结尾换行前的位置，"users\n" 能通过白名单、
-    # 换行被写进 SQL 字面量。re.fullmatch 严格锚定整个字符串。
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", paramname):
-        raise ValidationError("无效的 PARAMNAME: {}".format(paramname))
-
-
-def validate_paramvalue(value: str) -> None:
-    """校验 PARAMVALUE，拦截可突破字符串字面量的字符。
-
-    Raises:
-        ValidationError: 超长、含控制字符或含危险字符
-    """
-    if len(value) > _PARAMVALUE_MAX_LEN:
-        raise ValidationError(
-            "PARAMVALUE 超长（{} > {}）".format(len(value), _PARAMVALUE_MAX_LEN))
-    for ch in value:
-        if ord(ch) < 0x20 or ord(ch) == 0x7F:
-            raise ValidationError("PARAMVALUE 含控制字符，已拒绝")
-    for token in _PARAMVALUE_FORBIDDEN:
-        if token in value:
-            raise ValidationError(
-                "PARAMVALUE 含非法字符 '{}'，已拒绝（如确需写入请联系 DBA）".format(token))
-
-
-def normalize_paramvalue(value: str) -> Tuple[str, str]:
-    """normalize paramvalue"""
-    value = value.strip()
-    if not value:
-        raise ValidationError("PARAMVALUE 不能为空")
-    # 三种类型统一先过基础校验（长度/控制字符/危险字符），
-    # 避免 NUM/CODE 的正则命中导致长度限制被绕过
-    validate_paramvalue(value)
-    if re.match(r"^\d+(?:\|\d+)*$", value):
-        return value, "NUM"
-    if re.match(r"^[A-Za-z0-9]+(?:\|[A-Za-z0-9]+)*$", value):
-        # OCR 批次八：不做静默大写化——PARAMVALUE 是用户输入的值，
-        # 主机名/路径/混合大小写 ID 是大小写敏感的，悄悄改写后写进库里
-        # 的就是另一个值。确需大写的码值由业务方自行输入大写形式。
-        return value, "CODE"
-    return value, "STR"
-
-
-def _sanitize_col(col_expr: str, sep_literal: str) -> str:
-    """把输出列中出现的分隔符替换成空格，防止数据本身含 SEP 时列错位。
-
-    OCR 批次二十七：值/描述里合法地含 SEP（默认 ``|~|``）时，CONCAT 输出
-    会被 parse_rows 拆出超过 3 列——print_table 静默截掉多余单元格，
-    JSON 消费方拿到错位数据。写出前统一清洗。
-    """
-    return "REPLACE({}, {}, ' ')".format(col_expr, sep_literal)
-
-
 def build_query_sql(paramname: str) -> str:
-    """build query sql"""
+    """构造查询语句（表名/分隔符来自 ``modules.sql.config``）。"""
     from modules.sql.config import SEP, TABLE
-    pn = sql_quote(paramname)
-    sep_lit = sql_quote(SEP)
-    return (
-        "SELECT CONCAT({name_col}, '{sep}', {desc_col}, "
-        "'{sep}', {value_col}) FROM {table} WHERE PARAMNAME = {pn};".format(
-            name_col=_sanitize_col("IFNULL(PARAMNAME, '')", sep_lit),
-            desc_col=_sanitize_col("IFNULL(PARAMDESC, '')", sep_lit),
-            value_col=_sanitize_col("IFNULL(PARAMVALUE, '')", sep_lit),
-            sep=SEP,
-            table=TABLE,
-            pn=pn,
-        )
-    )
+
+    return param_core.build_query_sql(paramname, table=TABLE, sep=SEP)
 
 
 def build_update_sql(paramname: str, value_raw: str) -> str:
-    """build update sql"""
+    """构造更新语句（表名/分隔符来自 ``modules.sql.config``）。"""
     from modules.sql.config import SEP, TABLE
-    value_norm = normalize_paramvalue(value_raw)[0]
-    # OCR：PARAMVALUE 是字符串列，纯数字不再发裸字面量——MySQL 隐式
-    # 转换把 007 存成 7、超长数字串经 DECIMAL/DOUBLE 丢位（与批次十三
-    # yuan 副本口径一致）。IFNULL 包住 CONCAT 各列：任一列为 NULL 时
-    # CONCAT 整体返回 NULL，mysql -N -s 打出无分隔符的 "NULL"，行被
-    # parse_rows 静默丢弃，已有参数显示成 (无数据)、update 看起来空转。
-    val_expr = sql_quote(value_norm)
-    pn = sql_quote(paramname)
-    sep_lit = sql_quote(SEP)
-    return (
-        "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "
-        "COMMIT; "
-        "SELECT CONCAT({name_col}, '{sep}', {desc_col}, "
-        "'{sep}', {value_col}) "
-        "FROM {table} WHERE PARAMNAME = {param};"
-    ).format(table=TABLE, value=val_expr, param=pn, sep=SEP,
-             name_col=_sanitize_col("IFNULL(PARAMNAME, '')", sep_lit),
-             desc_col=_sanitize_col("IFNULL(PARAMDESC, '')", sep_lit),
-             value_col=_sanitize_col("IFNULL(PARAMVALUE, '')", sep_lit))
+
+    return param_core.build_update_sql(paramname, value_raw, table=TABLE, sep=SEP)
 
 
-def _pad(text: str, width: int) -> str:
-    """pad"""
-    return str(text + (" " * max(0, width - display_width(text))))
-
-
-def print_table(rows: List[List[str]], headers: List[str]) -> None:
-    """print table"""
-    cols = len(headers)
-    widths = [display_width(h) for h in headers]
-
-    for row in rows:
-        for i in range(cols):
-            cell = row[i] if i < len(row) else ""
-            widths[i] = max(widths[i], display_width(cell))
-
-    line = "+-" + "-+-".join("-" * w for w in widths) + "-+"
-    safe_print(line)
-    safe_print("| " + " | ".join(_pad(headers[i], widths[i]) for i in range(cols)) + " |")
-    safe_print(line)
-
-    if not rows:
-        safe_print("| " + _pad("(无数据)", sum(widths) + (3 * (cols - 1))) + " |")
-        safe_print(line)
-        return
-
-    for row in rows:
-        row = row + [""] * (cols - len(row))
-        safe_print("| " + " | ".join(_pad(row[i], widths[i]) for i in range(cols)) + " |")
-    safe_print(line)
-
-
-def parse_rows(out: str) -> List[List[str]]:
-    """parse rows"""
+def parse_rows(out: str):
+    """解析 mysql 输出（分隔符来自 ``modules.sql.config``）。"""
     from modules.sql.config import SEP
-    rows: List[List[str]] = []
-    for line in [x for x in out.splitlines() if x.strip()]:
-        if SEP in line:
-            rows.append([c.strip() for c in line.split(SEP)])
-    return rows
+
+    return param_core.parse_rows(out, SEP)
+
+
+def _ops() -> param_core.ParamOps:
+    """按当前配置组装命令流（配置为惰性读取，此处取值即最新）。"""
+    from modules.sql.config import SEP, TABLE
+
+    return param_core.ParamOps(
+        run_sql=run_mysql,
+        render=print_table,
+        table=TABLE,
+        sep=SEP,
+        command="query",
+        usage=usage,
+    )
 
 
 @safe_main
 def main() -> None:
-    """main"""
-    from common.output import create_formatter
-
-    json_mode = "--json" in sys.argv
-    args = [a for a in sys.argv[1:] if a != "--json"]
-    fmt = create_formatter(json_mode=json_mode, command="query")
-
-    if len(args) < 2:
-        usage()
-        raise ValidationError("参数不足")
-
-    action = args[0].strip().lower()
-    paramname = args[1].strip()
-
-    validate_paramname(paramname)
-    headers = ["PARAMNAME", "PARAMDESC", "PARAMVALUE"]
-
-    if action in ("query", "q"):
-        rows = parse_rows(run_mysql(build_query_sql(paramname)))
-        if json_mode:
-            fmt.success("查询完成", data={"rows": rows, "headers": headers})
-        else:
-            print_table(rows, headers)
-    elif action in ("update", "u"):
-        if len(args) != 3:
-            usage()
-            raise ValidationError("update 操作需要 3 个参数")
-        rows = parse_rows(run_mysql(build_update_sql(paramname, args[2])))
-        if not rows:
-            # OCR：UPDATE 用 -N -s 无输出，尾部 SELECT 空结果是「PARAMNAME
-            # 不存在」的唯一信号——空表仍报「更新完成」易被误读为写成功。
-            raise ValidationError(
-                "更新失败: PARAMNAME [{}] 不存在（UPDATE 后回读无数据）".format(paramname))
-        if json_mode:
-            fmt.success("更新完成", data={"rows": rows, "headers": headers})
-        else:
-            print_table(rows, headers)
-    else:
-        raise ValidationError("未知操作: {}".format(action))
-
-    fmt.output_result()
+    """入口：解析参数并执行查询/更新。"""
+    _ops().run(sys.argv[1:])
 
 
 if __name__ == "__main__":
@@ -251,9 +109,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="sql-query",
-        module_import="modules.sql.queryAndUpdate_sql",
-    aliases=["query"],
-        help_text="业务参数查询/修改",
-    )
+
+    register_module_entry("sql-query")

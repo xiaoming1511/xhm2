@@ -660,14 +660,22 @@ def get_dynamic_parallel_count() -> int:
 # --- Re-exports from inventory_monitoring ---
 from common.inventory_monitoring import (  # noqa: E402,F401  门面再导出，勿删
     _check_host_active,
+    available_env_services,
+    available_process_matches,
     batch_probe_host,
     build_layered_service_config,
     check_remote_port,
     check_remote_process,
     detect_active_env_suffixes,
+    env_group_suffix,
     format_compact_minute,
+    get_companion_group,
+    get_process_match,
     normalize_ports,
     parse_compact_datetime,
+    process_match_args,
+    register_env_service,
+    register_process_match,
     validate_config,
 )
 

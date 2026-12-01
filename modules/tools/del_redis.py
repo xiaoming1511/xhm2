@@ -48,6 +48,13 @@ sys.path.insert(0, _REPO_ROOT)
 from common.config import DEFAULT_REMOTE_USER  # noqa: E402  (sys.path 就绪后再导入)
 from common.exceptions import ValidationError, XhmError  # noqa: E402
 from common.inventory_utils import get_raw_inventory, is_valid_ip  # noqa: E402
+from common.secret_tool import (  # noqa: E402
+    DEFAULT_SECRET_TOOL_TIMEOUT,
+    STAGE_EMPTY,
+    STAGE_RUN_FAILED,
+    check_decrypt_tool,
+    invoke_decrypt_tool,
+)
 from common.ssh_utils import run_remote_command, shell_quote  # noqa: E402
 from common.utils import run_command, safe_main, safe_print  # noqa: E402
 
@@ -230,12 +237,20 @@ def get_password(ip_num: str = "") -> str:
         )
 
     from modules.tools.config import DECRYPT_TOOL as _DECRYPT_TOOL
-    ok, stdout, stderr = run_command([_DECRYPT_TOOL, cipher], timeout=30)
-    if not ok:
-        raise XhmError("解密工具执行失败", detail=stderr or stdout)
-    password = stdout.strip()
-    if not password:
+    # 工具调用协议（argv/stdin、超时、空输出拦截）与 ClickHouse 口令共用
+    # common/secret_tool.py，两个模块不再各写一份。
+    tool_error = check_decrypt_tool(_DECRYPT_TOOL)
+    if tool_error == "not_found":
+        raise XhmError("解密工具不存在", detail=str(_DECRYPT_TOOL))
+    if tool_error is not None:
+        raise XhmError("解密工具不可用或不可执行", detail=str(_DECRYPT_TOOL))
+    outcome = invoke_decrypt_tool(cipher, _DECRYPT_TOOL, run_command,
+                                 timeout=DEFAULT_SECRET_TOOL_TIMEOUT)
+    if outcome.stage == STAGE_RUN_FAILED:
+        raise XhmError("解密工具执行失败", detail=outcome.detail)
+    if outcome.stage == STAGE_EMPTY:
         raise XhmError("解密工具输出为空，无法获取密码")
+    password = outcome.plain
     _log_password_source(ip_num, cipher_key + "（密文解密）", password)
     return str(password)
 
@@ -532,8 +547,13 @@ def _process_single_node(ip_num: str, idx: int, total: int, cache_key: str,
     Returns:
         True 表示该节点成功；False 表示失败（调用方据此决定退出码）。
     """
-    from modules.tools.config import IP_LABELS, IP_MAP, KEY_PREFIX
-    from modules.tools.config import RELOAD_MAX_RETRIES, RELOAD_WAIT_SEC
+    from modules.tools.config import (
+        IP_LABELS,
+        IP_MAP,
+        KEY_PREFIX,
+        RELOAD_MAX_RETRIES,
+        RELOAD_WAIT_SEC,
+    )
 
     node_host = IP_MAP[ip_num]
     node_ip = _resolve_host(node_host)

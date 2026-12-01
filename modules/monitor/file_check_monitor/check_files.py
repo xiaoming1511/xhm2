@@ -557,9 +557,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="check-files",
-        module_import="modules.monitor.file_check_monitor.check_files",
-        aliases=["filecheck"],
-        help_text="文件存在性监控（配置驱动）",
-    )
+    register_module_entry("check-files")

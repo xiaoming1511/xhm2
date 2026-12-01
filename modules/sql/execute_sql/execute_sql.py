@@ -80,6 +80,12 @@ from common.utils import (  # noqa: E402  (sys.path 就绪后再导入)
     safe_print,
 )
 
+# 任务类型注册表：新增 type 只需登记 execute 回调，本文件的分派代码不用改
+from modules.sql.execute_sql.task_types import (  # noqa: E402  (sys.path 就绪后再导入)
+    available_task_types,
+    get_task_type,
+)
+
 # ================================================
 # 动态导入模块（统一处理脚本模式和包模式，评审 P2-8 样板收敛）
 # ================================================
@@ -160,7 +166,8 @@ clickhouse: host/port/user/password 默认从 framework.yaml 读取，可在任�
   login_path - MySQL login-path; 默认从 sql.default_login_path 读取
   database   - 数据库名; 默认从 sql.default_database 或 clickhouse.default_database 读取
   enabled - true启用(默认)/false禁用
-  type    - select(默认) / dump / clickhouse
+  type    - select(默认) / dump / clickhouse（类型清单见 task_types 注册表，
+            新增类型只需 register_task_type 登记，本文件与 task_preparer 都不用改）
   sqls    - 多条 SQL(数组)，select / clickhouse 均支持；与 sql 二选一，同时存在以 sqls 为准
   charset - 连接/数据字符集，默认utf8mb4；GBK库需设置"gbk"避免排序规则冲突
   hint    - SQL优化hint(select 类型，MySQL 专用)
@@ -184,8 +191,11 @@ clickhouse: host/port/user/password 默认从 framework.yaml 读取，可在任�
 """
 
 def print_usage_guide() -> None:
-    """输出使用指南。"""
+    """输出使用指南（任务类型清单从注册表实时取）。"""
     safe_print(_USAGE_GUIDE)
+    safe_print("当前可用任务类型:")
+    for item in available_task_types():
+        safe_print("  - {}".format(item))
 
 
 # 配置文件定位统一走 common.config_path（与 check-files / alert 同一口径）：
@@ -326,27 +336,40 @@ def _check_cron_skip(config_path: str, task_key: str, cron_minutes: int, label: 
 
 def _execute_task_by_type(task_type: str, task: Dict[str, Any], prepared: Dict[str, Any],
                           label: str, semaphore) -> Tuple[bool, int, str]:
-    """按任务类型分派执行。"""
+    """按任务类型分派执行（类型表见 task_types 注册表）。"""
     sem_ctx = semaphore if semaphore is not None else contextlib.nullcontext()
     with sem_ctx:
-        if task_type == "dump":
-            return cast(Tuple[bool, int, str],
-                        run_mysqldump(task, prepared["output_path"], prepared["timeout"], label))
-        elif task_type == "clickhouse":
-            return cast(Tuple[bool, int, str],
-                        run_ch_streaming(task, prepared["final_sql"], prepared["output_path"],
-                                         prepared["separator"], prepared["timeout"], label))
-        else:
-            # sqls：多条语句逐条执行、结果追加写入同一文件（原子替换在全部成功后）
-            statements = prepared.get("statements") or [prepared["final_sql"]]
-            if len(statements) > 1:
-                return cast(Tuple[bool, int, str],
-                            run_mysql_streaming_multi(
-                                task, statements, prepared["output_path"],
-                                prepared["separator"], prepared["timeout"], label))
-            return cast(Tuple[bool, int, str],
-                        run_mysql_streaming(task, statements[0], prepared["output_path"],
-                                            prepared["separator"], prepared["timeout"], label))
+        spec = get_task_type(task_type)
+        return cast(Tuple[bool, int, str], spec.execute(task, prepared, label))
+
+
+def _execute_dump(task: Dict[str, Any], prepared: Dict[str, Any],
+                  label: str) -> Tuple[bool, int, str]:
+    """dump 类型：调用 mysqldump。"""
+    return cast(Tuple[bool, int, str],
+                run_mysqldump(task, prepared["output_path"], prepared["timeout"], label))
+
+
+def _execute_clickhouse(task: Dict[str, Any], prepared: Dict[str, Any],
+                        label: str) -> Tuple[bool, int, str]:
+    """clickhouse 类型：走 ClickHouse 流式查询。"""
+    return cast(Tuple[bool, int, str],
+                run_ch_streaming(task, prepared["final_sql"], prepared["output_path"],
+                                 prepared["separator"], prepared["timeout"], label))
+
+
+def _execute_sqls(task: Dict[str, Any], prepared: Dict[str, Any],
+                  label: str) -> Tuple[bool, int, str]:
+    """默认类型（sql/sqls）：单条直跑，多条逐条追加写同一文件。"""
+    statements = prepared.get("statements") or [prepared["final_sql"]]
+    if len(statements) > 1:
+        return cast(Tuple[bool, int, str],
+                    run_mysql_streaming_multi(
+                        task, statements, prepared["output_path"],
+                        prepared["separator"], prepared["timeout"], label))
+    return cast(Tuple[bool, int, str],
+                run_mysql_streaming(task, statements[0], prepared["output_path"],
+                                    prepared["separator"], prepared["timeout"], label))
 
 
 def _process_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
@@ -551,9 +574,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="sql-execute",
-        module_import="modules.sql.execute_sql.execute_sql",
-    aliases=["sql"],
-        help_text="SQL/ClickHouse 批量执行",
-    )
+    register_module_entry("sql-execute")

@@ -119,34 +119,47 @@ class ConfigSchema:
 
 
 # 预定义的配置 Schema
+#
+# [EXTENSION] 业务节白名单不再手工维护：从 common.framework_config._DEFAULTS 的
+# 顶层键派生（default_section_names()）。新增业务配置节时只改默认值表一处，
+# 校验器自动认得该节；下面的 _FALLBACK_SECTIONS 只在默认值表不可导入时兜底
+# （例如依赖缺失的极端情况），正常路径不会用到。
+
+#: 必填顶层节（校验器要求存在）
+_REQUIRED_SECTIONS: Dict[str, type] = {
+    "defaults": dict,
+    "network": dict,
+}
+
+#: 兜底：默认值表不可导入时使用的业务节名单（历史全量）
+_FALLBACK_SECTIONS: Tuple[str, ...] = (
+    "inventory", "ansible", "logging", "temp", "monitor", "deploy", "alert",
+    "sql", "clickhouse", "redis", "gonghao", "hint_analyzer", "ansible_playbook",
+    "query_and_update", "beifen", "dispatch_monitor", "dpzs", "check_files",
+    "check_nacos", "sendsms", "ch_query",
+)
+
+
+def optional_section_names() -> List[str]:
+    """返回配置校验器认的「可选业务节」名（排序）。"""
+    try:
+        from common.framework_config import default_section_names
+
+        names = [name for name in default_section_names()
+                 if name not in _REQUIRED_SECTIONS]
+    except Exception:  # pragma: no cover - 仅在默认值表不可导入时走到
+        names = list(_FALLBACK_SECTIONS)
+    return names
+
+
+def _optional_section_types() -> Dict[str, type]:
+    """可选业务节 -> 期望类型（目前统一为 dict）。"""
+    return dict.fromkeys(optional_section_names(), dict)
+
+
 FRAMEWORK_SCHEMA = ConfigSchema(
-    required_fields={
-        "defaults": dict,
-        "network": dict,
-    },
-    optional_fields={
-        "inventory": dict,
-        "ansible": dict,
-        "logging": dict,
-        "temp": dict,
-        "monitor": dict,
-        "deploy": dict,
-        "alert": dict,
-        "sql": dict,
-        "clickhouse": dict,
-        "redis": dict,
-        "gonghao": dict,
-        "hint_analyzer": dict,
-        "ansible_playbook": dict,
-        "query_and_update": dict,
-        "beifen": dict,
-        "dispatch_monitor": dict,
-        "dpzs": dict,
-        "check_files": dict,
-        "check_nacos": dict,
-        "sendsms": dict,
-        "ch_query": dict,
-    },
+    required_fields=dict(_REQUIRED_SECTIONS),
+    optional_fields=_optional_section_types(),
     nested_schemas={
         "defaults": ConfigSchema(
             required_fields={

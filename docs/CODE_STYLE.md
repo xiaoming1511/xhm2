@@ -70,6 +70,17 @@ python -m ruff format .
 
 `ruff` 未加入 PATH 时用 `python -m ruff`；也可 `pip install ruff` 后直接用 `ruff`。
 
+改底层函数签名前，先列出全部调用点，避免漏改：
+
+```bash
+python -m xhm impact common.ssh_utils.run_remote_command   # 定义 + 导入点 + 调用点
+python -m xhm impact run_remote_command --json             # 机器可读，便于脚本核对
+python -m xhm impact push_file --all                       # 连 archive/ 一起扫
+```
+
+它用 AST 扫描，能同时命中 `from X import f`、`mod.f(...)` 与门面再导出三种形态
+（`grep` 只能命中其中一种），输出形如 `common/checksum.py:87  ...`，改完逐条核对即可。
+
 ## 4. 提交前门禁
 
 ```bash
@@ -93,3 +104,33 @@ CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断�
 本仓已通过多轮代码评审（安全、退出码、fail-closed 等），相关约束散落在代码
 注释的「评审 P1-x / P2-x」标记中。**风格问题按本文件处理，行为约束按那些
 注释与 `tests/` 里的回归用例处理**，两者不互相替代。
+
+## 7. 新增「一类」东西时：先登记，别加分支
+
+加一种任务类型、报表模式、告警文件格式、远程操作、监控策略、菜单执行方式……
+不要在下层写 `if kind == "xxx"` / `elif`。仓库里已有一整套「注册 + 按名分发」的
+扩展点，改一个名字只需在对应登记表加一行：
+
+- 清单见 [`docs/EXTENSION_POINTS.md`](EXTENSION_POINTS.md)（20 个扩展点，
+  每条都写了登记代码、契约签名、未知名字的降级行为）。
+- 统一约定：`register_xxx(name, ...)` 导入期校验（重名默认报错）、
+  `available_xxx()` 供报错信息列出可选值、未知名字**要么抛错要么告警回退**，
+  不允许静默当没发生。
+- 兜底原则：新增扩展点时**不要修改调用方**（`execute_sql`、`menu_tools`、
+  `remote_cmd`、`dpzs`、`alert` 等都只查表）。改完跑
+  `python -m ruff check .` + 全量 `pytest`，并给新登记表补一条
+  `tests/test_command_catalog.py` 用例。
+
+## 8. 改底层函数时的四步动作
+
+1. `python -m xhm impact <符号>` 拿到全部调用点（定义 / 导入 / 调用三类）。
+2. 只**在末尾加关键字参数**、给默认值，默认值等于旧行为（细则见
+   [`docs/EXTENSION_POINTS.md`](EXTENSION_POINTS.md) 第 21 节）。这样清单里
+   绝大多数调用点**一行都不用改**。
+3. 只改「汇合点」——把参数打包后二次下发的包装函数（例如
+   `common/inventory_monitoring.py` 的 `batch_probe_host`）；门面再导出
+   （`common/utils.py`）不消耗成本。
+4. 跑 `python -m ruff check .` + 全量 `pytest`，并保留一条**不传新参数**的
+   回归用例，证明老写法仍然可用。
+
+

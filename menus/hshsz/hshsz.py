@@ -97,9 +97,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="menu-hshsz",
-        module_import="menus.hshsz.hshsz",
-        aliases=["hshsz"],  # OCR 批次二十八：对齐同级关键字参数缩进
-        help_text="应用上载菜单",
-    )
+    register_module_entry("menu-hshsz")

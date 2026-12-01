@@ -1,8 +1,11 @@
 #!/bin/bash
 # xhm bash 自动补全脚本
-# OCR 批次二十五：命令表与 xhm/__main__.py _SPEC 对齐（补 dpzs/env/doctor）；
-# 用 COMP_WORDS[1] 识别一级子命令（原实现只看 prev，`xhm remote cmd <TAB>`
-# 会退回补全顶层命令）；compgen 的 ${cur} 一律加引号防分词。
+# OCR 批次二十五：用 COMP_WORDS[1] 识别一级子命令（原实现只看 prev，
+# `xhm remote cmd <TAB>` 会退回补全顶层命令）；compgen 的 ${cur} 一律加引号
+# 防分词。
+# 评审：命令表不再写死——原静态列表跟着 xhm/__main__.py 的 _SPEC 手工同步，
+# 已经漏过 dpzs/env/chq。现在改为现取 `xhm help --commands`（唯一来源
+# common/command_catalog.py），取不到时退回最小值，不至于把补全弄坏。
 
 _xhm_completions() {
     local cur prev first commands
@@ -11,8 +14,11 @@ _xhm_completions() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     first="${COMP_WORDS[1]:-}"
 
-    # 命令列表（与 xhm/__main__.py 的 _SPEC 保持同步）
-    commands="help version monitor nacos nginx filecheck dispatch dpzs beifen sync ansible alert sql query svc service remote search config env doctor services code_quality hshyj hshsz"
+    # 命令列表：现取目录（失败时只留 help/version，宁可少补全也不要错补全）
+    commands="$(xhm help --commands 2>/dev/null)"
+    if [ -z "${commands}" ]; then
+        commands="help version"
+    fi
 
     # 一级子命令已确定时，按子命令补全参数/子命令（OCR 批次二十五）
     case "${first}" in

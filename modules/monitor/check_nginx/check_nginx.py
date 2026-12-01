@@ -20,16 +20,19 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List, Set, Tuple
 
 import common.utils as utils
+from common.status import NGINX_BIZ_FAIL, NGINX_OFFLINE, STATUS_OK
 
 safe_print = utils.safe_print
 safe_main = utils.safe_main
 
-# 状态码与 check_files / check_nacos 保持一致（字符串数字，便于下游直接比较）：
-#   "1" 正常（进程在 + 端口全部监听）  "0" 离线（进程不存在）  "2" 异常（进程在但端口未监听）
+# 状态码统一取自 common.status（码值只在那里定义一次；此处用语义化别名，
+# 因为 nginx 的 "2" 是**业务**异常——进程在但端口未监听，与全局
+# STATUS_ENV_FAIL 的「环境失败」不是一回事）。
+#   正常（进程在 + 端口全部监听） / 离线（进程不存在） / 异常（进程在但端口未监听）
 # 控制台文案仍显示中文，二者通过 _STATUS_TEXT 映射。
-STATUS_ACTIVE = "1"
-STATUS_OFFLINE = "0"
-STATUS_ABNORMAL = "2"
+STATUS_ACTIVE = STATUS_OK
+STATUS_OFFLINE = NGINX_OFFLINE
+STATUS_ABNORMAL = NGINX_BIZ_FAIL
 _STATUS_TEXT = {
     STATUS_ACTIVE: "【正常】",
     STATUS_ABNORMAL: "【异常】",
@@ -84,11 +87,11 @@ def _check_host(task: Tuple[str, str, str, str, List[int], str]) -> Tuple[str, s
 
     from common.inventory_monitoring import batch_probe_host
 
-    # exact 走 pgrep -x（comm），否则按命令行模糊匹配
+    # 匹配策略交给登记表（exact=pgrep -x 比 comm，cmdline=pgrep -f 比命令行），
+    # 新增策略只需在 common.inventory_monitoring 登记，这里不用加分支
     probe = batch_probe_host(
         ip,
-        exact_names=[process_name] if process_match == "exact" else None,
-        fuzzy_names=[process_name] if process_match != "exact" else None,
+        matches={process_name: process_match},
         ports=list(ports or []),
         user=default_user,
     )
@@ -107,7 +110,7 @@ def _check_host(task: Tuple[str, str, str, str, List[int], str]) -> Tuple[str, s
     if not ssh_ok:
         raise RuntimeError("SSH 连接失败，主机不可达: {}".format(ip))
     proc_ok, pids = utils.check_remote_process(
-        ip, process_name, default_user, exact=(process_match == "exact"))
+        ip, process_name, default_user, match=process_match)
     port_results: List[Tuple[int, bool]] = []
     for p in ports:
         port_results.append((p, utils.check_remote_port(ip, p, default_user)))
@@ -234,9 +237,4 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
-    register_module_entry(
-        command="check-nginx",
-        module_import="modules.monitor.check_nginx.check_nginx",
-        aliases=["nginx"],  # OCR 批次二十八：对齐同级关键字参数缩进
-        help_text="Nginx 状态检测",
-    )
+    register_module_entry("check-nginx")

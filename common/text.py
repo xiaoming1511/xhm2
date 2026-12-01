@@ -6,10 +6,52 @@ text.py - 统一文本处理工具
 提供编码检测、文件读取等文本处理功能，消除代码重复。
 """
 
+import contextlib
+import os
+import sys
 from typing import IO, Optional, Sequence, Tuple
 
 # 默认编码回退列表
 DEFAULT_ENCODINGS: Sequence[str] = ("utf-8", "gbk", "gb18030", "latin-1")
+
+# 控制台输出编码：生产终端为 GBK，需要 UTF-8 时用该环境变量覆盖
+STDIO_ENCODING_ENV = "XHM_PYTHONIO_ENCODING"
+STDIO_DEFAULT_ENCODING = "gbk"
+
+
+def _normalize_encoding_name(name: str) -> str:
+    """统一编码名写法：``UTF8`` / ``utf_8`` / ``utf-8`` 视为同一个。"""
+    normalized = str(name).strip().lower().replace("_", "-")
+    if normalized in ("utf-8", "utf8"):
+        return "utf-8"
+    return normalized
+
+
+def align_stdio_encoding(encoding: Optional[str] = None) -> None:
+    """把本进程 stdout/stderr 对齐到生产终端编码（幂等、best-effort）。
+
+    默认按 ``XHM_PYTHONIO_ENCODING``（缺省 gbk）重设两个输出流。重复调用
+    无副作用：流已经是目标编码时直接跳过。
+
+    显式申请 utf-8 时**不能直接 return**——重定向/管道下 Python 推断的编码
+    是 cp936，UTF-8 覆盖会静默失效；只有流已经是 utf-8 才跳过 reconfigure。
+
+    Args:
+        encoding: 目标编码；None 时读环境变量，再缺省取 ``STDIO_DEFAULT_ENCODING``
+    """
+    raw = encoding if encoding is not None else os.environ.get(STDIO_ENCODING_ENV)
+    target = _normalize_encoding_name(raw or STDIO_DEFAULT_ENCODING)
+    if not target:
+        return
+    for stream in (sys.stdout, sys.stderr):
+        current = _normalize_encoding_name(getattr(stream, "encoding", "") or "")
+        if current == target:
+            continue
+        # LookupError 不是 ValueError 子类——非法编码名（如 gb2312x）必须一并
+        # 抑制，否则会在 import 期直接崩掉整个包。
+        with contextlib.suppress(AttributeError, LookupError, ValueError, OSError):
+            stream.reconfigure(encoding=target, errors="replace")
+
 
 
 def decode_bytes(data: bytes, encodings: Optional[Sequence[str]] = None) -> str:

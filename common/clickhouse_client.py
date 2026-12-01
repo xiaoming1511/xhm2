@@ -26,6 +26,12 @@ from common.mysql_client import (
     _stream_output_to_file,
     create_secure_tmp,
 )
+from common.secret_tool import (
+    STAGE_EMPTY,
+    STAGE_RUN_FAILED,
+    check_decrypt_tool,
+    invoke_decrypt_tool,
+)
 from common.utils import ensure_dir, run_command, safe_print
 
 _ch_cmd_cache = None
@@ -35,6 +41,29 @@ _DECRYPT_CACHE: Dict[str, str] = {}
 
 #: 解密工具超时（秒）：与 del_redis 保持一致
 DECRYPT_TIMEOUT = 30
+
+
+def _decrypt_tool_path() -> str:
+    """取并校验 ClickHouse 解密工具路径（fail-closed）。
+
+    Returns:
+        可执行的工具绝对路径
+
+    Raises:
+        XhmError: 未配置、不存在或不可执行
+    """
+    tool = str(get_config("clickhouse", "decrypt_tool", "") or "").strip()
+    if not tool:
+        raise XhmError(
+            "配置了 clickhouse.encrypted_password，但未配置 clickhouse.decrypt_tool",
+            hint="在 framework.yaml 的 clickhouse 段补上 decrypt_tool 绝对路径",
+        )
+    tool_error = check_decrypt_tool(tool)
+    if tool_error == "not_found":
+        raise XhmError("解密工具不存在：{}".format(tool))
+    if tool_error is not None:
+        raise XhmError("解密工具不可执行：{}".format(tool))
+    return tool
 
 
 def decrypt_secret(cipher: str, *, verbose: bool = True) -> str:
@@ -64,35 +93,25 @@ def decrypt_secret(cipher: str, *, verbose: bool = True) -> str:
     if cached is not None:
         return cached
 
-    tool = str(get_config("clickhouse", "decrypt_tool", "") or "").strip()
-    if not tool:
-        raise XhmError(
-            "配置了 clickhouse.encrypted_password，但未配置 clickhouse.decrypt_tool",
-            hint="在 framework.yaml 的 clickhouse 段补上 decrypt_tool 绝对路径",
-        )
-    if not os.path.isfile(tool):
-        raise XhmError("解密工具不存在：{}".format(tool))
-    if not os.access(tool, os.X_OK):
-        raise XhmError("解密工具不可执行：{}".format(tool))
-
+    tool = _decrypt_tool_path()
     # 默认 argv（与现有 Redis 解密工具一致）；工具支持读 stdin 时把
     # clickhouse.decrypt_stdin 设为 true，密文就不会出现在 ps aux 里。
-    if get_config("clickhouse", "decrypt_stdin", False):
-        ok, stdout, stderr = run_command([tool], timeout=DECRYPT_TIMEOUT,
-                                         stdin_data=text)
-    else:
-        ok, stdout, stderr = run_command([tool, text], timeout=DECRYPT_TIMEOUT)
+    # 工具调用协议见 common/secret_tool.py（与 del_redis 共用同一实现）。
+    outcome = invoke_decrypt_tool(
+        text, tool, run_command,
+        use_stdin=bool(get_config("clickhouse", "decrypt_stdin", False)),
+        timeout=DECRYPT_TIMEOUT)
 
-    if not ok:
+    if outcome.stage == STAGE_RUN_FAILED:
         raise XhmError("ClickHouse 口令解密失败（{}）".format(tool),
-                       detail=(stderr or stdout or "").strip()[:300])
-    plain = stdout.strip()
-    if not plain:
+                       detail=outcome.detail)
+    if outcome.stage == STAGE_EMPTY:
         # 绝不回退空口令：空口令会被 clickhouse-client 当成「无密码」去连，
         # 报出来的是一条看不懂的认证失败，比这里的显式错误更难排查。
         raise XhmError("解密工具输出为空，拒绝使用空口令连接 ClickHouse",
                        detail=str(tool))
 
+    plain = outcome.plain
     _DECRYPT_CACHE[text] = plain
     if verbose:
         # 只打长度，不打明文/指纹；交互式查询菜单用 verbose=False 关掉这行噪声

@@ -13,7 +13,6 @@ xhm.common 以下全部模块沿用 AGENTS.md 规定的顶层绝对导入
   与脚本模式补位对称，保证 ``from common.*`` 全部可解析。
 """
 
-import contextlib
 import os
 import sys
 
@@ -55,7 +54,7 @@ __all__ = [
 
 
 def _align_stdio_encoding() -> None:
-    """统一控制台输出编码，避免 GBK 终端中文乱码。
+    """统一控制台输出编码（唯一实现见 :func:`common.text.align_stdio_encoding`）。
 
     生产终端为 GBK，默认按 gbk 输出；需要 UTF-8 时用
     ``XHM_PYTHONIO_ENCODING=utf-8`` 覆盖（本地 Windows 调试常用）。
@@ -63,24 +62,13 @@ def _align_stdio_encoding() -> None:
     ansible-core 2.x 要求的 UTF-8 locale 由 ``common.ansible_ops.get_ansible_env()``
     在**子进程**注入（``xhm remote``、playbook 调用都走它），与这里互不影响
     ——这里只影响本进程的 stdout/stderr。
+
+    保留本函数只为兼容既有调用点（``xhm/__main__.py`` 与包初始化），逻辑已
+    收敛到 ``common.text``，避免两处实现再次跑偏。
     """
-    encoding = (os.environ.get("XHM_PYTHONIO_ENCODING") or "gbk").strip()
-    if not encoding:
-        return
-    normalized = encoding.lower().replace("_", "-")
-    if normalized in ("utf-8", "utf8"):
-        normalized = "utf-8"
-    # OCR 批次二十五：显式申请 utf-8 时不能直接 return——重定向/管道下
-    # Python 推断的编码是 cp936，UTF-8 覆盖会静默失效；只有流已经是
-    # utf-8 时才跳过 reconfigure。
-    for stream in (sys.stdout, sys.stderr):
-        current = getattr(stream, "encoding", "") or ""
-        if current.lower().replace("_", "-") == normalized:
-            continue
-        # OCR 批次二十五：LookupError 不是 ValueError 子类——非法编码名
-        # （如 gb2312x）会在 import 期直接崩掉整个包，必须一并抑制
-        with contextlib.suppress(AttributeError, LookupError, ValueError, OSError):
-            stream.reconfigure(encoding=normalized, errors="replace")
+    from common.text import align_stdio_encoding
+
+    align_stdio_encoding()
 
 
 _align_stdio_encoding()

@@ -60,10 +60,14 @@ def check_decrypt_tool(tool: str) -> Any:
     """校验解密工具可执行性。
 
     Args:
-        tool: 工具绝对路径
+        tool: 工具绝对路径（允许为空，空值按未配置处理）
 
     Returns:
-        ``None`` 表示可用；否则返回原因字符串（``missing`` / ``not_executable``）
+        ``None`` 表示可用；否则返回原因字符串，调用方按值区分错误文案：
+
+        - ``missing``：未配置（空串/纯空白）
+        - ``not_found``：路径不存在或不是普通文件
+        - ``not_executable``：文件存在但没有可执行权限
     """
     path = str(tool or "").strip()
     if not path:

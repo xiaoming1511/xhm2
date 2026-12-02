@@ -581,10 +581,20 @@ def run_command_streaming(
         return 127
 
     timer = None
-    timed_out = {"flag": False}
+    # 评审 P4：超时定时器与自然退出存在竞态——子进程已经退出、主线程刚拿到
+    # 退出码但还没检查标记时，定时器恰好触发，会把成功的命令误判成超时（124）。
+    # 两个线程都会读写状态，统一用锁保护；主线程 wait() 返回后先置 finished，
+    # 定时器回调看到 finished 或 poll() 已能拿到退出码就放弃判超时。
+    state_lock = threading.Lock()
+    timed_out = False
+    finished = False
 
     def _on_timeout() -> None:
-        timed_out["flag"] = True
+        nonlocal timed_out
+        with state_lock:
+            if finished or proc.poll() is not None:
+                return
+            timed_out = True
         with contextlib.suppress(OSError):
             proc.kill()
 
@@ -600,7 +610,12 @@ def run_command_streaming(
             _emit_transcoded(raw_line, source_encoding)
         proc.stdout.close()
         rc = int(proc.wait())
-        if timed_out["flag"]:
+        with state_lock:
+            finished = True
+            was_timeout = timed_out
+        if timer is not None:
+            timer.cancel()
+        if was_timeout:
             sys.stderr.write("[!] 命令超时（{}s）已终止: {}\n".format(timeout, cmd[0]))
             return 124
         return rc

@@ -46,6 +46,9 @@
     # 原实现直接比字符串，加尾斜杠/重复斜杠/结尾点即可绕过黑名单。
     # 用字符类 [.] 代替 \. ，避免 YAML 与 Jinja 两层转义。
     _src_norm: '{{ (src | default("") | regex_replace("/+", "/") | regex_replace("/[.]/", "/") | regex_replace("/[.]$", "") | regex_replace("/$", "")) or "/" }}'
+    # 与 remote_config.yml 的 .ssh/.bashrc/.profile/.netrc/.my.cnf 黑名单对齐：
+    # remove_source 递归删除时不得命中用户级敏感路径。
+    _sensitive_path_re: '(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)'
 
   tasks:
     - name: "检查源路径是否存在"
@@ -114,7 +117,10 @@
           - _src_norm not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
                               '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
                               '/projects', '/app', '/data', '/opt']
-        fail_msg: "[安全拦截] remove_source=true 时源路径不合法: {{ _src_norm }}"
+          - _src_norm is not search(_sensitive_path_re)
+        fail_msg: >-
+          [安全拦截] remove_source=true 时源路径不合法或命中敏感路径: {{ _src_norm }}
+          （禁止系统/顶层目录以及 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
         quiet: true
       when:
         - remove_source | default(false) | bool

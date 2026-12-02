@@ -97,7 +97,9 @@ class CleanConfirmNonInteractiveTest(unittest.TestCase):
     """P2-b：非交互环境不得自动确认破坏性 clean。"""
 
     def _guard(self, argv, isatty):
-        extra = {"target": "all", "clean_path": "/tmp/*.tmp"}
+        # 用普通主机组而非 all：all/* 的广播校验见
+        # test_remote_guard_followup.BroadcastTargetTest。
+        extra = {"target": "jar_a", "clean_path": "/tmp/*.tmp"}
         stderr = io.StringIO()
         with mock.patch("sys.stdin.isatty", return_value=isatty), \
                 redirect_stderr(stderr):

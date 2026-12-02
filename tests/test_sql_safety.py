@@ -113,6 +113,72 @@ class NoBackslashEscapesBypassTest(unittest.TestCase):
             "SELECT * FROM t WHERE name = 'O\\'Brien'", "test"))
 
 
+class AnsiQuotesBypassTest(unittest.TestCase):
+    """ANSI_QUOTES 下双引号是标识符，不能借引号逃过禁用关键字/函数黑名单。
+
+    MySQL 8.0 语法 ``function_call_generic: IDENT_sys '(' ...`` 且
+    ``IDENT_sys: IDENT | IDENT_QUOTED``；ANSI_QUOTES 下词法器把 ``"..."``
+    产出为 IDENT_QUOTED，因此 ``SELECT "load_file"('/etc/passwd')`` 是真实
+    函数调用，而不是字符串后跟括号（默认模式下那种写法是语法错误）。
+    """
+
+    BYPASSES = [
+        # 双引号库名/表名：默认掩码会把 "information_schema" 当字面量藏起来
+        'SELECT * FROM "information_schema".tables',
+        'SELECT * FROM "mysql"."user"',
+        'SELECT * FROM mysql."user"',
+        'SELECT * FROM "mysql".user',
+        'SELECT * FROM "information_schema"/*x*/.tables',
+        # 带引号的禁用函数名
+        'SELECT "load_file"(\'/etc/passwd\')',
+        'SELECT "load_file" (\'/etc/passwd\')',
+        'SELECT "sleep"(10)',
+        # 双引号标识符内含单引号：不能被单引号字面量解析吞掉后面的函数调用
+        'SELECT "x\'", "load_file"(\'/etc/passwd\')',
+        # 单引号边界按 NO_BACKSLASH_ESCAPES 解释时，双引号标识符会逃出字符串
+        "SELECT 'x\\' , \"information_schema\".tables'",
+    ]
+
+    KNOWN_GOOD = [
+        # 默认 sql_mode 下合法的双引号字符串：内容只是数据，必须保持可用
+        'SELECT * FROM t WHERE name = "O\'Brien"',
+        'SELECT * FROM t WHERE note = "drop table x"',
+        'SELECT * FROM t WHERE a = "union"',
+        'SELECT * FROM t WHERE a = "information_schema"',
+        'SELECT * FROM t WHERE a = "load_file"',
+        # ANSI_QUOTES 下合法的双引号标识符（普通列引用/限定列名）
+        'SELECT "col" FROM t',
+        'SELECT t."col" FROM t',
+        'SELECT * FROM "db"."tbl"',
+    ]
+
+    @staticmethod
+    def _full_validate(sql):
+        """生产链路 task_preparer 同时调用两个校验器，任一拒绝即不执行。"""
+        return (sql_safety.validate_sql_safety(sql, "test")
+                and sql_safety.validate_sql_functions(sql, "test"))
+
+    def test_function_blacklist_bypass_blocked(self):
+        """禁用库名/函数名在 ANSI_QUOTES 语义下必须命中黑名单。"""
+        for sql in self.BYPASSES:
+            with self.subTest(sql=sql):
+                self.assertFalse(sql_safety.validate_sql_functions(sql, "test"))
+
+    def test_full_validation_blocks_bypass(self):
+        for sql in self.BYPASSES:
+            with self.subTest(sql=sql):
+                self.assertFalse(self._full_validate(sql))
+
+    def test_default_mode_double_quoted_strings_allowed(self):
+        """不能误伤默认 sql_mode 下合法的双引号字符串与普通标识符引用。"""
+        for sql in self.KNOWN_GOOD:
+            with self.subTest(sql=sql):
+                self.assertTrue(
+                    sql_safety.validate_sql_safety(sql, "test"))
+                self.assertTrue(
+                    sql_safety.validate_sql_functions(sql, "test"))
+
+
 class NameValidationTest(unittest.TestCase):
     """表名/库名是位置参数，必须拒绝选项形态与特殊字符。"""
 

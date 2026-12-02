@@ -29,11 +29,21 @@ if [ -z "${CH_PASSWORD}" ]; then
     exit 2
 fi
 
-# OCR：OUTPUT_FILE 以单引号字面量拼进 INTO OUTFILE '...'，值含单引号即
-# 破坏 SQL 语句（等价注入），含空格让 OUTFILE 解析失败。直接拒绝。
+# OCR：OUTPUT_FILE 以单引号字面量拼进 INTO OUTFILE '...'。
+#   - 单引号直接破坏字面量边界（等价注入）；
+#   - 反斜杠在 ClickHouse 字符串字面量里是转义符，`\'` 会吃掉收尾引号，
+#     同样能改变字面量边界；
+#   - 换行/回车等控制字符会截断语句，也不能进入 SQL 文本。
+# 三类字符一律拒绝；合法路径（字母/数字/下划线/连字符/点/斜杠）不受影响。
 case "${OUTPUT_FILE}" in
     *"'"*)
         echo "[!] XHM_CH_OUTPUT 含非法字符（单引号）: ${OUTPUT_FILE}" >&2
+        exit 2 ;;
+    *"\\"*)
+        echo "[!] XHM_CH_OUTPUT 含非法字符（反斜杠）: ${OUTPUT_FILE}" >&2
+        exit 2 ;;
+    *[[:cntrl:]]*)
+        echo "[!] XHM_CH_OUTPUT 含控制字符（换行/回车等），已拒绝" >&2
         exit 2 ;;
 esac
 
@@ -139,11 +149,11 @@ trap - EXIT
 echo "$(date '+%Y-%m-%d %H:%M:%S') - SQL 执行完成，结果已写入 ${OUTPUT_FILE}"
 
 if [ -f "${OUTPUT_FILE}" ]; then
-    # OCR 批次二十八（仅备注，未改行为）：bak 目录目前没有清理/保留策略——
-    # 本脚本按 5 分钟粒度运行时每天新增约 288 份全量 CSV 副本，长期运行会
-    # 持续占用磁盘直至写满。建议（需运维确认保留窗口后实施）：
-    #   find "${bak_dir}" -name 'temp_*.csv' -type f -mtime +7 -delete
+    # bak 保留策略：本脚本按 5 分钟粒度运行时每天新增约 288 份全量 CSV 副本，
+    # 不清理会持续占用磁盘直至写满。保留最近 7 天，只删本脚本生成的
+    # temp_*.csv（-maxdepth 1 防止误删子目录）；删除失败不阻断本轮备份。
     bak_dir="${XHM_ROOT}/dpzs_data/bak"
     mkdir -p "${bak_dir}" || exit 1
+    find "${bak_dir}" -maxdepth 1 -type f -name 'temp_*.csv' -mtime +7 -delete || true
     cp -f "${OUTPUT_FILE}" "${bak_dir}/temp_$(date +%Y%m%d_%H%M%S).csv" || exit 1
 fi

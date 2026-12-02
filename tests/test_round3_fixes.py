@@ -80,8 +80,10 @@ class CleanArgsTest(unittest.TestCase):
         import xhm.remote_cmd as remote_cmd
 
         extra = {"target": "g", "clean_path": "/tmp/*.tmp"}
-        self.assertIsNone(remote_cmd._apply_clean_guard(extra, ["clean", "g", "/tmp/*.tmp"]))
-        self.assertIn(extra["confirm"], ("true", "false"))
+        # 非交互环境不再自动确认，必须显式 --yes（见 test_security_fixes）
+        self.assertIsNone(remote_cmd._apply_clean_guard(
+            extra, ["clean", "g", "/tmp/*.tmp", "--yes"]))
+        self.assertEqual(extra["confirm"], "true")
 
 
 class BatchProbeTest(unittest.TestCase):

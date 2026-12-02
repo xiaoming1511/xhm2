@@ -74,6 +74,45 @@ class ValidateSqlSafetyTest(unittest.TestCase):
             "SELECT /*+ leading(b) use_nl(a) */ * FROM t", "t"))
 
 
+class NoBackslashEscapesBypassTest(unittest.TestCase):
+    """P1 回归：字面量边界不能只按默认 sql_mode 遮蔽。
+
+    NO_BACKSLASH_ESCAPES 下反斜杠不转义引号，`'x\\'` 在第二个引号处即闭合，
+    后续内容会被服务端当作 SQL 执行。旧实现只在"按默认模式遮蔽后"的字符串
+    上查找 \\'，该字符早已被掩进字面量，检查永远不会命中。
+    """
+
+    BYPASSES = [
+        # UNION 逃出字面量：默认模式看是一整个字符串，NO_BACKSLASH_ESCAPES
+        # 下 `'x\'` 已闭合并执行 UNION
+        "SELECT 'x\\' UNION SELECT 2, 'y'",
+        # 双引号版本（MySQL 默认 sql_mode 下双引号同样是字符串字面量）
+        'SELECT "x\\" UNION SELECT 2, "y"',
+        # 写文件子句逃出字面量
+        "SELECT 'x\\' INTO OUTFILE '/tmp/x', 'y'",
+        "SELECT 'x\\' INTO DUMPFILE '/tmp/x', 'y'",
+        # 行注释逃出字面量（校验口径必须与服务端一致）
+        "SELECT 'x\\' -- y'",
+        # DDL/DML 逃出字面量
+        "SELECT 'x\\' ; DROP TABLE t, 'y'",
+    ]
+
+    def test_safety_bypass_blocked(self):
+        for sql in self.BYPASSES:
+            with self.subTest(sql=sql):
+                self.assertFalse(sql_safety.validate_sql_safety(sql, "test"))
+
+    def test_function_blacklist_bypass_blocked(self):
+        """函数黑名单同样不能只按默认模式规范化。"""
+        sql = "SELECT 'x\\' , load_file('/etc/passwd'), 'y'"
+        self.assertFalse(sql_safety.validate_sql_functions(sql, "test"))
+
+    def test_legit_escaped_quote_still_allowed(self):
+        """默认 sql_mode 下 O\\'Brien 是普通字符串，不应一刀切误伤。"""
+        self.assertTrue(sql_safety.validate_sql_safety(
+            "SELECT * FROM t WHERE name = 'O\\'Brien'", "test"))
+
+
 class NameValidationTest(unittest.TestCase):
     """表名/库名是位置参数，必须拒绝选项形态与特殊字符。"""
 

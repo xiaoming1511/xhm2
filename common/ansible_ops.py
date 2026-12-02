@@ -200,11 +200,33 @@ def get_inventory_file() -> str:
 _inventory_path = get_inventory_file
 
 
+def _allow_missing_inventory() -> bool:
+    """清单文件缺失时是否允许继续执行（默认 False = 失败关闭）。
+
+    默认拒绝：清单缺失时 Ansible 会回退到 ``/etc/ansible/hosts``（或直接
+    ``no hosts matched``），实际目标主机与调用方意图不一致，远程操作有
+    误操作风险。仅当清单确实由仓库外来源（``ansible.cfg`` /
+    ``ANSIBLE_INVENTORY``）提供时，才显式配置
+    ``framework.yaml`` ``inventory.allow_missing: true``（或环境变量
+    ``XHM_INVENTORY_ALLOW_MISSING=true``）放行。
+    """
+    try:
+        value = get_config("inventory", "allow_missing", False)
+    except (TypeError, ValueError):
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on", "y", "t")
+    return bool(value)
+
+
 def _build_playbook_cmd(pb_path: str, extra_vars: Dict[str, Any],
                         check: bool, diff: bool,
                         limit: Optional[str],
-                        quiet: bool) -> Optional[List[str]]:
-    """拼装 ``ansible-playbook`` 命令行；前置条件不满足时返回 None 并打印原因。
+                        quiet: bool) -> Tuple[Optional[List[str]], str]:
+    """拼装 ``ansible-playbook`` 命令行；前置条件不满足时返回 (None, 原因)。
+
+    清单文件缺失默认 fail closed：返回 (None, 原因)，由调用方拒绝执行，
+    除非显式开启 ``inventory.allow_missing``（见 :func:`_allow_missing_inventory`）。
 
     Args:
         pb_path: playbook 绝对路径
@@ -215,7 +237,7 @@ def _build_playbook_cmd(pb_path: str, extra_vars: Dict[str, Any],
         quiet: 不打印告警（JSON 输出模式用）
 
     Returns:
-        命令行列表；可执行文件缺失时返回 None
+        (命令行列表, 错误描述)；成功时错误描述为空串，失败时命令行为 None
     """
     exe = get_ansible_bin("playbook")
     if not is_executable(exe):
@@ -223,16 +245,24 @@ def _build_playbook_cmd(pb_path: str, extra_vars: Dict[str, Any],
                    "ansible.playbook_bin 与 /projects/venvs/ansible-current 软链）").format(exe)
         if not quiet:
             safe_print("[!] " + message)
-        return None
+        return None, message
 
     cmd = [exe, pb_path]
 
     inventory = get_inventory_file()
     if inventory and os.path.exists(inventory):
         cmd.extend(["-i", inventory])
-    elif not quiet:
-        safe_print("[!] 未找到 Ansible 清单: {}（检查 framework.yaml "
-                   "inventory.base_path）".format(inventory))
+    else:
+        message = ("未找到 Ansible 清单: {}（检查 framework.yaml inventory.base_path；"
+                   "已拒绝执行，避免回退到 /etc/ansible/hosts 误操作）").format(inventory)
+        if not _allow_missing_inventory():
+            if not quiet:
+                safe_print("[!] " + message)
+            return None, message
+        # 显式覆盖：清单由 ansible.cfg / ANSIBLE_INVENTORY 等仓库外来源提供
+        if not quiet:
+            safe_print("[!] {}；inventory.allow_missing=true，"
+                       "继续使用 Ansible 默认清单".format(message))
 
     # 支持 -l 参数指定主机限制（优先级高于 extra_vars 中的 target）
     if limit:
@@ -249,7 +279,7 @@ def _build_playbook_cmd(pb_path: str, extra_vars: Dict[str, Any],
         cmd.append("--check")
     if diff:
         cmd.append("--diff")
-    return cmd
+    return cmd, ""
 
 
 def _playbook_timeout(timeout: Optional[int]) -> int:
@@ -323,10 +353,11 @@ def _run_playbook(playbook: str, extra_vars: Dict[str, Any],
                 playbook, ", ".join(available_playbook_ops())))
         return -1, "", "playbook not found: {}".format(playbook)
 
-    cmd = _build_playbook_cmd(pb_path, extra_vars, check, diff, limit, quiet)
+    cmd, error = _build_playbook_cmd(pb_path, extra_vars, check, diff, limit, quiet)
     if cmd is None:
-        return -1, "", "ansible executable not found: {}".format(
-            get_ansible_bin("playbook"))
+        # 失败关闭：清单缺失/可执行文件缺失时由 _build_playbook_cmd 给出原因，
+        # 不再把两类失败混成同一句 "executable not found"
+        return -1, "", error
 
     # 命令行默认不打印（extra vars 是整串 JSON，会把正常输出刷得很长）；
     # 排障时 XHM_VERBOSE=1 可临时打开

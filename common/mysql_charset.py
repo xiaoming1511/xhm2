@@ -167,7 +167,9 @@ def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> Tuple[str, 
     # 评审 H1：database 会被拼进 SQL 字符串字面量，且探测路径在
     # build_mysql_cmd() 的 _safe_positional() 校验**之前**执行，
     # 因此必须在这里独立校验，否则 `x'; DROP TABLE t; -- ` 可执行任意 SQL。
-    if not _DB_IDENT_PATTERN.match(database):
+    # 与 _safe_positional 口径一致用 fullmatch：`$` 会放过结尾换行，
+    # database 为 "db\n" 时换行会被拼进探测 SQL。
+    if not _DB_IDENT_PATTERN.fullmatch(database):
         safe_print("[!] 数据库名含非法字符，已跳过字符集探测（使用默认值 {}）: {!r}".format(
             default_charset, database))
         return default_charset, False

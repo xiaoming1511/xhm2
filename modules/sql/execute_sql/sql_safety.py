@@ -7,7 +7,7 @@
 """
 
 import re
-from typing import List
+from typing import List, Optional, Tuple
 
 from common.utils import safe_print
 
@@ -101,6 +101,183 @@ def _normalized_variants(sql: str) -> List[str]:
     return [_normalize_sql(sql, pattern) for pattern in _SQL_LITERAL_PATTERNS]
 
 
+# ============================================================
+# ANSI_QUOTES：双引号是**标识符**而不是字符串字面量
+# ============================================================
+# 默认 sql_mode 下 "..." 是字符串，上面两套掩码会把它整段掩成 '?'；但
+# ANSI_QUOTES 下 "..." 是标识符（反斜杠不转义、"" 表示一个字面双引号），
+# 于是：
+#   SELECT * FROM "information_schema".tables
+#   SELECT "load_file"('/etc/passwd')
+# 里的禁用库名/函数名对黑名单完全隐形。MySQL 8.0 语法
+#   function_call_generic: IDENT_sys '(' ...
+#   IDENT_sys: IDENT | IDENT_QUOTED
+# 且词法器在 ANSI_QUOTES 下把 "..." 产出为 IDENT_QUOTED，因此带引号函数名
+# （如 "load_file"(...)）是真实函数调用，不是字符串。
+#
+# 这里不新增「第三种全量规范化」：若把双引号内容一律当标识符展开，默认模式
+# 下合法的双引号字符串（如 WHERE note = "drop table x"）会被危险模式误杀。
+# 改为定向检查两类「确实作为标识符使用」的位置：
+#   1) 双引号标识符后紧跟 '(' —— 函数名；
+#   2) 双引号标识符参与 a.b 限定名（相邻 '.'）—— 库名/表名组件。
+# 普通 SELECT "col" 与 WHERE x = "str" 不进入检查，保持默认模式可用。
+
+_ANSI_IDENT_WORD = re.compile(r"[A-Za-z0-9_$]+")
+
+
+def _skip_single_quoted(sql: str, start: int, backslash_escapes: bool) -> int:
+    """跳过单引号字符串，返回闭合引号之后的下标（未闭合则返回串尾）。"""
+    index = start + 1
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if backslash_escapes and char == "\\":
+            index += 2
+            continue
+        if char == "'":
+            if index + 1 < length and sql[index + 1] == "'":
+                index += 2
+                continue
+            return index + 1
+        index += 1
+    return length
+
+
+def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool]]:
+    """按 ANSI_QUOTES 词法切出标识符/点号/左括号。
+
+    字符串与注释视为分隔符（不产出标识符 token），因此
+    ``'x "information_schema".tables'`` 这类字符串内容不会参与标识符检查。
+    单引号边界按 ``backslash_escapes`` 决定是否把 ``\\`` 当转义符；
+    双引号标识符固定按 ANSI_QUOTES 解析（反斜杠不转义、``""`` 转义）。
+
+    Returns:
+        ``(kind, value, quoted)`` 列表，kind 为 ``ident`` / ``dot`` /
+        ``lparen`` / ``sep``；``quoted`` 表示标识符由双引号包裹。
+    """
+    tokens: List[Tuple[str, str, bool]] = []
+    index = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char == "'":
+            index = _skip_single_quoted(sql, index, backslash_escapes)
+            tokens.append(("sep", "?", False))
+        elif char == '"':
+            index += 1
+            chars: List[str] = []
+            while index < length:
+                if sql[index] == '"':
+                    if index + 1 < length and sql[index + 1] == '"':
+                        chars.append('"')
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                chars.append(sql[index])
+                index += 1
+            tokens.append(("ident", "".join(chars), True))
+        elif char == "`":
+            # 反引号在两种 sql_mode 下都是标识符，内容同样参与限定名
+            index += 1
+            chars = []
+            while index < length:
+                if sql[index] == "`":
+                    if index + 1 < length and sql[index + 1] == "`":
+                        chars.append("`")
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                chars.append(sql[index])
+                index += 1
+            tokens.append(("ident", "".join(chars), False))
+        elif sql.startswith("/*", index):
+            end = sql.find("*/", index + 2)
+            index = length if end < 0 else end + 2
+        elif (sql.startswith("--", index)
+              and (index + 2 >= length or sql[index + 2] in " \t\r\n")):
+            # MySQL 的 -- 注释要求后跟空白；`1--1` 是减法，不能当注释吞掉
+            end = sql.find("\n", index)
+            index = length if end < 0 else end + 1
+        elif char == "#":
+            end = sql.find("\n", index)
+            index = length if end < 0 else end + 1
+        elif char == ".":
+            tokens.append(("dot", "", False))
+            index += 1
+        elif char == "(":
+            tokens.append(("lparen", "", False))
+            index += 1
+        elif char in " \t\r\n":
+            index += 1
+        else:
+            match = _ANSI_IDENT_WORD.match(sql, index)
+            if match:
+                tokens.append(("ident", match.group(0), False))
+                index = match.end()
+            else:
+                tokens.append(("sep", char, False))
+                index += 1
+    return tokens
+
+
+def _ansi_references_for_mode(sql: str, backslash_escapes: bool) -> List[str]:
+    """单种单引号解释下，收集双引号标识符的函数名/限定名引用。"""
+    tokens = _ansi_tokens(sql, backslash_escapes)
+    references: List[str] = []
+    for index, (kind, value, quoted) in enumerate(tokens):
+        if kind != "ident" or not quoted:
+            continue
+        # 函数名：后面紧跟 '('（注释/空白已被 token 化跳过）
+        if index + 1 < len(tokens) and tokens[index + 1][0] == "lparen":
+            references.append(value + "(")
+        # 限定名组件：与 '.' 相邻，向前后各自扩展成 a.b(.c) 链
+        has_dot = (
+            (index + 1 < len(tokens) and tokens[index + 1][0] == "dot")
+            or (index - 1 >= 0 and tokens[index - 1][0] == "dot")
+        )
+        if not has_dot:
+            continue
+        start, end = index, index
+        while (end + 2 < len(tokens)
+               and tokens[end + 1][0] == "dot"
+               and tokens[end + 2][0] == "ident"):
+            end += 2
+        while (start - 2 >= 0
+               and tokens[start - 1][0] == "dot"
+               and tokens[start - 2][0] == "ident"):
+            start -= 2
+        references.append(".".join(
+            tokens[pos][1] for pos in range(start, end + 1, 2)))
+    return references
+
+
+def _ansi_quoted_references(sql: str) -> List[str]:
+    """收集 ANSI_QUOTES 语义下「双引号标识符作为函数名/限定名组件」的引用。
+
+    单引号字符串边界同样有默认 / NO_BACKSLASH_ESCAPES 两种解释，两种都要
+    扫描：服务端 sql_mode 未知，任何一种解释下暴露出的标识符都必须过黑名单。
+    """
+    references: List[str] = []
+    for backslash_escapes in (True, False):
+        references.extend(_ansi_references_for_mode(sql, backslash_escapes))
+    return references
+
+
+def _find_disallowed(sql_lower: str, disallowed: List[str]) -> Optional[Tuple[str, bool]]:
+    """在文本中查找禁用函数/关键字，返回 (命中项, 是否为函数调用)。"""
+    for func in disallowed:
+        func_lower = func.lower()
+        # 匹配 func_name( 函数调用形式
+        if re.search(r'\b' + re.escape(func_lower) + r'\s*\(', sql_lower):
+            return func, True
+        # 匹配标识符（含带点号的，如 information_schema、mysql.user）
+        if re.search(r'\b' + re.escape(func_lower) + r'\b', sql_lower):
+            return func, False
+    return None
+
+
 # 扩展点 [EXTENSION]: 新增数据源类型时，只需在 framework.yaml 添加对应配置节
 # 并在 task_preparer 中调用 _validate_functions_by_config(sql, label, "新数据源") 即可。
 def _validate_functions_by_config(sql: str, label: str, config_section: str) -> bool:
@@ -137,19 +314,25 @@ def _validate_functions_by_config(sql: str, label: str, config_section: str) -> 
     # `SELECT 'x\' , load_file(...)` 的函数调用会逃出字面量，只按默认模式
     # 遮蔽会把它当成字符串内容而漏检。
     for normalized in _normalized_variants(sql):
-        sql_lower = normalized.lower()
-        for func in disallowed:
-            func_lower = func.lower()
-            # 匹配 func_name( 函数调用形式
-            pattern = re.compile(r'\b' + re.escape(func_lower) + r'\s*\(')
-            if pattern.search(sql_lower):
-                safe_print("[!] {} 安全拒绝: SQL 包含禁止函数 '{}'".format(label, func))
-                return False
-            # 匹配标识符（含带点号的，如 information_schema、mysql.user）
-            ident_pattern = re.compile(r'\b' + re.escape(func_lower) + r'\b')
-            if ident_pattern.search(sql_lower):
-                safe_print("[!] {} 安全拒绝: SQL 包含禁止关键字 '{}'".format(label, func))
-                return False
+        hit = _find_disallowed(normalized.lower(), disallowed)
+        if hit:
+            func, is_function = hit
+            safe_print("[!] {} 安全拒绝: SQL 包含禁止{} '{}'".format(
+                label, "函数" if is_function else "关键字", func))
+            return False
+
+    # ANSI_QUOTES：上面的规范化把 "..." 当字符串字面量整段掩掉，但该模式下
+    # 双引号是标识符。只对「双引号函数名」和「双引号限定名组件」补查黑名单
+    # （见 _ansi_quoted_references 的说明）；普通双引号字符串不受影响。
+    # ClickHouse 也把双引号当标识符，同一条定向检查对它同样成立。
+    for reference in _ansi_quoted_references(sql):
+        hit = _find_disallowed(reference.lower(), disallowed)
+        if hit:
+            func, is_function = hit
+            safe_print(
+                "[!] {} 安全拒绝: ANSI_QUOTES 下双引号标识符包含禁止{} '{}'".format(
+                    label, "函数" if is_function else "关键字", func))
+            return False
 
     return True
 
@@ -235,6 +418,11 @@ def validate_sql_safety(sql: str, label: str) -> bool:
     字面量边界存在两种解释。以上规则会在两种解释下各校验一遍，只有都
     安全才放行；这样 `'x\' UNION SELECT ...` 一类"默认模式看是字符串、
     NO_BACKSLASH_ESCAPES 看是闭引号"的载荷不会因遮蔽口径不一致被漏检。
+
+    ANSI_QUOTES 下双引号标识符内的禁用关键字/函数名不在本函数处理：
+    本函数的危险模式都是语法级规则，标识符内容不会变回语法；黑名单侧
+    由 :func:`validate_sql_functions` 的 ANSI_QUOTES 定向检查覆盖，
+    生产链路 task_preparer 两个校验器都会调用。
 
     Returns:
         True 表示通过校验，False 表示拒绝执行。

@@ -121,19 +121,24 @@ def sanitize_col(col_expr: str, sep_literal: str) -> str:
     return "REPLACE({}, {}, ' ')".format(col_expr, sep_literal)
 
 
-def _select_concat(sep: str, sep_literal: str) -> str:
+def _select_concat(sep_literal: str) -> str:
     """构造三列 CONCAT 表达式（IFNULL 兜底 + SEP 清洗）。
 
     CONCAT 任一列为 NULL 时整体返回 NULL，``mysql -N -s`` 打出无分隔符的
     "NULL"，该行会被 :func:`parse_rows` 静默丢弃，有效记录显示成 (无数据)。
+
+    Args:
+        sep_literal: 已由 :func:`sql_quote` 包裹好的分隔符字面量；与
+            :func:`sanitize_col` 里的 REPLACE 使用同一份转义结果，避免
+            未转义的 sep 直接拼进 SQL 字面量。
     """
     return (
-        "CONCAT({name_col}, '{sep}', {desc_col}, '{sep}', {value_col})"
+        "CONCAT({name_col}, {sep}, {desc_col}, {sep}, {value_col})"
     ).format(
         name_col=sanitize_col("IFNULL(PARAMNAME, '')", sep_literal),
         desc_col=sanitize_col("IFNULL(PARAMDESC, '')", sep_literal),
         value_col=sanitize_col("IFNULL(PARAMVALUE, '')", sep_literal),
-        sep=sep,
+        sep=sep_literal,
     )
 
 
@@ -150,7 +155,7 @@ def build_query_sql(paramname: str, *, table: str, sep: str) -> str:
     """
     return (
         "SELECT {concat} FROM {table} WHERE PARAMNAME = {pn};".format(
-            concat=_select_concat(sep, sql_quote(sep)),
+            concat=_select_concat(sql_quote(sep)),
             table=table,
             pn=sql_quote(paramname),
         )
@@ -184,7 +189,7 @@ def build_update_sql(paramname: str, value_raw: str, *, table: str, sep: str,
         table=table,
         value=sql_quote(value_norm),
         param=sql_quote(paramname),
-        concat=_select_concat(sep, sql_quote(sep)),
+        concat=_select_concat(sql_quote(sep)),
     )
 
 

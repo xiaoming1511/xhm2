@@ -39,6 +39,10 @@ def usage() -> None:
 def run_mysql(sql: str) -> str:
     """执行 SQL 并返回标准输出。
 
+    SQL 经 stdin 管道传入，不再用 ``-e`` 放在 argv：UPDATE 的 PARAMVALUE
+    会出现在本机 ``ps`` 的命令行里（同机其他用户可读），与 execute_sql
+    链路的 stdin 口径保持一致；``-N -s`` 输出与退出码语义不变。
+
     不使用 ``--force``：出错必须让 mysql 以非 0 退出，否则 UPDATE 失败会被
     后续 SELECT 掩盖成「执行成功」（评审 P1-1）。
     """
@@ -49,10 +53,8 @@ def run_mysql(sql: str) -> str:
         "--login-path={}".format(LOGIN_PATH),
         "-N",
         "-s",
-        "-e",
-        sql,
     ]
-    ok, out, err = run_command(cmd, timeout=60)
+    ok, out, err = run_command(cmd, timeout=60, stdin_data=sql)
     if not ok:
         raise MySQLQueryError("MySQL 执行失败", stdout=out, stderr=err)
     return str(out)

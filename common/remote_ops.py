@@ -165,7 +165,7 @@ def remote_usage() -> str:
     lines.extend(_format_usage_line(op) for op in _REMOTE_OPS.values())
     lines.extend([
         "",
-        "  clean 支持 --yes / -y 跳过逐台确认；非交互环境（cron/CI）自动跳过。",
+        "  clean 支持 --yes / -y 跳过逐台确认；非交互环境（cron/CI）必须显式传 --yes。",
         "  target 用清单里的主机组（jar_a）、主机别名（jara1）或 IP；",
         "  IP 会自动反查清单别名，解析不出或多台主机时直接报错退出。",
         "  ansible 版本、清单路径、UTF-8 locale 由框架自动处理，无需手工指定。",
@@ -276,7 +276,9 @@ def apply_clean_guard(extra_vars: Dict[str, object],
     - 参数含 shell 元字符或指向 log：直接拒绝（playbook 侧已是 argv 传参，
       这里再拦一道，避免 playbook 被改回 shell 写法时重新暴露）；
     - ``--yes``：跳过逐台 ``pause``；
-    - 非交互（cron/CI）：自动跳过确认并提示，否则 playbook 会卡在等待输入。
+    - 非交互（cron/CI）且未显式 ``--yes``：拒绝执行并返回退出码 2。
+      旧实现对非交互环境自动按 ``--yes`` 处理，cron 里一条 ``clean all``
+      就会无确认删除；破坏性操作必须由调用方显式表达意图。
 
     Returns:
         None 表示继续执行，否则为应返回的退出码
@@ -294,8 +296,12 @@ def apply_clean_guard(extra_vars: Dict[str, object],
 
     skip_confirm = "--yes" in argv or "-y" in argv
     if not skip_confirm and not sys.stdin.isatty():
-        print("[i] 非交互环境，已自动跳过清理确认（等同 --yes）")
-        skip_confirm = True
+        # 非交互环境没有人工确认环节，自动按 --yes 处理等于让 cron/CI
+        # 静默执行破坏性清理（`clean all` 可能误删）；必须显式传 --yes。
+        sys.stderr.write(
+            "[!] 非交互环境禁止自动确认清理（破坏性操作）；"
+            "如确需执行，请在命令中显式添加 --yes\n")
+        return 2
     extra_vars["confirm"] = "true" if skip_confirm else "false"
     return None
 

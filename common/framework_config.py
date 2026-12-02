@@ -67,6 +67,8 @@ _DEFAULTS: Dict[str, Any] = {
     "inventory": {
         # 空串 = 由 common.paths 按仓库根派生（framework.yaml 缺该项时同样生效）
         "base_path": "",
+        # 清单缺失时是否允许继续执行；false = 失败关闭（详见 framework.yaml 注释）
+        "allow_missing": False,
     },
     "network": {
         "default_subnet": "10.108.232.",

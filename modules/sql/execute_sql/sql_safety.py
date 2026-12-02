@@ -19,6 +19,22 @@ _SQL_LITERAL_PATTERN = re.compile(
     r"'(?:[^'\\]|\\.|'')*'" r'|"(?:[^"\\]|\\.|"")*"'
 )
 
+# 同一段 SQL 在 NO_BACKSLASH_ESCAPES 模式下反斜杠不再转义引号，字面量边界
+# 与默认模式不同。客户端无法预知服务端 sql_mode，因此两种解释必须同时校验：
+# 只按默认模式遮蔽时，`SELECT 'x\' UNION SELECT 2, 'y'` 的 UNION 会被整段
+# 掩进字面量（`\'` 被当成转义引号、直到 'y' 前的引号才闭合），校验放行；
+# 但在 NO_BACKSLASH_ESCAPES 服务端 `'x\'` 已在反斜杠后的引号处闭合，
+# UNION 逃出字面量并真正执行——这正是此前 `\\'` 检查失效的绕过口。
+_SQL_LITERAL_PATTERN_NO_BACKSLASH_ESCAPES = re.compile(
+    r"'(?:[^']|'')*'" r'|"(?:[^"]|"")*"'
+)
+
+#: 字符串字面量边界的两种解释（默认 / NO_BACKSLASH_ESCAPES）
+_SQL_LITERAL_PATTERNS = (
+    _SQL_LITERAL_PATTERN,
+    _SQL_LITERAL_PATTERN_NO_BACKSLASH_ESCAPES,
+)
+
 # 表名合法字符校验：字母/数字/下划线，首字符必须为字母或下划线
 _TABLE_NAME_PATTERN = re.compile(r'\A[a-zA-Z_][a-zA-Z0-9_]*\Z')
 
@@ -41,14 +57,23 @@ def normalize_sql_for_validation(sql: str) -> str:
     避免字符串中的 /* */ 或 -- 被误判为注释边界，同时防止注释绕过攻击
     （如 INTO/**/OUTFILE、load_/**/file() 等）。
 
+    字面量按 MySQL 默认 sql_mode 的边界遮蔽；需要同时兼容
+    NO_BACKSLASH_ESCAPES 的调用方应使用 :func:`_normalized_variants`
+    对两种解释分别校验。
+
     处理顺序：
     1. 替换字符串字面量为 '?'（复用 _SQL_LITERAL_PATTERN）
     2. 剥离块注释 /* ... */（含 optimizer hint /*+ ... */）
     3. 剥离行注释 -- ... 和 # ...（到行尾）
     4. 折叠多余空白，便于 \\b 边界匹配
     """
+    return _normalize_sql(sql, _SQL_LITERAL_PATTERN)
+
+
+def _normalize_sql(sql: str, literal_pattern: "re.Pattern[str]") -> str:
+    """按指定的字面量边界正则遮蔽字符串，再剥离注释并折叠空白。"""
     # 1. 替换字符串字面量，避免字符串内容干扰注释剥离
-    masked = _SQL_LITERAL_PATTERN.sub("?", sql)
+    masked = literal_pattern.sub("?", sql)
     # 2. 剥离块注释 /* ... */（含 optimizer hint /*+ ... */）
     masked = re.sub(r'/\*[\s\S]*?\*/', ' ', masked)
     # 3. 剥离行注释 -- ... 和 # ...（到行尾）
@@ -57,6 +82,23 @@ def normalize_sql_for_validation(sql: str) -> str:
     # 4. 折叠多余空白便于 \b 边界匹配
     masked = re.sub(r'\s+', ' ', masked)
     return masked
+
+
+def _masked_variants(sql: str) -> List[str]:
+    """按两种字面量边界解释分别遮蔽字符串（保留注释与关键字原文）。
+
+    注释标记、可执行注释等"必须在剥离前检查"的规则要在这两种结果上都跑一遍。
+    """
+    return [pattern.sub("?", sql) for pattern in _SQL_LITERAL_PATTERNS]
+
+
+def _normalized_variants(sql: str) -> List[str]:
+    """按两种字面量边界解释分别规范化，供关键字/危险模式校验逐份检查。
+
+    两种解释对应服务端的默认 sql_mode 与 NO_BACKSLASH_ESCAPES；只有两份结果
+    都安全才放行，避免任何一方把危险内容掩进字符串字面量。
+    """
+    return [_normalize_sql(sql, pattern) for pattern in _SQL_LITERAL_PATTERNS]
 
 
 # 扩展点 [EXTENSION]: 新增数据源类型时，只需在 framework.yaml 添加对应配置节
@@ -90,21 +132,24 @@ def _validate_functions_by_config(sql: str, label: str, config_section: str) -> 
         safe_print("[!] {} 安全拒绝: 含 MySQL 可执行注释 '/*! ... */'".format(label))
         return False
 
-    # 规范化：剥离字符串和注释，防止 load_/**/file() 等注释分割绕过
-    normalized = normalize_sql_for_validation(sql)
-    sql_lower = normalized.lower()
-    for func in disallowed:
-        func_lower = func.lower()
-        # 匹配 func_name( 函数调用形式
-        pattern = re.compile(r'\b' + re.escape(func_lower) + r'\s*\(')
-        if pattern.search(sql_lower):
-            safe_print("[!] {} 安全拒绝: SQL 包含禁止函数 '{}'".format(label, func))
-            return False
-        # 匹配标识符（含带点号的，如 information_schema、mysql.user）
-        ident_pattern = re.compile(r'\b' + re.escape(func_lower) + r'\b')
-        if ident_pattern.search(sql_lower):
-            safe_print("[!] {} 安全拒绝: SQL 包含禁止关键字 '{}'".format(label, func))
-            return False
+    # 规范化：剥离字符串和注释，防止 load_/**/file() 等注释分割绕过。
+    # 字面量边界按两种 sql_mode 解释分别校验：NO_BACKSLASH_ESCAPES 下
+    # `SELECT 'x\' , load_file(...)` 的函数调用会逃出字面量，只按默认模式
+    # 遮蔽会把它当成字符串内容而漏检。
+    for normalized in _normalized_variants(sql):
+        sql_lower = normalized.lower()
+        for func in disallowed:
+            func_lower = func.lower()
+            # 匹配 func_name( 函数调用形式
+            pattern = re.compile(r'\b' + re.escape(func_lower) + r'\s*\(')
+            if pattern.search(sql_lower):
+                safe_print("[!] {} 安全拒绝: SQL 包含禁止函数 '{}'".format(label, func))
+                return False
+            # 匹配标识符（含带点号的，如 information_schema、mysql.user）
+            ident_pattern = re.compile(r'\b' + re.escape(func_lower) + r'\b')
+            if ident_pattern.search(sql_lower):
+                safe_print("[!] {} 安全拒绝: SQL 包含禁止关键字 '{}'".format(label, func))
+                return False
 
     return True
 
@@ -186,41 +231,41 @@ def validate_sql_safety(sql: str, label: str) -> bool:
     5. 禁止 INTO OUTFILE / INTO DUMPFILE / LOAD_FILE / LOAD DATA 等危险子句
     6. 禁止 DDL/DML 语句（CREATE/DROP/INSERT/UPDATE/DELETE/ALTER/TRUNCATE/GRANT/REVOKE）
 
+    注意：服务端 sql_mode 未知（可能启用 NO_BACKSLASH_ESCAPES），字符串
+    字面量边界存在两种解释。以上规则会在两种解释下各校验一遍，只有都
+    安全才放行；这样 `'x\' UNION SELECT ...` 一类"默认模式看是字符串、
+    NO_BACKSLASH_ESCAPES 看是闭引号"的载荷不会因遮蔽口径不一致被漏检。
+
     Returns:
         True 表示通过校验，False 表示拒绝执行。
     """
-    # 先去末尾合法分号，再做字面量遮蔽——注释检查必须在剥离之前（见上方说明）
-    prepared = _mask_literals(_strip_trailing_semicolon(sql))
-    if _MYSQL_EXECUTABLE_COMMENT.search(prepared):
-        safe_print("[!] {} 安全拒绝: 含 MySQL 可执行注释 '/*! ... */'".format(label))
-        return False
-    comment = _SQL_COMMENT_MARKERS.search(prepared)
-    if comment:
-        safe_print("[!] {} 安全拒绝: SQL 含注释标记 '{}'".format(label, comment.group(0)))
-        return False
-    # OCR：掩码正则把 \' 当转义引号；若服务端 sql_mode 为
-    # NO_BACKSLASH_ESCAPES，`'x\'; payload` 的 \' 实际是闭引号，payload
-    # 逃出字面量却被掩进。客户端无法预知 sql_mode，含 \' 的输入保守拒绝。
-    if re.search(r"\\'", prepared):
-        safe_print("[!] {} 安全拒绝: 字面量含反斜杠转义引号（\\'），"
-                   "与 NO_BACKSLASH_ESCAPES 模式语义冲突".format(label))
-        return False
-
-    # 规范化：剥离字符串字面量和所有注释，防止注释绕过
-    normalized = normalize_sql_for_validation(_strip_trailing_semicolon(sql))
-    stripped = normalized.lstrip()
-
-    # 必须以 select 开头（注释已剥离，无需再处理 hint）
-    if not stripped.lower().startswith("select"):
-        safe_print("[!] {} 安全拒绝: 仅允许 SELECT 语句，检测到非 SELECT 起始".format(label))
-        return False
-
-    # 危险模式检查（基于规范化后的 SQL，注释绕过已消除）
-    for pattern in _SQL_DANGEROUS_PATTERNS:
-        match = pattern.search(normalized)
-        if match:
-            safe_print("[!] {} 安全拒绝: SQL 包含危险片段 '{}'".format(label, match.group(0)))
+    # 先去末尾合法分号，再做字面量遮蔽——注释检查必须在剥离之前（见上方说明）。
+    # 两种 sql_mode 解释各遮蔽一遍：任一解释下出现可执行注释/注释标记都拒绝。
+    stripped_sql = _strip_trailing_semicolon(sql)
+    for prepared in _masked_variants(stripped_sql):
+        if _MYSQL_EXECUTABLE_COMMENT.search(prepared):
+            safe_print("[!] {} 安全拒绝: 含 MySQL 可执行注释 '/*! ... */'".format(label))
             return False
+        comment = _SQL_COMMENT_MARKERS.search(prepared)
+        if comment:
+            safe_print("[!] {} 安全拒绝: SQL 含注释标记 '{}'".format(label, comment.group(0)))
+            return False
+
+    # 规范化：剥离字符串字面量和注释，防止注释绕过；两种解释都要通过
+    for normalized in _normalized_variants(stripped_sql):
+        stripped = normalized.lstrip()
+
+        # 必须以 select 开头（注释已剥离，无需再处理 hint）
+        if not stripped.lower().startswith("select"):
+            safe_print("[!] {} 安全拒绝: 仅允许 SELECT 语句，检测到非 SELECT 起始".format(label))
+            return False
+
+        # 危险模式检查（基于规范化后的 SQL，注释绕过已消除）
+        for pattern in _SQL_DANGEROUS_PATTERNS:
+            match = pattern.search(normalized)
+            if match:
+                safe_print("[!] {} 安全拒绝: SQL 包含危险片段 '{}'".format(label, match.group(0)))
+                return False
 
     return True
 

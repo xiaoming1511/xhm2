@@ -22,6 +22,13 @@ defaults:
 # 仅当清单不在仓库内时才需要显式配置绝对路径。
 inventory:
   base_path: ""
+  # 清单文件缺失时是否允许继续执行（仅作用于 common/ansible_ops 的
+  # playbook 调用，如部署/监控；xhm remote 始终失败关闭）。
+  # 默认 false = 失败关闭（推荐）：缺清单时 Ansible 会回退到
+  # /etc/ansible/hosts，实际目标主机与调用方意图不一致，操作必须拒绝。
+  # 仅当清单由仓库外来源（ansible.cfg / ANSIBLE_INVENTORY）提供时，
+  # 才显式改为 true；也可用环境变量 XHM_INVENTORY_ALLOW_MISSING=true 覆盖。
+  allow_missing: false
 
 # --- Ansible 剧本目录 / 可执行文件 ---
 # playbook_dir 留空 = 按仓库根自动派生（<项目根>/ansible/playbook）

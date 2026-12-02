@@ -18,6 +18,13 @@ import os
 import sys
 from typing import Dict, List, Optional, Sequence
 
+from common.remote_ops import (
+    REJECT_REASON_KEY,
+    get_remote_op,
+    remote_ops_table,
+    remote_usage,
+)
+
 # 兼容旧引用：tests/旧脚本按 ``remote_cmd._apply_clean_guard`` 取守卫。
 # 守卫实现已移到 common/remote_ops.py（登记表挂载），下面两行只做别名再导出，
 # 与 utils.py 门面同理——**不要被 ruff --fix 当成未使用导入删掉**。
@@ -26,11 +33,6 @@ from common.remote_ops import (
 )
 from common.remote_ops import (
     apply_clean_guard as _apply_clean_guard,  # noqa: F401  门面再导出，勿删
-)
-from common.remote_ops import (
-    get_remote_op,
-    remote_ops_table,
-    remote_usage,
 )
 
 # 兼容旧引用：子命令名 → ``common.ansible_ops`` 里登记的远程操作名。
@@ -140,6 +142,34 @@ def _run_playbook(op, extra_vars: Dict[str, object]) -> int:
     return run_command_streaming(cmd, env=env, timeout=timeout)
 
 
+def _split_own_flags(args: Sequence[str], guarded: bool) -> List[str]:
+    """按子命令语义剥离本入口自己的选项（``--yes`` / ``-y``）。
+
+    只有带 guard 的子命令（clean/archive）才认这两个选项，且只剥离选项区
+    （首个位置参数之前）里的；其余 token 原样传递。这样
+    ``xhm remote cmd host echo --yes`` 不会静默少一个参数。
+
+    Args:
+        args: 子命令之后的原始参数
+        guarded: 该子命令是否挂了安全 guard
+
+    Returns:
+        过滤后的参数列表
+    """
+    if not guarded:
+        return list(args)
+    kept: List[str] = []
+    in_option_region = True
+    for arg in args:
+        if in_option_region and arg in _OWN_FLAGS:
+            continue
+        kept.append(arg)
+        # k=v 额外变量仍属于选项区；第一个真正的目标/路径 token 结束选项区。
+        if "=" not in arg:
+            in_option_region = False
+    return kept
+
+
 def run(argv: Sequence[str]) -> int:
     """``xhm remote`` 入口。
 
@@ -164,30 +194,62 @@ def run(argv: Sequence[str]) -> int:
     # flag 静默丢弃（剩余位置参数不够时还会误报 usage）；"=" in arg 把
     # echo a=b、sh -c 'export X=1' 这类载荷误解析成 ansible extra vars。
     # 「哪些子命令收 k=v」由登记表的 allow_kv_extras 决定，不再写死集合。
-    payload = [arg for arg in argv[1:] if arg not in _OWN_FLAGS]
+    #
+    # 后续遗留项：--yes/-y 只属于带 guard 的破坏性操作，且只在选项区剥离。
+    # 旧实现对任意位置一刀切剥离，`remote cmd host echo --yes` 会少一个参数。
+    guarded = op.guard is not None
+    payload = _split_own_flags(argv[1:], guarded)
     if op.allow_kv_extras:
         positional = [arg for arg in payload
                       if "=" not in arg or arg.startswith("-")]
         extras = [arg for arg in payload
                   if "=" in arg and not arg.startswith("-")]
+        if guarded:
+            # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
+            # 把 --yes 写在末尾），但不能当成路径/目标。
+            positional = [arg for arg in positional if arg not in _OWN_FLAGS]
     else:
         positional = payload
         extras = []
 
     if len(positional) < op.min_args:
         print(remote_usage())
+        _audit_remote(sub, {}, 2, detail="参数不足，未执行 (rc=2)")
         return 2
 
-    extra_vars: Dict[str, object] = op.build_extra_vars(positional)
+    try:
+        extra_vars: Dict[str, object] = op.build_extra_vars(positional)
+    except ValueError as exc:
+        # 参数语义错误（如 clean 位置参数过多）：给出明确原因而不是 traceback。
+        sys.stderr.write("[!] {}\n".format(exc))
+        print(remote_usage())
+        _audit_remote(sub, {}, 2, detail="参数校验失败 (rc=2): {}".format(exc))
+        return 2
     for item in extras:
         key, _, value = item.partition("=")
         if key and key not in extra_vars:
             extra_vars[key] = value
 
+    # 非法 target（空串）：playbook 会以空 hosts 运行或直接报错，这里提前拒绝
+    # 并写审计（动作/原因/退出码可追溯）。
+    for key in _TARGET_KEYS:
+        if key in extra_vars and not str(extra_vars[key]).strip():
+            sys.stderr.write("[!] {} 不能为空\n".format(key))
+            _audit_remote(sub, extra_vars, 2,
+                          detail="非法 target: {} 为空 (rc=2)".format(key))
+            return 2
+
     # 安全校验钩子由登记表挂载（clean / archive 各自一份，新增操作自带即可）
     if op.guard is not None:
         rc = op.guard(extra_vars, argv)
+        # guard 拒绝/取消时也会写审计：动作、目标、原因、退出码都要能追溯。
+        # 原因由 guard 暂存在 REJECT_REASON_KEY，这里读走后删除，绝不进 playbook。
+        reason = extra_vars.pop(REJECT_REASON_KEY, None)
         if rc is not None:
+            _audit_remote(
+                sub, extra_vars, rc,
+                detail="guard 拒绝 (rc={}): {}".format(
+                    rc, reason or "未说明原因"))
             return rc
 
     resolved = _normalize_targets(extra_vars)
@@ -196,12 +258,15 @@ def run(argv: Sequence[str]) -> int:
     return rc
 
 
-def _audit_remote(sub: str, extra_vars: Dict[str, object], rc: int) -> None:
-    """记录一次远程操作审计（评审 H5）。
+def _audit_remote(sub: str, extra_vars: Dict[str, object], rc: int,
+                  detail: Optional[str] = None) -> None:
+    """记录一次远程操作审计（评审 H5 / 后续遗留项）。
 
     旧实现整条 ``xhm remote`` 链路（cmd/clean/cfg/copy/fetch/archive）
     没有任何审计，恰恰是最高危的任意命令/删除通道，事后无法追溯。
-    敏感键（含 pass/secret/token 等）先脱敏再落盘。
+    现在 guard 拒绝、用户取消、参数错误也会落审计（``ok=False``，
+    ``detail`` 记录原因与退出码）。敏感键（含 pass/secret/token 等）
+    先脱敏再落盘。
     """
     try:
         from common.audit import log_audit
@@ -219,7 +284,7 @@ def _audit_remote(sub: str, extra_vars: Dict[str, object], rc: int) -> None:
             target=target,
             command=json.dumps(safe_vars, ensure_ascii=False),
             ok=(rc == 0),
-            detail="rc={}".format(rc),
+            detail=detail if detail is not None else "rc={}".format(rc),
         )
     except Exception as exc:  # 审计失败不阻塞主流程
         sys.stderr.write("[!] 审计写入失败（不影响主流程）: {}\n".format(exc))

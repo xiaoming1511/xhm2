@@ -61,6 +61,14 @@
       - /opt/app
       - /home
     _allow_re: "^({{ clean_allow_prefixes | map('regex_escape') | join('|') }})($|/)"
+    # CLI guard 已拒绝混用；playbook 侧再断言一次，防止直接调用 playbook 时
+    # clean_path 与 clean_dir 同时出现——那样 _clean_targets 只看 clean_path，
+    # 目录模式会被静默忽略。
+    _has_clean_path: "{{ clean_path is defined and clean_path | string | trim | length > 0 }}"
+    _has_clean_dir: "{{ clean_dir is defined and clean_dir | string | trim | length > 0 }}"
+    # 与 remote_config.yml 的 .ssh/.bashrc/.profile/.netrc/.my.cnf 黑名单对齐：
+    # /home 在白名单内，但 /home/*/.ssh/authorized_keys 这类路径不允许删除。
+    _sensitive_path_re: '(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)'
     # 精确匹配即拒绝的目录：清理它们等于删库/删系统
     _clean_deny_exact:
       - /
@@ -124,9 +132,21 @@
         success_msg: "目标校验通过"
         quiet: true
 
+    # clean_path 与 clean_dir 必须二选一：同时给出时 _clean_targets 只按
+    # clean_path 展开，目录模式会被静默忽略；都不给则整个 playbook 空跑。
+    - name: "清理参数二选一校验"
+      ansible.builtin.assert:
+        that:
+          - (_has_clean_path | bool) != (_has_clean_dir | bool)
+        fail_msg: >-
+          [安全拦截] clean_path 与 clean_dir 必须二选一（不能同时给，也不能都不给）。
+          路径模式: -e "target=... clean_path=/tmp/x"；
+          目录模式: -e "target=... clean_dir=/tmp/cache clean_pattern='*.tmp'"。
+        quiet: true
+
     # --- 安全拦截 ---
     - name: "安全检查"
-      when: clean_path is defined or clean_dir is defined
+      when: _has_clean_path | bool or _has_clean_dir | bool
       block:
         - name: "检查路径是否含违规关键字"
           ansible.builtin.fail:
@@ -150,7 +170,7 @@
                   | map('regex_replace', '/[.]$', '')
                   | map('regex_replace', '/$', '')
                   | list)
-                 if clean_path is defined
+                 if _has_clean_path | bool
                  else [((clean_dir | default('')) | trim
                         | regex_replace('/[.]$', '')
                         | regex_replace('/$', ''))] }}
@@ -171,11 +191,13 @@
               - _p is match('^/')
               - "'..' not in _p"
               - _p not in _clean_deny_exact
+              - _p is not search(_sensitive_path_re)
               - _p is search(_allow_re)
             fail_msg: >-
-              [安全拦截] 路径不在允许清理范围内: {{ _p }}
+              [安全拦截] 路径不在允许清理范围内或命中敏感路径: {{ _p }}
               （要求绝对路径、无 '..'、命中 {{ clean_allow_prefixes | join(', ') }}，
-              且不能是系统/顶层目录本身）
+              不能是系统/顶层目录本身，且禁止 .ssh/.bashrc/.profile/.netrc 等
+              用户级敏感路径）
             quiet: true
           loop: "{{ _clean_targets }}"
           loop_control:
@@ -394,7 +416,7 @@
     # 方式四：按目录+模式清理
     # ============================================
     - name: "目录模式清理"
-      when: clean_dir is defined
+      when: _has_clean_dir | bool
       block:
         - name: "查找匹配的文件"
           ansible.builtin.find:

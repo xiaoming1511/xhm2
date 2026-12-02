@@ -16,6 +16,13 @@ defaults:
   max_workers: 30
   max_parallel_count: 10
 
+# --- 远程破坏性操作保护 ---
+remote:
+  # clean/archive（含 remove_source=true）单次允许的目标主机数上限。
+  # 目标数按清单解析；清单不可用/目标无法解析时只告警并跳过数量校验。
+  # 0 表示不限制；也可用环境变量 XHM_REMOTE_MAX_TARGETS 临时覆盖。
+  max_targets: 100
+
 # --- Ansible 清单 ---
 # 留空 = 按仓库根自动派生（<项目根>/ansible/inventory），不再绑定项目名，
 # 使 /projects/xhm 与 /projects/xhm2 并行部署、软链切换时各读各的清单。

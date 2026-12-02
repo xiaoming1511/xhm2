@@ -46,8 +46,8 @@
 
 ## 4. 定时任务
 
-- [ ] `cron` / 调度器调用 `xhm remote clean` 时带 `--yes`（非交互环境会自动跳过确认，
-      但显式传入更清晰）。
+- [ ] `cron` / 调度器调用 `xhm remote clean` / `archive` 时必须带 `--yes`
+      （非交互环境未显式传 `--yes` 会直接退出码 2；`target=all/*` 交互环境也必须传）。
 - [ ] `xhm del_redis` 在非交互环境必须带 `--yes`，否则退出码 2。
 - [ ] 首次部署（远端无旧文件）走 `NEW_FILE` 分支；**探测失败会中止该主机**，
       不会无备份覆盖（`common/checksum.py` 三态）。

@@ -8,7 +8,7 @@
 
 | 项目 | 取值 |
 |---|---|
-| 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，待迁移） |
+| 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，已迁移，见第 5 节） |
 | 检查/格式化工具 | **ruff**（Lint + Format 一体，当前 Python 生态事实标准） |
 | 行宽 | 100（现有代码 99.9% 的行不超过 100，取此值避免大规模重排） |
 | 目标 Python | 3.8+（与 `requirements.txt` 声明一致） |
@@ -95,7 +95,7 @@ CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断�
 
 | 项 | 现状 | 计划 |
 |---|---|---|
-| PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | 未迁移，约 1500 处 | 按模块分批，配合 `ruff check --select UP006,UP045 --fix`；需确认目标环境 ≥3.9 或已启用 `from __future__ import annotations` |
+| PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1657 处注解；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
 

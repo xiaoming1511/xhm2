@@ -16,13 +16,15 @@
 5. 清单能否解析、组数与主机数
 """
 
+from __future__ import annotations
+
 import os
 import re
 import shutil
 import subprocess
 import sys
 import unicodedata
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
 
@@ -94,7 +96,7 @@ def _check_locale() -> _Result:
     )
 
 
-def _ansible_version(binary: str) -> Tuple[bool, str]:
+def _ansible_version(binary: str) -> tuple[bool, str]:
     """取 ansible 可执行文件 ``--version`` 首行。
 
     Returns:
@@ -122,7 +124,7 @@ def _ansible_version(binary: str) -> Tuple[bool, str]:
     return True, (out.splitlines()[0] if out else "(无输出)")
 
 
-def _parse_version(text: str) -> Optional[Tuple[int, int]]:
+def _parse_version(text: str) -> tuple[int, int] | None:
     """从版本行里提取 (主版本, 次版本)；解析不到返回 None。"""
     match = re.search(r"(\d+)\.(\d+)\.\d+", text or "")
     if not match:
@@ -175,7 +177,7 @@ def _check_inventory() -> _Result:
     return True, "清单", "{}（{} 组 / {} 主机）".format(os.path.basename(path), groups, hosts)
 
 
-def collect() -> List[_Result]:
+def collect() -> list[_Result]:
     """依次执行全部自检项。"""
     return [
         _check_repo(),
@@ -187,7 +189,7 @@ def collect() -> List[_Result]:
     ]
 
 
-def run(argv: Optional[List[str]] = None) -> int:
+def run(argv: list[str] | None = None) -> int:
     """``xhm env`` 入口：打印自检表，全部通过返回 0，否则 1。
 
     Args:

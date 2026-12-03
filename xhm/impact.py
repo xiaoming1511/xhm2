@@ -27,7 +27,6 @@ import ast
 import json
 import os
 import sys
-from typing import Dict, List, Optional, Tuple
 
 # 扫描范围：仓库内的包目录。archive/ 默认排除（历史归档，不参与演进），
 # 用 --all 时才纳入。
@@ -40,10 +39,10 @@ def _repo_root() -> str:
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _iter_py_files(root: str, include_archive: bool) -> List[str]:
+def _iter_py_files(root: str, include_archive: bool) -> list[str]:
     """遍历待扫描的 Python 文件。"""
     packages = _PACKAGES + ((_ARCHIVE,) if include_archive else ())
-    out: List[str] = []
+    out: list[str] = []
     for pkg in packages:
         base = os.path.join(root, pkg)
         if not os.path.isdir(base):
@@ -56,7 +55,7 @@ def _iter_py_files(root: str, include_archive: bool) -> List[str]:
     return sorted(out)
 
 
-def _split_symbol(symbol: str) -> Tuple[str, str]:
+def _split_symbol(symbol: str) -> tuple[str, str]:
     """把 ``a.b.c`` 拆成 (限定前缀, 末段)；无点时前缀为空。"""
     symbol = symbol.strip()
     if "." not in symbol:
@@ -65,9 +64,9 @@ def _split_symbol(symbol: str) -> Tuple[str, str]:
     return prefix, name
 
 
-def _match_definition(path: str, tree: ast.AST, name: str) -> List[Tuple[int, str]]:
+def _match_definition(path: str, tree: ast.AST, name: str) -> list[tuple[int, str]]:
     """找出文件内对 ``name`` 的顶层定义（函数/类/赋值常量）。"""
-    hits: List[Tuple[int, str]] = []
+    hits: list[tuple[int, str]] = []
     for node in getattr(tree, "body", []):
         if (
             isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
@@ -83,10 +82,10 @@ def _match_definition(path: str, tree: ast.AST, name: str) -> List[Tuple[int, st
 
 # 解析缓存：同一进程内多次查询（测试、批量核对）不必重复读盘与 parse。
 # 键为 (mtime_ns, size)，文件一改自动失效。
-_PARSE_CACHE: Dict[str, Tuple[Tuple[int, int], str, ast.AST]] = {}
+_PARSE_CACHE: dict[str, tuple[tuple[int, int], str, ast.AST]] = {}
 
 
-def _load_source(path: str) -> Optional[Tuple[str, ast.AST]]:
+def _load_source(path: str) -> tuple[str, ast.AST] | None:
     """读取并解析文件；失败返回 None，命中缓存时直接复用。"""
     try:
         stat = os.stat(path)
@@ -106,7 +105,7 @@ def _load_source(path: str) -> Optional[Tuple[str, ast.AST]]:
     return source, tree
 
 
-def _scan_file(path: str, rel: str, prefix: str, name: str) -> Dict[str, List[str]]:
+def _scan_file(path: str, rel: str, prefix: str, name: str) -> dict[str, list[str]]:
     """扫描单个文件，返回 import/call/attr 三类命中（file:line 形式）。"""
     result = {"imports": [], "calls": [], "attrs": []}
     loaded = _load_source(path)
@@ -144,7 +143,7 @@ def _scan_file(path: str, rel: str, prefix: str, name: str) -> Dict[str, List[st
     return result
 
 
-def find_references(symbol: str, include_archive: bool = False) -> Dict[str, object]:
+def find_references(symbol: str, include_archive: bool = False) -> dict[str, object]:
     """定位 ``symbol`` 的定义与全部引用点。
 
     Args:
@@ -156,7 +155,7 @@ def find_references(symbol: str, include_archive: bool = False) -> Dict[str, obj
     """
     root = _repo_root()
     prefix, name = _split_symbol(symbol)
-    report: Dict[str, object] = {
+    report: dict[str, object] = {
         "symbol": symbol,
         "root": root,
         "definitions": [],
@@ -179,9 +178,9 @@ def find_references(symbol: str, include_archive: bool = False) -> Dict[str, obj
     return report
 
 
-def format_report(report: Dict[str, object]) -> str:
+def format_report(report: dict[str, object]) -> str:
     """把 find_references 的结果渲染成可读文本。"""
-    out: List[str] = []
+    out: list[str] = []
     out.append("符号: {}".format(report["symbol"]))
     definitions = report["definitions"]  # type: ignore[assignment]
     if definitions:
@@ -212,7 +211,7 @@ def format_report(report: Dict[str, object]) -> str:
     return "\n".join(out)
 
 
-def run(argv: List[str]) -> int:
+def run(argv: list[str]) -> int:
     """命令入口：解析参数并输出引用清单。"""
     symbols = [arg for arg in argv if not arg.startswith("-")]
     if not symbols:
@@ -232,7 +231,7 @@ def run(argv: List[str]) -> int:
     return 0 if total else 1
 
 
-def revision_hint(symbol: str) -> Optional[str]:
+def revision_hint(symbol: str) -> str | None:
     """给 ``symbol`` 附带一条「怎么改才不用动调用方」的提示（供其它命令复用）。"""
     if "." not in symbol:
         return None

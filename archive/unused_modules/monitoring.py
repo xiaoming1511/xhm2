@@ -34,16 +34,19 @@ def _warn_no_psutil() -> None:
     global _PSUTIL_WARNED
     if not _PSUTIL_WARNED:
         _PSUTIL_WARNED = True
-        safe_print("[!] psutil 未安装（pip install psutil），系统指标不可用，"
-                   "输出为占位数据而非真实值")
+        safe_print(
+            "[!] psutil 未安装（pip install psutil），系统指标不可用，输出为占位数据而非真实值"
+        )
 
 
 # ============================================================
 # 枚举和数据类
 # ============================================================
 
+
 class AlertLevel(Enum):
     """告警级别"""
+
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
@@ -52,6 +55,7 @@ class AlertLevel(Enum):
 
 class MetricType(Enum):
     """指标类型"""
+
     CPU = "cpu"
     MEMORY = "memory"
     DISK = "disk"
@@ -64,6 +68,7 @@ class MetricType(Enum):
 @dataclass
 class Metric:
     """监控指标"""
+
     name: str
     value: float
     metric_type: MetricType
@@ -75,6 +80,7 @@ class Metric:
 @dataclass
 class Alert:
     """告警信息"""
+
     name: str
     level: AlertLevel
     message: str
@@ -88,6 +94,7 @@ class Alert:
 @dataclass
 class AlertRule:
     """告警规则"""
+
     name: str
     metric_name: str
     condition: str  # >, <, >=, <=, ==, !=
@@ -100,6 +107,7 @@ class AlertRule:
 @dataclass
 class MonitorResult:
     """监控结果"""
+
     host: str
     service: str
     status: bool
@@ -111,6 +119,7 @@ class MonitorResult:
 # ============================================================
 # 抽象基类
 # ============================================================
+
 
 class BaseCollector(ABC):
     """指标收集器抽象基类"""
@@ -186,12 +195,14 @@ class BaseMonitor(ABC):
                 result = self.check(target)
                 results.append(result)
             except Exception as e:
-                results.append(MonitorResult(
-                    host=target,
-                    service=self._service_type,
-                    status=False,
-                    message=str(e),
-                ))
+                results.append(
+                    MonitorResult(
+                        host=target,
+                        service=self._service_type,
+                        status=False,
+                        message=str(e),
+                    )
+                )
         return results
 
 
@@ -217,6 +228,7 @@ class BaseAlertHandler(ABC):
 # 核心组件
 # ============================================================
 
+
 class MetricCollector(BaseCollector):
     """指标收集器"""
 
@@ -235,34 +247,44 @@ class MetricCollector(BaseCollector):
         except ImportError:
             _warn_no_psutil()
             for name in ("cpu_usage", "memory_usage", "disk_usage"):
-                self.collect(Metric(
-                    name=name, value=0.0, metric_type=MetricType.CUSTOM,
-                    labels={"available": "false"},
-                ))
+                self.collect(
+                    Metric(
+                        name=name,
+                        value=0.0,
+                        metric_type=MetricType.CUSTOM,
+                        labels={"available": "false"},
+                    )
+                )
             return
 
         # 评审 L3：interval=None 非阻塞（取距上次调用的增量），
         # 原来 interval=1 会让每次采集串行阻塞 1 秒。
         cpu_percent = psutil.cpu_percent(interval=None)
-        self.collect(Metric(
-            name="cpu_usage",
-            value=cpu_percent,
-            metric_type=MetricType.CPU,
-        ))
+        self.collect(
+            Metric(
+                name="cpu_usage",
+                value=cpu_percent,
+                metric_type=MetricType.CPU,
+            )
+        )
 
         memory = psutil.virtual_memory()
-        self.collect(Metric(
-            name="memory_usage",
-            value=memory.percent,
-            metric_type=MetricType.MEMORY,
-        ))
+        self.collect(
+            Metric(
+                name="memory_usage",
+                value=memory.percent,
+                metric_type=MetricType.MEMORY,
+            )
+        )
 
         disk = psutil.disk_usage("/")
-        self.collect(Metric(
-            name="disk_usage",
-            value=disk.percent,
-            metric_type=MetricType.DISK,
-        ))
+        self.collect(
+            Metric(
+                name="disk_usage",
+                value=disk.percent,
+                metric_type=MetricType.DISK,
+            )
+        )
 
 
 class AlertManager:
@@ -308,7 +330,9 @@ class AlertManager:
             triggered = self._evaluate_condition(metric.value, rule.condition, rule.threshold)
 
             if triggered:
-                message = rule.message_template or f"{rule.metric_name} {rule.condition} {rule.threshold}"
+                message = (
+                    rule.message_template or f"{rule.metric_name} {rule.condition} {rule.threshold}"
+                )
                 alert = Alert(
                     name=rule.name,
                     level=rule.level,
@@ -325,8 +349,9 @@ class AlertManager:
                         handler.send_alert(alert)
                     except Exception as exc:
                         # 评审 P1-2：处理器异常必须可见，不能静默吞掉
-                        safe_print("[!] 告警处理器 {} 异常: {}".format(
-                            getattr(handler, "name", "?"), exc))
+                        safe_print(
+                            "[!] 告警处理器 {} 异常: {}".format(getattr(handler, "name", "?"), exc)
+                        )
 
         return triggered_alerts
 
@@ -339,8 +364,7 @@ class AlertManager:
 
     def get_alerts(self, level: Optional[AlertLevel] = None, limit: int = 100) -> List[Alert]:
         """获取告警列表"""
-        alerts = ([a for a in self._alerts if a.level == level]
-                  if level else self._alerts.copy())
+        alerts = [a for a in self._alerts if a.level == level] if level else self._alerts.copy()
         return alerts[-limit:]
 
     def get_alert_history(self, limit: int = 100) -> List[Alert]:
@@ -358,6 +382,7 @@ class AlertManager:
 # ============================================================
 # 监控系统
 # ============================================================
+
 
 class MonitoringSystem:
     """监控系统"""

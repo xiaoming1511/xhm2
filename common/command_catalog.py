@@ -56,9 +56,14 @@ class CommandSpec:
 
     __slots__ = ("aliases", "group", "help_text", "module", "name")
 
-    def __init__(self, name: str, group: str, help_text: str,
-                 module: Optional[str] = None,
-                 aliases: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        name: str,
+        group: str,
+        help_text: str,
+        module: Optional[str] = None,
+        aliases: Sequence[str] = (),
+    ) -> None:
         self.name = str(name)
         self.group = str(group)
         self.help_text = str(help_text)
@@ -68,14 +73,19 @@ class CommandSpec:
     # 便于日志与测试断言
     def __repr__(self) -> str:
         return "CommandSpec(name={!r}, group={!r}, module={!r}, aliases={!r})".format(
-            self.name, self.group, self.module, self.aliases)
+            self.name, self.group, self.module, self.aliases
+        )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, CommandSpec):
             return NotImplemented
-        return (self.name, self.group, self.help_text, self.module,
-                self.aliases) == (other.name, other.group, other.help_text,
-                                  other.module, other.aliases)
+        return (self.name, self.group, self.help_text, self.module, self.aliases) == (
+            other.name,
+            other.group,
+            other.help_text,
+            other.module,
+            other.aliases,
+        )
 
     def __hash__(self) -> int:
         return hash((self.name, self.group, self.help_text, self.module, self.aliases))
@@ -103,9 +113,10 @@ def register_command_spec(spec: CommandSpec, *, replace: bool = False) -> None:
     if not spec.name.strip():
         raise ValueError("命令名不能为空")
     if spec.group not in _GROUP_ORDER:
-        raise ValueError("分组 {!r} 未登记（可用: {}）——如需新分组请加进 "
-                         "common.command_catalog._GROUP_ORDER".format(
-                             spec.group, ", ".join(_GROUP_ORDER)))
+        raise ValueError(
+            "分组 {!r} 未登记（可用: {}）——如需新分组请加进 "
+            "common.command_catalog._GROUP_ORDER".format(spec.group, ", ".join(_GROUP_ORDER))
+        )
     if spec.name in _NAME_INDEX and not replace:
         raise ValueError("命令已登记: {}".format(spec.name))
     for alias in spec.aliases:
@@ -113,14 +124,13 @@ def register_command_spec(spec: CommandSpec, *, replace: bool = False) -> None:
             raise ValueError("命令 {} 的别名为空".format(spec.name))
         if alias == spec.name:
             continue
-        owner = _ALIAS_INDEX.get(alias) or (
-            alias if alias in _NAME_INDEX else None)
+        owner = _ALIAS_INDEX.get(alias) or (alias if alias in _NAME_INDEX else None)
         if owner is not None and owner != spec.name and not replace:
-            raise ValueError("别名 {!r} 已被命令 {} 占用（登记 {} 时）".format(
-                alias, owner, spec.name))
+            raise ValueError(
+                "别名 {!r} 已被命令 {} 占用（登记 {} 时）".format(alias, owner, spec.name)
+            )
         if alias in _NAME_INDEX and alias != spec.name and not replace:
-            raise ValueError("别名 {!r} 与已有命令名冲突（登记 {} 时）".format(
-                alias, spec.name))
+            raise ValueError("别名 {!r} 与已有命令名冲突（登记 {} 时）".format(alias, spec.name))
 
     if spec.name in _NAME_INDEX:
         # replace：先摘掉旧项（含旧别名），再按新值登记
@@ -184,32 +194,78 @@ def module_map() -> Dict[str, str]:
 # 分组/说明/模块路径与业务模块自注册同源：模块底部只需
 # register_module_entry("<命令名>")，别名与说明从这里补齐，不再各写一份。
 for _spec in (
-    CommandSpec("monitor", "监控", "进程监控（jar/nginx/redis/nacos）",
-                "modules.monitor.process_monitor.monitor"),
-    CommandSpec("check-nacos", "监控", "Nacos 实例/配置一致性巡检",
-                "modules.monitor.check_nacos.check_nacos", ("nacos",)),
-    CommandSpec("check-nginx", "监控", "Nginx 进程与端口存活检测",
-                "modules.monitor.check_nginx.check_nginx", ("nginx",)),
-    CommandSpec("check-files", "监控", "文件存在性监控（配置驱动）",
-                "modules.monitor.file_check_monitor.check_files", ("filecheck",)),
-    CommandSpec("dispatch", "监控", "并发监控调度分发",
-                "modules.monitor.dispatch_monitor.dispatch_monitor"),
-    CommandSpec("sql-execute", "数据", "SQL / ClickHouse 批量执行导出",
-                "modules.sql.execute_sql.execute_sql", ("sql",)),
-    CommandSpec("sql-query", "数据", "业务参数开关查询/修改",
-                "modules.sql.queryAndUpdate_sql", ("query",)),
-    CommandSpec("dpzs", "数据", "DPZS 数据报表（v1/v2/v3/collect）",
-                "modules.report.dpzs_data.dpzs"),
-    CommandSpec("deploy-beifen", "部署", "JAR 包增量部署（MD5 校验）",
-                "modules.deploy.beifen.beifen", ("beifen",)),
-    CommandSpec("deploy-sync", "部署", "多主机并行 rsync 分发",
-                "modules.deploy.deploy_sync.deploy_sync", ("sync",)),
-    CommandSpec("deploy-ansible", "部署", "Ansible JAR 服务管理",
-                "modules.deploy.run_ansible.run_ansible", ("ansible",)),
-    CommandSpec("alert", "告警", "监控结果扫描与短信告警",
-                "modules.alert.sendsms.alert"),
-    CommandSpec("service", "工具", "统一服务管理（Nacos/Nginx/Redis）",
-                "modules.tools.manage_service", ("svc",)),
+    CommandSpec(
+        "monitor",
+        "监控",
+        "进程监控（jar/nginx/redis/nacos）",
+        "modules.monitor.process_monitor.monitor",
+    ),
+    CommandSpec(
+        "check-nacos",
+        "监控",
+        "Nacos 实例/配置一致性巡检",
+        "modules.monitor.check_nacos.check_nacos",
+        ("nacos",),
+    ),
+    CommandSpec(
+        "check-nginx",
+        "监控",
+        "Nginx 进程与端口存活检测",
+        "modules.monitor.check_nginx.check_nginx",
+        ("nginx",),
+    ),
+    CommandSpec(
+        "check-files",
+        "监控",
+        "文件存在性监控（配置驱动）",
+        "modules.monitor.file_check_monitor.check_files",
+        ("filecheck",),
+    ),
+    CommandSpec(
+        "dispatch", "监控", "并发监控调度分发", "modules.monitor.dispatch_monitor.dispatch_monitor"
+    ),
+    CommandSpec(
+        "sql-execute",
+        "数据",
+        "SQL / ClickHouse 批量执行导出",
+        "modules.sql.execute_sql.execute_sql",
+        ("sql",),
+    ),
+    CommandSpec(
+        "sql-query", "数据", "业务参数开关查询/修改", "modules.sql.queryAndUpdate_sql", ("query",)
+    ),
+    CommandSpec(
+        "dpzs", "数据", "DPZS 数据报表（v1/v2/v3/collect）", "modules.report.dpzs_data.dpzs"
+    ),
+    CommandSpec(
+        "deploy-beifen",
+        "部署",
+        "JAR 包增量部署（MD5 校验）",
+        "modules.deploy.beifen.beifen",
+        ("beifen",),
+    ),
+    CommandSpec(
+        "deploy-sync",
+        "部署",
+        "多主机并行 rsync 分发",
+        "modules.deploy.deploy_sync.deploy_sync",
+        ("sync",),
+    ),
+    CommandSpec(
+        "deploy-ansible",
+        "部署",
+        "Ansible JAR 服务管理",
+        "modules.deploy.run_ansible.run_ansible",
+        ("ansible",),
+    ),
+    CommandSpec("alert", "告警", "监控结果扫描与短信告警", "modules.alert.sendsms.alert"),
+    CommandSpec(
+        "service",
+        "工具",
+        "统一服务管理（Nacos/Nginx/Redis）",
+        "modules.tools.manage_service",
+        ("svc",),
+    ),
     CommandSpec("remote", "工具", "远程操作（cmd/cfg/copy/fetch/clean/archive）"),
     CommandSpec("search", "工具", "跨主机日志关键字检索"),
     CommandSpec("config", "工具", "查看/校验框架配置（--validate）"),
@@ -219,8 +275,13 @@ for _spec in (
     CommandSpec("impact", "工具", "列出底层符号的全部调用点（改签名前先跑）"),
     CommandSpec("menu-hshyj", "菜单", "应急参数管理菜单", "menus.hshyj.hshyj", ("hshyj",)),
     CommandSpec("menu-hshsz", "菜单", "应用上载菜单", "menus.hshsz.hshsz", ("hshsz",)),
-    CommandSpec("menu-ch", "菜单", "常用 ClickHouse 查询（nycx / nyshowerror）",
-                "menus.ch_query.ch_query", ("chq",)),
+    CommandSpec(
+        "menu-ch",
+        "菜单",
+        "常用 ClickHouse 查询（nycx / nyshowerror）",
+        "menus.ch_query.ch_query",
+        ("chq",),
+    ),
     CommandSpec("help", "内置", "显示本帮助"),
     CommandSpec("version", "内置", "显示版本号"),
 ):

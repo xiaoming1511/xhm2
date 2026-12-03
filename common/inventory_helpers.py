@@ -4,6 +4,7 @@
 
 从 common/inventory_utils 拆出的小型纯函数，供旧监控配置构建与主机解析复用。
 """
+
 import sys
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -18,8 +19,9 @@ def expand_group_hosts(group_items: List[Dict[str, str]]) -> List[str]:
     return expanded
 
 
-def is_app_host(inventory_name: str, hosts_enabled: Dict[str, Any],
-                app_host_names: Sequence[str]) -> bool:
+def is_app_host(
+    inventory_name: str, hosts_enabled: Dict[str, Any], app_host_names: Sequence[str]
+) -> bool:
     """判断主机是否为已启用的应用主机（按组归属判定，取代名字前缀）。
 
     ``app_host_names`` 为归属于任一 ``service_port_map`` 策略服务组的主机名集合，
@@ -39,12 +41,15 @@ def app_service_prefixes() -> List[str]:
     """
     try:
         from common.framework_config import get_services
+
         services = get_services() or {}
     except Exception as exc:
         # OCR 批次二十五：静默降级会让 public 等非 jar 前缀的应用主机
         # 在监控配置里整体消失且无人察觉，必须至少留一条告警。
-        print("[!] 读取 monitor.services 失败，应用主机判定回退到 jar 组: {}".format(
-            exc), file=sys.stderr)
+        print(
+            "[!] 读取 monitor.services 失败，应用主机判定回退到 jar 组: {}".format(exc),
+            file=sys.stderr,
+        )
         services = {}
     prefixes: List[str] = []
     for name, meta in services.items():
@@ -58,8 +63,9 @@ def app_service_prefixes() -> List[str]:
     return prefixes
 
 
-def collect_app_host_names(hosts_by_group: Dict[str, List[Dict[str, str]]],
-                           prefixes: Sequence[str]) -> set:
+def collect_app_host_names(
+    hosts_by_group: Dict[str, List[Dict[str, str]]], prefixes: Sequence[str]
+) -> set:
     """收集归属于任一应用服务前缀分组的主机名集合。"""
     names = set()
     for group, items in (hosts_by_group or {}).items():
@@ -71,8 +77,7 @@ def collect_app_host_names(hosts_by_group: Dict[str, List[Dict[str, str]]],
     return names
 
 
-def build_legacy_header(jar_group_vars: Dict[str, Any],
-                        default_user: str) -> Dict[str, Any]:
+def build_legacy_header(jar_group_vars: Dict[str, Any], default_user: str) -> Dict[str, Any]:
     """构造旧监控配置头部（含 jar_clusters 占位）。"""
     return {
         "default_user": default_user,
@@ -83,9 +88,10 @@ def build_legacy_header(jar_group_vars: Dict[str, Any],
     }
 
 
-def find_host_in_groups(host: str,
-                        hosts_by_group: Dict[str, List[Dict[str, str]]],
-                        ) -> Optional[str]:
+def find_host_in_groups(
+    host: str,
+    hosts_by_group: Dict[str, List[Dict[str, str]]],
+) -> Optional[str]:
     """在所有主机组中按名字查找并返回其 ansible_host。"""
     for entries in hosts_by_group.values():
         match = next((item for item in entries if item.get("name") == host), None)

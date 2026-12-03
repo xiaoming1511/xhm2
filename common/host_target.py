@@ -41,8 +41,9 @@ def _single_ip(token: str) -> str:
     return ips[0]
 
 
-def _single_group_host(token: str, hosts_by_group: Dict[str, List[Dict[str, str]]],
-                       addr_map: Dict[str, str]) -> Tuple[str, str]:
+def _single_group_host(
+    token: str, hosts_by_group: Dict[str, List[Dict[str, str]]], addr_map: Dict[str, str]
+) -> Tuple[str, str]:
     """组名转单台主机；组内多于一台时抛 ValueError。
 
     Raises:
@@ -50,8 +51,7 @@ def _single_group_host(token: str, hosts_by_group: Dict[str, List[Dict[str, str]
     """
     names = [item.get("name") for item in hosts_by_group[token] if item.get("name")]
     if len(names) != 1:
-        raise ValueError(
-            "组 {} 含 {} 台主机，这里要求 target 为单台主机".format(token, len(names)))
+        raise ValueError("组 {} 含 {} 台主机，这里要求 target 为单台主机".format(token, len(names)))
     return names[0], addr_map.get(names[0], names[0])
 
 
@@ -102,7 +102,8 @@ def resolve_host_target(token: str) -> Tuple[str, str]:
         return ip, ip
     raise ValueError(
         "无法解析 target {!r}：不是清单中的主机/组，解析出的 IP {!r} "
-        "也反查不到别名（继续执行将匹配不到任何主机）".format(text, ip))
+        "也反查不到别名（继续执行将匹配不到任何主机）".format(text, ip)
+    )
 
 
 def normalize_host_token(token: str) -> str:

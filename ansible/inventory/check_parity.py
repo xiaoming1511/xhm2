@@ -16,6 +16,7 @@
 
 退出码：0 = 完全一致，1 = 存在差异，2 = 文件缺失
 """
+
 import os
 import re
 import sys
@@ -40,8 +41,7 @@ def expand(name):
     width = max(len(lo), len(hi))
     lo, hi = int(lo), int(hi)
     step = 1 if hi >= lo else -1
-    return ["%s%0*d%s" % (prefix, width, i, suffix)
-            for i in range(lo, hi + step, step)]
+    return ["%s%0*d%s" % (prefix, width, i, suffix) for i in range(lo, hi + step, step)]
 
 
 # OCR 批次二十四：Ansible 原生把 true/True/TRUE/yes/on/1 视为同一布尔，

@@ -43,56 +43,55 @@ class ParseCommandTest(unittest.TestCase):
     def test_nycx_range_compact_input(self):
         """主用写法：无分隔符的 YYYYMMDDHHMM（SQL 里仍按 sql_time_format 输出）。"""
         request = parse_command(
-            ["nycx", "/carry/reApply", "202611231000", "202611231100"],
-            now=FIXED_NOW)
+            ["nycx", "/carry/reApply", "202611231000", "202611231100"], now=FIXED_NOW
+        )
         self.assertEqual(request.params["interface"], "/carry/reApply")
         self.assertEqual(request.params["start_time"], "2026-11-23 10:00:00")
         self.assertEqual(request.params["end_time"], "2026-11-23 11:00:00")
 
     def test_nycx_range_compact_date_only(self):
         """8 位按当天 00:00 起算。"""
-        request = parse_command(
-            ["nycx", "/a", "20261123", "202611231100"], now=FIXED_NOW)
+        request = parse_command(["nycx", "/a", "20261123", "202611231100"], now=FIXED_NOW)
         self.assertEqual(request.params["start_time"], "2026-11-23 00:00:00")
         self.assertEqual(request.params["end_time"], "2026-11-23 11:00:00")
 
     def test_nycx_range_compact_with_seconds(self):
         """14 位按秒级解析；输出格式默认到秒，秒值保留。"""
-        request = parse_command(
-            ["nycx", "/a", "20261123100030", "20261123110045"], now=FIXED_NOW)
+        request = parse_command(["nycx", "/a", "20261123100030", "20261123110045"], now=FIXED_NOW)
         self.assertEqual(request.params["start_time"], "2026-11-23 10:00:30")
         self.assertEqual(request.params["end_time"], "2026-11-23 11:00:45")
 
     def test_invalid_compact_time_rejected(self):
         """202613231400：13 月，位数对但日期非法。"""
         with self.assertRaises(XhmError):
-            parse_command(
-                ["nycx", "/a", "202613231400", "202611231100"], now=FIXED_NOW)
+            parse_command(["nycx", "/a", "202613231400", "202611231100"], now=FIXED_NOW)
 
     def test_legacy_dashed_input_still_supported(self):
         request = parse_command(
-            ["nycx", "/a", "2026-11-23 10:00", "2026-11-23 11:00"], now=FIXED_NOW)
+            ["nycx", "/a", "2026-11-23 10:00", "2026-11-23 11:00"], now=FIXED_NOW
+        )
         self.assertEqual(request.params["start_time"], "2026-11-23 10:00:00")
 
     def test_compact_sql_format_configurable(self):
         """把 ch_query.sql_time_format 改成紧凑写法即可回退（模板配套改）。"""
-        with patch("menus.ch_query.ch_commands.get_config",
-                   side_effect=lambda section, key, default=None:
-                   "%Y%m%d%H%M" if key == "sql_time_format" else default):
-            request = parse_command(
-                ["nycx", "/a", "202611231000", "202611231100"], now=FIXED_NOW)
+        with patch(
+            "menus.ch_query.ch_commands.get_config",
+            side_effect=lambda section, key, default=None: (
+                "%Y%m%d%H%M" if key == "sql_time_format" else default
+            ),
+        ):
+            request = parse_command(["nycx", "/a", "202611231000", "202611231100"], now=FIXED_NOW)
         self.assertEqual(request.params["start_time"], "202611231000")
 
     def test_nycx_5min_case_insensitive(self):
-        self.assertEqual(
-            parse_command(["NYCX", "5MIN"], now=FIXED_NOW).vid, "nycx_5min")
+        self.assertEqual(parse_command(["NYCX", "5MIN"], now=FIXED_NOW).vid, "nycx_5min")
 
     def test_nycx_range_split_tokens(self):
         """时间带空格被拆成多个 token 时（旧写法），应能自动合并解析。"""
         request = parse_command(
-            ["nycx", "/carry/reApply", "2026-11-23", "10:00:00",
-             "2026-11-23", "11:00:00"],
-            now=FIXED_NOW)
+            ["nycx", "/carry/reApply", "2026-11-23", "10:00:00", "2026-11-23", "11:00:00"],
+            now=FIXED_NOW,
+        )
         self.assertEqual(request.vid, "nycx_range")
         self.assertEqual(request.params["interface"], "/carry/reApply")
         self.assertEqual(request.params["start_time"], "2026-11-23 10:00:00")
@@ -101,16 +100,15 @@ class ParseCommandTest(unittest.TestCase):
     def test_nycx_range_single_argument(self):
         """整段时间用引号包成一个参数时同样可解析。"""
         request = parse_command(
-            ["nycx", "/carry/reApply", "2026-11-23 10:00", "2026-11-23T11:30"],
-            now=FIXED_NOW)
+            ["nycx", "/carry/reApply", "2026-11-23 10:00", "2026-11-23T11:30"], now=FIXED_NOW
+        )
         self.assertEqual(request.params["start_time"], "2026-11-23 10:00:00")
         self.assertEqual(request.params["end_time"], "2026-11-23 11:30:00")
 
     def test_nyshowerror_range(self):
         request = parse_command(
-            ["nyshowerror", "/carry/reApply", "2026-11-23 10:00",
-             "2026-11-23 11:00"],
-            now=FIXED_NOW)
+            ["nyshowerror", "/carry/reApply", "2026-11-23 10:00", "2026-11-23 11:00"], now=FIXED_NOW
+        )
         self.assertEqual(request.vid, "nyshowerror_range")
         self.assertEqual(request.template, "nyshowerror_interface_range.sql")
         self.assertEqual(request.params["interface"], "/carry/reApply")
@@ -129,43 +127,39 @@ class ParseCommandTest(unittest.TestCase):
 
     def test_unrecognized_time(self):
         with self.assertRaises(XhmError):
-            parse_command(
-                ["nycx", "/a", "2026-13-01", "2026-11-23 11:00"],
-                now=FIXED_NOW)
+            parse_command(["nycx", "/a", "2026-13-01", "2026-11-23 11:00"], now=FIXED_NOW)
 
     def test_end_not_after_start(self):
         with self.assertRaises(XhmError):
-            parse_command(
-                ["nycx", "/a", "2026-11-23 11:00", "2026-11-23 11:00"],
-                now=FIXED_NOW)
+            parse_command(["nycx", "/a", "2026-11-23 11:00", "2026-11-23 11:00"], now=FIXED_NOW)
 
     def test_range_over_limit(self):
         """默认上限 24 小时，超过应直接拒绝。"""
-        with patch("menus.ch_query.ch_commands.get_config",
-                   side_effect=lambda section, key, default=None: 24):
+        with patch(
+            "menus.ch_query.ch_commands.get_config",
+            side_effect=lambda section, key, default=None: 24,
+        ):
             with self.assertRaises(XhmError):
-                parse_command(
-                    ["nycx", "/a", "2026-11-01 00:00", "2026-11-23 11:00"],
-                    now=FIXED_NOW)
+                parse_command(["nycx", "/a", "2026-11-01 00:00", "2026-11-23 11:00"], now=FIXED_NOW)
 
     def test_illegal_interface_rejected(self):
         """接口名是唯一进入 SQL 的用户输入，必须挡住引号注入。"""
         with self.assertRaises(XhmError):
             parse_command(
-                ["nycx", "/a';DROP TABLE t;--", "2026-11-23 10:00",
-                 "2026-11-23 11:00"],
-                now=FIXED_NOW)
+                ["nycx", "/a';DROP TABLE t;--", "2026-11-23 10:00", "2026-11-23 11:00"],
+                now=FIXED_NOW,
+            )
 
     def test_extra_trailing_arguments(self):
         with self.assertRaises(XhmError):
             parse_command(
-                ["nycx", "/a", "2026-11-23 10:00", "2026-11-23 11:00", "extra"],
-                now=FIXED_NOW)
+                ["nycx", "/a", "2026-11-23 10:00", "2026-11-23 11:00", "extra"], now=FIXED_NOW
+            )
 
     def test_future_range_warning(self):
         request = parse_command(
-            ["nycx", "/a", "2026-11-23 16:00", "2026-11-23 17:00"],
-            now=FIXED_NOW)
+            ["nycx", "/a", "2026-11-23 16:00", "2026-11-23 17:00"], now=FIXED_NOW
+        )
         self.assertTrue(request.warnings)
 
     def test_usage_text_lists_all_variants(self):
@@ -186,16 +180,15 @@ class TemplateTest(unittest.TestCase):
 
     def test_render_pending_template_reports_path(self):
         with self.assertRaises(ch_templates.TemplateError) as ctx:
-            ch_templates.render_template(
-                VARIANTS[0].template, {"start_time": "", "end_time": ""})
+            ch_templates.render_template(VARIANTS[0].template, {"start_time": "", "end_time": ""})
         self.assertIn(VARIANTS[0].template, str(ctx.exception))
 
     def test_render_text_substitutes(self):
         sql = ch_templates.render_text(
             "SELECT '{{interface}}', toDateTime('{{start_time}}')",
-            {"interface": "/carry/reApply", "start_time": "2026-11-23 10:00:00"})
-        self.assertEqual(
-            sql, "SELECT '/carry/reApply', toDateTime('2026-11-23 10:00:00')")
+            {"interface": "/carry/reApply", "start_time": "2026-11-23 10:00:00"},
+        )
+        self.assertEqual(sql, "SELECT '/carry/reApply', toDateTime('2026-11-23 10:00:00')")
 
     def test_render_text_missing_param(self):
         with self.assertRaises(ch_templates.TemplateError):
@@ -204,15 +197,16 @@ class TemplateTest(unittest.TestCase):
     def test_render_text_keeps_clickhouse_braces(self):
         """ClickHouse 的 {name:Type} 语法不能被当成占位符。"""
         sql = ch_templates.render_text(
-            "SELECT {a:UInt8} FROM t WHERE x = '{{interface}}'",
-            {"interface": "/a"})
+            "SELECT {a:UInt8} FROM t WHERE x = '{{interface}}'", {"interface": "/a"}
+        )
         self.assertIn("{a:UInt8}", sql)
         self.assertIn("'/a'", sql)
 
     def test_comment_placeholder_is_optional(self):
         """只出现在注释里的占位符不应强制要求参数。"""
         sql = ch_templates.render_text(
-            "-- 上限 {{limit}}\nSELECT '{{interface}}'", {"interface": "/a"})
+            "-- 上限 {{limit}}\nSELECT '{{interface}}'", {"interface": "/a"}
+        )
         self.assertIn("{{limit}}", sql)
         self.assertIn("'/a'", sql)
 
@@ -247,8 +241,8 @@ class ReadOnlyGuardTest(unittest.TestCase):
 
     def test_split_statements(self):
         self.assertEqual(
-            ch_runner.split_statements("SELECT 1; SELECT 2;"),
-            ["SELECT 1", "SELECT 2"])
+            ch_runner.split_statements("SELECT 1; SELECT 2;"), ["SELECT 1", "SELECT 2"]
+        )
 
 
 class OutputParseTest(unittest.TestCase):
@@ -256,8 +250,8 @@ class OutputParseTest(unittest.TestCase):
 
     def _write(self, content):
         with tempfile.NamedTemporaryFile(
-                "w", suffix=".tsv", delete=False, encoding="utf-8",
-                newline="") as handle:
+            "w", suffix=".tsv", delete=False, encoding="utf-8", newline=""
+        ) as handle:
             handle.write(content)
             name = handle.name
         self.addCleanup(os.remove, name)
@@ -285,8 +279,8 @@ class OutputParseTest(unittest.TestCase):
 
     def test_format_table(self):
         lines = ch_runner.format_table(
-            ["接口", "调用量"], [["/a", "10"], ["/bill/pay", "200"]],
-            cell_limit=20, total_width=80)
+            ["接口", "调用量"], [["/a", "10"], ["/bill/pay", "200"]], cell_limit=20, total_width=80
+        )
         self.assertIn("接口", lines[0])
         self.assertIn("调用量", lines[0])
         self.assertTrue(set(lines[1]) == {"-"})
@@ -309,10 +303,17 @@ class DisplayTest(unittest.TestCase):
 
     def test_table_keeps_all_columns_readable(self):
         """宽表（8 列）不再压缩列宽，每个值都完整出现。"""
-        headers = ["time", "api", "avg_duration_ms", "total_count",
-                   "success_count", "success_avg", "fail_avg", "sysfail_avg"]
-        row = ["2026-11-25 08:19:00", "personcustominstall", "6590.4",
-               "15", "15", "100", "0", "0"]
+        headers = [
+            "time",
+            "api",
+            "avg_duration_ms",
+            "total_count",
+            "success_count",
+            "success_avg",
+            "fail_avg",
+            "sysfail_avg",
+        ]
+        row = ["2026-11-25 08:19:00", "personcustominstall", "6590.4", "15", "15", "100", "0", "0"]
         joined = "\n".join(ch_runner.format_table(headers, [row], cell_limit=0))
         for value in row:
             self.assertIn(value, joined)
@@ -324,8 +325,8 @@ class DisplayTest(unittest.TestCase):
 
     def test_vertical_lists_every_field(self):
         lines = ch_runner.format_vertical(
-            ["api", "error_info"],
-            [["personcustominstall", self.LONG_ERROR]])
+            ["api", "error_info"], [["personcustominstall", self.LONG_ERROR]]
+        )
         joined = "\n".join(lines)
         self.assertIn("第 1 条", joined)
         self.assertIn("api", joined)

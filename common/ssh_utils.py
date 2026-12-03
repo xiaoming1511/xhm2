@@ -109,14 +109,16 @@ def build_rsync_ssh_e_option(connect_timeout: int = 5) -> str:
         形如 ``ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new``
     """
     opt = "ssh -o BatchMode=yes -o ConnectTimeout={} -o StrictHostKeyChecking={}".format(
-        connect_timeout, _host_key_checking_mode())
+        connect_timeout, _host_key_checking_mode()
+    )
     resolved_control = os.path.expanduser(DEFAULT_CONTROL_PATH)
     # OCR 批次二十八：目录创建失败时带出原因（原实现静默降级，连接复用
     # 失效退回逐文件握手且无任何诊断）
     control_error = _ensure_control_dir(resolved_control)
     if control_error is None:
-        opt += (" -o ControlMaster=auto -o ControlPersist=300s"
-                " -o ControlPath={}").format(shlex.quote(resolved_control))
+        opt += (" -o ControlMaster=auto -o ControlPersist=300s -o ControlPath={}").format(
+            shlex.quote(resolved_control)
+        )
     else:
         safe_print("[i] ControlPath 目录不可用（{}），rsync 退回逐连接握手".format(control_error))
     return opt
@@ -145,8 +147,9 @@ def _ensure_control_dir(control_path: str) -> Optional[str]:
         return str(exc)
 
 
-def control_master_options(control_path: str = DEFAULT_CONTROL_PATH,
-                           *, quiet: bool = False) -> List[str]:
+def control_master_options(
+    control_path: str = DEFAULT_CONTROL_PATH, *, quiet: bool = False
+) -> List[str]:
     """返回 ControlMaster 连接复用所需的 ``-o`` 参数串。
 
     评审 P2-5：``ssh`` 与 ``scp`` 两条通道必须共用同一套 ``ControlPath``，
@@ -165,13 +168,17 @@ def control_master_options(control_path: str = DEFAULT_CONTROL_PATH,
     control_error = _ensure_control_dir(resolved)
     if control_error is not None:
         if not quiet:
-            safe_print("[i] 无法创建 ControlPath 目录（{}），本次连接禁用连接复用".format(
-                control_error))
+            safe_print(
+                "[i] 无法创建 ControlPath 目录（{}），本次连接禁用连接复用".format(control_error)
+            )
         return []
     return [
-        "-o", "ControlMaster=auto",
-        "-o", "ControlPersist=300s",
-        "-o", "ControlPath={}".format(resolved),
+        "-o",
+        "ControlMaster=auto",
+        "-o",
+        "ControlPersist=300s",
+        "-o",
+        "ControlPath={}".format(resolved),
     ]
 
 
@@ -231,8 +238,14 @@ def build_ssh_command(
         cmd.append("-q")
     cmd.extend(["-o", "ConnectTimeout={}".format(connect_timeout)])
     cmd.extend(["-o", "BatchMode={}".format("yes" if batch_mode else "no")])
-    cmd.extend(["-o", "StrictHostKeyChecking={}".format(
-        _host_key_checking_mode_for(strict_host_key_checking))])
+    cmd.extend(
+        [
+            "-o",
+            "StrictHostKeyChecking={}".format(
+                _host_key_checking_mode_for(strict_host_key_checking)
+            ),
+        ]
+    )
     if control_master:
         cmd.extend(control_master_options(control_path))
 
@@ -258,8 +271,11 @@ def run_remote_command(
     ssh_cmd = build_ssh_command(host, command, user=user)
     ok, out, err = run_command(ssh_cmd, timeout=timeout, stdin_data=stdin_data)
     if not ok and os.environ.get("XHM_DEBUG"):
-        safe_print("[DEBUG] SSH 失败 host={}, user={}, stderr={}, stdout={}".format(
-            host, user, err, out[:200]))
+        safe_print(
+            "[DEBUG] SSH 失败 host={}, user={}, stderr={}, stdout={}".format(
+                host, user, err, out[:200]
+            )
+        )
     return ok, out if ok else (err or out)
 
 
@@ -313,6 +329,7 @@ def shell_quote(s: str) -> str:
 def cmd_to_str(cmd: List[str]) -> str:
     """将命令列表转换为转义后的单行 Shell 字符串"""
     return " ".join(shell_quote(x) for x in cmd)
+
 
 # 配置热更新钩子登记（见 common/runtime_refresh.py）：reload_config() 只遍历
 # 登记表，不再由 framework_config 写死模块名——新增带快照的模块在自己的文件

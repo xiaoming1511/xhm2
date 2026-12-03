@@ -77,6 +77,7 @@ push.py - 文件推送公共模块
 
 默认输出到 stdout（经 safe_print），若指定 log_file 则同时追加写入文件。
 """
+
 import datetime
 import os
 import shlex
@@ -97,6 +98,7 @@ from common.utils import (
 # 数据结构
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class PushResult:
     """推送结果。
@@ -106,6 +108,7 @@ class PushResult:
         channel: 渠道名称
         message: 结果消息（成功时为目标路径，失败时为错误信息）
     """
+
     success: bool
     channel: str
     message: str = ""
@@ -114,6 +117,7 @@ class PushResult:
 # ---------------------------------------------------------------------------
 # 渠道抽象基类
 # ---------------------------------------------------------------------------
+
 
 class PushChannel(ABC):
     """推送渠道抽象基类。
@@ -153,6 +157,7 @@ class PushChannel(ABC):
 # ---------------------------------------------------------------------------
 # 具体渠道：本地复制
 # ---------------------------------------------------------------------------
+
 
 class LocalCopyChannel(PushChannel):
     """本地复制渠道。
@@ -222,7 +227,8 @@ class LocalCopyChannel(PushChannel):
                 # 失败会让调用方误判为未投递而重推/误报目标状态。改为成功
                 # 但在消息中带上 chmod 失败详情。
                 return PushResult(
-                    True, self.name,
+                    True,
+                    self.name,
                     "{} (chmod 失败: {})".format(dest_path, exc),
                 )
 
@@ -232,6 +238,7 @@ class LocalCopyChannel(PushChannel):
 # ---------------------------------------------------------------------------
 # 具体渠道：SCP 远程推送
 # ---------------------------------------------------------------------------
+
 
 class ScpChannel(PushChannel):
     """SCP 远程推送渠道。
@@ -295,16 +302,22 @@ class ScpChannel(PushChannel):
 
         # 1. 确保远程目录存在（dest_dir 单引号转义，防命令注入，评审 M2）
         ok, out = run_remote_command(
-            self.host, "mkdir -p " + shlex.quote(self.dest_dir),
-            user=ssh_user, timeout=self.connect_timeout,
+            self.host,
+            "mkdir -p " + shlex.quote(self.dest_dir),
+            user=ssh_user,
+            timeout=self.connect_timeout,
         )
         if not ok:
             return PushResult(False, self.name, "远程目录创建失败: {}".format(out))
 
         # 2. SCP 推送（-p 保留权限和时间戳）
         ok, _, err = run_scp_command(
-            local_path, remote_target, host=self.host, user=ssh_user,
-            timeout=self.scp_timeout, preserve_perms=True,
+            local_path,
+            remote_target,
+            host=self.host,
+            user=ssh_user,
+            timeout=self.scp_timeout,
+            preserve_perms=True,
         )
         if not ok:
             return PushResult(False, self.name, "SCP 推送失败: {}".format(err))
@@ -314,8 +327,10 @@ class ScpChannel(PushChannel):
         if mode is not None:
             remote_file = remote_target + file_name
             ok, out = run_remote_command(
-                self.host, "chmod {:o} {}".format(mode, shlex.quote(remote_file)),
-                user=ssh_user, timeout=self.connect_timeout,
+                self.host,
+                "chmod {:o} {}".format(mode, shlex.quote(remote_file)),
+                user=ssh_user,
+                timeout=self.connect_timeout,
             )
             if not ok:
                 return PushResult(False, self.name, "远程设置权限失败: {}".format(out))
@@ -326,6 +341,7 @@ class ScpChannel(PushChannel):
 # ---------------------------------------------------------------------------
 # 管理器：多渠道编排
 # ---------------------------------------------------------------------------
+
 
 class PushManager:
     """推送管理器。
@@ -358,7 +374,7 @@ class PushManager:
         self._channels: List[PushChannel] = []
         self.log_file = log_file
         self._index: dict = {}
-        for channel in (channels or []):
+        for channel in channels or []:
             self.add_channel(channel)
 
     # -- 渠道管理 --
@@ -375,7 +391,8 @@ class PushManager:
             if existing.name == channel.name:
                 safe_print(
                     "[!] [push] 渠道名重复，拒绝注册: {}（如需同渠道多个目标，"
-                    "请为渠道实现不同 name）".format(channel.name))
+                    "请为渠道实现不同 name）".format(channel.name)
+                )
                 return self
         self._channels.append(channel)
         self._index[channel.name] = channel
@@ -456,6 +473,7 @@ class PushManager:
 # ---------------------------------------------------------------------------
 # 便捷函数
 # ---------------------------------------------------------------------------
+
 
 def push_file(
     local_path: str,

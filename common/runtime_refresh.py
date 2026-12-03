@@ -43,8 +43,7 @@ RefreshHook = Callable[[], None]
 _HOOKS: Dict[str, RefreshHook] = {}
 
 
-def register_refresh_hook(name: str, hook: RefreshHook, *,
-                          replace: bool = False) -> None:
+def register_refresh_hook(name: str, hook: RefreshHook, *, replace: bool = False) -> None:
     """登记一个刷新钩子。
 
     Args:

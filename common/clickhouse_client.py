@@ -98,18 +98,19 @@ def decrypt_secret(cipher: str, *, verbose: bool = True) -> str:
     # clickhouse.decrypt_stdin 设为 true，密文就不会出现在 ps aux 里。
     # 工具调用协议见 common/secret_tool.py（与 del_redis 共用同一实现）。
     outcome = invoke_decrypt_tool(
-        text, tool, run_command,
+        text,
+        tool,
+        run_command,
         use_stdin=bool(get_config("clickhouse", "decrypt_stdin", False)),
-        timeout=DECRYPT_TIMEOUT)
+        timeout=DECRYPT_TIMEOUT,
+    )
 
     if outcome.stage == STAGE_RUN_FAILED:
-        raise XhmError("ClickHouse 口令解密失败（{}）".format(tool),
-                       detail=outcome.detail)
+        raise XhmError("ClickHouse 口令解密失败（{}）".format(tool), detail=outcome.detail)
     if outcome.stage == STAGE_EMPTY:
         # 绝不回退空口令：空口令会被 clickhouse-client 当成「无密码」去连，
         # 报出来的是一条看不懂的认证失败，比这里的显式错误更难排查。
-        raise XhmError("解密工具输出为空，拒绝使用空口令连接 ClickHouse",
-                       detail=str(tool))
+        raise XhmError("解密工具输出为空，拒绝使用空口令连接 ClickHouse", detail=str(tool))
 
     plain = outcome.plain
     _DECRYPT_CACHE[text] = plain
@@ -119,8 +120,7 @@ def decrypt_secret(cipher: str, *, verbose: bool = True) -> str:
     return plain
 
 
-def resolve_task_password(task: Dict[str, Any], *,
-                          verbose: bool = True) -> str:
+def resolve_task_password(task: Dict[str, Any], *, verbose: bool = True) -> str:
     """解析 ClickHouse 口令：任务级 ``password`` 只接受 ``${ENV}`` 写法。
 
     评审 P3-13：任务配置是入库的 JSON，在里面写明文口令等于把口令提交进
@@ -146,13 +146,13 @@ def resolve_task_password(task: Dict[str, Any], *,
         if "${" in text:
             return resolve_env_placeholder(text, "task.password")
         if os.environ.get("XHM_ALLOW_TASK_PASSWORD") == "1":
-            safe_print("[!] 警告: 正在使用任务配置里的明文口令"
-                       "（XHM_ALLOW_TASK_PASSWORD=1 已开启）")
+            safe_print("[!] 警告: 正在使用任务配置里的明文口令（XHM_ALLOW_TASK_PASSWORD=1 已开启）")
             return text
-        safe_print("[!] 任务 #{} 的 password 是明文，已忽略（改为读配置/环境变量）。"
-                   "请改写为 \"${{XHM_CLICKHOUSE_PASSWORD}}\"；"
-                   "确需临时绕过: export XHM_ALLOW_TASK_PASSWORD=1".format(
-                       task.get("_comment") or "-"))
+        safe_print(
+            "[!] 任务 #{} 的 password 是明文，已忽略（改为读配置/环境变量）。"
+            '请改写为 "${{XHM_CLICKHOUSE_PASSWORD}}"；'
+            "确需临时绕过: export XHM_ALLOW_TASK_PASSWORD=1".format(task.get("_comment") or "-")
+        )
 
     encrypted = str(get_config("clickhouse", "encrypted_password", "") or "").strip()
     if encrypted:
@@ -164,8 +164,9 @@ def get_ch_cmd(*, verbose: bool = True) -> str:
     """获取缓存的 clickhouse-client 命令路径，首次调用时从配置路径中查找。"""
     global _ch_cmd_cache
     if _ch_cmd_cache is None:
-        ch_paths = get_config("clickhouse", "client_paths",
-                              ["/usr/bin/clickhouse-client", "clickhouse-client"])
+        ch_paths = get_config(
+            "clickhouse", "client_paths", ["/usr/bin/clickhouse-client", "clickhouse-client"]
+        )
         for path in ch_paths:
             if os.path.isabs(path) and os.path.exists(path):
                 _ch_cmd_cache = path
@@ -180,8 +181,9 @@ def get_ch_cmd(*, verbose: bool = True) -> str:
     return _ch_cmd_cache
 
 
-def _resolve_conn_value(task: Dict[str, Any], key: str, section: str,
-                        cfg_key: str, default: Any) -> Any:
+def _resolve_conn_value(
+    task: Dict[str, Any], key: str, section: str, cfg_key: str, default: Any
+) -> Any:
     """解析连接参数：任务字段优先，回退配置默认（build_ch_cmd 辅助）。"""
     return task.get(key) or get_config(section, cfg_key, default)
 
@@ -195,8 +197,7 @@ def build_ch_cmd(task: Dict[str, Any], *, verbose: bool = True) -> List[str]:
     可选任务字段 ``format`` 覆盖输出格式（默认 ``TabSeparated``）：
     「常用 ClickHouse 查询」菜单传 ``TabSeparatedWithNames`` 以拿到列名。
     """
-    host = _resolve_conn_value(task, "host", "clickhouse",
-                               "default_host", "localhost")
+    host = _resolve_conn_value(task, "host", "clickhouse", "default_host", "localhost")
     # OCR 批次七：task 未写 host 而 framework.yaml 提供 default_host 是
     # 正常用法（port/user 同样静默解析默认值），此时警告每轮刷屏，
     # 会淹没真正的警告。仅当任务与配置都没有提供时才提示。
@@ -208,10 +209,8 @@ def build_ch_cmd(task: Dict[str, Any], *, verbose: bool = True) -> List[str]:
     # 排查时极易被带偏。改为两参形式，与上面 _resolve_conn_value 的读法一致。
     if not task.get("host") and not get_config("clickhouse", "default_host"):
         safe_print("[!] 警告: task 与 framework.yaml 均未配置 host，使用兜底 {}".format(host))
-    port = _resolve_conn_value(task, "port", "clickhouse",
-                               "default_port", 9000)
-    user = _resolve_conn_value(task, "user", "clickhouse",
-                               "default_user", "default")
+    port = _resolve_conn_value(task, "port", "clickhouse", "default_port", 9000)
+    user = _resolve_conn_value(task, "user", "clickhouse", "default_user", "default")
 
     cmd = [
         get_ch_cmd(verbose=verbose),
@@ -224,8 +223,7 @@ def build_ch_cmd(task: Dict[str, Any], *, verbose: bool = True) -> List[str]:
     ]
     # 密码通过 CLICKHOUSE_PASSWORD 环境变量传递（避免 ps aux 泄露）
     # clickhouse-client 原生支持此环境变量
-    database = _resolve_conn_value(task, "database", "clickhouse",
-                                   "default_database", "")
+    database = _resolve_conn_value(task, "database", "clickhouse", "default_database", "")
     if database:
         # OCR：database 以裸 argv 传入，值以 "-" 开头（typo/恶意配置）会被
         # clickhouse-client 当作选项解析；MySQL 侧已有 _safe_positional 同类
@@ -234,9 +232,16 @@ def build_ch_cmd(task: Dict[str, Any], *, verbose: bool = True) -> List[str]:
     return cmd
 
 
-def run_ch_streaming(task: Dict[str, Any], sql: str, output_path: str,
-                     separator: str, timeout: int, label: str,
-                     *, verbose: bool = True) -> Tuple[bool, int, str]:
+def run_ch_streaming(
+    task: Dict[str, Any],
+    sql: str,
+    output_path: str,
+    separator: str,
+    timeout: int,
+    label: str,
+    *,
+    verbose: bool = True,
+) -> Tuple[bool, int, str]:
     """流式执行 clickhouse-client 并写入输出文件。
 
     评审 P1-6：SQL 经 **stdin 管道**传入（配合 ``--multiquery``），不再使用
@@ -262,7 +267,8 @@ def run_ch_streaming(task: Dict[str, Any], sql: str, output_path: str,
         extra_env = {"CLICKHOUSE_PASSWORD": password} if password else None
         stdin_data = sql.encode("utf-8")
         proc, timer, stderr_thread, stderr_buffer = _start_proc(
-            cmd, timeout, stdin_data=stdin_data, extra_env=extra_env)
+            cmd, timeout, stdin_data=stdin_data, extra_env=extra_env
+        )
         try:
             # 评审 M6：随机命名临时文件（防可预测路径劫持）
             fd, tmp_path = create_secure_tmp(output_path)
@@ -270,7 +276,8 @@ def run_ch_streaming(task: Dict[str, Any], sql: str, output_path: str,
                 rows = _stream_output_to_file(proc, out_f, separator, label)
         finally:
             returncode, stderr_text = _finalize_mysql_proc(
-                proc, timer, stderr_thread, stderr_buffer)
+                proc, timer, stderr_thread, stderr_buffer
+            )
 
         if returncode != 0:
             # OCR 批次二十八：_remove_tmp_file 改为与其他复用函数一致的

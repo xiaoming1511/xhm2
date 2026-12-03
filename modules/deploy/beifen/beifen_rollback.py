@@ -25,6 +25,7 @@ _deploy_mod = lazy_module("beifen_deploy")
 def _get_default_deploy_base() -> str:
     """惰性读取默认部署基目录（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import DEFAULT_DEPLOY_BASE
+
     return DEFAULT_DEPLOY_BASE
 
 
@@ -46,12 +47,13 @@ def _list_backups(
         # 备份」不可区分——调用方只会打印「无可用备份」并以成功退出，用户
         # 把 --timestamp 打错时不会排查参数问题。这里给出显式告警再返回。
         safe_print(
-            "[!] 非法的时间戳参数: {}（应为 8-14 位数字，如 20240101120000）".format(
-                timestamp_val))
+            "[!] 非法的时间戳参数: {}（应为 8-14 位数字，如 20240101120000）".format(timestamp_val)
+        )
         return []
     pattern = "*.jar_2*" if not timestamp_val else "*.jar_{}*".format(timestamp_val)
     cmd = "ls -1 {}/{} 2>/dev/null".format(
-        shlex.quote(remote_dir.rstrip("/")), pattern,
+        shlex.quote(remote_dir.rstrip("/")),
+        pattern,
     )
     success, output = run_remote_command(host_ip, cmd, user=remote_user, timeout=15)
     if not success or not output.strip():
@@ -63,22 +65,24 @@ def _list_backups(
         if not line:
             continue
         *name_parts, backup_ts = line.rsplit("_", 1)
-        backups.append({
-            # ls 对 glob 展开后输出的是完整路径，这里只保留文件名：
-            # _restore_single 会再用 remote_dir 拼一次，留着路径会变成
-            # "<dir>/<dir>/x.jar" 而恢复失败。
-            "jar": os.path.basename("_".join(name_parts)),
-            "timestamp": backup_ts,
-            # OCR 批次二十四：file 同样只保留文件名——_restore_single 会
-            # 用 remote_dir 重新拼接，留着完整路径会得到 "<dir>/<dir>/x.jar_..."
-            "file": os.path.basename(line),
-        })
+        backups.append(
+            {
+                # ls 对 glob 展开后输出的是完整路径，这里只保留文件名：
+                # _restore_single 会再用 remote_dir 拼一次，留着路径会变成
+                # "<dir>/<dir>/x.jar" 而恢复失败。
+                "jar": os.path.basename("_".join(name_parts)),
+                "timestamp": backup_ts,
+                # OCR 批次二十四：file 同样只保留文件名——_restore_single 会
+                # 用 remote_dir 重新拼接，留着完整路径会得到 "<dir>/<dir>/x.jar_..."
+                "file": os.path.basename(line),
+            }
+        )
     return backups
 
 
-def _restore_single(host_ip: str, remote_dir: str,
-                     jar_name: str, backup_file: str,
-                     remote_user: str) -> bool:
+def _restore_single(
+    host_ip: str, remote_dir: str, jar_name: str, backup_file: str, remote_user: str
+) -> bool:
     """从备份恢复一个 JAR。"""
     original = "{}/{}".format(remote_dir.rstrip("/"), jar_name)
     backup_path = "{}/{}".format(remote_dir.rstrip("/"), backup_file)
@@ -87,9 +91,13 @@ def _restore_single(host_ip: str, remote_dir: str,
     return success and "OK" in output
 
 
-def _list_only(active_hosts: List[str], ip_to_name: Dict[str, str],
-               remote_target_dir: str, remote_user: str,
-               timestamp_val: Optional[str] = None) -> None:
+def _list_only(
+    active_hosts: List[str],
+    ip_to_name: Dict[str, str],
+    remote_target_dir: str,
+    remote_user: str,
+    timestamp_val: Optional[str] = None,
+) -> None:
     """列出所有活跃主机的可用备份。"""
     for host_ip in active_hosts:
         hostname = ip_to_name.get(host_ip, host_ip)
@@ -102,9 +110,13 @@ def _list_only(active_hosts: List[str], ip_to_name: Dict[str, str],
             safe_print("  {:<55} {}".format(b["file"], b["timestamp"]))
 
 
-def _restore_all(active_hosts: List[str], ip_to_name: Dict[str, str],
-                 remote_target_dir: str, remote_user: str,
-                 timestamp_val: Optional[str] = None) -> Tuple[int, int]:
+def _restore_all(
+    active_hosts: List[str],
+    ip_to_name: Dict[str, str],
+    remote_target_dir: str,
+    remote_user: str,
+    timestamp_val: Optional[str] = None,
+) -> Tuple[int, int]:
     """遍历活跃主机执行回滚恢复。返回 (restored, fail)。"""
     restored = fail = 0
     for host_ip in active_hosts:
@@ -122,8 +134,9 @@ def _restore_all(active_hosts: List[str], ip_to_name: Dict[str, str],
         safe_print("\n--- 回滚: {} ({}) ---".format(hostname, host_ip))
         for jar_name in sorted(jar_backups):
             backup = jar_backups[jar_name]
-            safe_print("  恢复 {} <- {} (备份: {})".format(
-                jar_name, backup["file"], backup["timestamp"]))
+            safe_print(
+                "  恢复 {} <- {} (备份: {})".format(jar_name, backup["file"], backup["timestamp"])
+            )
             ok = _restore_single(host_ip, remote_target_dir, jar_name, backup["file"], remote_user)
             if ok:
                 safe_print("  [OK] {} 回滚成功".format(jar_name))
@@ -155,9 +168,12 @@ def rollback_execute(
     jar_group_vars = raw_inventory.get("group_vars", {}).get("jar", {}) or {}
     remote_target_dir = jar_group_vars.get("deploy_base", _get_default_deploy_base())
 
-    safe_print("回滚目标范围: {} (共 {} 台)".format(
-        ", ".join(ip_to_name.get(ip, ip) for ip in target_ips), len(target_ips),
-    ))
+    safe_print(
+        "回滚目标范围: {} (共 {} 台)".format(
+            ", ".join(ip_to_name.get(ip, ip) for ip in target_ips),
+            len(target_ips),
+        )
+    )
 
     # 评审 M2：不再裸名 import，走模块级 lazy_module（包/脚本两种模式通用）
     reachable = _deploy_mod._check_ssh_batch(target_ips, remote_user)
@@ -171,6 +187,7 @@ def rollback_execute(
         return 0, 0
 
     restored, fail = _restore_all(
-        active_hosts, ip_to_name, remote_target_dir, remote_user, timestamp_val)
+        active_hosts, ip_to_name, remote_target_dir, remote_user, timestamp_val
+    )
     safe_print("\n回滚完成: 成功 {} / 失败 {}".format(restored, fail))
     return restored, fail

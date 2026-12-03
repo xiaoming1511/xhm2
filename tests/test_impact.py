@@ -84,4 +84,3 @@ class RunCommandTest(unittest.TestCase):
             code = impact.run(["no_such_symbol_zzz"])
         assert code == 1
         assert "未发现引用" in buf.getvalue()
-

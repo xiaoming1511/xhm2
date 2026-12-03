@@ -10,9 +10,7 @@ from typing import Any, Dict, Optional, Tuple
 
 _sys.path.insert(
     0,
-    _os.path.dirname(
-        _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-    ),
+    _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))),
 )
 
 import common.utils as utils
@@ -22,9 +20,11 @@ from common.output import create_formatter
 safe_main = utils.safe_main
 safe_print = utils.safe_print
 
+
 def _get_playbook_path() -> str:
     """惰性读取统一服务管理 playbook 路径（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import SERVICE_PLAYBOOK
+
     return SERVICE_PLAYBOOK
 
 
@@ -33,6 +33,7 @@ def get_inventory_data() -> Dict[str, Any]:
     try:
         # 显式 -i + 固定可执行名：多版本 ansible 共存时避免版本漂移与 cwd 差异
         from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
+
         success, stdout, _ = utils.run_command(
             [get_ansible_bin("inventory"), "-i", get_inventory_file(), "--list"],
             timeout=30,
@@ -103,9 +104,11 @@ def _execute_ansible(
     # 原硬编码 300 小于 playbook 内部重试预算（启动 20×3s、redis 端口 3×130s），
     # 大批量场景会在 ansible 未完成时被杀，服务停在半启动/半停止状态。
     from common.framework_config import get as get_config
+
     playbook_timeout = int(get_config("defaults", "playbook_timeout", 600))
     success, stdout, stderr = utils.run_command(
-        cmd, timeout=playbook_timeout, env=get_ansible_env())
+        cmd, timeout=playbook_timeout, env=get_ansible_env()
+    )
     log_audit(
         "service.{}".format(action),
         target or cluster or "all",
@@ -169,18 +172,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--target", help="目标机器")
     parser.add_argument("--cluster", help="集群标识 (a/b)")
-    parser.add_argument("--json",
-                        action="store_true",
-                        dest="json_mode",
-                        help="JSON 格式输出")
-    parser.add_argument("--yes",
-                        action="store_true",
-                        help="批量模式 stop 的显式二次确认")
+    parser.add_argument("--json", action="store_true", dest="json_mode", help="JSON 格式输出")
+    parser.add_argument("--yes", action="store_true", help="批量模式 stop 的显式二次确认")
     return parser
 
 
-def _validate_batch_request(target: Optional[str], cluster: Optional[str],
-                            action: Optional[str], yes: bool) -> Optional[str]:
+def _validate_batch_request(
+    target: Optional[str], cluster: Optional[str], action: Optional[str], yes: bool
+) -> Optional[str]:
     """校验批量管理请求，返回错误描述（None 表示通过）。
 
     评审 P0-3：批量模式禁止「无目标作用于全清单」；stop 为高危动作，
@@ -202,8 +201,7 @@ def _validate_batch_request(target: Optional[str], cluster: Optional[str],
     return None
 
 
-def _run_batch_mode(args: argparse.Namespace, formatter: Any,
-                    inventory_data: dict) -> None:
+def _run_batch_mode(args: argparse.Namespace, formatter: Any, inventory_data: dict) -> None:
     """Run one batch management request and print formatted output."""
     target = None
     if args.target:
@@ -212,8 +210,11 @@ def _run_batch_mode(args: argparse.Namespace, formatter: Any,
         # 不带 target extra-var——动作会作用于整个清单，而批处理报告仍打印
         # 解析出的 target，运维以为操作是主机级的。空解析一律中止。
         if not target:
-            message = ("目标 [{}] 解析结果为空，已中止"
-                       "（不允许把显式指定的目标悄悄放大到整个清单）".format(args.target))
+            message = (
+                "目标 [{}] 解析结果为空，已中止（不允许把显式指定的目标悄悄放大到整个清单）".format(
+                    args.target
+                )
+            )
             formatter.add_error(message)
             if not getattr(formatter, "json_mode", False):
                 _sys.stderr.write("[-] {}\n".format(message))
@@ -223,7 +224,8 @@ def _run_batch_mode(args: argparse.Namespace, formatter: Any,
             return
     formatter.info(
         "批量 {} {}: target={} cluster={}".format(
-            args.service, args.action, target or "-", args.cluster or "-")
+            args.service, args.action, target or "-", args.cluster or "-"
+        )
     )
     ok, output = _execute_ansible(
         args.service,
@@ -276,9 +278,7 @@ def _run_interactive_mode(inventory_data: dict) -> None:
                 continue
 
             target = _get_target_input()
-            normalized_target = (
-                parse_target_input(target, inventory_data) if target else None
-            )
+            normalized_target = parse_target_input(target, inventory_data) if target else None
             # OCR 批次二十七：交互模式下 _execute_ansible 不打 ansible 的
             # stdout/stderr，结果被丢弃后运维什么都看不到、启停失败完全静默。
             # 显式呈现输出并标记失败。
@@ -326,4 +326,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("service")

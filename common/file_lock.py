@@ -58,7 +58,7 @@ def _lock_dir_owned_by_user(lock_dir: str) -> bool:
 
 def sanitize_lock_name(name: str) -> str:
     """净化锁文件名，只保留安全字符，避免跨平台路径分隔符问题。"""
-    return re.sub(r'[^\w\-.]', '_', name)
+    return re.sub(r"[^\w\-.]", "_", name)
 
 
 def pid_alive(pid: int) -> bool:
@@ -100,14 +100,13 @@ def _proc_starttime(pid: int) -> Optional[int]:
     if os.name == "nt":
         return None
     try:
-        with open("/proc/{}/stat".format(pid), "r", encoding="utf-8",
-                  errors="replace") as f:
+        with open("/proc/{}/stat".format(pid), "r", encoding="utf-8", errors="replace") as f:
             raw = f.read()
         # OCR：comm 字段（第 2 字段，括号内）可含空格甚至 ')'，按空白
         # split 会使后续字段整体错位——进程名带空格时 parts[21] 不是
         # starttime，PID 复用检测基于错误值。先取最后一个 ')' 之后的部分
         # 再切分，保证字段对齐。
-        tail = raw[raw.rfind(")") + 1:] if ")" in raw else raw
+        tail = raw[raw.rfind(")") + 1 :] if ")" in raw else raw
         parts = tail.split()
         if len(parts) < 20:
             return None
@@ -230,18 +229,19 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]
     if not _lock_dir_owned_by_user(lock_dir):
         safe_print(
             "[!] 锁目录 {} 属主非当前用户，拒绝使用"
-            "（请清理目录或配置 framework.yaml temp.lock_dir）".format(lock_dir))
+            "（请清理目录或配置 framework.yaml temp.lock_dir）".format(lock_dir)
+        )
         return None
 
     # 锁名 = 前缀 + 文件名 + 绝对路径哈希（评审 P2-11）：
     # 只用 basename 时，不同目录的同名配置文件（如各模块的 config.json）
     # 会互相排斥，导致本可并行的任务被判「正在被占用」。
     absolute_path = os.path.abspath(resource_path)
-    digest = hashlib.sha1(
-        os.path.realpath(absolute_path).encode("utf-8", "replace")).hexdigest()[:12]
+    digest = hashlib.sha1(os.path.realpath(absolute_path).encode("utf-8", "replace")).hexdigest()[
+        :12
+    ]
     resource_name = sanitize_lock_name(os.path.basename(absolute_path))
-    lock_file = os.path.join(
-        lock_dir, "{}{}_{}.lock".format(lock_prefix, resource_name, digest))
+    lock_file = os.path.join(lock_dir, "{}{}_{}.lock".format(lock_prefix, resource_name, digest))
 
     # 检查残留锁 + 原子接管 + O_EXCL 创建。
     # OCR 批次七：接管（rename）成功与创建之间存在窗口，另一进程可能同时
@@ -294,8 +294,9 @@ def release_lock(lock_file: str) -> None:
             try:
                 with open(lock_file, "r", encoding="utf-8", errors="replace") as f:
                     data = json.loads(f.read())
-                mine = (data.get("pid") == os.getpid()
-                        and data.get("start") == _proc_starttime(os.getpid()))
+                mine = data.get("pid") == os.getpid() and data.get("start") == _proc_starttime(
+                    os.getpid()
+                )
             except (ValueError, OSError):
                 mine = False
             if not mine:

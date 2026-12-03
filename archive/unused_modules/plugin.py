@@ -78,6 +78,7 @@ def load_plugins_from_dir(directory: str) -> int:
                 count += 1
         except Exception as e:
             from common.utils import safe_print
+
             safe_print("[!] 加载插件失败 {}: {}".format(filename, e))
 
     return count
@@ -98,6 +99,7 @@ def run_plugin(name: str, *args, **kwargs) -> Any:
     handler = get_plugin(name)
     if not handler:
         from common.utils import safe_print
+
         safe_print("[!] 插件不存在: {}".format(name))
         return None
     return handler(*args, **kwargs)

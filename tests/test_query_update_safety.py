@@ -6,6 +6,7 @@
 注入漏洞（白名单 + sql_quote 先转义反斜杠），但此前**零测试覆盖** —— 也就是说
 修好的防线没有回归保护，谁改一句就可能悄悄退回去。
 """
+
 import os
 import sys
 import unittest
@@ -29,7 +30,7 @@ class ParamNameTest(unittest.TestCase):
 
     def test_accepts_normal_names(self):
         for name in ("PHOTO_OUTOCHECK_SWITCH", "abc-1_2", "A1"):
-            Q.validate_paramname(name)      # 不抛即通过
+            Q.validate_paramname(name)  # 不抛即通过
 
     def test_rejects_injection_shapes(self):
         bad = ["a'b", "a;b", "a b", "a\\b", "a|b", "a\nb", "", "a/*b", "中文"]
@@ -62,8 +63,13 @@ class ParamValueTest(unittest.TestCase):
             Q.validate_paramvalue("a" * (Q._PARAMVALUE_MAX_LEN + 1))
 
     def test_classic_payloads(self):
-        for payload in ("1; DROP TABLE t", "x' OR '1'='1", "x\\' OR 1=1 --",
-                        "x' UNION SELECT 1,2,3 --", "/*!50000 DROP TABLE t */"):
+        for payload in (
+            "1; DROP TABLE t",
+            "x' OR '1'='1",
+            "x\\' OR 1=1 --",
+            "x' UNION SELECT 1,2,3 --",
+            "/*!50000 DROP TABLE t */",
+        ):
             with self.assertRaises(ValidationError, msg=repr(payload)):
                 Q.validate_paramvalue(payload)
 
@@ -157,7 +163,6 @@ class BuildSqlTest(unittest.TestCase):
 
 
 class ParseRowsTest(unittest.TestCase):
-
     def test_parses_and_skips_blank(self):
         with mock.patch.object(Q, "_config", _fake_config()):
             rows = Q.parse_rows("A|desc|1\n\n  \nB|desc2|2\n")

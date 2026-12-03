@@ -50,12 +50,12 @@ class TableInfo:
         """
         self.name = name
         self.alias = alias
-        self.join_column: str = ""        # JOIN 使用的列
-        self.in_where: bool = False       # 是否出现在 WHERE 条件中
-        self.rows: int = -1               # 表估算行数；-1 = 未知（OCR 批次二十七：
+        self.join_column: str = ""  # JOIN 使用的列
+        self.in_where: bool = False  # 是否出现在 WHERE 条件中
+        self.rows: int = -1  # 表估算行数；-1 = 未知（OCR 批次二十七：
         # 与 0 区分——行数查询失败/表不在 information_schema 时原先落 0，
         # 被规则引擎当成真实的 0 行估计，矛盾地输出「小表(0行)→leading+use_nl」）
-        self.has_join_index: bool = False # JOIN 列是否有索引
+        self.has_join_index: bool = False  # JOIN 列是否有索引
         self.shard_key: Optional[str] = None  # 分片键（查不到为 None）
 
     def __repr__(self) -> str:
@@ -69,11 +69,13 @@ class TableInfo:
 # 第一部分：SQL 解析（纯 Python 正则，支持常见 SELECT...JOIN...WHERE）
 # ============================================================
 
+
 def _parse_from_clause(sql_clean: str, tables: List[TableInfo]) -> None:
     """解析 FROM 子句，提取所有表名和别名。"""
     from_match = re.search(
-        r'\bfrom\s+(.*?)\s*(?:\bwhere\b|\bgroup\s+by\b|\border\s+by\b|\blimit\b|;|$)',
-        sql_clean, re.IGNORECASE
+        r"\bfrom\s+(.*?)\s*(?:\bwhere\b|\bgroup\s+by\b|\border\s+by\b|\blimit\b|;|$)",
+        sql_clean,
+        re.IGNORECASE,
     )
     if not from_match:
         return
@@ -85,21 +87,22 @@ def _parse_from_clause(sql_clean: str, tables: List[TableInfo]) -> None:
     # 后续按别名匹配 join 列/WHERE 引用时永远找不到 t2，
     # 分析器因此误报「被驱动表无索引」。无别名时回退用表名末段。
     join_pattern = re.compile(
-        r'\b(?:inner\s+|left\s+|right\s+|cross\s+)?join\s+([\w.]+)'
-        r'(?:\s+(?:as\s+)?(?!on\b|using\b|where\b|group\b|order\b|limit\b)(\w+))?',
-        re.IGNORECASE
+        r"\b(?:inner\s+|left\s+|right\s+|cross\s+)?join\s+([\w.]+)"
+        r"(?:\s+(?:as\s+)?(?!on\b|using\b|where\b|group\b|order\b|limit\b)(\w+))?",
+        re.IGNORECASE,
     )
     for m in join_pattern.finditer(from_clause):
         name = m.group(1)
-        tables.append(TableInfo(name, m.group(2) or name.split('.')[-1]))
-    from_clause_no_joins = join_pattern.sub('', from_clause)
+        tables.append(TableInfo(name, m.group(2) or name.split(".")[-1]))
+    from_clause_no_joins = join_pattern.sub("", from_clause)
 
     # 移除 ON 条件
     # OCR 批次二十七：原 `on\s+.*$` 把第一个 ON 到行尾全部删掉——逗号连接
     # 的表在 ON 之后时被整表丢弃，多段 JOIN 链中第二段起的表也全部丢失。
     # 改为只删除 ON 的比较表达式本身（可重复匹配）。
     from_clause_no_joins = re.sub(
-        r'\bon\s+[\w.]+\s*=\s*[\w.]+', '', from_clause_no_joins, flags=re.IGNORECASE)
+        r"\bon\s+[\w.]+\s*=\s*[\w.]+", "", from_clause_no_joins, flags=re.IGNORECASE
+    )
 
     # 按逗号切分旧式连接表，逐段解析（别名可选，缺省用表名末段）。
     # OCR 批次五：原 findall 正则要求每张表后面**必须**再跟一个词当别名，
@@ -110,23 +113,28 @@ def _parse_from_clause(sql_clean: str, tables: List[TableInfo]) -> None:
         part = part.strip()
         if not part:
             continue
-        m = re.match(
-            r'([\w.]+)(?:\s+(?:as\s+)?(\w+))?$',
-            part, re.IGNORECASE
-        )
+        m = re.match(r"([\w.]+)(?:\s+(?:as\s+)?(\w+))?$", part, re.IGNORECASE)
         if not m:
             continue
         name = m.group(1)
         alias = m.group(2)
         if alias and alias.lower() in (
-                "on", "using", "where", "group", "order", "limit", "as", "join"):
+            "on",
+            "using",
+            "where",
+            "group",
+            "order",
+            "limit",
+            "as",
+            "join",
+        ):
             alias = None
         tables.append(TableInfo(name, alias or name.split(".")[-1]))
 
 
 def parse_sql(sql: str) -> List[TableInfo]:
     """解析 SQL，提取表名、别名、JOIN 列、WHERE 过滤的表。"""
-    sql_clean = re.sub(r'\s+', ' ', sql.strip())
+    sql_clean = re.sub(r"\s+", " ", sql.strip())
     tables: List[TableInfo] = []
 
     _parse_from_clause(sql_clean, tables)
@@ -141,9 +149,7 @@ def parse_sql(sql: str) -> List[TableInfo]:
 
 def _extract_join_columns(sql_clean: str, tables: List[TableInfo]) -> None:
     """提取 ON 条件中的 JOIN 列，填充到 tables 的 join_column 字段。"""
-    for m in re.finditer(
-        r'\bon\s+(\w+)\.(\w+)\s*=\s*(\w+)\.(\w+)', sql_clean, re.IGNORECASE
-    ):
+    for m in re.finditer(r"\bon\s+(\w+)\.(\w+)\s*=\s*(\w+)\.(\w+)", sql_clean, re.IGNORECASE):
         left_alias, left_col, right_alias, right_col = m.groups()
         for t in tables:
             if t.alias.lower() == left_alias.lower():
@@ -155,14 +161,13 @@ def _extract_join_columns(sql_clean: str, tables: List[TableInfo]) -> None:
 def _extract_where_tables(sql_clean: str, tables: List[TableInfo]) -> None:
     """提取 WHERE 中出现的表别名，标记 in_where=True。"""
     where_match = re.search(
-        r'\bwhere\s+(.*?)(?:\bgroup\s+by\b|\border\s+by\b|\blimit\b|;|$)',
-        sql_clean, re.IGNORECASE
+        r"\bwhere\s+(.*?)(?:\bgroup\s+by\b|\border\s+by\b|\blimit\b|;|$)", sql_clean, re.IGNORECASE
     )
     if not where_match:
         return
     where_clause = where_match.group(1)
     for t in tables:
-        if re.search(r'\b' + re.escape(t.alias) + r'\.', where_clause, re.IGNORECASE):
+        if re.search(r"\b" + re.escape(t.alias) + r"\.", where_clause, re.IGNORECASE):
             t.in_where = True
 
 
@@ -198,7 +203,8 @@ def _or_conditions(pairs: List[Tuple[str, str]]) -> str:
     """
     return " OR ".join(
         "(TABLE_SCHEMA='{}' AND TABLE_NAME='{}')".format(
-            _sql_literal_escape(schema), _sql_literal_escape(table))
+            _sql_literal_escape(schema), _sql_literal_escape(table)
+        )
         for schema, table in pairs
     )
 
@@ -208,8 +214,9 @@ def _parse_tsv(out: str) -> List[List[str]]:
     return [line.split("\t") for line in out.splitlines() if line]
 
 
-def _query_rows_batch(task: Dict[str, Any],
-                      pairs: List[Tuple[str, str]]) -> Tuple[bool, Dict[Tuple[str, str], int]]:
+def _query_rows_batch(
+    task: Dict[str, Any], pairs: List[Tuple[str, str]]
+) -> Tuple[bool, Dict[Tuple[str, str], int]]:
     """一次查询取多张表的 TABLE_ROWS。
 
     Returns:
@@ -218,12 +225,17 @@ def _query_rows_batch(task: Dict[str, Any],
     """
     if not pairs:
         return True, {}
-    sql = ("SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_ROWS "
-           "FROM information_schema.TABLES WHERE " + _or_conditions(pairs))
+    sql = (
+        "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_ROWS "
+        "FROM information_schema.TABLES WHERE " + _or_conditions(pairs)
+    )
     ok, out, err = run_mysql_query(task, sql, timeout=_METADATA_QUERY_TIMEOUT)
     if not ok:
-        safe_print("[i] 表行数批量查询失败（行数按未知处理，本轮不缓存）: {}".format(
-            (err or "").strip()[:120]))
+        safe_print(
+            "[i] 表行数批量查询失败（行数按未知处理，本轮不缓存）: {}".format(
+                (err or "").strip()[:120]
+            )
+        )
         return False, {}
     result: Dict[Tuple[str, str], int] = {}
     for cols in _parse_tsv(out):
@@ -236,8 +248,9 @@ def _query_rows_batch(task: Dict[str, Any],
     return True, result
 
 
-def _query_index_batch(task: Dict[str, Any], pairs: List[Tuple[str, str]]
-                       ) -> Tuple[bool, Dict[Tuple[str, str], Dict[str, Any]]]:
+def _query_index_batch(
+    task: Dict[str, Any], pairs: List[Tuple[str, str]]
+) -> Tuple[bool, Dict[Tuple[str, str], Dict[str, Any]]]:
     """一次查询取多张表的索引列与主键首列。
 
     Returns:
@@ -245,8 +258,10 @@ def _query_index_batch(task: Dict[str, Any], pairs: List[Tuple[str, str]]
     """
     if not pairs:
         return True, {}
-    sql = ("SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, INDEX_NAME, SEQ_IN_INDEX "
-           "FROM information_schema.STATISTICS WHERE " + _or_conditions(pairs))
+    sql = (
+        "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, INDEX_NAME, SEQ_IN_INDEX "
+        "FROM information_schema.STATISTICS WHERE " + _or_conditions(pairs)
+    )
     ok, out, _err = run_mysql_query(task, sql, timeout=_METADATA_QUERY_TIMEOUT)
     if not ok:
         safe_print("[i] 索引批量查询失败（索引按未知处理，本轮不缓存）")
@@ -264,8 +279,8 @@ def _query_index_batch(task: Dict[str, Any], pairs: List[Tuple[str, str]]
         except ValueError:
             seq = 1
         entry = result.setdefault(
-            (cols[0].lower(), cols[1].lower()),
-            {"columns": set(), "primary": None})
+            (cols[0].lower(), cols[1].lower()), {"columns": set(), "primary": None}
+        )
         column = cols[2].lower()
         if seq == 1:
             entry["columns"].add(column)
@@ -277,16 +292,17 @@ def _query_index_batch(task: Dict[str, Any], pairs: List[Tuple[str, str]]
 def _query_shard_by(task: Dict[str, Any], schema: str, table_name: str) -> Optional[str]:
     """查询 SHOW CREATE TABLE 中的 SHARD BY 子句。"""
     sql = "SHOW CREATE TABLE {}.{}".format(
-        _sql_literal_escape(schema), _sql_literal_escape(table_name))
+        _sql_literal_escape(schema), _sql_literal_escape(table_name)
+    )
     try:
         ok, out, _ = run_mysql_query(task, sql, timeout=_METADATA_QUERY_TIMEOUT)
     except Exception:
         return None
     if not ok or not out:
         return None
-    for line in out.split('\n'):
+    for line in out.split("\n"):
         line_lower = line.lower()
-        if 'shard' in line_lower and 'by' in line_lower:
+        if "shard" in line_lower and "by" in line_lower:
             m = re.search(r"shard\s+by\s+'?(\w+)'?", line, re.IGNORECASE)
             if m:
                 return m.group(1).lower()
@@ -295,11 +311,10 @@ def _query_shard_by(task: Dict[str, Any], schema: str, table_name: str) -> Optio
 
 def _resolve_table_key(t: TableInfo, db: str) -> Optional[Tuple[str, str]]:
     """把 TableInfo 解析为 (schema, table)，表名非法时返回 None。"""
-    parts = t.name.split('.')
+    parts = t.name.split(".")
     schema = parts[0] if len(parts) > 1 else db
     table_name = parts[-1]
-    if not (_TABLE_NAME_PATTERN.match(schema) and
-            _TABLE_NAME_PATTERN.match(table_name)):
+    if not (_TABLE_NAME_PATTERN.match(schema) and _TABLE_NAME_PATTERN.match(table_name)):
         safe_print("[i]   跳过表元数据查询（表名含非法字符）: {}".format(t.name))
         return None
     return schema, table_name
@@ -343,6 +358,7 @@ def _ensure_cached(task: Dict[str, Any], pairs: List[Tuple[str, str]]) -> None:
 def query_table_metadata(task: Dict[str, Any], tables: List[TableInfo]) -> None:
     """查询每张表的行数、JOIN 列索引、分片键（批量查询 + 缓存）。"""
     from modules.sql.execute_sql.config import DEFAULT_DATABASE_HINT
+
     db = task.get("database") or DEFAULT_DATABASE_HINT
 
     resolved: List[Tuple[TableInfo, Tuple[str, str]]] = []
@@ -385,6 +401,7 @@ def _estimate_join_resultset(driver: TableInfo) -> int:
     行数未知（<0）时无法估算，返回 0（不会触发规则5）。
     """
     from modules.sql.execute_sql.config import JOIN_ESTIMATION_MULTIPLIER
+
     if driver.rows <= 0:
         return 0
     return int(driver.rows * JOIN_ESTIMATION_MULTIPLIER)
@@ -404,8 +421,7 @@ def decide_hint(tables: List[TableInfo]) -> Tuple[str, str]:
     # 不再把未知行数当成真实的 0 行估计参与规则判断。
     unknown = [t.alias for t in tables if _rows_unknown(t)]
     if unknown:
-        return "", "表行数未知（元数据缺失: {}），不加 hint，交给优化器".format(
-            ", ".join(unknown))
+        return "", "表行数未知（元数据缺失: {}），不加 hint，交给优化器".format(", ".join(unknown))
 
     if len(tables) > 2:
         # 三表及以上：取被过滤的最小表做驱动，最大的表做被驱动
@@ -417,12 +433,14 @@ def decide_hint(tables: List[TableInfo]) -> Tuple[str, str]:
 def _decide_two_table(t1: TableInfo, t2: TableInfo) -> Tuple[str, str]:
     """两表 JOIN 的决策（6 条规则）。"""
     from modules.sql.execute_sql.config import HASH_JOIN_THRESHOLD
+
     # 规则1：两表都大且无 WHERE 过滤 → Hash Join
     if not t1.in_where and not t2.in_where:
         if t1.rows > HASH_JOIN_THRESHOLD and t2.rows > HASH_JOIN_THRESHOLD:
             big = t1 if t1.rows > t2.rows else t2
-            return "/*+ use_hash({}) */".format(big.alias), \
-                   "两表都很大且无过滤（{}行 vs {}行），使用 Hash Join".format(t1.rows, t2.rows)
+            return "/*+ use_hash({}) */".format(
+                big.alias
+            ), "两表都很大且无过滤（{}行 vs {}行），使用 Hash Join".format(t1.rows, t2.rows)
         return "", "两表无过滤但未达 Hash Join 阈值，交给优化器"
 
     driver, driven = _determine_driver_driven(t1, t2)
@@ -445,36 +463,47 @@ def _determine_driver_driven(t1: TableInfo, t2: TableInfo) -> Tuple[TableInfo, T
 def _apply_join_rules(driver: TableInfo, driven: TableInfo) -> Tuple[str, str]:
     """应用规则 2-6 决策 JOIN hint。"""
     from modules.sql.execute_sql.config import LARGE_RESULTSET_THRESHOLD, SMALL_DRIVER_THRESHOLD
+
     # 规则2：被驱动表无索引 → 不加 use_nl
     if not driven.has_join_index:
         return "", "被驱动表 {}.{} 无索引，use_nl 会全表扫描，建议先建索引".format(
-            driven.name, driven.join_column)
+            driven.name, driven.join_column
+        )
 
     # 规则3：分片键一致且=JOIN列 → 不加 hint（JOIN 可下推数据节点，优化器已最优）
     # 注意：shard_key 可能来自 SHOW CREATE TABLE 的 SHARD BY 子句，
     #       也可能回退到主键近似（查不到 SHARD BY 时），后者可能不准
-    if (driver.shard_key and driven.shard_key and
-            driver.shard_key == driven.shard_key and
-            driver.join_column.lower() == driver.shard_key.lower()):
+    if (
+        driver.shard_key
+        and driven.shard_key
+        and driver.shard_key == driven.shard_key
+        and driver.join_column.lower() == driver.shard_key.lower()
+    ):
         return "", "两表分片键一致（{}）且=JOIN列，JOIN 可下推数据节点，优化器已最优".format(
-            driver.shard_key)
+            driver.shard_key
+        )
 
     # 规则4：驱动表也很大 → use_hash（NL 循环次数太多）
     if driver.rows > SMALL_DRIVER_THRESHOLD:
-        return "/*+ use_hash({}) */".format(driven.alias), \
-               "驱动表 {} 也较大（{}行），使用 Hash Join".format(driver.name, driver.rows)
+        return "/*+ use_hash({}) */".format(
+            driven.alias
+        ), "驱动表 {} 也较大（{}行），使用 Hash Join".format(driver.name, driver.rows)
 
     # 规则5：小表驱动大表但结果集很大 → use_hash（NL 输出量大，优势不明显）
     est_result = _estimate_join_resultset(driver)
     if est_result > LARGE_RESULTSET_THRESHOLD:
-        return "/*+ use_hash({}) */".format(driven.alias), \
-               "JOIN 结果集估算 {} 行（>{}），NL 输出量大优势不明显，使用 Hash Join".format(
-                   est_result, LARGE_RESULTSET_THRESHOLD)
+        return "/*+ use_hash({}) */".format(
+            driven.alias
+        ), "JOIN 结果集估算 {} 行（>{}），NL 输出量大优势不明显，使用 Hash Join".format(
+            est_result, LARGE_RESULTSET_THRESHOLD
+        )
 
     # 规则6：小表驱动大表，被驱动表有索引 → leading + use_nl
-    return "/*+ leading({}) use_nl({}) */".format(driver.alias, driven.alias), \
-           "小表 {}（{}行）驱动大表 {}（{}行），被驱动表 JOIN 列 {} 有索引，使用 NL".format(
-               driver.name, driver.rows, driven.name, driven.rows, driven.join_column)
+    return "/*+ leading({}) use_nl({}) */".format(
+        driver.alias, driven.alias
+    ), "小表 {}（{}行）驱动大表 {}（{}行），被驱动表 JOIN 列 {} 有索引，使用 NL".format(
+        driver.name, driver.rows, driven.name, driven.rows, driven.join_column
+    )
 
 
 def _decide_multi_table(tables: List[TableInfo]) -> Tuple[str, str]:
@@ -486,8 +515,7 @@ def _decide_multi_table(tables: List[TableInfo]) -> Tuple[str, str]:
 
     # 检查最大表是否有 JOIN 列索引
     if not driven.has_join_index:
-        return "", "被驱动表 {}.{} 无索引，建议先建索引".format(
-            driven.name, driven.join_column)
+        return "", "被驱动表 {}.{} 无索引，建议先建索引".format(driven.name, driven.join_column)
 
     # 构建中间表列表
     middle = list(sorted_tables[1:-1])
@@ -495,13 +523,15 @@ def _decide_multi_table(tables: List[TableInfo]) -> Tuple[str, str]:
     for m in middle:
         leading_chain += ", " + m.alias
 
-    return "/*+ leading({}) use_nl({}) */".format(leading_chain, driven.alias), \
-           "多表JOIN：驱动链 {}，最大表 {} use_nl".format(leading_chain, driven.name)
+    return "/*+ leading({}) use_nl({}) */".format(
+        leading_chain, driven.alias
+    ), "多表JOIN：驱动链 {}，最大表 {} use_nl".format(leading_chain, driven.name)
 
 
 # ============================================================
 # 第四部分：对外入口
 # ============================================================
+
 
 def auto_optimize(task: Dict[str, Any], sql: str) -> Tuple[str, str]:
     """自动分析 SQL 并返回优化后的 SQL 和决策理由。
@@ -519,14 +549,20 @@ def auto_optimize(task: Dict[str, Any], sql: str) -> Tuple[str, str]:
         if len(tables) < 2:
             return sql, "单表查询，无需优化"
 
-        safe_print("[i] 自动分析: 解析到 {} 张表: {}".format(
-            len(tables), ", ".join("{} as {}".format(t.name, t.alias) for t in tables)))
+        safe_print(
+            "[i] 自动分析: 解析到 {} 张表: {}".format(
+                len(tables), ", ".join("{} as {}".format(t.name, t.alias) for t in tables)
+            )
+        )
 
         query_table_metadata(task, tables)
 
         for t in tables:
-            safe_print("[i]   {} ({}): rows={}, join_col={}, has_idx={}, in_where={}".format(
-                t.name, t.alias, t.rows, t.join_column, t.has_join_index, t.in_where))
+            safe_print(
+                "[i]   {} ({}): rows={}, join_col={}, has_idx={}, in_where={}".format(
+                    t.name, t.alias, t.rows, t.join_column, t.has_join_index, t.in_where
+                )
+            )
 
         hint, reason = decide_hint(tables)
 
@@ -536,19 +572,20 @@ def auto_optimize(task: Dict[str, Any], sql: str) -> Tuple[str, str]:
         # 把 reason 当作已生效，日志与去重判断双双失真。
         final_sql = sql
         if hint:
-            pattern = re.compile(r'^(\s*select\s+)', re.IGNORECASE)
+            pattern = re.compile(r"^(\s*select\s+)", re.IGNORECASE)
             # OCR 批次五：语句已自带 optimizer hint 时跳过注入，
             # 否则会产生 /*+ A */ /*+ B */ 这类重复/冲突 hint。
             # 检查 select 后的一小段而不是全篇，避免误伤字符串里的 "/*+"。
-            already = re.search(r'/\*\+', sql[:120]) is not None
+            already = re.search(r"/\*\+", sql[:120]) is not None
             if already:
                 safe_print("[i] 自动决策: {}（SQL 已含 optimizer hint，跳过注入）".format(reason))
             elif pattern.match(sql):
-                final_sql = pattern.sub(r'\1' + hint + ' ', sql, count=1)
+                final_sql = pattern.sub(r"\1" + hint + " ", sql, count=1)
                 safe_print("[i] 自动决策: {} → {}".format(reason, hint))
             else:
-                safe_print("[i] 自动决策: {} → {}（语句非 SELECT 开头，未注入）".format(
-                    reason, hint))
+                safe_print(
+                    "[i] 自动决策: {} → {}（语句非 SELECT 开头，未注入）".format(reason, hint)
+                )
         else:
             safe_print("[i] 自动决策: {}（不加 hint）".format(reason))
 

@@ -17,6 +17,7 @@ from common.utils import (
 def _get_remote_cmd_prefix() -> str:
     """惰性读取远程短信命令前缀（兼容脚本模式，评审 P2-14）。"""
     from modules.alert.sendsms.config import REMOTE_CMD_PREFIX
+
     return REMOTE_CMD_PREFIX
 
 
@@ -35,23 +36,28 @@ def _sms_gateway() -> Tuple[str, str]:
         (remote_host, remote_user)
     """
     from modules.alert.sendsms.config import REMOTE_HOST, REMOTE_USER
+
     remote_host = os.getenv("SMS_REMOTE_HOST") or REMOTE_HOST
     remote_user = os.getenv("SMS_REMOTE_USER") or REMOTE_USER
     if not remote_host or not remote_user:
         raise ValidationError(
             "未配置短信网关：framework.yaml sendsms.remote_host/remote_user "
-            "或环境变量 SMS_REMOTE_HOST/SMS_REMOTE_USER")
+            "或环境变量 SMS_REMOTE_HOST/SMS_REMOTE_USER"
+        )
     return str(remote_host), str(remote_user)
 
 
 def send_sms(message: str, channel: str, code: str) -> Tuple[bool, str]:
     """send sms"""
     import shlex
+
     remote_host, remote_user = _sms_gateway()
     safe_msg = shlex.quote(str(message))
     safe_channel = shlex.quote(str(channel))
     safe_code = shlex.quote(str(code))
-    full_remote_cmd = "{} {} {} {}".format(_get_remote_cmd_prefix(), safe_msg, safe_channel, safe_code)
+    full_remote_cmd = "{} {} {} {}".format(
+        _get_remote_cmd_prefix(), safe_msg, safe_channel, safe_code
+    )
     ok, output = run_remote_command(remote_host, full_remote_cmd, user=remote_user, timeout=30)
     return ok, output
 
@@ -75,6 +81,7 @@ def main() -> None:
     # （framework.yaml sendsms.default_code / 环境变量 SMS_DEFAULT_CODE 可覆盖），
     # 不同环境的默认代码不同时 CLI 直调不再发错。
     from modules.alert.sendsms.config import DEFAULT_SMS_CODE
+
     user_code = args[2] if len(args) > 2 else str(DEFAULT_SMS_CODE)
 
     # OCR：exists 对目录同样 True——目录输入会让 read_text_auto 抛

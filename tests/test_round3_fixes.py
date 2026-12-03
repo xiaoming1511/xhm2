@@ -28,6 +28,7 @@ class RemoteMd5StatusTest(unittest.TestCase):
 
     def setUp(self):
         import common.checksum as checksum
+
         self.checksum = checksum
         self._orig = checksum.run_remote_command
 
@@ -52,8 +53,8 @@ class RemoteMd5StatusTest(unittest.TestCase):
         self.assertEqual(self._status((False, ""))[0], self.checksum.MD5_ERROR)
         self.assertEqual(self._status((True, ""))[0], self.checksum.MD5_ERROR)
         self.assertEqual(
-            self._status((True, "md5sum: Permission denied"))[0],
-            self.checksum.MD5_ERROR)
+            self._status((True, "md5sum: Permission denied"))[0], self.checksum.MD5_ERROR
+        )
 
 
 class CleanArgsTest(unittest.TestCase):
@@ -61,11 +62,17 @@ class CleanArgsTest(unittest.TestCase):
 
     def setUp(self):
         from common.ansible_ops import validate_clean_args
+
         self.validate = validate_clean_args
 
     def test_injection_rejected(self):
-        for payload in ("/tmp/x; touch /tmp/pwned", "/tmp/$(id)",
-                        "/tmp/a|b", "/tmp/`id`", "/tmp/x\ny"):
+        for payload in (
+            "/tmp/x; touch /tmp/pwned",
+            "/tmp/$(id)",
+            "/tmp/a|b",
+            "/tmp/`id`",
+            "/tmp/x\ny",
+        ):
             self.assertIsNotNone(self.validate(payload), payload)
 
     def test_normal_glob_allowed(self):
@@ -81,8 +88,9 @@ class CleanArgsTest(unittest.TestCase):
 
         extra = {"target": "g", "clean_path": "/tmp/*.tmp"}
         # 非交互环境不再自动确认，必须显式 --yes（见 test_security_fixes）
-        self.assertIsNone(remote_cmd._apply_clean_guard(
-            extra, ["clean", "g", "/tmp/*.tmp", "--yes"]))
+        self.assertIsNone(
+            remote_cmd._apply_clean_guard(extra, ["clean", "g", "/tmp/*.tmp", "--yes"])
+        )
         self.assertEqual(extra["confirm"], "true")
 
 
@@ -102,6 +110,7 @@ class BatchProbeTest(unittest.TestCase):
     def setUp(self):
         import common.inventory_monitoring as monitoring
         import common.utils as utils
+
         self.utils = utils
         self.monitoring = monitoring
         self._orig = utils.run_remote_command
@@ -118,12 +127,16 @@ class BatchProbeTest(unittest.TestCase):
 
         self.utils.run_remote_command = fake
         result = self.monitoring.batch_probe_host(
-            "10.0.0.9", exact_names=["node-exporter"],
-            fuzzy_names=["order-service", "gateway"], ports=[7010, 7011])
+            "10.0.0.9",
+            exact_names=["node-exporter"],
+            fuzzy_names=["order-service", "gateway"],
+            ports=[7010, 7011],
+        )
         self.assertEqual(len(calls), 1, "同一主机只应有一次 SSH")
-        self.assertEqual(result["processes"],
-                         {"node-exporter": ["111", "222"],
-                          "order-service": ["333"], "gateway": []})
+        self.assertEqual(
+            result["processes"],
+            {"node-exporter": ["111", "222"], "order-service": ["333"], "gateway": []},
+        )
         self.assertEqual(result["listening"], {7010, 7011})
 
     def test_ssh_failure(self):
@@ -138,6 +151,7 @@ class HintCacheTest(unittest.TestCase):
 
     def setUp(self):
         import modules.sql.execute_sql.hint_analyzer as analyzer
+
         self.analyzer = analyzer
         self._orig = analyzer.run_mysql_query
         analyzer.clear_metadata_cache()
@@ -220,9 +234,8 @@ class ExitCodeTest(unittest.TestCase):
             EXIT_OK,
             EXIT_RUNTIME,
         )
-        self.assertEqual(
-            (EXIT_OK, EXIT_RUNTIME, EXIT_CONFIG, EXIT_INTERRUPTED),
-            (0, 1, 2, 130))
+
+        self.assertEqual((EXIT_OK, EXIT_RUNTIME, EXIT_CONFIG, EXIT_INTERRUPTED), (0, 1, 2, 130))
 
 
 class RedisCmdTest(unittest.TestCase):
@@ -265,8 +278,12 @@ class RemoteExecCompatTest(unittest.TestCase):
 
         with mock.patch.object(del_redis, "run_remote_command", _old_remote):
             ok, out = del_redis._remote_exec(
-                "10.0.0.2", "sh -s", user="wasadmin", timeout=30,
-                stdin_data="REDISCLI_AUTH='p' cli PING\n")
+                "10.0.0.2",
+                "sh -s",
+                user="wasadmin",
+                timeout=30,
+                stdin_data="REDISCLI_AUTH='p' cli PING\n",
+            )
         self.assertTrue(ok)
         self.assertEqual(out, "PONG")
         self.assertTrue(seen["command"].startswith("sh -s <<'__XHM_EOF__'"))

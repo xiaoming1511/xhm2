@@ -37,6 +37,7 @@ def register_command(
     Returns:
         装饰器函数
     """
+
     def decorator(func: Callable) -> Callable:
         """装饰器：注册命令到全局注册表"""
         _COMMANDS[name] = func
@@ -49,16 +50,17 @@ def register_command(
                 # 原本合法的命令被重定向到别的 handler。
                 if alias in _COMMANDS:
                     raise ValueError(
-                        "命令别名 {!r} 与已有命令名冲突（注册 {} 时）".format(
-                            alias, name))
+                        "命令别名 {!r} 与已有命令名冲突（注册 {} 时）".format(alias, name)
+                    )
                 existing = _COMMAND_ALIASES.get(alias)
                 if existing is not None and existing != name:
                     raise ValueError(
-                        "命令别名 {!r} 已被命令 {} 占用（注册 {} 时）".format(
-                            alias, existing, name))
+                        "命令别名 {!r} 已被命令 {} 占用（注册 {} 时）".format(alias, existing, name)
+                    )
                 _COMMAND_ALIASES[alias] = name
 
         return func
+
     return decorator
 
 
@@ -193,8 +195,7 @@ class XhmParser:
             # OCR 批次二十五：一个选项定义声明多个长名时（如 --file/--input）
             # 取第一个作为权威长名——旧实现 long_name 被后一个覆盖，短选项
             # 会映射到 handler 不读取的键，值被静默存到错误的名字下。
-            long_names = [n[2:] for n in arg_names
-                          if n.startswith("--") and len(n) > 2]
+            long_names = [n[2:] for n in arg_names if n.startswith("--") and len(n) > 2]
             long_name = long_names[0] if long_names else None
             for name in arg_names:
                 if name.startswith("--"):
@@ -217,10 +218,14 @@ class XhmParser:
                 known.add(name.lstrip("-"))
         return known
 
-    def _parse_option(self, remaining: List[str], i: int,
-                      short_to_long: Dict[str, str],
-                      known_names: set,
-                      flag_names: Optional[set] = None) -> tuple:
+    def _parse_option(
+        self,
+        remaining: List[str],
+        i: int,
+        short_to_long: Dict[str, str],
+        known_names: set,
+        flag_names: Optional[set] = None,
+    ) -> tuple:
         """解析单个选项
 
         Args:
@@ -304,7 +309,8 @@ class XhmParser:
             if arg.startswith("-"):
                 try:
                     key, value, i = self._parse_option(
-                        remaining, i, short_to_long, known_names, flag_names)
+                        remaining, i, short_to_long, known_names, flag_names
+                    )
                 except ValueError as exc:
                     print("[!] {}".format(exc), file=sys.stderr)
                     return ParsedArgs(command=cmd, args={})
@@ -319,8 +325,10 @@ class XhmParser:
 
         # 评审 P2-*：未声明选项必须可见，避免"参数误用静默失效"
         if unknown_options:
-            print("[!] 未声明的选项: {}".format(
-                ", ".join("--{}".format(k) for k in unknown_options)), file=sys.stderr)
+            print(
+                "[!] 未声明的选项: {}".format(", ".join("--{}".format(k) for k in unknown_options)),
+                file=sys.stderr,
+            )
 
         return ParsedArgs(command=cmd, args=parsed_args)
 

@@ -17,7 +17,8 @@ from common.settings import make_lazy_attrs
 
 _SPEC = {
     "DEFAULT_SRC_DIR": (
-        "dpzs", "default_src_dir",
+        "dpzs",
+        "default_src_dir",
         lambda: os.path.join(get_repo_root(), "dpzs_data"),
     ),
     "LOCAL_IP": ("dpzs", "local_ip", ""),

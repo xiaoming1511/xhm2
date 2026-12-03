@@ -84,15 +84,27 @@ def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[
     tmp_name = None
     try:
         with tempfile.NamedTemporaryFile(
-                mode="w", delete=False, encoding="utf-8", suffix=".form") as tmp:
+            mode="w", delete=False, encoding="utf-8", suffix=".form"
+        ) as tmp:
             tmp_name = tmp.name
             with contextlib.suppress(OSError):
                 os.chmod(tmp.name, 0o600)
             tmp.write(body)
-        cmd = ["curl", "-s", "--max-time", str(timeout), "-X", "POST",
-               "-w", "\n%{http_code}",
-               "-H", "Content-Type: application/x-www-form-urlencoded",
-               "-d", "@{}".format(tmp_name), url]
+        cmd = [
+            "curl",
+            "-s",
+            "--max-time",
+            str(timeout),
+            "-X",
+            "POST",
+            "-w",
+            "\n%{http_code}",
+            "-H",
+            "Content-Type: application/x-www-form-urlencoded",
+            "-d",
+            "@{}".format(tmp_name),
+            url,
+        ]
         ok, out, _err = run_command(cmd, timeout=timeout)
         return _split_http_code(out) if ok else (False, out)
     finally:
@@ -103,12 +115,20 @@ def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[
 
 def _curl_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
     """curl 回退：GET，token 经 Authorization 头（不入 URL）。"""
-    ok, out, _err = run_command([
-        "curl", "-s", "--max-time", str(timeout),
-        "-w", "\n%{http_code}",
-        "-H", "Authorization: Bearer {}".format(token),
-        url,
-    ], timeout=timeout)
+    ok, out, _err = run_command(
+        [
+            "curl",
+            "-s",
+            "--max-time",
+            str(timeout),
+            "-w",
+            "\n%{http_code}",
+            "-H",
+            "Authorization: Bearer {}".format(token),
+            url,
+        ],
+        timeout=timeout,
+    )
     return _split_http_code(out) if ok else (False, out)
 
 
@@ -128,12 +148,13 @@ def _http_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
     if _httpx is not None:
         try:
             resp = _get_http_client().get(
-                url, headers={"Authorization": "Bearer {}".format(token)},
-                timeout=timeout)
+                url, headers={"Authorization": "Bearer {}".format(token)}, timeout=timeout
+            )
             return resp.status_code < 400, resp.text
         except Exception as exc:
             safe_print("[!] httpx 查询请求失败，回退 curl: {}".format(exc))
     return _curl_get_json(url, token, timeout)
+
 
 # --- 配置常量 ---
 # 评审 P2-11：端口/命名空间/账号配置化（framework.yaml check_nacos 节，环境变量可覆盖）
@@ -146,13 +167,17 @@ def _nacos_pass() -> Optional[str]:
 def _nacos_user() -> str:
     """Nacos 账号：环境变量优先，其次 framework.yaml check_nacos.user（评审 P2-11）。"""
     from modules.monitor.check_nacos.config import USER
+
     return os.getenv("NACOS_USER") or str(USER)
 
 
 def _nacos_namespace() -> str:
     """Nacos 命名空间：环境变量优先，其次 framework.yaml check_nacos.namespace。"""
     from modules.monitor.check_nacos.config import NAMESPACE
+
     return os.getenv("NACOS_NAMESPACE") or str(NAMESPACE)
+
+
 # 新增/确认：Nacos 中使用的分组名（framework.yaml 的 check_nacos.nacos_group）
 LOG_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -160,6 +185,7 @@ LOG_DIR = os.path.dirname(os.path.abspath(__file__))
 def _get_nacos_group() -> str:
     """惰性读取 Nacos 分组名（兼容脚本模式，评审 P2-14）。"""
     from modules.monitor.check_nacos.config import NACOS_GROUP
+
     return NACOS_GROUP
 
 
@@ -172,6 +198,7 @@ def _nacos_scheme() -> str:
         "http" 或 "https"
     """
     from modules.monitor.check_nacos.config import SCHEME
+
     return str(SCHEME or "http")
 
 
@@ -179,6 +206,7 @@ def _nacos_port() -> int:
     """返回 Nacos 端口（framework.yaml check_nacos.port，默认 8848）。"""
     try:
         from modules.monitor.check_nacos.config import PORT
+
         return int(PORT or 8848)
     except (TypeError, ValueError):
         return 8848
@@ -242,7 +270,7 @@ def write_results(results: List[Tuple[str, str, str, int]]) -> None:
             "app_name": row[1],
             "ip": row[2],
             "status": str(row[3]),
-            "module": "nacos_inspection"
+            "module": "nacos_inspection",
         }
         json_lines.append(json.dumps(data_entry, ensure_ascii=False) + "\n")
 
@@ -302,10 +330,11 @@ def _query_one_app(active_nacos: str, token: str, app_name: str) -> Tuple[str, L
     # 未做 URL 编码，含空格/#/&/% 等保留字符时会把请求 URL 拆坏（如 # 后内容
     # 被当作 fragment 丢弃），导致查询失败被误判为环境异常。统一 urlencode。
     from urllib.parse import urlencode
+
     det_url = "{0}://{1}/nacos/v1/ns/instance/list?{2}".format(
-        scheme, active_nacos,
-        urlencode({"serviceName": full_service_name,
-                   "namespaceId": _nacos_namespace()}),
+        scheme,
+        active_nacos,
+        urlencode({"serviceName": full_service_name, "namespaceId": _nacos_namespace()}),
     )
 
     ok, d_out = _http_get_json(det_url, token)
@@ -322,7 +351,9 @@ def _query_one_app(active_nacos: str, token: str, app_name: str) -> Tuple[str, L
     return app_name, actual_ips, False
 
 
-def _query_app_instances(active_nacos: str, token: str, expected_map: Dict[str, List[str]]) -> Dict[str, Tuple[List[str], bool]]:
+def _query_app_instances(
+    active_nacos: str, token: str, expected_map: Dict[str, List[str]]
+) -> Dict[str, Tuple[List[str], bool]]:
     """并行查询所有应用的 Nacos 实例。
 
     评审 P1-13：查询失败（网络抖动/超时）必须与「实例确实缺失」区分。
@@ -334,8 +365,7 @@ def _query_app_instances(active_nacos: str, token: str, expected_map: Dict[str, 
     app_results: Dict[str, Tuple[List[str], bool]] = {}
     with ThreadPoolExecutor(max_workers=8) as executor:
         futures = {
-            executor.submit(_query_one_app, active_nacos, token, app): app
-            for app in expected_map
+            executor.submit(_query_one_app, active_nacos, token, app): app for app in expected_map
         }
         for future in as_completed(futures):
             try:
@@ -349,9 +379,11 @@ def _query_app_instances(active_nacos: str, token: str, expected_map: Dict[str, 
     return app_results
 
 
-def _compare_results(expected_map: Dict[str, List[str]],
-                     app_results: Dict[str, Tuple[List[str], bool]],
-                     current_time: str) -> List[Tuple[str, str, str, int]]:
+def _compare_results(
+    expected_map: Dict[str, List[str]],
+    app_results: Dict[str, Tuple[List[str], bool]],
+    current_time: str,
+) -> List[Tuple[str, str, str, int]]:
     """比较预期和实际结果。
 
     状态码语义：0=实例缺失（业务异常-缩容）、1=正常、2=查询失败（环境异常，
@@ -389,7 +421,9 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Nacos 实例状态巡检工具")
     parser.add_argument("-p", action="store_true", help="是否在屏幕打印输出详细结果")
-    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
     args = parser.parse_args()
     fmt = create_formatter(json_mode=args.json_mode, command="nacos")
 
@@ -402,7 +436,10 @@ def main() -> None:
 
     expected_map = get_expected_map_for_env(label)
     nacos_group_inv = "nacos_{}".format(label)
-    nacos_ips = [h.get("ansible_host") for h in get_raw_inventory().get("hosts_by_group", {}).get(nacos_group_inv, [])]
+    nacos_ips = [
+        h.get("ansible_host")
+        for h in get_raw_inventory().get("hosts_by_group", {}).get(nacos_group_inv, [])
+    ]
 
     token, active_nacos = _login_nacos(nacos_ips)
     if not token or not active_nacos:
@@ -415,12 +452,11 @@ def main() -> None:
 
     app_results = _query_app_instances(active_nacos, token, expected_map)
     all_results = _compare_results(expected_map, app_results, current_time)
-    query_failed_apps = [
-        app for app, (_, failed) in app_results.items() if failed
-    ]
+    query_failed_apps = [app for app, (_, failed) in app_results.items() if failed]
     if query_failed_apps:
-        safe_print("[!] 存在查询失败（环境异常，未计入缩容判定）: {}".format(
-            ", ".join(query_failed_apps)))
+        safe_print(
+            "[!] 存在查询失败（环境异常，未计入缩容判定）: {}".format(", ".join(query_failed_apps))
+        )
 
     write_results(all_results)
 
@@ -446,4 +482,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("check-nacos")

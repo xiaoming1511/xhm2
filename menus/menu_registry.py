@@ -95,8 +95,9 @@ def register_task_runner(name: str, builder: TaskRunner, *, replace: bool = Fals
     return builder
 
 
-def register_param_type(name: str, collector: ParamCollector, *,
-                        replace: bool = False) -> ParamCollector:
+def register_param_type(
+    name: str, collector: ParamCollector, *, replace: bool = False
+) -> ParamCollector:
     """登记一种交互参数类型（``prompt.type``）。
 
     Args:
@@ -123,8 +124,11 @@ def get_task_runner(name: Any) -> TaskRunner:
     key = name.strip() if isinstance(name, str) else str(name)
     builder = _TASK_RUNNERS.get(key)
     if builder is None:
-        raise ValueError("未知 task.type：{}（可用: {}）".format(
-            key, ", ".join(available_task_runners()) or "无"))
+        raise ValueError(
+            "未知 task.type：{}（可用: {}）".format(
+                key, ", ".join(available_task_runners()) or "无"
+            )
+        )
     return builder
 
 
@@ -133,8 +137,11 @@ def get_param_collector(name: Any) -> ParamCollector:
     key = name.strip() if isinstance(name, str) else str(name)
     collector = _PARAM_COLLECTORS.get(key)
     if collector is None:
-        raise ValueError("未知 prompt.type：{}（可用: {}）".format(
-            key, ", ".join(available_param_types()) or "无"))
+        raise ValueError(
+            "未知 prompt.type：{}（可用: {}）".format(
+                key, ", ".join(available_param_types()) or "无"
+            )
+        )
     return collector
 
 
@@ -152,6 +159,7 @@ def available_param_types() -> List[str]:
 # 内置登记：延迟 import 取 menu_tools 的实现，避免与 menu_tools 循环导入
 # （menu_tools 会 import 本模块查表）。
 # ---------------------------------------------------------------------------
+
 
 def _toolkit():
     from menus import menu_tools

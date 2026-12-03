@@ -17,6 +17,7 @@ from common.utils import safe_print
 
 class AlertChannel(Enum):
     """告警渠道"""
+
     CONSOLE = "console"
     FILE = "file"
     SMS = "sms"
@@ -27,6 +28,7 @@ class AlertChannel(Enum):
 @dataclass
 class AlertMessage:
     """告警消息"""
+
     title: str
     content: str
     level: str = "warning"
@@ -95,7 +97,9 @@ class FileAlertSender(BaseAlertSender):
         """发送告警到文件"""
         try:
             with open(self._log_file, "a", encoding="utf-8", newline="\n") as f:
-                f.write(f"{message.timestamp.isoformat()} [{message.level.upper()}] {message.title}: {message.content}\n")
+                f.write(
+                    f"{message.timestamp.isoformat()} [{message.level.upper()}] {message.title}: {message.content}\n"
+                )
             return True
         except Exception:
             return False

@@ -40,9 +40,9 @@ GROUP_SUFFIX_SEPARATOR = "_"
 _ENV_SERVICES: Dict[str, str] = {DEFAULT_ENV_SERVICE: DEFAULT_COMPANION_TEMPLATE}
 
 
-def register_env_service(service: str,
-                         companion_group: str = DEFAULT_COMPANION_TEMPLATE,
-                         *, replace: bool = False) -> None:
+def register_env_service(
+    service: str, companion_group: str = DEFAULT_COMPANION_TEMPLATE, *, replace: bool = False
+) -> None:
     """登记一个「代表环境活跃度」的服务组及其伴随应用组。
 
     Args:
@@ -79,8 +79,11 @@ def get_companion_group(service: str, suffix: str) -> str:
     """
     template = _ENV_SERVICES.get(str(service or "").strip())
     if template is None:
-        raise ValueError("未登记的环境服务: {}（已登记: {}）".format(
-            service, ",".join(available_env_services()) or "-"))
+        raise ValueError(
+            "未登记的环境服务: {}（已登记: {}）".format(
+                service, ",".join(available_env_services()) or "-"
+            )
+        )
     return template.format(suffix=suffix)
 
 
@@ -90,7 +93,6 @@ def env_group_suffix(group: str, *, separator: str = GROUP_SUFFIX_SEPARATOR) -> 
     if separator in text:
         return text.rsplit(separator, 1)[-1]
     return text
-
 
 
 # ==================== 进程匹配策略登记表 ====================
@@ -121,9 +123,9 @@ _PROCESS_MATCH_DOCS: Dict[str, str] = {
 }
 
 
-def register_process_match(name: str, pgrep_args: Tuple[str, ...],
-                           *, description: str = "",
-                           replace: bool = False) -> None:
+def register_process_match(
+    name: str, pgrep_args: Tuple[str, ...], *, description: str = "", replace: bool = False
+) -> None:
     """登记一种进程匹配策略。
 
     Args:
@@ -161,9 +163,9 @@ _PORT_PROBE_COMMANDS: List[Tuple[str, str]] = [
 ]
 
 
-def register_port_probe_command(name: str, command: str, *,
-                                replace: bool = False,
-                                prepend: bool = False) -> None:
+def register_port_probe_command(
+    name: str, command: str, *, replace: bool = False, prepend: bool = False
+) -> None:
     """登记一条监听端口探测命令（如容器里只能用的 ``lsof -iTCP -sTCP:LISTEN``）。
 
     Args:
@@ -223,8 +225,11 @@ def get_process_match(name: Optional[str]) -> str:
     if key not in _PROCESS_MATCH_ARGS:
         from common.utils import safe_print
 
-        safe_print("[!] 未登记的进程匹配策略 '{}'（可用: {}），按 {} 处理".format(
-            key, ", ".join(available_process_matches()), DEFAULT_PROCESS_MATCH))
+        safe_print(
+            "[!] 未登记的进程匹配策略 '{}'（可用: {}），按 {} 处理".format(
+                key, ", ".join(available_process_matches()), DEFAULT_PROCESS_MATCH
+            )
+        )
         return DEFAULT_PROCESS_MATCH
     return key
 
@@ -358,7 +363,9 @@ def batch_probe_host(
             "pgrep {} \"$n\" 2>/dev/null | tr '\\n' ','; printf '\\n'; done".format(
                 _quote_all(probes[strategy]),
                 _match_marker(strategy),
-                " ".join(_PROCESS_MATCH_ARGS[strategy])))
+                " ".join(_PROCESS_MATCH_ARGS[strategy]),
+            )
+        )
     script.append("printf '%s\\n' {!r}".format(_MARK_PORT))
     script.append("({}) 2>/dev/null".format(_port_probe_chain()))
     command = "; ".join(script)
@@ -388,7 +395,8 @@ def batch_probe_host(
                 name = parts[1]
                 pids_text = parts[2] if len(parts) > 2 else ""
                 result["processes"][name] = [
-                    pid for pid in pids_text.split(",") if pid.strip().isdigit()]
+                    pid for pid in pids_text.split(",") if pid.strip().isdigit()
+                ]
         else:
             match = _PORT_RE.search(line)
             if match:
@@ -444,8 +452,7 @@ def normalize_ports(value: Any) -> List[int]:
         return []
 
 
-def _merge_host_extra_ports(host_cfg: Dict[str, Any], service: str,
-                            ports: List[int]) -> None:
+def _merge_host_extra_ports(host_cfg: Dict[str, Any], service: str, ports: List[int]) -> None:
     """合并主机独立配置中的额外端口（build_layered_service_config 辅助）。"""
     extra_key = "{}_extra".format(service)
     if not host_cfg.get(extra_key):
@@ -519,9 +526,7 @@ def format_compact_minute(raw_time: Any) -> str:
     """Format a compact minute string into YYYY-mm-dd HH:MM."""
     text = str(raw_time)
     if len(text) == 12 and text.isdigit():
-        return "{}-{}-{} {}:{}".format(
-            text[:4], text[4:6], text[6:8], text[8:10], text[10:12]
-        )
+        return "{}-{}-{} {}:{}".format(text[:4], text[4:6], text[6:8], text[8:10], text[10:12])
     return text
 
 
@@ -542,8 +547,7 @@ def validate_config(
     if not jars and strict:
         return False
     return all(
-        isinstance(v, dict) and isinstance(v.get("service_port_map"), dict)
-        for v in jars.values()
+        isinstance(v, dict) and isinstance(v.get("service_port_map"), dict) for v in jars.values()
     )
 
 
@@ -653,8 +657,12 @@ def get_active_cluster_jar_hosts(*, service: str = DEFAULT_ENV_SERVICE) -> List[
         # 活跃时静默取第一个会让调用方操作错误集群且毫无信号。
         # 至少显式告警；如有确定性依据（如配置指定），应在此扩展。
         from common.utils import safe_print
-        safe_print("[!] 检测到多个活跃环境 {}，默认取第一个: {}"
-                   .format(",".join(active_suffixes), active_suffixes[0]))
+
+        safe_print(
+            "[!] 检测到多个活跃环境 {}，默认取第一个: {}".format(
+                ",".join(active_suffixes), active_suffixes[0]
+            )
+        )
 
     active_cluster = active_suffixes[0]
     companion = get_companion_group(service, active_cluster)

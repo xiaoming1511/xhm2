@@ -7,10 +7,13 @@ Ansible JAR 服务管理工具 (全功能恢复版)
 3. 恢复：当前目标可用的 JAR 包星号 (*) 列表提示。
 4. 保持：过滤 Include 和 Verify 相关冗余任务摘要。
 """
+
 import os as _os
 import sys as _sys
 
-_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))))
+_sys.path.insert(
+    0, _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+)
 import json
 import re
 from typing import Dict, List, Optional, Tuple
@@ -34,16 +37,19 @@ def _validate_jars(jars: List[str]) -> None:
     for jar in jars or []:
         if not _JAR_NAME_RE.match(str(jar)):
             raise utils.ValidationError(
-                "非法 JAR 名 {!r}：只允许字母/数字/下划线/点/连字符".format(jar))
+                "非法 JAR 名 {!r}：只允许字母/数字/下划线/点/连字符".format(jar)
+            )
+
 
 def _get_playbook_path() -> str:
     """惰性读取 JAR 管理 playbook 路径（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import JAR_PLAYBOOK
+
     return JAR_PLAYBOOK
 
 
 def get_inventory_data():
-    """ 通过 ansible-inventory 获取资产全量 JSON 数据
+    """通过 ansible-inventory 获取资产全量 JSON 数据
 
     OCR 批次二十六：资产获取失败时原先统一 return {} 且 ansible-inventory
     非 0 不报错——上游拿到空 inventory 后继续执行，parse_ip_input 退化成
@@ -54,13 +60,12 @@ def get_inventory_data():
     try:
         # 显式 -i + 固定可执行名：多版本 ansible 共存时避免版本漂移与 cwd 差异
         from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
+
         cmd = [get_ansible_bin("inventory"), "-i", get_inventory_file(), "--list"]
-        success, stdout, stderr = utils.run_command(
-            cmd, timeout=30, env=get_ansible_env())
+        success, stdout, stderr = utils.run_command(cmd, timeout=30, env=get_ansible_env())
         if success:
             return json.loads(stdout)
-        raise utils.ValidationError(
-            "ansible-inventory 执行失败: {}".format(stderr or "无输出"))
+        raise utils.ValidationError("ansible-inventory 执行失败: {}".format(stderr or "无输出"))
     except utils.ValidationError:
         raise
     except Exception as e:
@@ -71,7 +76,7 @@ def _build_ip_alias_map(hostvars) -> dict:
     """从 inventory hostvars 构建 IP -> 主机别名映射。"""
     mapping = {}
     for alias, variables in hostvars.items():
-        ip = variables.get('ansible_host')
+        ip = variables.get("ansible_host")
         if ip:
             mapping[ip] = alias
     return mapping
@@ -95,19 +100,25 @@ def _resolve_ip_targets(ip_input: str, ip_to_alias: dict) -> str:
 
 
 def parse_ip_input(ip_input, inventory_data):
-    """ 解析用户输入并转换为主机别名或组名 """
+    """解析用户输入并转换为主机别名或组名"""
     target = ip_input.strip()
     if not target:
         return ""
 
-    hostvars = inventory_data.get('_meta', {}).get('hostvars', {})
+    hostvars = inventory_data.get("_meta", {}).get("hostvars", {})
     ip_to_alias = _build_ip_alias_map(hostvars)
 
     # 支持的目标格式
-    _cluster_map = {'a': 'a', 'b': 'b'}
+    _cluster_map = {"a": "a", "b": "b"}
     # 与 group_vars/role_*.yml 一一对应：新增角色时在此补一个简写即可
-    _role_map = {'common': 'common', 'gateway': 'gateway', 'business': 'business',
-                 'cart': 'cart', 'openapi': 'openapi', 'public': 'public'}
+    _role_map = {
+        "common": "common",
+        "gateway": "gateway",
+        "business": "business",
+        "cart": "cart",
+        "openapi": "openapi",
+        "public": "public",
+    }
 
     # 1. 集群标识（a, b）
     if target.lower() in _cluster_map:
@@ -156,9 +167,9 @@ def extract_task_block(output: str, action: str) -> str:
     # 评审 M1：任务名以 playbook 实际中文名为准，英文名作为历史兼容兜底；
     # 原实现只认英文名，与 tasks/*.yml 的中文任务名不匹配，过滤恒不命中。
     task_keywords = {
-        'status': ("显示运行状态", "Display .jar runtime status"),
-        'start': ("显示启动验证结果", "Start specific JARs"),
-        'stop': ("显示停止结果", "Show stop result"),
+        "status": ("显示运行状态", "Display .jar runtime status"),
+        "start": ("显示启动验证结果", "Start specific JARs"),
+        "stop": ("显示停止结果", "Show stop result"),
     }
 
     skip_keywords = [
@@ -168,7 +179,7 @@ def extract_task_block(output: str, action: str) -> str:
         "Include stop tasks",
         "Include status tasks",
         "verify relevant",
-        "Identify and stop running JARs"
+        "Identify and stop running JARs",
     ]
 
     keyword = task_keywords.get(action, ("TASK [",))
@@ -202,8 +213,8 @@ def extract_task_block(output: str, action: str) -> str:
 def _extract_available_jars(target_alias: str, inventory_data: Dict) -> set:
     """提取可用的 JAR 包列表"""
     available_jars = set()
-    hostvars = inventory_data.get('_meta', {}).get('hostvars', {})
-    first_target = target_alias.split(',')[0]
+    hostvars = inventory_data.get("_meta", {}).get("hostvars", {})
+    first_target = target_alias.split(",")[0]
 
     def _as_app_list(value) -> list:
         """只接受真正的列表；ansible-inventory --list 可能输出未渲染的模板字符串。"""
@@ -211,33 +222,36 @@ def _extract_available_jars(target_alias: str, inventory_data: Dict) -> set:
 
     def _apps_of(d: Dict) -> list:
         """取一个变量字典里的应用清单（已合并视图优先）。"""
-        apps = _as_app_list(d.get('all_apps'))
+        apps = _as_app_list(d.get("all_apps"))
         if apps:
             return apps
         # 兜底：all_apps 缺失或未渲染时，合并所有角色的 apps_role_* + apps_base + apps_extra。
         # 注意不能只读 apps_base：一台主机同属多个 role_* 组时，apps_base 会被
         # “排序最后”那个角色的值覆盖（多个 role_*.yml 定义同名变量），JAR 会少算。
-        apps = _as_app_list(d.get('apps_base'))
+        apps = _as_app_list(d.get("apps_base"))
         for key, value in d.items():
-            if key.startswith('apps_role_'):
+            if key.startswith("apps_role_"):
                 apps = apps + _as_app_list(value)
-        return apps + _as_app_list(d.get('apps_extra'))
+        return apps + _as_app_list(d.get("apps_extra"))
 
     def extract_from_dict(d):
         """从 inventory 字典中提取 JAR 包名到 available_jars。"""
         if not d:
             return
         for app in _apps_of(d):
-            if isinstance(app, dict) and app.get('jar'):
-                available_jars.add(app['jar'])
+            if isinstance(app, dict) and app.get("jar"):
+                available_jars.add(app["jar"])
 
     if first_target in hostvars:
         extract_from_dict(hostvars[first_target])
 
     for key, value in inventory_data.items():
-        if (key not in ['_meta', 'all'] and isinstance(value, dict)
-                and first_target in value.get('hosts', [])):
-            extract_from_dict(value.get('vars', {}))
+        if (
+            key not in ["_meta", "all"]
+            and isinstance(value, dict)
+            and first_target in value.get("hosts", [])
+        ):
+            extract_from_dict(value.get("vars", {}))
 
     return available_jars
 
@@ -256,7 +270,7 @@ def _display_jars_list(available_jars: set) -> None:
 
 def get_jars_input(action: str, target_alias: str, inventory_data: Dict) -> List[str]:
     """获取 JAR 包输入"""
-    if action not in ['start', 'stop']:
+    if action not in ["start", "stop"]:
         return []
 
     available_jars = _extract_available_jars(target_alias, inventory_data)
@@ -276,12 +290,12 @@ def _get_user_choice() -> Optional[str]:
     safe_print("=" * 45)
     safe_print("1. 启动 (start) | 2. 停止 (stop) | 3. 状态 (status) | 4. 退出")
     choice = input("请选择 (1-4): ").strip()
-    if choice == '4':
+    if choice == "4":
         # OCR 批次二十六：退出改用明确的 "quit" 哨兵，与「非法输入返回
         # None」区分开——原先 None 既代表退出又代表输错（如输入 "5"），
         # 调用方按 None 判退出会导致输错一个字符就静默退出程序。
         return "quit"
-    return {'1': 'start', '2': 'stop', '3': 'status'}.get(choice)
+    return {"1": "start", "2": "stop", "3": "status"}.get(choice)
 
 
 def _get_target_input() -> Optional[str]:
@@ -294,7 +308,9 @@ def _get_target_input() -> Optional[str]:
     return input("\n请输入目标: ").strip()
 
 
-def _execute_ansible(action: str, target_alias: str, jars: List[str], batch_mode: bool = False) -> Tuple[bool, str]:
+def _execute_ansible(
+    action: str, target_alias: str, jars: List[str], batch_mode: bool = False
+) -> Tuple[bool, str]:
     """执行 Ansible 命令
 
     Args:
@@ -320,21 +336,26 @@ def _execute_ansible(action: str, target_alias: str, jars: List[str], batch_mode
     if jars:
         extra_vars["target_jars"] = jars
 
-    cmd = [get_ansible_bin("playbook"), _get_playbook_path(),
-           "-i", get_inventory_file(),
-           "-e", json.dumps(extra_vars, ensure_ascii=False),
-           "-l", target_alias]
+    cmd = [
+        get_ansible_bin("playbook"),
+        _get_playbook_path(),
+        "-i",
+        get_inventory_file(),
+        "-e",
+        json.dumps(extra_vars, ensure_ascii=False),
+        "-l",
+        target_alias,
+    ]
 
     if not batch_mode:
         safe_print("\n执行命令: {}".format(" ".join(cmd)))
-        if input("\n回车执行，输入 n 取消: ").strip().lower() == 'n':
+        if input("\n回车执行，输入 n 取消: ").strip().lower() == "n":
             return False, "用户取消"
 
     # 评审 M7：超时统一读 framework.yaml 的 defaults.playbook_timeout，
     # 不再硬编码 300（小于 playbook 内部重试预算，会中途杀死进程）。
     timeout = int(get_config("defaults", "playbook_timeout", 600))
-    success, stdout, stderr = utils.run_command(
-        cmd, timeout=timeout, env=get_ansible_env())
+    success, stdout, stderr = utils.run_command(cmd, timeout=timeout, env=get_ansible_env())
     output = extract_task_block(stdout, action) if success else (stderr or stdout)
     return success, output
 
@@ -355,7 +376,8 @@ def _run_batch_mode(args, inv_data, fmt):
     if args.action == "stop" and not getattr(args, "yes", False):
         raise utils.ValidationError(
             "批量停止服务会中断业务，必须显式加 --yes 确认"
-            "（例: xhm ansible --batch --action stop --target {} --yes）".format(args.target))
+            "（例: xhm ansible --batch --action stop --target {} --yes）".format(args.target)
+        )
 
     ok, output = _execute_ansible(args.action, target_alias, jars, batch_mode=True)
     # 失败必须非零退出，且失败原因必须可见：add_error 在非 JSON 模式下只写
@@ -371,8 +393,7 @@ def _run_batch_mode(args, inv_data, fmt):
     }
     if not ok:
         last_lines = (output or "").strip().splitlines()
-        fmt.error("ansible 执行失败: {}".format(
-            last_lines[-1] if last_lines else "无输出"))
+        fmt.error("ansible 执行失败: {}".format(last_lines[-1] if last_lines else "无输出"))
         fmt.set_data(result_data)
     else:
         fmt.success("Ansible 执行完成", data=result_data)
@@ -425,10 +446,9 @@ def _run_interactive_mode(inv_data):
             if ok_i:
                 safe_print(output_i or "[i] 执行完成（无输出）")
             else:
-                safe_print("[!] 执行失败: {}".format(
-                    (output_i or "").strip() or "无输出"))
+                safe_print("[!] 执行失败: {}".format((output_i or "").strip() or "无输出"))
 
-            if input("\n回车继续，输入 q 退出: ").strip().lower() == 'q':
+            if input("\n回车继续，输入 q 退出: ").strip().lower() == "q":
                 break
         except (KeyboardInterrupt, EOFError):
             break
@@ -448,9 +468,10 @@ def main():
     parser.add_argument("--action", choices=["start", "stop", "status"], help="操作类型")
     parser.add_argument("--target", help="目标主机或主机组")
     parser.add_argument("--jars", nargs="*", help="JAR 包列表")
-    parser.add_argument("--yes", "-y", action="store_true",
-                        help="批处理下执行 stop 必须显式确认")
-    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
+    parser.add_argument("--yes", "-y", action="store_true", help="批处理下执行 stop 必须显式确认")
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
     args = parser.parse_args()
     fmt = create_formatter(json_mode=args.json_mode, command="ansible")
 
@@ -461,11 +482,11 @@ def main():
         # 交互模式，非 TTY 环境（CI/cron）拿到的是误导性的「需要终端」
         # 错误。显式校验，直接给出参数缺失报错。
         if not (args.action and args.target):
-            raise utils.ValidationError(
-                "--batch 模式必须同时提供 --action 和 --target")
+            raise utils.ValidationError("--batch 模式必须同时提供 --action 和 --target")
         _run_batch_mode(args, inv_data, fmt)
     else:
         _run_interactive_mode(inv_data)
+
 
 if __name__ == "__main__":
     main()
@@ -477,4 +498,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("deploy-ansible")

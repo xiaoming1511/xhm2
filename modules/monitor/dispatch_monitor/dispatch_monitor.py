@@ -11,15 +11,18 @@ import common.utils as utils
 safe_print = utils.safe_print
 safe_main = utils.safe_main
 
+
 def _get_monitor_script() -> str:
     """惰性读取监控主脚本路径（兼容脚本模式，评审 P2-14）。"""
     from modules.monitor.dispatch_monitor.config import MONITOR_SCRIPT
+
     return MONITOR_SCRIPT
 
 
 def get_python_bin() -> str:
     """返回监控执行器（评审 P2-*：配置化，缺省 python3）。"""
     from modules.monitor.dispatch_monitor.config import PYTHON_BIN
+
     return str(PYTHON_BIN or "python3")
 
 
@@ -48,7 +51,9 @@ def get_active_suffixes() -> List[str]:
     return list(utils.detect_active_env_suffixes(check_ports=True))
 
 
-def run_monitor_task(module_flag: str, cluster_name: str, json_mode: bool = False) -> Tuple[bool, str]:
+def run_monitor_task(
+    module_flag: str, cluster_name: str, json_mode: bool = False
+) -> Tuple[bool, str]:
     """
     【单体任务执行】
     构造并执行 monitor.py 命令，例如：python3 monitor.py -jar jar_a -no
@@ -90,9 +95,9 @@ def build_tasks_by_suffixes(suffixes: List[str]) -> List[Tuple[str, str]]:
     # OCR 批次二十七：组件清单对同一批后缀是不变量，原推导式每个 suffix 都
     # 重新执行一次 get_components()（重读配置模块并重建列表），提升到循环外。
     components = get_components()
-    return [(flag, "{}_{}".format(prefix, suffix))
-            for suffix in suffixes
-            for flag, prefix in components]
+    return [
+        (flag, "{}_{}".format(prefix, suffix)) for suffix in suffixes for flag, prefix in components
+    ]
 
 
 # OCR 批次二十七：build_tasks_by_cluster 为死代码（仓库内无任何调用方，
@@ -100,12 +105,10 @@ def build_tasks_by_suffixes(suffixes: List[str]) -> List[Tuple[str, str]]:
 # 为避免两套实现漂移，本函数待下线（deprecated）；确认无外部依赖后删除。
 def build_tasks_by_cluster(cluster: str) -> List[Tuple[str, str]]:
     """根据集群标识（如 'a'）生成监控任务（待下线：无调用方）"""
-    return [(flag, "{}_{}".format(prefix, cluster))
-            for flag, prefix in get_components()]
+    return [(flag, "{}_{}".format(prefix, cluster)) for flag, prefix in get_components()]
 
 
-def _collect_task_results(futures: Dict[Future, Tuple[str, str]],
-                          fmt: Any) -> List[dict]:
+def _collect_task_results(futures: Dict[Future, Tuple[str, str]], fmt: Any) -> List[dict]:
     """收集并发任务结果并按真实成败记录（评审 P2-* 不虚报成功）。"""
     results: List[dict] = []
     for future in as_completed(futures):
@@ -114,11 +117,13 @@ def _collect_task_results(futures: Dict[Future, Tuple[str, str]],
             # OCR 批次二十七：失败任务附带回传（截断的）CLI 输出，否则聚合
             # 结果只有集群名，实际报错信息丢失难以排障。
             ok, output = future.result()
-            results.append({
-                "task": task[1],
-                "status": "success" if ok else "failed",
-                "output": None if ok else str(output)[-2000:],
-            })
+            results.append(
+                {
+                    "task": task[1],
+                    "status": "success" if ok else "failed",
+                    "output": None if ok else str(output)[-2000:],
+                }
+            )
             if not ok:
                 fmt.error("任务执行失败: {}".format(task[1]))
         except Exception as e:
@@ -140,9 +145,15 @@ def main() -> None:
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="并发监控调度")
-    parser.add_argument("--cluster", "-c", metavar="集群标识",
-                        help="指定集群标识（如 a 或 b），只监控该集群的所有服务")
-    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
+    parser.add_argument(
+        "--cluster",
+        "-c",
+        metavar="集群标识",
+        help="指定集群标识（如 a 或 b），只监控该集群的所有服务",
+    )
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
     args = parser.parse_args()
     fmt = create_formatter(json_mode=args.json_mode, command="dispatch")
 
@@ -154,6 +165,7 @@ def main() -> None:
         # 不存在的任务名全部失败；非法字符同样只会得到无意义的失败任务。
         # 构建任务前先校验后缀非空且为合法标识。
         import re as _re
+
         cluster = args.cluster.lower().strip()
         if not cluster or not _re.match(r"^[a-z0-9_]+$", cluster):
             fmt.error("指定的集群标识无效: {!r}（应为非空字母/数字/下划线）".format(args.cluster))
@@ -176,7 +188,10 @@ def main() -> None:
 
     results = []
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {executor.submit(run_monitor_task, task[0], task[1], args.json_mode): task for task in tasks}
+        futures = {
+            executor.submit(run_monitor_task, task[0], task[1], args.json_mode): task
+            for task in tasks
+        }
         results = _collect_task_results(futures, fmt)
 
     fmt.success("并发调度检查完成", data={"results": results})
@@ -194,4 +209,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("dispatch")

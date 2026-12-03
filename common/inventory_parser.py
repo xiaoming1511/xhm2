@@ -6,6 +6,7 @@
 解析器仍保留 ini 文本解析函数（``parse_host_entry`` 等），用于兼容旧数据与
 一次性校验脚本；新部署只维护 YAML 一份，避免两份清单逐组逐机手工对齐。
 """
+
 from __future__ import annotations
 
 import logging
@@ -69,7 +70,9 @@ def expand_host_pattern(name: str) -> List[str]:
     if abs(end - start) + 1 > _MAX_EXPAND_HOSTS:
         raise ValueError(
             "主机范围展开数量过大（{} > {}）: {}".format(
-                abs(end - start) + 1, _MAX_EXPAND_HOSTS, name))
+                abs(end - start) + 1, _MAX_EXPAND_HOSTS, name
+            )
+        )
     step = 1 if end >= start else -1
     if len(start_raw) == len(end_raw) and len(start_raw) > 1 and start_raw.startswith("0"):
         width = len(start_raw)
@@ -77,10 +80,7 @@ def expand_host_pattern(name: str) -> List[str]:
             "{}{}{}".format(prefix, str(i).zfill(width), suffix)
             for i in range(start, end + step, step)
         ]
-    return [
-        "{}{}{}".format(prefix, i, suffix)
-        for i in range(start, end + step, step)
-    ]
+    return ["{}{}{}".format(prefix, i, suffix) for i in range(start, end + step, step)]
 
 
 def dedupe_hosts(hosts: List[Dict[str, str]]) -> List[Dict[str, str]]:
@@ -106,15 +106,19 @@ def _add_host_entry(
     name, ip = parse_host_entry(line.split())
     for expanded_name in expand_host_pattern(name):
         expanded_ip = ip if ip != name else expanded_name
-        direct_groups.setdefault(group, []).append({
-            "name": expanded_name,
-            "ansible_host": expanded_ip,
-        })
+        direct_groups.setdefault(group, []).append(
+            {
+                "name": expanded_name,
+                "ansible_host": expanded_ip,
+            }
+        )
         if "ansible_host=" in line:
             hosts_addr_map[expanded_name] = expanded_ip
 
 
-def read_inventory_sections(file_path: str) -> Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]:
+def read_inventory_sections(
+    file_path: str,
+) -> Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]:
     """读取 hosts.ini 各分组及主机条目。"""
     direct_groups: HostGroups = {}
     child_groups: Dict[str, List[str]] = {}
@@ -148,6 +152,7 @@ def resolve_inventory_groups(
     hosts_addr_map: Dict[str, str],
 ) -> HostGroups:
     """解析 inventory 分组、聚合组与主机映射关系。"""
+
     def resolve_group(group: str, stack: Optional[List[str]] = None) -> List[Dict[str, str]]:
         """解析单个分组的层级结构与子组。"""
         stack = stack or []
@@ -169,6 +174,7 @@ def resolve_inventory_groups(
         result = dedupe_hosts(normalized)
         _memo[group] = result
         return result
+
     _memo: Dict[str, List[Dict[str, str]]] = {}
 
     group_names = sorted(set(direct_groups.keys()) | set(child_groups.keys()))
@@ -198,17 +204,20 @@ def resolve_inventory_file(base_dir: str) -> str:
 # register_inventory_format() 登记一次，两个入口都自动支持。
 #
 # 登记顺序即匹配优先级；``ini`` 作为兜底（match 恒真）排在最后。
-InventorySectionsReader = Callable[
-    [str], Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]]
+InventorySectionsReader = Callable[[str], Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]]
 InventoryEnabledReader = Callable[[str], Dict[str, bool]]
 _FORMATS: Dict[str, Dict[str, Any]] = {}
 _DEFAULT_FORMAT = "ini"
 
 
-def register_inventory_format(name: str, *, match: Callable[[str], bool],
-                              read_sections: InventorySectionsReader,
-                              read_enabled: InventoryEnabledReader,
-                              replace: bool = False) -> None:
+def register_inventory_format(
+    name: str,
+    *,
+    match: Callable[[str], bool],
+    read_sections: InventorySectionsReader,
+    read_enabled: InventoryEnabledReader,
+    replace: bool = False,
+) -> None:
     """登记一种清单格式。
 
     Args:
@@ -222,13 +231,14 @@ def register_inventory_format(name: str, *, match: Callable[[str], bool],
         ValueError: 参数非法或重名且 ``replace=False``
     """
     key = str(name or "").strip()
-    if not key or not callable(match) or not callable(read_sections) \
-            or not callable(read_enabled):
+    if not key or not callable(match) or not callable(read_sections) or not callable(read_enabled):
         raise ValueError(
-            "register_inventory_format: 格式名、match、read_sections、read_enabled 都必须合法")
+            "register_inventory_format: 格式名、match、read_sections、read_enabled 都必须合法"
+        )
     if key in _FORMATS and not replace:
         raise ValueError(
-            "register_inventory_format: 格式 {} 已登记（如需覆盖请传 replace=True）".format(key))
+            "register_inventory_format: 格式 {} 已登记（如需覆盖请传 replace=True）".format(key)
+        )
     _FORMATS[key] = {
         "match": match,
         "read_sections": read_sections,
@@ -297,8 +307,7 @@ def _yaml_group_nodes(file_path: str) -> Dict[str, Any]:
     return children
 
 
-def _yaml_host_entries(pattern: str, host_vars: Any,
-                       default_ip: str) -> List[Tuple[str, str]]:
+def _yaml_host_entries(pattern: str, host_vars: Any, default_ip: str) -> List[Tuple[str, str]]:
     """把一条 YAML 主机条目（可含范围写法）展开成 (主机名, 地址) 列表。"""
     ip = str(_as_dict(host_vars).get("ansible_host") or default_ip or pattern)
     names = expand_host_pattern(str(pattern))
@@ -325,8 +334,7 @@ def read_inventory_sections_yaml(
         default_ip = str(_as_dict(node.get("vars")).get("ansible_host") or "")
         for pattern, host_vars in _as_dict(node.get("hosts")).items():
             for name, address in _yaml_host_entries(str(pattern), host_vars, default_ip):
-                direct_groups.setdefault(group, []).append(
-                    {"name": name, "ansible_host": address})
+                direct_groups.setdefault(group, []).append({"name": name, "ansible_host": address})
                 if address != name:
                     hosts_addr_map[name] = address
         for child in _as_dict(node.get("children")):

@@ -10,8 +10,9 @@ from common.exit_codes import EXIT_CONFIG, EXIT_RUNTIME
 from common.utils import dispatch_files, parallel_sync, parse_ips, safe_main
 
 
-def _audit_sync(src_host: str, src_path: str, target_input: str,
-                dest_path: str, data: dict) -> None:
+def _audit_sync(
+    src_host: str, src_path: str, target_input: str, dest_path: str, data: dict
+) -> None:
     """写入审计日志（成败均写，失败口径由调用方处理并输出）。
 
     Args:
@@ -22,7 +23,8 @@ def _audit_sync(src_host: str, src_path: str, target_input: str,
         data: 结果数据字典（含 success/fail/统计）
     """
     log_audit(
-        "deploy.sync", target_input,
+        "deploy.sync",
+        target_input,
         "{} {} -> {}".format(src_host, src_path, dest_path),
         bool(data.get("success", False)) and not data.get("fail", 0),
         detail=str(data)[:200],
@@ -40,8 +42,12 @@ def main() -> None:
 
     if len(args) != 4:
         fmt.info("用法说明:")
-        fmt.info("1. 远程中转: python3 deploy_sync.py <源主机> <源路径> <目标组> <目标路径> [--json]")
-        fmt.info("2. 本地分发: python3 deploy_sync.py local <本地路径> <目标组> <目标路径> [--json]")
+        fmt.info(
+            "1. 远程中转: python3 deploy_sync.py <源主机> <源路径> <目标组> <目标路径> [--json]"
+        )
+        fmt.info(
+            "2. 本地分发: python3 deploy_sync.py local <本地路径> <目标组> <目标路径> [--json]"
+        )
         return
 
     src_host = args[0]
@@ -57,8 +63,7 @@ def main() -> None:
         # 写错的源路径被报成全部同步成功；远程分支空匹配是显式失败，两模式
         # 口径不一致。先校验，空匹配按配置错误退出。
         if not local_files:
-            fmt.error("源路径 [{}] 下未匹配到任何文件".format(src_path),
-                      code=EXIT_CONFIG)
+            fmt.error("源路径 [{}] 下未匹配到任何文件".format(src_path), code=EXIT_CONFIG)
             sys.exit(fmt.output_result())
         success_count, failed = dispatch_files(local_files, ips, dest_path)
         data = {
@@ -109,4 +114,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("deploy-sync")

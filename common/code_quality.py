@@ -81,15 +81,15 @@ def annotation_core_files(repo_root: Optional[str] = None) -> List[str]:
         存在的白名单文件相对路径列表
     """
     root = repo_root or _REPO_ROOT
-    return sorted(rel for rel in _ANNOTATION_CORE_FILES
-                  if os.path.isfile(os.path.join(root, rel)))
+    return sorted(rel for rel in _ANNOTATION_CORE_FILES if os.path.isfile(os.path.join(root, rel)))
 
 
 def stale_annotation_core_files(repo_root: Optional[str] = None) -> List[str]:
     """返回白名单里已不存在于仓库中的条目（应当删除或改名）。"""
     root = repo_root or _REPO_ROOT
-    return sorted(rel for rel in _ANNOTATION_CORE_FILES
-                  if not os.path.isfile(os.path.join(root, rel)))
+    return sorted(
+        rel for rel in _ANNOTATION_CORE_FILES if not os.path.isfile(os.path.join(root, rel))
+    )
 
 
 # 函数节点（普通函数 + 异步函数）
@@ -194,8 +194,7 @@ class CodeQualityChecker:
         if not body:
             return False
         return all(
-            isinstance(node, ast.ImportFrom)
-            and any(alias.name == "*" for alias in node.names)
+            isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
             for node in body
         )
 
@@ -222,18 +221,20 @@ class CodeQualityChecker:
         for filepath, _, node in self._iter_functions(path):
             # end_lineno 需 3.8+；旧解释器按子节点最大行号推算，避免 AttributeError
             end = getattr(node, "end_lineno", None) or max(
-                (getattr(child, "lineno", 0) or 0 for child in ast.walk(node)),
-                default=node.lineno)
+                (getattr(child, "lineno", 0) or 0 for child in ast.walk(node)), default=node.lineno
+            )
             func_lines = end - node.lineno + 1
             if func_lines > max_lines:
-                issues.append(QualityIssue(
-                    file=filepath,
-                    line=node.lineno,
-                    rule="function_length",
-                    message="函数 {} 长度为 {} 行，超过限制 {} 行".format(
-                        node.name, func_lines, max_lines
-                    ),
-                ))
+                issues.append(
+                    QualityIssue(
+                        file=filepath,
+                        line=node.lineno,
+                        rule="function_length",
+                        message="函数 {} 长度为 {} 行，超过限制 {} 行".format(
+                            node.name, func_lines, max_lines
+                        ),
+                    )
+                )
         return issues
 
     def check_file_length(
@@ -250,14 +251,14 @@ class CodeQualityChecker:
             except Exception:
                 continue
             if line_count > max_lines:
-                issues.append(QualityIssue(
-                    file=filepath,
-                    line=0,
-                    rule="file_length",
-                    message="文件长度为 {} 行，超过限制 {} 行".format(
-                        line_count, max_lines
-                    ),
-                ))
+                issues.append(
+                    QualityIssue(
+                        file=filepath,
+                        line=0,
+                        rule="file_length",
+                        message="文件长度为 {} 行，超过限制 {} 行".format(line_count, max_lines),
+                    )
+                )
         return issues
 
     def check_complexity(
@@ -270,14 +271,16 @@ class CodeQualityChecker:
         for filepath, _, node in self._iter_functions(path):
             complexity = self._calculate_complexity(node)
             if complexity > max_complexity:
-                issues.append(QualityIssue(
-                    file=filepath,
-                    line=node.lineno,
-                    rule="complexity",
-                    message="函数 {} 复杂度为 {}，超过限制 {}".format(
-                        node.name, complexity, max_complexity
-                    ),
-                ))
+                issues.append(
+                    QualityIssue(
+                        file=filepath,
+                        line=node.lineno,
+                        rule="complexity",
+                        message="函数 {} 复杂度为 {}，超过限制 {}".format(
+                            node.name, complexity, max_complexity
+                        ),
+                    )
+                )
         return issues
 
     def _calculate_complexity(self, node: _FuncNode) -> int:
@@ -291,8 +294,13 @@ class CodeQualityChecker:
         """
         branch_nodes = (
             # OCR 批次二十五：补 AsyncFor/AsyncWith——async 分支此前漏计
-            ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler,
-            ast.With, ast.AsyncWith,
+            ast.If,
+            ast.For,
+            ast.AsyncFor,
+            ast.While,
+            ast.ExceptHandler,
+            ast.With,
+            ast.AsyncWith,
         )
         score = 1
         for child in ast.walk(node):
@@ -312,12 +320,14 @@ class CodeQualityChecker:
         for filepath, _, node in self._iter_functions(path):
             if ast.get_docstring(node):
                 continue
-            issues.append(QualityIssue(
-                file=filepath,
-                line=node.lineno,
-                rule="missing_docstring",
-                message="函数 {} 缺少 docstring".format(node.name),
-            ))
+            issues.append(
+                QualityIssue(
+                    file=filepath,
+                    line=node.lineno,
+                    rule="missing_docstring",
+                    message="函数 {} 缺少 docstring".format(node.name),
+                )
+            )
         return issues
 
     def check_module_docstrings(
@@ -340,12 +350,14 @@ class CodeQualityChecker:
             body = ast.get_docstring(tree)
             if body and body.strip():
                 continue
-            issues.append(QualityIssue(
-                file=filepath,
-                line=1,
-                rule="module_docstring",
-                message="模块 {} 缺少模块级 docstring".format(filepath),
-            ))
+            issues.append(
+                QualityIssue(
+                    file=filepath,
+                    line=1,
+                    rule="module_docstring",
+                    message="模块 {} 缺少模块级 docstring".format(filepath),
+                )
+            )
         return issues
 
     def check_placeholder_docstrings(
@@ -369,21 +381,24 @@ class CodeQualityChecker:
                 continue
             # 空洞判定：以占位词为主的短文本（≤40 字）才判为空洞，
             # 避免误伤含有 "参数" 一词的实质描述
-            if any(marker in stripped for marker in placeholder_markers) \
-                    and len(stripped) <= 40:
-                issues.append(QualityIssue(
-                    file=filepath,
-                    line=node.lineno,
-                    rule="placeholder_docstring",
-                    message="函数 {} 的 docstring 为模板空洞内容".format(node.name),
-                ))
+            if any(marker in stripped for marker in placeholder_markers) and len(stripped) <= 40:
+                issues.append(
+                    QualityIssue(
+                        file=filepath,
+                        line=node.lineno,
+                        rule="placeholder_docstring",
+                        message="函数 {} 的 docstring 为模板空洞内容".format(node.name),
+                    )
+                )
             elif low_value_marker in stripped and len(stripped) <= 24:
-                issues.append(QualityIssue(
-                    file=filepath,
-                    line=node.lineno,
-                    rule="placeholder_docstring",
-                    message="函数 {} 的 docstring 疑似空洞（仅参数占位）".format(node.name),
-                ))
+                issues.append(
+                    QualityIssue(
+                        file=filepath,
+                        line=node.lineno,
+                        rule="placeholder_docstring",
+                        message="函数 {} 的 docstring 疑似空洞（仅参数占位）".format(node.name),
+                    )
+                )
         return issues
 
     def check_missing_annotations(self, path: Optional[str] = None) -> List[QualityIssue]:
@@ -409,15 +424,22 @@ class CodeQualityChecker:
                 if not isinstance(node, _FUNC_TYPES):
                     continue
                 if node.returns is None:
-                    issues.append(QualityIssue(
-                        filepath, node.lineno, "missing_annotation",
-                        "函数 {} 缺少返回类型注解（核心模块）".format(node.name)))
+                    issues.append(
+                        QualityIssue(
+                            filepath,
+                            node.lineno,
+                            "missing_annotation",
+                            "函数 {} 缺少返回类型注解（核心模块）".format(node.name),
+                        )
+                    )
                     continue
                 # OCR 批次二十五：补齐 posonlyargs/*args/**kwargs——
                 # 规则承诺「任一参数缺少注解」，这三类被静默跳过
-                params = (list(getattr(node.args, "posonlyargs", []))
-                          + list(node.args.args)
-                          + list(node.args.kwonlyargs))
+                params = (
+                    list(getattr(node.args, "posonlyargs", []))
+                    + list(node.args.args)
+                    + list(node.args.kwonlyargs)
+                )
                 for extra in (node.args.vararg, node.args.kwarg):
                     if extra is not None:
                         params.append(extra)
@@ -425,9 +447,16 @@ class CodeQualityChecker:
                     if arg.arg in ("self", "cls"):
                         continue
                     if arg.annotation is None:
-                        issues.append(QualityIssue(
-                            filepath, node.lineno, "missing_annotation",
-                            "函数 {} 的参数 {} 缺少类型注解（核心模块）".format(node.name, arg.arg)))
+                        issues.append(
+                            QualityIssue(
+                                filepath,
+                                node.lineno,
+                                "missing_annotation",
+                                "函数 {} 的参数 {} 缺少类型注解（核心模块）".format(
+                                    node.name, arg.arg
+                                ),
+                            )
+                        )
                         break
         return issues
 
@@ -444,9 +473,14 @@ class CodeQualityChecker:
         Returns:
             是否属于禁令范围
         """
-        return (module == "modules" or module.startswith("modules.") or
-                module == "xhm.modules" or module.startswith("xhm.modules.") or
-                module == "xhm.common" or module.startswith("xhm.common."))
+        return (
+            module == "modules"
+            or module.startswith("modules.")
+            or module == "xhm.modules"
+            or module.startswith("xhm.modules.")
+            or module == "xhm.common"
+            or module.startswith("xhm.common.")
+        )
 
     def check_module_imports(self, path: Optional[str] = None) -> List[QualityIssue]:
         """检查模块级包内绝对导入（评审 P2-14：AGENTS.md 导入规范）。
@@ -466,8 +500,7 @@ class CodeQualityChecker:
             # OCR 批次二十五：恢复乱码注释——tests 目录（xhm/tests/... 与
             # 根 tests/... 两种布局）整体跳过注解检查
             rel_parts = rel.split("/")
-            if "tests" in rel_parts or any(
-                    part.startswith("test_") for part in rel_parts):
+            if "tests" in rel_parts or any(part.startswith("test_") for part in rel_parts):
                 continue
             tree = self._parse_file(filepath)
             if tree is None:
@@ -478,19 +511,35 @@ class CodeQualityChecker:
                 # 会让前者逃过规则。
                 if isinstance(node, ast.Import):
                     for alias in node.names:
-                        if self._is_banned_module(alias.name) and self._is_at_module_scope(tree, node):
-                            issues.append(QualityIssue(
-                                filepath, node.lineno, "module_import",
-                                "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(alias.name)))
+                        if self._is_banned_module(alias.name) and self._is_at_module_scope(
+                            tree, node
+                        ):
+                            issues.append(
+                                QualityIssue(
+                                    filepath,
+                                    node.lineno,
+                                    "module_import",
+                                    "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(
+                                        alias.name
+                                    ),
+                                )
+                            )
                     continue
                 if not isinstance(node, ast.ImportFrom) or not node.module:
                     continue
                 if not self._is_banned_module(node.module):
                     continue
                 if self._is_at_module_scope(tree, node):
-                    issues.append(QualityIssue(
-                        filepath, node.lineno, "module_import",
-                        "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(node.module)))
+                    issues.append(
+                        QualityIssue(
+                            filepath,
+                            node.lineno,
+                            "module_import",
+                            "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(
+                                node.module
+                            ),
+                        )
+                    )
         return issues
 
     def _is_at_module_scope(self, tree: ast.AST, node: ast.AST) -> bool:
@@ -506,9 +555,7 @@ class CodeQualityChecker:
         parent_map = self._parent_map_cache.get(cache_key)
         if parent_map is None:
             parent_map = {
-                child: parent
-                for parent in ast.walk(tree)
-                for child in ast.iter_child_nodes(parent)
+                child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)
             }
             self._parent_map_cache[cache_key] = parent_map
         current = node
@@ -543,12 +590,14 @@ class CodeQualityChecker:
                 lines.append("  - {}".format(issue.message))
             if len(issues) > 5:
                 lines.append("  ... 还有 {} 个问题".format(len(issues) - 5))
-        lines.extend([
-            "",
-            "=" * 60,
-            "总计: {} 个问题".format(total_issues),
-            "=" * 60,
-        ])
+        lines.extend(
+            [
+                "",
+                "=" * 60,
+                "总计: {} 个问题".format(total_issues),
+                "=" * 60,
+            ]
+        )
         return "\n".join(lines)
 
 

@@ -14,6 +14,7 @@
 - 把清单固定下来（谁、多少行、为什么没用），让"死代码"从不知情变成知情；
 - 一旦某个模块**被引用**了，或出现**新的**零引用模块，测试就失败，逼着做决定。
 """
+
 import os
 import re
 import sys
@@ -53,8 +54,9 @@ def _read(path):
 
 def _common_modules():
     directory = os.path.join(REPO_ROOT, "common")
-    return [f[:-3] for f in sorted(os.listdir(directory))
-            if f.endswith(".py") and f != "__init__.py"]
+    return [
+        f[:-3] for f in sorted(os.listdir(directory)) if f.endswith(".py") and f != "__init__.py"
+    ]
 
 
 def _referenced(module, blobs, self_path):
@@ -74,15 +76,13 @@ def _referenced(module, blobs, self_path):
         if dotted.search(text) or direct.search(text):
             return True
         for match in from_common.finditer(text):
-            names = [item.split(" as ")[0].strip()
-                     for item in match.group(1).split(",")]
+            names = [item.split(" as ")[0].strip() for item in match.group(1).split(",")]
             if module in names:
                 return True
     return False
 
 
 class UnusedModuleGuardTest(unittest.TestCase):
-
     @classmethod
     def setUpClass(cls):
         cls.blobs = {path: _read(path) for path in _iter_py_files()}
@@ -95,7 +95,8 @@ class UnusedModuleGuardTest(unittest.TestCase):
             self.assertFalse(
                 _referenced(module, self.blobs, path),
                 "common/{}.py 现在被引用了（{}），请从 KNOWN_UNUSED 中移除，"
-                "并确认它真的接进了主链路。".format(module, reason))
+                "并确认它真的接进了主链路。".format(module, reason),
+            )
 
     def test_no_new_unused_modules(self):
         """新增 common 模块必须真的被用到，否则会又沉淀一批死代码。"""
@@ -107,15 +108,16 @@ class UnusedModuleGuardTest(unittest.TestCase):
             if not _referenced(module, self.blobs, path):
                 offenders.append("common/{}.py".format(module))
         self.assertEqual(
-            offenders, [],
+            offenders,
+            [],
             "以下 common 模块没有任何引用：{}\n"
             "请把它们接入主链路、删除，或（若是刻意保留的骨架）"
-            "连同理由加入 KNOWN_UNUSED。".format(", ".join(offenders)))
+            "连同理由加入 KNOWN_UNUSED。".format(", ".join(offenders)),
+        )
 
     def test_whitelist_has_reason(self):
         for module, reason in KNOWN_UNUSED.items():
-            self.assertTrue(reason and len(reason) >= 8,
-                            "{} 需要写明保留理由".format(module))
+            self.assertTrue(reason and len(reason) >= 8, "{} 需要写明保留理由".format(module))
 
 
 if __name__ == "__main__":

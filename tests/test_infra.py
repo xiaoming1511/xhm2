@@ -24,7 +24,7 @@ class RejectLogPathTest(unittest.TestCase):
         ("/app/a.txt", None, None, False),
         ("/app/logs", None, None, True),
         ("/app/app/../logs/x", None, None, True),
-        ("/data/tmp", "lo*", None, True),          # 通配符反推
+        ("/data/tmp", "lo*", None, True),  # 通配符反推
         ("/data/tmp", "*.lo?", None, True),
         ("/data/tmp", "*.txt", None, False),
         ("/data/tmp", None, "/app/lo*/", True),
@@ -35,8 +35,8 @@ class RejectLogPathTest(unittest.TestCase):
         for path, pattern, directory, expected in self.CASES:
             with self.subTest(path=path, pattern=pattern, directory=directory):
                 self.assertEqual(
-                    _reject_log_path(path, pattern, directory=directory) is not None,
-                    expected)
+                    _reject_log_path(path, pattern, directory=directory) is not None, expected
+                )
 
 
 class StreamOutputTest(unittest.TestCase):
@@ -55,8 +55,7 @@ class StreamOutputTest(unittest.TestCase):
     def _run(self, data, separator="|"):
         mysql_client._MAX_PENDING_BYTES = 1000
         buf = io.BytesIO()
-        rows = mysql_client._stream_output_to_file(
-            self._FakeProc(data), buf, separator, "t")
+        rows = mysql_client._stream_output_to_file(self._FakeProc(data), buf, separator, "t")
         return buf.getvalue(), rows
 
     def test_normal_lines(self):
@@ -88,8 +87,9 @@ class ImporterIsolationTest(unittest.TestCase):
 
     def test_no_sys_path_mutation(self):
         before = list(sys.path)
-        module = _import_with_dir("sql_safety",
-                                  os.path.join(_ROOT, "modules", "sql", "execute_sql"))
+        module = _import_with_dir(
+            "sql_safety", os.path.join(_ROOT, "modules", "sql", "execute_sql")
+        )
         self.assertTrue(hasattr(module, "validate_sql_safety"))
         self.assertEqual(sys.path, before)
 

@@ -24,6 +24,7 @@
 结果 ``xhm sql`` 不带参数时会静默跑到模块目录里的生产任务配置。现在不带
 参数一律报错（``required=True``），必须显式说明要跑哪一份。
 """
+
 from __future__ import annotations
 
 import os
@@ -53,8 +54,9 @@ def find_repo_root(module_file: Optional[str]) -> Optional[str]:
         return None
     current = os.path.dirname(os.path.abspath(module_file))
     for _ in range(6):
-        if (os.path.isdir(os.path.join(current, "common"))
-                and os.path.isdir(os.path.join(current, "modules"))):
+        if os.path.isdir(os.path.join(current, "common")) and os.path.isdir(
+            os.path.join(current, "modules")
+        ):
             return current
         parent = os.path.dirname(current)
         if parent == current:
@@ -88,9 +90,9 @@ def _not_found_message(name: str, dirs: List[str], label: str) -> Tuple[str, str
     return ("找不到{} {}，已尝试: {}".format(label, name, tried), name)
 
 
-def _trust_by_mode(dir_mode: int, file_mode: int,
-                   file_uid: int, my_uid: int,
-                   dir_uid: Optional[int] = None) -> bool:
+def _trust_by_mode(
+    dir_mode: int, file_mode: int, file_uid: int, my_uid: int, dir_uid: Optional[int] = None
+) -> bool:
     """按权限位判断候选配置是否可信（纯函数，便于跨平台测试）。
 
     Args:
@@ -152,8 +154,7 @@ def _candidate_is_trusted(base_dir: str, candidate: str) -> bool:
         st = os.stat(candidate)
     except OSError:
         return False
-    return _trust_by_mode(dir_stat.st_mode, st.st_mode, st.st_uid,
-                          os.getuid(), dir_stat.st_uid)
+    return _trust_by_mode(dir_stat.st_mode, st.st_mode, st.st_uid, os.getuid(), dir_stat.st_uid)
 
 
 def resolve_config_path(
@@ -183,8 +184,7 @@ def resolve_config_path(
     if not name:
         if not required:
             return None
-        raise ValidationError(
-            "未指定{}；用法: {}".format(label, usage or _DEFAULT_USAGE))
+        raise ValidationError("未指定{}；用法: {}".format(label, usage or _DEFAULT_USAGE))
 
     if has_dir_part(name):
         path = os.path.abspath(name)
@@ -212,8 +212,12 @@ def resolve_config_path(
         # 只在「候选确实存在于某个可被他人写入的目录、但不是你的文件」时提示，
         # 属于安全拒绝而非路径提示，与「命中不打印」的约定不冲突。
         from common.utils import safe_print
-        safe_print("[!] 已跳过可能被他人放置的配置: {}（目录对他人可写且文件"
-                   "不属于当前用户）".format(", ".join(rejected)))
+
+        safe_print(
+            "[!] 已跳过可能被他人放置的配置: {}（目录对他人可写且文件不属于当前用户）".format(
+                ", ".join(rejected)
+            )
+        )
 
     message, path_hint = _not_found_message(name, dirs, label)
     raise FileOperationError(message, path=path_hint)

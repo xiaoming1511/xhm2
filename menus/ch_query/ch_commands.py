@@ -79,16 +79,17 @@ DEFAULT_SQL_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 # 命令/模板定义（新增查询项时在这里加一条 Variant + 对应 .sql 模板）
 # ============================================================
 
+
 @dataclass(frozen=True)
 class Variant:
     """一个可执行查询项的静态定义。"""
 
-    vid: str                       # 唯一标识（同时用于结果/JSON 输出）
-    command: str                   # 命令名
-    usage: str                     # 用法串
-    summary: str                   # 一行说明
-    template: str                  # SQL 模板文件名（menus/ch_query/sql/ 下）
-    params: Tuple[str, ...]        # 模板必须提供的参数（limit 单独由执行层注入）
+    vid: str  # 唯一标识（同时用于结果/JSON 输出）
+    command: str  # 命令名
+    usage: str  # 用法串
+    summary: str  # 一行说明
+    template: str  # SQL 模板文件名（menus/ch_query/sql/ 下）
+    params: Tuple[str, ...]  # 模板必须提供的参数（limit 单独由执行层注入）
     #: 非空表示「最近 N 分钟」类查询，摘要里按「最近 N 分钟」描述（不用写死 vid）
     recent_minutes: Optional[int] = None
 
@@ -150,9 +151,11 @@ class QueryRequest:
         end = self.params.get("end_time", "-")
         if self.variant.recent_minutes:
             return "{}（最近 {} 分钟：{} ~ {}）".format(
-                self.variant.usage, self.variant.recent_minutes, start, end)
+                self.variant.usage, self.variant.recent_minutes, start, end
+            )
         return "{} {}（{} ~ {}）".format(
-            self.command, self.params.get("interface", "-"), start, end)
+            self.command, self.params.get("interface", "-"), start, end
+        )
 
 
 def usage_text() -> str:
@@ -173,6 +176,7 @@ def usage_text() -> str:
 # 配置读取（全部带默认值，缺配置也能用）
 # ============================================================
 
+
 def _int_setting(key: str, default: int, minimum: int = 0) -> int:
     """读取整数配置项，非法值回退默认（菜单场景不应因配置 typo 中断）。"""
     try:
@@ -186,10 +190,10 @@ def _int_setting(key: str, default: int, minimum: int = 0) -> int:
 # 解析与校验
 # ============================================================
 
+
 def sql_time_format() -> str:
     """写进 SQL 的时间格式（strftime），默认 ``%Y%m%d%H%M``。"""
-    value = str(get_config("ch_query", "sql_time_format",
-                           DEFAULT_SQL_TIME_FORMAT) or "").strip()
+    value = str(get_config("ch_query", "sql_time_format", DEFAULT_SQL_TIME_FORMAT) or "").strip()
     return value or DEFAULT_SQL_TIME_FORMAT
 
 
@@ -209,7 +213,8 @@ def _parse_time(raw: str, label: str) -> datetime:
             pass
     raise ValidationError(
         "{} 无法识别：{}（支持 202611231400、20261123、20261123140000，"
-        "也兼容 2026-11-23 14:00 / 2026-11-23）".format(label, raw.strip()))
+        "也兼容 2026-11-23 14:00 / 2026-11-23）".format(label, raw.strip())
+    )
 
 
 def _format_time(value: datetime) -> str:
@@ -217,8 +222,7 @@ def _format_time(value: datetime) -> str:
     return value.strftime(sql_time_format())
 
 
-def _validate_range(start: datetime, end: datetime,
-                    now: Optional[datetime] = None) -> List[str]:
+def _validate_range(start: datetime, end: datetime, now: Optional[datetime] = None) -> List[str]:
     """校验时间范围，返回不影响执行的告警列表。
 
     Raises:
@@ -226,21 +230,23 @@ def _validate_range(start: datetime, end: datetime,
     """
     if end <= start:
         raise ValidationError(
-            "结束时间必须晚于开始时间（{} -> {}）".format(
-                _format_time(start), _format_time(end)))
+            "结束时间必须晚于开始时间（{} -> {}）".format(_format_time(start), _format_time(end))
+        )
 
     max_hours = _int_setting("max_range_hours", 24)
     span_hours = (end - start).total_seconds() / 3600.0
     if max_hours > 0 and span_hours > max_hours:
         raise ValidationError(
             "时间范围 {:.1f} 小时超过上限 {} 小时（可调整 framework.yaml "
-            "ch_query.max_range_hours）".format(span_hours, max_hours))
+            "ch_query.max_range_hours）".format(span_hours, max_hours)
+        )
 
     warnings: List[str] = []
     current = now or datetime.now()
     if start > current:
-        warnings.append("开始时间晚于当前时间 {}，该时段可能还没有数据".format(
-            _format_time(current)))
+        warnings.append(
+            "开始时间晚于当前时间 {}，该时段可能还没有数据".format(_format_time(current))
+        )
     elif end > current:
         warnings.append("结束时间晚于当前时间，未来时段不会产生数据")
     return warnings
@@ -252,11 +258,13 @@ def _validate_interface(interface: str, usage: str) -> str:
         raise ValidationError("缺少接口名称。用法：{}".format(usage))
     if len(interface) > MAX_INTERFACE_LEN:
         raise ValidationError(
-            "接口名称过长（{} 字符，上限 {}）".format(len(interface), MAX_INTERFACE_LEN))
+            "接口名称过长（{} 字符，上限 {}）".format(len(interface), MAX_INTERFACE_LEN)
+        )
     if not _INTERFACE_PATTERN.match(interface):
         raise ValidationError(
             "接口名称包含非法字符：{}（仅允许字母、数字、下划线、中划线、"
-            "点、斜杠、冒号、星号）".format(interface))
+            "点、斜杠、冒号、星号）".format(interface)
+        )
     return interface
 
 
@@ -277,26 +285,27 @@ def _build_recent(now: Optional[datetime] = None) -> QueryRequest:
     )
 
 
-def _split_interface_and_range(variant: Variant, tokens: Sequence[str],
-                               now: Optional[datetime]) -> QueryRequest:
+def _split_interface_and_range(
+    variant: Variant, tokens: Sequence[str], now: Optional[datetime]
+) -> QueryRequest:
     """把「接口 + 两个时间」的 token 序列解析成请求。"""
     text = " ".join(tokens).strip()
     matches = list(TIME_PATTERN.finditer(text))
     if len(matches) < 2:
         raise ValidationError(
-            "参数不足：需要「接口名称 + 开始时间 + 结束时间」。用法：{}".format(
-                variant.usage))
+            "参数不足：需要「接口名称 + 开始时间 + 结束时间」。用法：{}".format(variant.usage)
+        )
     if len(matches) > 2:
         raise ValidationError(
             "识别到 {} 处时间，但只支持「开始时间 + 结束时间」两处；"
-            "请检查接口名称或时间范围。用法：{}".format(len(matches), variant.usage))
+            "请检查接口名称或时间范围。用法：{}".format(len(matches), variant.usage)
+        )
 
-    interface = text[:matches[0].start()].strip()
-    between = text[matches[0].end():matches[1].start()].strip()
-    tail = text[matches[1].end():].strip()
+    interface = text[: matches[0].start()].strip()
+    between = text[matches[0].end() : matches[1].start()].strip()
+    tail = text[matches[1].end() :].strip()
     if between:
-        raise ValidationError(
-            "开始时间与结束时间之间存在无法识别的内容：{}".format(between))
+        raise ValidationError("开始时间与结束时间之间存在无法识别的内容：{}".format(between))
     if tail:
         raise ValidationError("结束时间之后存在多余参数：{}".format(tail))
 
@@ -322,8 +331,8 @@ def _parse_nycx(rest: Sequence[str], now: Optional[datetime]) -> QueryRequest:
     """解析 nycx 命令（两种形态：5min / 接口+时间范围）。"""
     if not rest:
         raise ValidationError(
-            "nycx 缺少参数。用法：\n  nycx 5min\n  {}".format(
-                VARIANTS_BY_ID["nycx_range"].usage))
+            "nycx 缺少参数。用法：\n  nycx 5min\n  {}".format(VARIANTS_BY_ID["nycx_range"].usage)
+        )
     if len(rest) == 1 and rest[0].strip().lower() in ("5min", "5m", "5"):
         return _build_recent(now)
     return _split_interface_and_range(VARIANTS_BY_ID["nycx_range"], rest, now)
@@ -333,14 +342,12 @@ def _parse_nyshowerror(rest: Sequence[str], now: Optional[datetime]) -> QueryReq
     """解析 nyshowerror 命令（接口 + 时间范围）。"""
     if not rest:
         raise ValidationError(
-            "nyshowerror 缺少参数。用法：{}".format(
-                VARIANTS_BY_ID["nyshowerror_range"].usage))
-    return _split_interface_and_range(
-        VARIANTS_BY_ID["nyshowerror_range"], rest, now)
+            "nyshowerror 缺少参数。用法：{}".format(VARIANTS_BY_ID["nyshowerror_range"].usage)
+        )
+    return _split_interface_and_range(VARIANTS_BY_ID["nyshowerror_range"], rest, now)
 
 
-def parse_command(argv: Sequence[str],
-                  now: Optional[datetime] = None) -> QueryRequest:
+def parse_command(argv: Sequence[str], now: Optional[datetime] = None) -> QueryRequest:
     """把命令 token 序列解析为 QueryRequest。
 
     Args:
@@ -377,8 +384,9 @@ CommandParser = Callable[[Sequence[str], Optional[datetime]], QueryRequest]
 _COMMAND_PARSERS: Dict[str, CommandParser] = {}
 
 
-def register_command_parser(name: str, parser: CommandParser, *,
-                            replace: bool = False) -> CommandParser:
+def register_command_parser(
+    name: str, parser: CommandParser, *, replace: bool = False
+) -> CommandParser:
     """登记一个命令名的解析器。
 
     Args:

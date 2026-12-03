@@ -95,10 +95,9 @@ def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
     # 再还原 \n 与 \"，最后把占位符还原为单个反斜杠。原实现先替换 \n 再
     # 替换 \" 且从不还原 \\\\，远端合法路径含反斜杠（如 /data/foo\name.log，
     # debug 输出为 \\n）会被误拆成换行，路径截断或整行落到错误分段。
-    text = (out.replace("\\\\", "\x00")
-               .replace("\\n", "\n")
-               .replace('\\"', '"')
-               .replace("\x00", "\\"))
+    text = (
+        out.replace("\\\\", "\x00").replace("\\n", "\n").replace('\\"', '"').replace("\x00", "\\")
+    )
     sections: Dict[int, Dict[str, Any]] = {}
     current: Optional[int] = None
 
@@ -115,16 +114,17 @@ def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
             sections[current]["nodir"] = True
         elif line.startswith(_ERR_MARK):
             # OCR 批次二十七：远程 find 执行失败的错误标记（见 remote_rule_cmd）
-            sections[current]["error"] = line[len(_ERR_MARK):].strip()
+            sections[current]["error"] = line[len(_ERR_MARK) :].strip()
         elif line.startswith(_FILE_MARK):
-            path = line[len(_FILE_MARK):].strip()
+            path = line[len(_FILE_MARK) :].strip()
             if path:
                 sections[current]["files"].append(path)
     return sections
 
 
-def check_remote_batch(target: str, items: List[Tuple[int, Dict[str, Any]]],
-                       quiet: bool = False) -> Dict[int, Tuple[List[str], Optional[str]]]:
+def check_remote_batch(
+    target: str, items: List[Tuple[int, Dict[str, Any]]], quiet: bool = False
+) -> Dict[int, Tuple[List[str], Optional[str]]]:
     """一次 Ansible 调用检查同一主机上的多条规则。
 
     Args:
@@ -135,8 +135,7 @@ def check_remote_batch(target: str, items: List[Tuple[int, Dict[str, Any]]],
     Returns:
         ``{规则下标: (文件列表, 错误信息)}``；错误信息为 None 表示检查成功
     """
-    entries = [(index, context["check_dir"], context["pattern"])
-               for index, context in items]
+    entries = [(index, context["check_dir"], context["pattern"]) for index, context in items]
     ok, out = run_command_on(target, build_batch_cmd(entries), quiet=quiet)
     if not ok:
         detail = out.strip()[:200] or "无输出（检查 ansible-playbook 是否可用、目标机是否可达）"
@@ -149,8 +148,10 @@ def check_remote_batch(target: str, items: List[Tuple[int, Dict[str, Any]]],
         # （ansible.cfg display_ok_hosts=no，需要 remote_command.yml 里的
         # changed_when: true），或 extra vars 没有完整送达。
         detail = " ".join(out.split())[:200] or "(stdout 为空)"
-        err = ("ansible 输出中未出现分段标记（核对 remote_command.yml 的 "
-               "changed_when 与 ansible.cfg display_ok_hosts）；原始输出: {}".format(detail))
+        err = (
+            "ansible 输出中未出现分段标记（核对 remote_command.yml 的 "
+            "changed_when 与 ansible.cfg display_ok_hosts）；原始输出: {}".format(detail)
+        )
         return {index: ([], err) for index, _ in items}
 
     results: Dict[int, Tuple[List[str], Optional[str]]] = {}

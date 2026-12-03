@@ -65,10 +65,8 @@ __all__ = [
 #: 未登记类型（以及缺省 type）使用的任务类型
 DEFAULT_TASK_TYPE = "select"
 
-TaskPrepare = Callable[[int, Dict[str, Any], Dict[str, str], str, bool],
-                       Optional[Dict[str, Any]]]
-TaskExecute = Callable[[Dict[str, Any], Dict[str, Any], str],
-                       Tuple[bool, int, str]]
+TaskPrepare = Callable[[int, Dict[str, Any], Dict[str, str], str, bool], Optional[Dict[str, Any]]]
+TaskExecute = Callable[[Dict[str, Any], Dict[str, Any], str], Tuple[bool, int, str]]
 
 
 class TaskType(object):
@@ -76,8 +74,14 @@ class TaskType(object):
 
     __slots__ = ("description", "execute", "name", "prepare", "requires_sql")
 
-    def __init__(self, name: str, prepare: TaskPrepare, execute: TaskExecute,
-                 requires_sql: bool = True, description: str = "") -> None:
+    def __init__(
+        self,
+        name: str,
+        prepare: TaskPrepare,
+        execute: TaskExecute,
+        requires_sql: bool = True,
+        description: str = "",
+    ) -> None:
         self.name = name
         self.prepare = prepare
         self.execute = execute
@@ -85,16 +89,21 @@ class TaskType(object):
         self.description = description
 
     def __repr__(self) -> str:  # pragma: no cover - 仅调试用
-        return "TaskType(name={!r}, requires_sql={!r})".format(
-            self.name, self.requires_sql)
+        return "TaskType(name={!r}, requires_sql={!r})".format(self.name, self.requires_sql)
 
 
 _TASK_TYPES: Dict[str, TaskType] = {}
 
 
-def register_task_type(name: str, prepare: TaskPrepare, execute: TaskExecute, *,
-                       requires_sql: bool = True, description: str = "",
-                       replace: bool = False) -> TaskType:
+def register_task_type(
+    name: str,
+    prepare: TaskPrepare,
+    execute: TaskExecute,
+    *,
+    requires_sql: bool = True,
+    description: str = "",
+    replace: bool = False,
+) -> TaskType:
     """登记一种任务类型。
 
     Args:
@@ -120,9 +129,9 @@ def register_task_type(name: str, prepare: TaskPrepare, execute: TaskExecute, *,
         raise TypeError("任务类型 {} 的 execute 必须可调用".format(key))
     if key in _TASK_TYPES and not replace:
         raise ValueError("任务类型 {} 已登记（如需覆盖请传 replace=True）".format(key))
-    spec = TaskType(key, prepare, execute,
-                    requires_sql=bool(requires_sql),
-                    description=str(description or ""))
+    spec = TaskType(
+        key, prepare, execute, requires_sql=bool(requires_sql), description=str(description or "")
+    )
     _TASK_TYPES[key] = spec
     return spec
 
@@ -146,8 +155,10 @@ def task_type_names() -> List[str]:
 def available_task_types() -> List[str]:
     """已登记任务类型的展示串（``名字: 说明``），用于帮助信息。"""
     names = task_type_names()
-    return ["{}: {}".format(n, _TASK_TYPES[n].description) if _TASK_TYPES[n].description
-            else n for n in names]
+    return [
+        "{}: {}".format(n, _TASK_TYPES[n].description) if _TASK_TYPES[n].description else n
+        for n in names
+    ]
 
 
 _WARNED: set = set()
@@ -160,14 +171,18 @@ def _warn_once(name: str) -> None:
     _WARNED.add(name)
     from common.utils import safe_print
 
-    safe_print("[!] 未知任务类型 {!r}，按 {} 处理（可用: {}）".format(
-        name, DEFAULT_TASK_TYPE, ", ".join(task_type_names())))
+    safe_print(
+        "[!] 未知任务类型 {!r}，按 {} 处理（可用: {}）".format(
+            name, DEFAULT_TASK_TYPE, ", ".join(task_type_names())
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
 # 内置类型：用延迟 import 拿实现，避免与 task_preparer / execute_sql 循环导入
 # （两个模块都会 import 本文件登记/查表）。
 # ---------------------------------------------------------------------------
+
 
 def _preparer():
     from modules.sql.execute_sql import task_preparer
@@ -206,11 +221,19 @@ def _execute_clickhouse(task, prepared, label):
 
 
 register_task_type(
-    DEFAULT_TASK_TYPE, _prepare_select, _execute_sqls,
-    requires_sql=True, description="MySQL 查询导出（sql/sqls，默认类型）")
+    DEFAULT_TASK_TYPE,
+    _prepare_select,
+    _execute_sqls,
+    requires_sql=True,
+    description="MySQL 查询导出（sql/sqls，默认类型）",
+)
 register_task_type(
-    "dump", _prepare_dump, _execute_dump,
-    requires_sql=False, description="mysqldump 整库/整表导出")
+    "dump", _prepare_dump, _execute_dump, requires_sql=False, description="mysqldump 整库/整表导出"
+)
 register_task_type(
-    "clickhouse", _prepare_clickhouse, _execute_clickhouse,
-    requires_sql=True, description="ClickHouse 查询导出")
+    "clickhouse",
+    _prepare_clickhouse,
+    _execute_clickhouse,
+    requires_sql=True,
+    description="ClickHouse 查询导出",
+)

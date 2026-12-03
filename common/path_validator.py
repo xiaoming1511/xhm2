@@ -30,8 +30,10 @@ def validate_path_whitelist(path: str, allowed_dirs: List[str], label: str = "")
         True 表示通过校验（位于白名单内），False 表示路径越界或白名单未配置。
     """
     if not allowed_dirs:
-        safe_print("[!] 安全拒绝 {}: 未配置白名单目录（allowed_dirs 为空），默认禁止。"
-                   "请在 framework.yaml 对应配置节中添加输出目录白名单".format(label))
+        safe_print(
+            "[!] 安全拒绝 {}: 未配置白名单目录（allowed_dirs 为空），默认禁止。"
+            "请在 framework.yaml 对应配置节中添加输出目录白名单".format(label)
+        )
         return False
 
     # realpath 规范化：解析 ..、符号链接、重复分隔符
@@ -53,5 +55,7 @@ def validate_path_whitelist(path: str, allowed_dirs: List[str], label: str = "")
         if real_parent == real_allowed or parent_with_sep.startswith(allowed_prefix):
             return True
 
-    safe_print("[!] {} 安全拒绝: 输出路径 {} 不在白名单目录 {}".format(label, real_path, allowed_dirs))
+    safe_print(
+        "[!] {} 安全拒绝: 输出路径 {} 不在白名单目录 {}".format(label, real_path, allowed_dirs)
+    )
     return False

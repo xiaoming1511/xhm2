@@ -21,12 +21,14 @@
 ```python
 from common.output import register_formatter, create_formatter, available_formats
 
-def csv_factory(*, command="", json_indent=2):
-    ...
 
-register_formatter("csv", csv_factory)          # 重名需 replace=True
-fmt = create_formatter(fmt="csv", command="report")   # 未传 fmt 时按 json_mode 选 text/json
-fmt.success("ok"); fmt.output_result()
+def csv_factory(*, command="", json_indent=2): ...
+
+
+register_formatter("csv", csv_factory)  # 重名需 replace=True
+fmt = create_formatter(fmt="csv", command="report")  # 未传 fmt 时按 json_mode 选 text/json
+fmt.success("ok")
+fmt.output_result()
 ```
 
 - 子类覆盖 `name` 与 `render(payload) -> str` 即可；`success/error/...` 收集进 `_data`。
@@ -38,8 +40,8 @@ fmt.success("ok"); fmt.output_result()
 ```python
 from common.ansible_ops import register_playbook, get_playbook_op_path
 
-register_playbook("diff", "remote_diff.yml")     # command 操作 -> playbook 文件名
-path = get_playbook_op_path("diff")              # 每次实时解析，支持热加载
+register_playbook("diff", "remote_diff.yml")  # command 操作 -> playbook 文件名
+path = get_playbook_op_path("diff")  # 每次实时解析，支持热加载
 ```
 
 - `PLAYBOOK_FILES` 是登记表；`available_playbook_ops()` 供报错时列可选操作。
@@ -50,8 +52,9 @@ path = get_playbook_op_path("diff")              # 每次实时解析，支持�
 ```python
 from modules.monitor.process_monitor.monitor import register_monitor_strategy
 
-def _strategy_my_topology(context, service_name, group_name, hosts, skip_ips=None):
-    ...
+
+def _strategy_my_topology(context, service_name, group_name, hosts, skip_ips=None): ...
+
 
 register_monitor_strategy("my_topology", _strategy_my_topology)
 ```
@@ -64,8 +67,9 @@ register_monitor_strategy("my_topology", _strategy_my_topology)
 ## 4. 清单文件格式：`common/inventory_parser.py`
 
 ```python
-register_inventory_format("json", match=lambda p: p.endswith(".json"),
-                          read_sections=..., read_enabled=...)
+register_inventory_format(
+    "json", match=lambda p: p.endswith(".json"), read_sections=..., read_enabled=...
+)
 ```
 
 - 匹配按登记顺序生效，`ini` 是恒真兜底项；`detect_inventory_format(path)` 供诊断。
@@ -101,11 +105,11 @@ _DEFAULTS = {..., "my_new_section": {"key": "value"}}
 ```python
 from common.secret_tool import check_decrypt_tool, invoke_decrypt_tool, STAGE_RUN_FAILED
 
-reason = check_decrypt_tool(tool)          # None=可用
+reason = check_decrypt_tool(tool)  # None=可用
 outcome = invoke_decrypt_tool(cipher, tool, run_command, use_stdin=True)
 if outcome.stage == STAGE_RUN_FAILED:
     raise XhmError("...", detail=outcome.detail)
-plain = outcome.plain                      # 空输出时 stage=STAGE_EMPTY，绝不返回空串
+plain = outcome.plain  # 空输出时 stage=STAGE_EMPTY，绝不返回空串
 ```
 
 - `run` 由调用方注入，单测可 `patch("<调用方模块>.run_command")`。
@@ -119,8 +123,14 @@ plain = outcome.plain                      # 空输出时 stage=STAGE_EMPTY，�
 ```python
 from modules.sql.param_core import ParamOps, build_usage
 
-ops = ParamOps(run_sql=my_runner, render=my_renderer, table=TABLE, sep=SEP,
-               command="my-query", uppercase_codes=False)
+ops = ParamOps(
+    run_sql=my_runner,
+    render=my_renderer,
+    table=TABLE,
+    sep=SEP,
+    command="my-query",
+    uppercase_codes=False,
+)
 sys.exit(ops.run(sys.argv[1:]))
 ```
 
@@ -152,14 +162,14 @@ sys.exit(ops.run(sys.argv[1:]))
 ```python
 from common.entrypoint import register_module_entry
 
-def main() -> int:
-    ...
+
+def main() -> int: ...
+
 
 if __name__ == "__main__":
     sys.exit(main())
 else:
-    register_module_entry("my-command", __name__, aliases=("myc",),
-                          help_text="一句话说明")
+    register_module_entry("my-command", __name__, aliases=("myc",), help_text="一句话说明")
 ```
 
 - `__main__.py` 启动时 import `_BUILTIN_SPECS` 里登记的模块，模块自身在 import
@@ -173,10 +183,12 @@ else:
 ```python
 from modules.alert.sendsms.alert import register_line_format, available_line_formats
 
-def _parse_my_format(line, config, rule):
-    return {"key": ..., "name": ..., "value": ...}   # 返回 dict 或任意值
 
-register_line_format("my_fmt", _parse_my_format)     # 重名需 replace=True
+def _parse_my_format(line, config, rule):
+    return {"key": ..., "name": ..., "value": ...}  # 返回 dict 或任意值
+
+
+register_line_format("my_fmt", _parse_my_format)  # 重名需 replace=True
 ```
 
 - 规则里写 `format: my_fmt` 即生效；不写或写 `auto` 走原有的
@@ -190,9 +202,11 @@ register_line_format("my_fmt", _parse_my_format)     # 重名需 replace=True
 ```python
 from modules.report.dpzs_data.dpzs import register_report_mode, available_report_modes
 from modules.report.dpzs_data.dpzs_collect import (
-    register_collect_value_type, available_collect_value_types)
+    register_collect_value_type,
+    available_collect_value_types,
+)
 
-register_report_mode("my_mode", lambda args, config_path: ...)   # 对应 --mode my_mode
+register_report_mode("my_mode", lambda args, config_path: ...)  # 对应 --mode my_mode
 register_collect_value_type("money", lambda raw: "{:.2f}".format(float(raw)))
 ```
 
@@ -225,8 +239,11 @@ register_refresh_hook("common.my_module", refresh_runtime_config)
 
 ```python
 from common.inventory_monitoring import (
-    register_process_match, available_process_matches,
-    register_port_probe_command, available_port_probe_commands)
+    register_process_match,
+    available_process_matches,
+    register_port_probe_command,
+    available_port_probe_commands,
+)
 
 register_process_match("by_user", ("-u",), description="按启动用户过滤")
 register_port_probe_command("lsof", "lsof -iTCP -sTCP:LISTEN -n -P", prepend=True)
@@ -246,8 +263,13 @@ register_port_probe_command("lsof", "lsof -iTCP -sTCP:LISTEN -n -P", prepend=Tru
 ```python
 from modules.sql.execute_sql.task_types import register_task_type
 
-register_task_type("redis_export", prepare=my_prepare, execute=my_execute,
-                   requires_sql=False, description="Redis key 导出")
+register_task_type(
+    "redis_export",
+    prepare=my_prepare,
+    execute=my_execute,
+    requires_sql=False,
+    description="Redis key 导出",
+)
 ```
 
 - 任务配置里写 `"type": "redis_export"` 即生效；`task_preparer._prepare_task`
@@ -264,8 +286,8 @@ register_task_type("redis_export", prepare=my_prepare, execute=my_execute,
 ```python
 from menus.menu_registry import register_task_runner, register_param_type
 
-register_task_runner("pwsh", my_pwsh_builder)      # 配置里 "type": "pwsh"
-register_param_type("float", my_float_collector)   # 配置里 "type": "float"
+register_task_runner("pwsh", my_pwsh_builder)  # 配置里 "type": "pwsh"
+register_param_type("float", my_float_collector)  # 配置里 "type": "float"
 ```
 
 - `menus/menu_tools.py` 的 `build_cmd` / `collect_task_args` 只查登记表；
@@ -280,9 +302,14 @@ register_param_type("float", my_float_collector)   # 配置里 "type": "float"
 ```python
 from common.remote_ops import register_remote_op
 
-register_remote_op("tail", "command", min_args=2,
-                   build_extra_vars=lambda pos: {"target": pos[0], "cmd": "tail -n 100 " + pos[1]},
-                   usage_args="<target> <log_path>", description="看日志尾部")
+register_remote_op(
+    "tail",
+    "command",
+    min_args=2,
+    build_extra_vars=lambda pos: {"target": pos[0], "cmd": "tail -n 100 " + pos[1]},
+    usage_args="<target> <log_path>",
+    description="看日志尾部",
+)
 ```
 
 - `xhm remote <子命令>` 的用法文本、参数个数校验、extra vars 组装、以及
@@ -309,7 +336,7 @@ register_push_route(".json", lambda mgr, path: mgr.push_to("scp", path))
 ```python
 from menus.ch_query import ch_commands as cc
 
-cc.register_command_parser("slowlog", my_parser)   # 新增 nycx/nyshowerror 之外的命令
+cc.register_command_parser("slowlog", my_parser)  # 新增 nycx/nyshowerror 之外的命令
 ```
 
 - `parse_command` 只查登记表；解析器契约 `(rest_tokens, now) -> QueryRequest`。
@@ -339,32 +366,42 @@ cc.register_command_parser("slowlog", my_parser)   # 新增 nycx/nyshowerror 之
 ```python
 # 第 1 步：底层加关键字参数（common/ssh_utils.py）
 def build_ssh_command(
-    host: str, command: str, user: Optional[str] = None, *,
-    connect_timeout: int = 10, batch_mode: bool = True,
-    strict_host_key_checking: Optional[bool] = None, quiet: bool = False,
-    control_master: bool = True, control_path: str = DEFAULT_CONTROL_PATH,
-    port: int = 22,                      # ← 新增，默认 22 = 旧行为
-    extra_args: Optional[Sequence[str]] = None,   # ← 新增，默认 None
-) -> List[str]:
-    ...
+    host: str,
+    command: str,
+    user: Optional[str] = None,
+    *,
+    connect_timeout: int = 10,
+    batch_mode: bool = True,
+    strict_host_key_checking: Optional[bool] = None,
+    quiet: bool = False,
+    control_master: bool = True,
+    control_path: str = DEFAULT_CONTROL_PATH,
+    port: int = 22,  # ← 新增，默认 22 = 旧行为
+    extra_args: Optional[Sequence[str]] = None,  # ← 新增，默认 None
+) -> List[str]: ...
+
 
 # 第 2 步：上层包装原样透传（同一个文件里的 run_remote_command）
 def run_remote_command(
-    host: str, command: str, user: Optional[str] = None, timeout: int = 60,
-    stdin_data: Optional[str] = None, *,
-    port: int = 22, extra_args: Optional[Sequence[str]] = None,
+    host: str,
+    command: str,
+    user: Optional[str] = None,
+    timeout: int = 60,
+    stdin_data: Optional[str] = None,
+    *,
+    port: int = 22,
+    extra_args: Optional[Sequence[str]] = None,
 ) -> Tuple[bool, str]:
-    ssh_cmd = build_ssh_command(host, command, user=user,
-                                port=port, extra_args=extra_args)
+    ssh_cmd = build_ssh_command(host, command, user=user, port=port, extra_args=extra_args)
 ```
 
 ```python
 # 第 3 步：只改「汇合点」——那些把参数打包再往下发的包装函数
 # common/inventory_monitoring.py：批量脚本入口，透传即可
-def batch_probe_host(host, process_names=None, user=None, *,
-                     port: int = 22, extra_args=None):
-    ok, out = utils.run_remote_command(host, command, inv_utils._resolve_user(user),
-                                       port=port, extra_args=extra_args)
+def batch_probe_host(host, process_names=None, user=None, *, port: int = 22, extra_args=None):
+    ok, out = utils.run_remote_command(
+        host, command, inv_utils._resolve_user(user), port=port, extra_args=extra_args
+    )
 ```
 
 第 4 步：调用方**不改**。`common/checksum.py:87` 的

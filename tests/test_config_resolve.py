@@ -9,6 +9,7 @@
 
 并覆盖 execute_sql / check-files 两个真实入口的行为。
 """
+
 import io
 import os
 import shutil
@@ -123,13 +124,12 @@ class ResolveConfigPathTest(unittest.TestCase):
     def test_with_dir_part_existing(self):
         expect = self.tree.write(self.tree.cwd, "a.json")
         self.assertEqual(
-            os.path.normcase(self._resolve(os.path.join(".", "a.json"))),
-            os.path.normcase(expect))
+            os.path.normcase(self._resolve(os.path.join(".", "a.json"))), os.path.normcase(expect)
+        )
 
     def test_absolute_path(self):
         expect = self.tree.write(self.tree.cwd, "abs.json")
-        self.assertEqual(
-            os.path.normcase(self._resolve(expect)), os.path.normcase(expect))
+        self.assertEqual(os.path.normcase(self._resolve(expect)), os.path.normcase(expect))
 
     # ---------- 规则 3：未指定 ----------
     def test_required_raises_with_usage(self):
@@ -153,8 +153,10 @@ class ResolveConfigPathTest(unittest.TestCase):
         self.assertEqual(dirs[2], os.path.abspath(self.tree.root))
 
     def test_find_repo_root_requires_both_dirs(self):
-        self.assertEqual(os.path.normcase(find_repo_root(self.tree.module_file)),
-                         os.path.normcase(self.tree.root))
+        self.assertEqual(
+            os.path.normcase(find_repo_root(self.tree.module_file)),
+            os.path.normcase(self.tree.root),
+        )
         self.assertIsNone(find_repo_root(None))
 
 
@@ -166,6 +168,7 @@ class ExecuteSqlEntryTest(unittest.TestCase):
         self.cwd = tempfile.mkdtemp(prefix="xhm_cfg_sql_")
         os.chdir(self.cwd)
         import modules.sql.execute_sql.execute_sql as execute_sql
+
         self.execute_sql = execute_sql
 
     def tearDown(self):
@@ -176,17 +179,24 @@ class ExecuteSqlEntryTest(unittest.TestCase):
         buffer = io.StringIO()
         with redirect_stdout(buffer):
             got = self.execute_sql.resolve_config_path("gongdan.json")
-        self.assertEqual(os.path.normcase(got), os.path.normcase(
-            os.path.join(os.path.dirname(os.path.abspath(
-                self.execute_sql.__file__)), "gongdan.json")))
+        self.assertEqual(
+            os.path.normcase(got),
+            os.path.normcase(
+                os.path.join(
+                    os.path.dirname(os.path.abspath(self.execute_sql.__file__)), "gongdan.json"
+                )
+            ),
+        )
         self.assertEqual(buffer.getvalue(), "")  # 回退静默
 
     def test_cwd_wins_over_module_dir(self):
         path = os.path.join(self.cwd, "gongdan.json")
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("[]")
-        self.assertEqual(os.path.normcase(self.execute_sql.resolve_config_path("gongdan.json")),
-                         os.path.normcase(path))
+        self.assertEqual(
+            os.path.normcase(self.execute_sql.resolve_config_path("gongdan.json")),
+            os.path.normcase(path),
+        )
 
     def test_no_arg_raises(self):
         with self.assertRaises(ValidationError) as ctx:
@@ -214,7 +224,10 @@ class EntrySmokeTest(unittest.TestCase):
         env["XHM_PYTHONIO_ENCODING"] = "utf-8"
         return subprocess.run(
             [sys.executable, "-m", "xhm", *args],
-            cwd=self.tmp, env=env, capture_output=True, timeout=120,
+            cwd=self.tmp,
+            env=env,
+            capture_output=True,
+            timeout=120,
         )
 
     def test_sql_without_config_errors(self):

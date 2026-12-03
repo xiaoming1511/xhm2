@@ -114,7 +114,8 @@ class _StateLock:
                             os.close(self.fd)
                         self.fd = None
                     raise OSError(
-                        "获取去重状态锁超时: {}（放弃本次写盘，等待重试）".format(self.path)) from None
+                        "获取去重状态锁超时: {}（放弃本次写盘，等待重试）".format(self.path)
+                    ) from None
                 time.sleep(0.05)
         return self
 
@@ -130,8 +131,9 @@ class _StateLock:
         self.fd = None
 
 
-def _merge_state(disk: Dict[str, Any], mine: Dict[str, Any],
-                 touched: Iterable[str], dropped: Iterable[str]) -> Dict[str, Any]:
+def _merge_state(
+    disk: Dict[str, Any], mine: Dict[str, Any], touched: Iterable[str], dropped: Iterable[str]
+) -> Dict[str, Any]:
     """把本轮内存状态合并进磁盘状态（评审 P2-4 防丢更新）。
 
     规则：本进程判定过的键（``touched``）以内存为准；没碰过的键优先保留
@@ -161,9 +163,12 @@ def _merge_state(disk: Dict[str, Any], mine: Dict[str, Any],
     return merged
 
 
-def save_state(path: str, state: Dict[str, Any],
-               touched: Optional[Iterable[str]] = None,
-               dropped: Optional[Iterable[str]] = None) -> bool:
+def save_state(
+    path: str,
+    state: Dict[str, Any],
+    touched: Optional[Iterable[str]] = None,
+    dropped: Optional[Iterable[str]] = None,
+) -> bool:
     """原子写状态文件（唯一临时名 + flock + os.replace），权限 0600。
 
     Args:
@@ -193,7 +198,8 @@ def save_state(path: str, state: Dict[str, Any],
             # mkstemp：同进程多线程/多进程各拿各的唯一文件名，绝不互相截断。
             # （用 pid 命名不够：线程池里同一进程的多个写者会撞名）
             fd, tmp = tempfile.mkstemp(
-                prefix=os.path.basename(path) + ".", suffix=".tmp", dir=parent or ".")
+                prefix=os.path.basename(path) + ".", suffix=".tmp", dir=parent or "."
+            )
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(payload, f, ensure_ascii=False)
             _replace_with_retry(tmp, path)
@@ -245,9 +251,7 @@ def edge_decision(
     return True, "new_cycle"
 
 
-def prune_state(
-    state: Dict[str, Any], now_ts: float, max_age_sec: int = 86400
-) -> int:
+def prune_state(state: Dict[str, Any], now_ts: float, max_age_sec: int = 86400) -> int:
     """清理长期未更新的键（默认 24h），防止状态文件无限增长。"""
     stale = []
     for k, v in state.items():

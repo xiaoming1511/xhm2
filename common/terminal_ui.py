@@ -26,6 +26,7 @@ def _safe_print(message):
         encoding = sys.stdout.encoding or "utf-8"
         print(text.encode(encoding, errors="replace").decode(encoding, errors="replace"))
 
+
 GREEN = "\033[32m"
 YELLOW = "\033[33m"
 CYAN = "\033[36m"
@@ -91,8 +92,7 @@ def print_table(rows, headers, empty_text: str = "(无数据)") -> None:
 
     line = "+-" + "-+-".join("-" * w for w in widths) + "-+"
     _safe_print(line)
-    _safe_print("| " + " | ".join(pad_text(str(headers[i]), widths[i])
-                                 for i in range(cols)) + " |")
+    _safe_print("| " + " | ".join(pad_text(str(headers[i]), widths[i]) for i in range(cols)) + " |")
     _safe_print(line)
 
     if not rows:
@@ -102,8 +102,7 @@ def print_table(rows, headers, empty_text: str = "(无数据)") -> None:
 
     for row in rows:
         row = list(row) + [""] * (cols - len(row))
-        _safe_print("| " + " | ".join(pad_text(str(row[i]), widths[i])
-                                     for i in range(cols)) + " |")
+        _safe_print("| " + " | ".join(pad_text(str(row[i]), widths[i]) for i in range(cols)) + " |")
     _safe_print(line)
 
 

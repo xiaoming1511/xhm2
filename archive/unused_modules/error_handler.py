@@ -44,6 +44,7 @@ except ImportError:  # pragma: no cover - tenacity 为可选依赖
 
 class ErrorCode(IntEnum):
     """错误码定义"""
+
     # 成功
     SUCCESS = 0
 
@@ -72,6 +73,7 @@ class ErrorCode(IntEnum):
 @dataclass
 class ErrorInfo:
     """错误信息"""
+
     code: ErrorCode
     message: str
     details: Optional[Dict[str, Any]] = None
@@ -121,7 +123,7 @@ class ErrorHandler:
 
         # 限制错误记录数量
         if len(self._errors) > self._max_errors:
-            self._errors = self._errors[-self._max_errors:]
+            self._errors = self._errors[-self._max_errors :]
 
         return error_info
 
@@ -139,8 +141,7 @@ class ErrorHandler:
         Returns:
             错误记录列表
         """
-        errors = ([e for e in self._errors if e.code == code]
-                  if code else self._errors.copy())
+        errors = [e for e in self._errors if e.code == code] if code else self._errors.copy()
 
         return errors[-limit:]
 
@@ -208,8 +209,8 @@ class ErrorHandler:
                 os.makedirs(_dir, exist_ok=True)
             # 错误报告是给运维看的输出文件，编码跟随 logging.output_encoding（默认 GBK）
             from common.settings import get_output_encoding
-            with open(output_path, "w", encoding=get_output_encoding(),
-                      newline="\n") as f:
+
+            with open(output_path, "w", encoding=get_output_encoding(), newline="\n") as f:
                 f.write(report)
 
         return report
@@ -257,8 +258,9 @@ def generate_error_report(output_path: Optional[str] = None) -> str:
     return _error_handler.generate_report(output_path)
 
 
-def _record_retry_attempt(func: Callable, max_retries: int, attempt: int,
-                          exc: Optional[BaseException]) -> None:
+def _record_retry_attempt(
+    func: Callable, max_retries: int, attempt: int, exc: Optional[BaseException]
+) -> None:
     """记录一次「仍在重试」的错误（tenacity before_sleep 与回退循环共用）。"""
     record_error(
         ErrorCode.SYSTEM_ERROR,
@@ -267,15 +269,22 @@ def _record_retry_attempt(func: Callable, max_retries: int, attempt: int,
     )
 
 
-def _retry_tenacity(func: Callable, max_retries: int, delay: float,
-                    backoff: float,
-                    exceptions: Tuple[Type[Exception], ...]) -> Any:
+def _retry_tenacity(
+    func: Callable,
+    max_retries: int,
+    delay: float,
+    backoff: float,
+    exceptions: Tuple[Type[Exception], ...],
+) -> Any:
     """用 tenacity 执行重试（策略与旧手写循环等价）。"""
+
     def _before_sleep(retry_state: Any) -> None:
         """tenacity 回调：每次即将重试前记录错误。"""
         outcome = retry_state.outcome
         _record_retry_attempt(
-            func, max_retries, retry_state.attempt_number,
+            func,
+            max_retries,
+            retry_state.attempt_number,
             outcome.exception() if outcome else None,
         )
 
@@ -299,9 +308,13 @@ def _retry_tenacity(func: Callable, max_retries: int, delay: float,
         raise
 
 
-def _retry_manual(func: Callable, max_retries: int, delay: float,
-                  backoff: float,
-                  exceptions: Tuple[Type[Exception], ...]) -> Any:
+def _retry_manual(
+    func: Callable,
+    max_retries: int,
+    delay: float,
+    backoff: float,
+    exceptions: Tuple[Type[Exception], ...],
+) -> Any:
     """tenacity 不可用时的等价手写重试循环。"""
     last_exception: Optional[Exception] = None
     for attempt in range(max_retries + 1):
@@ -311,7 +324,7 @@ def _retry_manual(func: Callable, max_retries: int, delay: float,
             last_exception = e
             if attempt < max_retries:
                 _record_retry_attempt(func, max_retries, attempt + 1, e)
-                time.sleep(delay * (backoff ** attempt))
+                time.sleep(delay * (backoff**attempt))
 
     record_error(
         ErrorCode.SYSTEM_ERROR,

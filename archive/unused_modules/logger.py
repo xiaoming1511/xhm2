@@ -52,7 +52,7 @@ class XhmLogger:
 
     def __init__(self):
         """初始化日志管理器"""
-        if not hasattr(self, '_initialized'):
+        if not hasattr(self, "_initialized"):
             self._initialized = True
             self._lock = threading.RLock()
             self._log_dir = DEFAULT_LOG_DIR

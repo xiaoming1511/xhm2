@@ -14,6 +14,7 @@
 
 脚本模式（crontab）不受影响：直接 ``python3 模块路径.py`` 时本文件不参与。
 """
+
 from __future__ import annotations
 
 import importlib
@@ -35,17 +36,14 @@ from common.command_catalog import (
 # 本文件不再维护第二份表（原先别名/说明在 __main__ 与各模块里各写一遍，
 # 两处不一致时 help 显示一个名字、路由认另一个名字）。
 _SPEC: Tuple[Tuple[str, Sequence[str], str, str, Optional[str]], ...] = tuple(
-    (item.name, item.aliases, item.group, item.help_text, item.module)
-    for item in iter_commands()
+    (item.name, item.aliases, item.group, item.help_text, item.module) for item in iter_commands()
 )
 
 # 命令名 -> 规格；别名 -> 正式命令名
 _BY_NAME: Dict[str, Tuple[str, Sequence[str], str, str, Optional[str]]] = {
     item[0]: item for item in _SPEC
 }
-_ALIASES: Dict[str, str] = {
-    alias: item[0] for item in _SPEC for alias in item[1]
-}
+_ALIASES: Dict[str, str] = {alias: item[0] for item in _SPEC for alias in item[1]}
 
 _GROUP_ORDER = group_order()
 
@@ -119,8 +117,7 @@ def _cmd_help(argv: Sequence[str]) -> int:
             continue
         print(group)
         for spec in rows:
-            label = spec.name if not spec.aliases else "{}, {}".format(
-                spec.name, spec.aliases[0])
+            label = spec.name if not spec.aliases else "{}, {}".format(spec.name, spec.aliases[0])
             print("  {} {}".format(_pad(label, 30), spec.help_text))
         print()
 
@@ -148,12 +145,18 @@ def _check_catalog(argv: Sequence[str] = ()) -> int:
             problems.append("模块导入失败: {} ({})".format(spec.module, exc))
             continue
         if get_command(spec.name) is None:
-            problems.append("命令未自注册: {}（模块 {} 缺少 "
-                            "register_module_entry）".format(spec.name, spec.module))
+            problems.append(
+                "命令未自注册: {}（模块 {} 缺少 register_module_entry）".format(
+                    spec.name, spec.module
+                )
+            )
         for alias in spec.aliases:
             if resolve_command(alias) != spec.name:
-                problems.append("别名路由不一致: {} -> {}（应为 {}）".format(
-                    alias, resolve_command(alias), spec.name))
+                problems.append(
+                    "别名路由不一致: {} -> {}（应为 {}）".format(
+                        alias, resolve_command(alias), spec.name
+                    )
+                )
 
     known = {spec.name for spec in iter_commands()}
     for name in list_commands():
@@ -188,15 +191,13 @@ def _cmd_services(argv: Sequence[str]) -> int:
         print(json.dumps(services, ensure_ascii=False, indent=2))
         return 0
 
-    print("{} {} {} {}".format(
-        _pad("前缀", 12), _pad("策略", 20), _pad("说明", 14), "键名"))
+    print("{} {} {} {}".format(_pad("前缀", 12), _pad("策略", 20), _pad("说明", 14), "键名"))
     print("-" * 64)
     for key, item in services.items():
         prefix = str(item.get("prefix", ""))
         strategy = str(item.get("strategy", ""))
         desc = str(item.get("description", ""))
-        print("{} {} {} {}".format(
-            _pad(prefix, 12), _pad(strategy, 20), _pad(desc, 14), key))
+        print("{} {} {} {}".format(_pad(prefix, 12), _pad(strategy, 20), _pad(desc, 14), key))
     return 0
 
 
@@ -214,15 +215,22 @@ def _cmd_config(argv: Sequence[str]) -> int:
         else:
             try:
                 import yaml
-                print(yaml.safe_dump(
-                    redact_config(config), allow_unicode=True,
-                    sort_keys=False, default_flow_style=False))
+
+                print(
+                    yaml.safe_dump(
+                        redact_config(config),
+                        allow_unicode=True,
+                        sort_keys=False,
+                        default_flow_style=False,
+                    )
+                )
             except ImportError:
                 print(json.dumps(redact_config(config), ensure_ascii=False, indent=2))
             # OCR 批次二十七：生效路径明细只在人类可读分支输出——原先无条件
             # 追加在 stdout，`xhm config --json` 的输出不再是合法 JSON，
             # 无法直接进 jq/json.loads。
             from xhm.diagnostics import print_resolved_paths
+
             print_resolved_paths()
 
     from common.config_validator import (
@@ -259,10 +267,13 @@ def _cmd_code_quality(argv: Sequence[str]) -> int:
     report = format_quality_report(results)
 
     if "--json" in argv:
-        print(json.dumps(
-            {rule: [issue.__dict__ for issue in issues]
-             for rule, issues in results.items()},
-            ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {rule: [issue.__dict__ for issue in issues] for rule, issues in results.items()},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     else:
         print(report)
 
@@ -285,8 +296,7 @@ def _cmd_search(argv: Sequence[str]) -> int:
     index = 0
     while index < len(argv):
         arg = argv[index]
-        if arg == "--host" and index + 1 < len(argv) \
-                and not argv[index + 1].startswith("-"):
+        if arg == "--host" and index + 1 < len(argv) and not argv[index + 1].startswith("-"):
             # OCR 批次二十七：解析器原先无条件吞掉下一个 token 当值——
             # `xhm search foo --host --json` 会把 hosts 设成 ['--json'] 并
             # 丢掉 --json 开关，随后对假主机发起检索。下一个 token 是
@@ -308,8 +318,7 @@ def _cmd_search(argv: Sequence[str]) -> int:
             try:
                 value = int(argv[index + 1])
             except ValueError:
-                sys.stderr.write("[!] {} 需要整数参数: {}\n".format(
-                    arg, argv[index + 1]))
+                sys.stderr.write("[!] {} 需要整数参数: {}\n".format(arg, argv[index + 1]))
                 return 2
             if arg == "--recent":
                 recent = value
@@ -327,19 +336,27 @@ def _cmd_search(argv: Sequence[str]) -> int:
     if not keyword or not hosts:
         sys.stderr.write(
             "用法: xhm search <关键字> --host H1[,H2] [--path /logs] "
-            "[--pattern '*.log'] [--recent 分钟] [--lines N] [--json]\n")
+            "[--pattern '*.log'] [--recent 分钟] [--lines N] [--json]\n"
+        )
         return 2
 
     results = search_logs_parallel(
-        hosts, keyword, log_path, pattern,
-        recent_minutes=recent, max_lines=max_lines,
+        hosts,
+        keyword,
+        log_path,
+        pattern,
+        recent_minutes=recent,
+        max_lines=max_lines,
     )
 
     if as_json:
-        print(json.dumps(
-            {host: {"ok": ok, "output": out}
-             for host, (ok, out) in results.items()},
-            ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {host: {"ok": ok, "output": out} for host, (ok, out) in results.items()},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     else:
         for host, (ok, out) in results.items():
             print("\n===== {} ({}) =====".format(host, "OK" if ok else "失败"))
@@ -380,15 +397,16 @@ def _run_module(command: str, module_path: str, argv: Sequence[str]) -> int:
     try:
         importlib.import_module(module_path)
     except ImportError as exc:
-        sys.stderr.write(
-            "[!] 无法加载模块 {}: {}\n".format(module_path, exc))
+        sys.stderr.write("[!] 无法加载模块 {}: {}\n".format(module_path, exc))
         return 1
 
     handler = get_command(command)
     if handler is None:
         sys.stderr.write(
-            "[!] 模块 {} 未注册命令 '{}'（检查该文件的 register_module_entry）\n"
-            .format(module_path, command))
+            "[!] 模块 {} 未注册命令 '{}'（检查该文件的 register_module_entry）\n".format(
+                module_path, command
+            )
+        )
         return 1
 
     result = handler(list(argv))

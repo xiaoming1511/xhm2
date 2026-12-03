@@ -44,8 +44,18 @@ def _build_menu_def() -> List[Dict[str, Any]]:
                         "type": "python",
                         "script": SCRIPTS["beifen"],
                         "prompts": [
-                            {"type": "str", "label": "请输入 上载文件路径", "default": f"/app/update/V{today}", "required": True},
-                            {"type": "str", "label": "请输入 上载主机", "example": "jar_a, jar_b", "required": True},
+                            {
+                                "type": "str",
+                                "label": "请输入 上载文件路径",
+                                "default": f"/app/update/V{today}",
+                                "required": True,
+                            },
+                            {
+                                "type": "str",
+                                "label": "请输入 上载主机",
+                                "example": "jar_a, jar_b",
+                                "required": True,
+                            },
                         ],
                         "confirm": "确认执行备份？输入 YES 才执行",
                     },
@@ -97,4 +107,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("menu-hshsz")

@@ -67,6 +67,7 @@ def validate_file_integrity(content: str, file_name: str) -> Any:
     """
     return _get_dml_safety().validate_file_integrity(content, file_name)
 
+
 def validate_syntax(task: Dict[str, Any], content: str, timeout: int = 30) -> Any:
     """validate syntax
 
@@ -77,6 +78,7 @@ def validate_syntax(task: Dict[str, Any], content: str, timeout: int = 30) -> An
     """
     return _get_dml_safety().validate_syntax(task, content, timeout)
 
+
 def classify_risk(content: str) -> Any:
     """classify risk
 
@@ -85,6 +87,7 @@ def classify_risk(content: str) -> Any:
     """
     return _get_dml_safety().classify_risk(content)
 
+
 def contains_ddl(content: str) -> Any:
     """contains ddl
 
@@ -92,6 +95,7 @@ def contains_ddl(content: str) -> Any:
         content (Any): content 参数
     """
     return _get_dml_safety().contains_ddl(content)
+
 
 def split_statements(content: str) -> Any:
     """split statements
@@ -102,8 +106,14 @@ def split_statements(content: str) -> Any:
     return _get_dml_safety().split_statements(content)
 
 
-def execute_sql_file(task: Dict[str, Any], sql_content: str, file_name: str,
-                     timeout: int, use_transaction: bool, verbose: bool = False) -> Any:
+def execute_sql_file(
+    task: Dict[str, Any],
+    sql_content: str,
+    file_name: str,
+    timeout: int,
+    use_transaction: bool,
+    verbose: bool = False,
+) -> Any:
     """execute sql file
 
     Args:
@@ -114,11 +124,27 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str, file_name: str,
         use_transaction (Any): use_transaction 参数
         verbose (Any, optional): 默认值 False
     """
-    return _get_dml_runner().execute_sql_file(task, sql_content, file_name, timeout, use_transaction, verbose)
+    return _get_dml_runner().execute_sql_file(
+        task, sql_content, file_name, timeout, use_transaction, verbose
+    )
 
-def write_audit_log(log_path: str, batch_id: str, idx: int, total: int, file_name: str,
-                    risk_level: str, ok: bool, stmt_count: int, affected_rows: int,
-                    elapsed: float, error: str, skipped: bool, rolled_back: bool, sql_preview: str) -> Any:
+
+def write_audit_log(
+    log_path: str,
+    batch_id: str,
+    idx: int,
+    total: int,
+    file_name: str,
+    risk_level: str,
+    ok: bool,
+    stmt_count: int,
+    affected_rows: int,
+    elapsed: float,
+    error: str,
+    skipped: bool,
+    rolled_back: bool,
+    sql_preview: str,
+) -> Any:
     """write audit log
 
     Args:
@@ -137,42 +163,56 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int, file_nam
         rolled_back (Any): rolled_back 参数
         sql_preview (Any): sql_preview 参数
     """
-    return _get_dml_runner().write_audit_log(log_path, batch_id, idx, total, file_name,
-        risk_level, ok, stmt_count, affected_rows, elapsed, error, skipped, rolled_back, sql_preview)
+    return _get_dml_runner().write_audit_log(
+        log_path,
+        batch_id,
+        idx,
+        total,
+        file_name,
+        risk_level,
+        ok,
+        stmt_count,
+        affected_rows,
+        elapsed,
+        error,
+        skipped,
+        rolled_back,
+        sql_preview,
+    )
+
 
 def print_header(*args, **kwargs) -> Any:
-    """print header
-    """
+    """print header"""
     return _get_dml_ui().print_header(*args, **kwargs)
 
+
 def print_file_start(*args, **kwargs) -> Any:
-    """print file start
-    """
+    """print file start"""
     return _get_dml_ui().print_file_start(*args, **kwargs)
 
+
 def print_step(*args, **kwargs) -> Any:
-    """print step
-    """
+    """print step"""
     return _get_dml_ui().print_step(*args, **kwargs)
 
+
 def print_verbose(*args, **kwargs) -> Any:
-    """print verbose
-    """
+    """print verbose"""
     return _get_dml_ui().print_verbose(*args, **kwargs)
 
+
 def confirm_high_risk(*args, **kwargs) -> Any:
-    """confirm high risk
-    """
+    """confirm high risk"""
     return _get_dml_ui().confirm_high_risk(*args, **kwargs)
 
+
 def print_result(*args, **kwargs) -> Any:
-    """print result
-    """
+    """print result"""
     return _get_dml_ui().print_result(*args, **kwargs)
 
+
 def print_summary(*args, **kwargs) -> Any:
-    """print summary
-    """
+    """print summary"""
     return _get_dml_ui().print_summary(*args, **kwargs)
 
 
@@ -208,28 +248,23 @@ def parse_args() -> argparse.Namespace:
         add_help=False,
     )
     parser.add_argument("paths", nargs="+", help="SQL 文件或目录路径")
-    parser.add_argument("--login-path", required=True,
-                        help="mysql --login-path（必填）")
-    parser.add_argument("--database", required=True,
-                        help="目标数据库（必填）")
-    parser.add_argument("--charset", default="utf8mb4",
-                        help="连接字符集（默认 utf8mb4）")
-    parser.add_argument("--timeout", type=int, default=1800,
-                        help="单文件执行超时秒数（默认 1800）")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="仅校验不执行")
-    parser.add_argument("--verbose", action="store_true",
-                        help="显示详细输出")
-    parser.add_argument("--stop-on-error", action="store_true",
-                        help="遇错中止（默认继续）")
-    parser.add_argument("--no-transaction", action="store_true",
-                        help="禁用事务包裹（默认 DML 文件包裹事务）")
-    parser.add_argument("--allow-ddl", action="store_true",
-                        help="显式允许 DDL（CREATE/DROP/ALTER 等默认拒绝，评审 P1-11）")
-    parser.add_argument("--json", action="store_true",
-                        help="JSON 输出")
-    parser.add_argument("-h", "--help", action="help",
-                        help="显示帮助")
+    parser.add_argument("--login-path", required=True, help="mysql --login-path（必填）")
+    parser.add_argument("--database", required=True, help="目标数据库（必填）")
+    parser.add_argument("--charset", default="utf8mb4", help="连接字符集（默认 utf8mb4）")
+    parser.add_argument("--timeout", type=int, default=1800, help="单文件执行超时秒数（默认 1800）")
+    parser.add_argument("--dry-run", action="store_true", help="仅校验不执行")
+    parser.add_argument("--verbose", action="store_true", help="显示详细输出")
+    parser.add_argument("--stop-on-error", action="store_true", help="遇错中止（默认继续）")
+    parser.add_argument(
+        "--no-transaction", action="store_true", help="禁用事务包裹（默认 DML 文件包裹事务）"
+    )
+    parser.add_argument(
+        "--allow-ddl",
+        action="store_true",
+        help="显式允许 DDL（CREATE/DROP/ALTER 等默认拒绝，评审 P1-11）",
+    )
+    parser.add_argument("--json", action="store_true", help="JSON 输出")
+    parser.add_argument("-h", "--help", action="help", help="显示帮助")
     return parser.parse_args()
 
 
@@ -238,15 +273,21 @@ def parse_args() -> argparse.Namespace:
 def _init_result(idx: int, total: int, file_name: str) -> Dict[str, Any]:
     """初始化结果字典。"""
     return {
-        "idx": idx, "total": total, "file": file_name,
-        "status": "skipped", "error": "", "rolled_back": False,
-        "stmts": 0, "rows": 0, "elapsed": 0.0,
+        "idx": idx,
+        "total": total,
+        "file": file_name,
+        "status": "skipped",
+        "error": "",
+        "rolled_back": False,
+        "stmts": 0,
+        "rows": 0,
+        "elapsed": 0.0,
     }
 
 
-def _read_and_validate(file_path: str, log_path: str, batch_id: str,
-                       idx: int, total: int, file_name: str
-                       ) -> Tuple[Dict[str, Any], str]:
+def _read_and_validate(
+    file_path: str, log_path: str, batch_id: str, idx: int, total: int, file_name: str
+) -> Tuple[Dict[str, Any], str]:
     """读取 SQL 文件并校验完整性。
 
     Returns:
@@ -259,9 +300,22 @@ def _read_and_validate(file_path: str, log_path: str, batch_id: str,
         result = _init_result(idx, total, file_name)
         result["status"] = "failed"
         result["error"] = "读取失败: {}".format(exc)
-        write_audit_log(log_path, batch_id, idx, total, file_name,
-                        "UNKNOWN", False, 0, 0, 0.0, result["error"],
-                        True, False, "")
+        write_audit_log(
+            log_path,
+            batch_id,
+            idx,
+            total,
+            file_name,
+            "UNKNOWN",
+            False,
+            0,
+            0,
+            0.0,
+            result["error"],
+            True,
+            False,
+            "",
+        )
         return result, ""
 
     ok, reason = validate_file_integrity(content, file_name)
@@ -270,9 +324,22 @@ def _read_and_validate(file_path: str, log_path: str, batch_id: str,
         result = _init_result(idx, total, file_name)
         result["status"] = "failed"
         result["error"] = reason
-        write_audit_log(log_path, batch_id, idx, total, file_name,
-                        "UNKNOWN", False, 0, 0, 0.0, reason,
-                        True, False, content[:200])
+        write_audit_log(
+            log_path,
+            batch_id,
+            idx,
+            total,
+            file_name,
+            "UNKNOWN",
+            False,
+            0,
+            0,
+            0.0,
+            reason,
+            True,
+            False,
+            content[:200],
+        )
         return result, ""
 
     print_step("校验", "OK", reason)
@@ -291,9 +358,9 @@ class _ExecutionContext(NamedTuple):
     file_name: str
 
 
-def _validate_sql_syntax(content: str, risk_level: str,
-                         result: Dict[str, Any],
-                         context: _ExecutionContext) -> bool:
+def _validate_sql_syntax(
+    content: str, risk_level: str, result: Dict[str, Any], context: _ExecutionContext
+) -> bool:
     """Validate SQL syntax and audit a rejected statement."""
     syntax_ok, syntax_err = validate_syntax(context.task, content, timeout=30)
     if syntax_ok:
@@ -302,83 +369,148 @@ def _validate_sql_syntax(content: str, risk_level: str,
     print_step("语法", "失败", syntax_err)
     result["error"] = "语法错误: {}".format(syntax_err)
     write_audit_log(
-        context.log_path, context.batch_id, context.idx, context.total,
-        context.file_name, risk_level, False, 0, 0, 0.0,
-        result["error"], True, False, content[:200],
+        context.log_path,
+        context.batch_id,
+        context.idx,
+        context.total,
+        context.file_name,
+        risk_level,
+        False,
+        0,
+        0,
+        0.0,
+        result["error"],
+        True,
+        False,
+        content[:200],
     )
     return False
 
 
-def _handle_execution_skip(content: str, risk_level: str,
-                           risk_hits: List[str], result: Dict[str, Any],
-                           context: _ExecutionContext) -> bool:
+def _handle_execution_skip(
+    content: str,
+    risk_level: str,
+    risk_hits: List[str],
+    result: Dict[str, Any],
+    context: _ExecutionContext,
+) -> bool:
     """Handle dry-run and rejected high-risk operations before execution."""
     if context.args.dry_run:
         print_step("dry-run", "跳过执行", "仅校验")
         result.update(status="skipped", error="dry-run")
         write_audit_log(
-            context.log_path, context.batch_id, context.idx, context.total,
-            context.file_name, risk_level, True,
-            len(split_statements(content)), 0, 0.0, "dry-run",
-            True, False, content[:200],
+            context.log_path,
+            context.batch_id,
+            context.idx,
+            context.total,
+            context.file_name,
+            risk_level,
+            True,
+            len(split_statements(content)),
+            0,
+            0.0,
+            "dry-run",
+            True,
+            False,
+            content[:200],
         )
         return True
     if risk_level != _get_risk_high():
         return False
     preview = content.strip().split("\n")[0] if content.strip() else ""
-    if confirm_high_risk(
-            context.file_name, risk_hits, preview, context.args.json):
+    if confirm_high_risk(context.file_name, risk_hits, preview, context.args.json):
         return False
     print_step("确认", "取消", "用户拒绝执行高风险操作")
     result["error"] = "用户取消"
     write_audit_log(
-        context.log_path, context.batch_id, context.idx, context.total,
-        context.file_name, risk_level, False, 0, 0, 0.0,
-        "用户取消", True, False, content[:200],
+        context.log_path,
+        context.batch_id,
+        context.idx,
+        context.total,
+        context.file_name,
+        risk_level,
+        False,
+        0,
+        0,
+        0.0,
+        "用户取消",
+        True,
+        False,
+        content[:200],
     )
     return True
 
 
-def _run_sql_content(content: str, risk_level: str,
-                     result: Dict[str, Any],
-                     context: _ExecutionContext) -> Dict[str, Any]:
+def _run_sql_content(
+    content: str, risk_level: str, result: Dict[str, Any], context: _ExecutionContext
+) -> Dict[str, Any]:
     """Execute validated SQL and write the final audit record."""
     use_transaction = not context.args.no_transaction
-    print_step("执行", "启动",
-               "事务: {}".format("是" if use_transaction else "否"))
+    print_step("执行", "启动", "事务: {}".format("是" if use_transaction else "否"))
     start_ts = time.time()
     ok, stmt_count, affected, error, rolled_back = execute_sql_file(
-        context.task, content, context.file_name, context.args.timeout,
-        use_transaction, context.args.verbose,
+        context.task,
+        content,
+        context.file_name,
+        context.args.timeout,
+        use_transaction,
+        context.args.verbose,
     )
     elapsed = time.time() - start_ts
     result.update(
-        stmts=stmt_count, rows=affected, elapsed=elapsed,
-        rolled_back=rolled_back, status="success" if ok else "failed",
+        stmts=stmt_count,
+        rows=affected,
+        elapsed=elapsed,
+        rolled_back=rolled_back,
+        status="success" if ok else "failed",
         error=error,
     )
     print_result(
-        context.idx, context.total, context.file_name, ok, stmt_count,
-        affected, elapsed, error=error, rolled_back=rolled_back,
+        context.idx,
+        context.total,
+        context.file_name,
+        ok,
+        stmt_count,
+        affected,
+        elapsed,
+        error=error,
+        rolled_back=rolled_back,
     )
     write_audit_log(
-        context.log_path, context.batch_id, context.idx, context.total,
-        context.file_name, risk_level, ok, stmt_count, affected, elapsed,
-        error, False, rolled_back, content[:200],
+        context.log_path,
+        context.batch_id,
+        context.idx,
+        context.total,
+        context.file_name,
+        risk_level,
+        ok,
+        stmt_count,
+        affected,
+        elapsed,
+        error,
+        False,
+        rolled_back,
+        content[:200],
     )
     return result
 
 
-def _execute_sql_content(content: str, file_name: str, task: Dict[str, Any],
-                         args: argparse.Namespace, batch_id: str, log_path: str,
-                         idx: int, total: int) -> Dict[str, Any]:
+def _execute_sql_content(
+    content: str,
+    file_name: str,
+    task: Dict[str, Any],
+    args: argparse.Namespace,
+    batch_id: str,
+    log_path: str,
+    idx: int,
+    total: int,
+) -> Dict[str, Any]:
     """执行 SQL 内容（风险→语法→dry-run→确认→执行→审计）。
 
     Returns:
         结果字典
     """
-    context = _ExecutionContext(
-        task, args, batch_id, log_path, idx, total, file_name)
+    context = _ExecutionContext(task, args, batch_id, log_path, idx, total, file_name)
     result = _init_result(idx, total, file_name)
     risk_level, risk_hits = classify_risk(content)
     print_step("风险", risk_level, ", ".join(risk_hits) if risk_hits else "无")
@@ -389,22 +521,39 @@ def _execute_sql_content(content: str, file_name: str, task: Dict[str, Any],
         print_step("DDL", "拒绝", "含 DDL 语句，需显式 --allow-ddl 确认")
         result.update(status="failed", error="DDL 未授权: 需要 --allow-ddl")
         write_audit_log(
-            context.log_path, context.batch_id, context.idx, context.total,
-            context.file_name, "DDL", False, 0, 0, 0.0,
-            "DDL 未授权: 需要 --allow-ddl", True, False, content[:200],
+            context.log_path,
+            context.batch_id,
+            context.idx,
+            context.total,
+            context.file_name,
+            "DDL",
+            False,
+            0,
+            0,
+            0.0,
+            "DDL 未授权: 需要 --allow-ddl",
+            True,
+            False,
+            content[:200],
         )
         return result
 
     if not _validate_sql_syntax(content, risk_level, result, context):
         return result
-    if _handle_execution_skip(
-            content, risk_level, risk_hits, result, context):
+    if _handle_execution_skip(content, risk_level, risk_hits, result, context):
         return result
     return _run_sql_content(content, risk_level, result, context)
 
 
-def process_one_file(idx: int, total: int, file_path: str,
-                     args: argparse.Namespace, task: Dict[str, Any], batch_id: str, log_path: str) -> Dict[str, Any]:
+def process_one_file(
+    idx: int,
+    total: int,
+    file_path: str,
+    args: argparse.Namespace,
+    task: Dict[str, Any],
+    batch_id: str,
+    log_path: str,
+) -> Dict[str, Any]:
     """处理单个 SQL 文件。
 
     Returns:
@@ -414,26 +563,23 @@ def process_one_file(idx: int, total: int, file_path: str,
     print_file_start(idx, total, file_name)
 
     # 1-2. 读取文件 + 完整性校验
-    err_result, content = _read_and_validate(
-        file_path, log_path, batch_id, idx, total, file_name)
+    err_result, content = _read_and_validate(file_path, log_path, batch_id, idx, total, file_name)
     if err_result:
         return err_result
 
     # 3-7. 风险 → 语法 → dry-run → 确认 → 执行 → 审计
-    return _execute_sql_content(
-        content, file_name, task, args, batch_id, log_path, idx, total)
+    return _execute_sql_content(content, file_name, task, args, batch_id, log_path, idx, total)
 
 
-def _process_files(files: List[str], args: Any, task: Dict[str, Any],
-                   batch_id: str, log_path: str,
-                   lock_file: str) -> Tuple[List[Dict[str, Any]], float]:
+def _process_files(
+    files: List[str], args: Any, task: Dict[str, Any], batch_id: str, log_path: str, lock_file: str
+) -> Tuple[List[Dict[str, Any]], float]:
     """Process SQL files sequentially and always release the process lock."""
     results: List[Dict[str, Any]] = []
     total_start = time.time()
     try:
         for idx, file_path in enumerate(files, start=1):
-            result = process_one_file(
-                idx, len(files), file_path, args, task, batch_id, log_path)
+            result = process_one_file(idx, len(files), file_path, args, task, batch_id, log_path)
             results.append(result)
             if args.stop_on_error and result["status"] == "failed":
                 safe_print("[!] --stop-on-error 已触发，中止后续文件")
@@ -444,23 +590,34 @@ def _process_files(files: List[str], args: Any, task: Dict[str, Any],
     return results, time.time() - total_start
 
 
-def _output_summary(results: List[Dict[str, Any]], elapsed: float,
-                    log_path: str, batch_id: str, args: Any, fmt: Any) -> None:
+def _output_summary(
+    results: List[Dict[str, Any]], elapsed: float, log_path: str, batch_id: str, args: Any, fmt: Any
+) -> None:
     """Write text and optional JSON summaries for a SQL DML batch."""
     counts = {
         status: sum(1 for result in results if result["status"] == status)
         for status in ("success", "failed", "skipped")
     }
-    failed_list = [result for result in results
-                   if result["status"] == "failed"]
+    failed_list = [result for result in results if result["status"] == "failed"]
     skipped_list = [
-        {"idx": result["idx"], "total": result["total"],
-         "file": result["file"], "reason": result["error"]}
-        for result in results if result["status"] == "skipped"
+        {
+            "idx": result["idx"],
+            "total": result["total"],
+            "file": result["file"],
+            "reason": result["error"],
+        }
+        for result in results
+        if result["status"] == "skipped"
     ]
     print_summary(
-        len(results), counts["success"], counts["failed"], counts["skipped"],
-        elapsed, failed_list, skipped_list, log_path,
+        len(results),
+        counts["success"],
+        counts["failed"],
+        counts["skipped"],
+        elapsed,
+        failed_list,
+        skipped_list,
+        log_path,
     )
     # 有失败项必须非零退出：原实现无论成败都走 fmt.success() 且丢弃
     # output_result() 返回值，于是「10 个文件里 3 个执行失败」与「全部成功」
@@ -468,10 +625,16 @@ def _output_summary(results: List[Dict[str, Any]], elapsed: float,
     if counts["failed"]:
         fmt.add_error("{} 个 SQL 文件执行失败".format(counts["failed"]))
     if args.json:
-        fmt.success("SQL DML 执行完成", data={
-            "batch_id": batch_id, "total": len(results), **counts,
-            "elapsed_sec": round(elapsed, 2), "results": results,
-        })
+        fmt.success(
+            "SQL DML 执行完成",
+            data={
+                "batch_id": batch_id,
+                "total": len(results),
+                **counts,
+                "elapsed_sec": round(elapsed, 2),
+                "results": results,
+            },
+        )
         exit_code = fmt.output_result()
     else:
         exit_code = 1 if counts["failed"] else 0
@@ -519,18 +682,23 @@ def main() -> None:
     if not audit_ok:
         raise ValidationError(
             "审计日志不可用，已拒绝执行（不做无留痕的数据变更）: {}。"
-            "请检查目录权限/磁盘空间，或把 SQL 文件移到可写目录再执行。".format(audit_err))
+            "请检查目录权限/磁盘空间，或把 SQL 文件移到可写目录再执行。".format(audit_err)
+        )
 
-    print_header(len(files), args.paths[0], args.login_path,
-                 args.database, args.charset, not args.no_transaction)
+    print_header(
+        len(files),
+        args.paths[0],
+        args.login_path,
+        args.database,
+        args.charset,
+        not args.no_transaction,
+    )
     safe_print("[i] 进程锁: {}".format(lock_file))
     safe_print("[i] 审计日志: {}".format(log_path))
     safe_print("[i] 批次 ID: {}".format(batch_id))
 
-    results, total_elapsed = _process_files(
-        files, args, task, batch_id, log_path, lock_file)
-    _output_summary(
-        results, total_elapsed, log_path, batch_id, args, fmt)
+    results, total_elapsed = _process_files(files, args, task, batch_id, log_path, lock_file)
+    _output_summary(results, total_elapsed, log_path, batch_id, args, fmt)
 
 
 if __name__ == "__main__":

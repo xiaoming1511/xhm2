@@ -69,13 +69,23 @@ def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
                 continue
             checked_ips.add(ip)
             layered = utils.build_layered_service_config("nginx", group, host_name)
-            host_tasks.append((group, host_name, ip, layered["process_name"],
-                               layered["ports"], layered.get("process_match", "cmdline")))
+            host_tasks.append(
+                (
+                    group,
+                    host_name,
+                    ip,
+                    layered["process_name"],
+                    layered["ports"],
+                    layered.get("process_match", "cmdline"),
+                )
+            )
 
     return host_tasks
 
 
-def _check_host(task: Tuple[str, str, str, str, List[int], str]) -> Tuple[str, str, str, str, List[str], bool, List[Tuple[int, bool]]]:
+def _check_host(
+    task: Tuple[str, str, str, str, List[int], str],
+) -> Tuple[str, str, str, str, List[str], bool, List[Tuple[int, bool]]]:
     """检查单台主机（端口结果为 (端口, 是否监听) 的结构化列表）
 
     评审（性能）：原实现每台主机 1 次 ``pgrep`` + 每端口最多 2 次 SSH
@@ -106,11 +116,11 @@ def _check_host(task: Tuple[str, str, str, str, List[int], str]) -> Tuple[str, s
     # 先用一条轻量命令确认主机可达；连不上时抛出异常交给 main 记为 error，
     # 避免「SSH 连不上」与「nginx 真没起」同码掩盖网络/凭据故障。
     from common.ssh_utils import run_remote_command
+
     ssh_ok, _ssh_out = run_remote_command(ip, "true", default_user, timeout=30)
     if not ssh_ok:
         raise RuntimeError("SSH 连接失败，主机不可达: {}".format(ip))
-    proc_ok, pids = utils.check_remote_process(
-        ip, process_name, default_user, match=process_match)
+    proc_ok, pids = utils.check_remote_process(ip, process_name, default_user, match=process_match)
     port_results: List[Tuple[int, bool]] = []
     for p in ports:
         port_results.append((p, utils.check_remote_port(ip, p, default_user)))
@@ -130,9 +140,15 @@ def _host_status(proc_ok: bool, port_results: List[Tuple[int, bool]]) -> str:
     return STATUS_ACTIVE
 
 
-def _build_host_info(group: str, host_name: str, ip: str, process_name: str,
-                     pids: List[str], proc_ok: bool,
-                     port_results: List[Tuple[int, bool]]) -> Dict[str, Any]:
+def _build_host_info(
+    group: str,
+    host_name: str,
+    ip: str,
+    process_name: str,
+    pids: List[str],
+    proc_ok: bool,
+    port_results: List[Tuple[int, bool]],
+) -> Dict[str, Any]:
     """组装单台主机的结构化结果（文本与 JSON 共用同一份数据）。"""
     return {
         "group": group,
@@ -142,24 +158,29 @@ def _build_host_info(group: str, host_name: str, ip: str, process_name: str,
         "process_name": process_name,
         "pids": pids,
         # 端口写成结构化对象，避免下游为了判断监听状态去解析 "1082(未监听)" 这类文案
-        "ports": [{"port": port, "listening": listening}
-                  for port, listening in port_results],
+        "ports": [{"port": port, "listening": listening} for port, listening in port_results],
     }
 
 
 def _print_host_result(info: Dict[str, Any], emit: Callable[[str], None]) -> None:
     """按文本格式输出单台主机结果（JSON 模式下 emit 为空实现，不打印）。"""
-    emit(" -> 主机: {:<15} IP: {:<15} 状态: {}".format(
-        info["host"], info["ip"],
-        _STATUS_TEXT.get(info["status"], info["status"])))
+    emit(
+        " -> 主机: {:<15} IP: {:<15} 状态: {}".format(
+            info["host"], info["ip"], _STATUS_TEXT.get(info["status"], info["status"])
+        )
+    )
     if info["status"] == STATUS_OFFLINE:
         emit("    提示: 进程未运行")
         return
     emit("    进程名: {}".format(info["process_name"]))
     emit("    PIDs:   {}".format(", ".join(info["pids"])))
-    port_text = ", ".join(
-        "{}({})".format(item["port"], "监听" if item["listening"] else "未监听")
-        for item in info["ports"]) or "未配置端口检测"
+    port_text = (
+        ", ".join(
+            "{}({})".format(item["port"], "监听" if item["listening"] else "未监听")
+            for item in info["ports"]
+        )
+        or "未配置端口检测"
+    )
     emit("    端口:   {}".format(port_text))
 
 
@@ -171,7 +192,9 @@ def main() -> None:
     from common.output import create_formatter
 
     parser = argparse.ArgumentParser(description="Nginx 运行状态检测")
-    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
     args = parser.parse_args()
     fmt = create_formatter(json_mode=args.json_mode, command="nginx")
 
@@ -200,13 +223,15 @@ def main() -> None:
                 # OCR 批次二十七：异常主机也要写进 hosts（带 error 字段），
                 # 否则 JSON 的 hosts 数量小于待检查主机数，下游按 hosts 统计
                 # 会静默漏报。
-                hosts.append({
-                    "group": futures[future][0],
-                    "host": futures[future][1],
-                    "ip": futures[future][2],
-                    "status": "error",
-                    "error": str(e),
-                })
+                hosts.append(
+                    {
+                        "group": futures[future][0],
+                        "host": futures[future][1],
+                        "ip": futures[future][2],
+                        "status": "error",
+                        "error": str(e),
+                    }
+                )
                 continue
             _print_host_result(info, emit)
             hosts.append(info)
@@ -216,13 +241,19 @@ def main() -> None:
                 abnormal.append(info)
 
     if abnormal:
-        fmt.warning("{} 台 nginx 进程在运行但端口未监听: {}".format(
-            len(abnormal), ", ".join(item["host"] for item in abnormal)))
-    fmt.success("Nginx 检测完成", data={
-        "active_hosts": active,
-        "abnormal_hosts": abnormal,
-        "hosts": hosts,
-    })
+        fmt.warning(
+            "{} 台 nginx 进程在运行但端口未监听: {}".format(
+                len(abnormal), ", ".join(item["host"] for item in abnormal)
+            )
+        )
+    fmt.success(
+        "Nginx 检测完成",
+        data={
+            "active_hosts": active,
+            "abnormal_hosts": abnormal,
+            "hosts": hosts,
+        },
+    )
     # 主机检查异常（fmt.error）时必须非零退出，否则「一台都没查到」与「全部正常」同码
     sys.exit(fmt.output_result())
 
@@ -237,4 +268,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("check-nginx")

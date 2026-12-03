@@ -73,6 +73,7 @@ def _current_user() -> str:
     """
     try:
         import pwd  # POSIX only
+
         return pwd.getpwuid(os.getuid()).pw_name
     except Exception:
         pass
@@ -82,8 +83,9 @@ def _current_user() -> str:
         return os.environ.get("USERNAME") or "unknown"
 
 
-def log_audit(action: str, target: str, command: str,
-              ok: bool, detail: Optional[str] = None) -> None:
+def log_audit(
+    action: str, target: str, command: str, ok: bool, detail: Optional[str] = None
+) -> None:
     """写入一条操作审计记录（JSONL 追加，0o600）。
 
     Args:
@@ -125,8 +127,9 @@ def log_audit(action: str, target: str, command: str,
         safe_print("[!] 审计写入失败（不影响主流程）: {}".format(exc))
 
 
-def query_audit(limit: int = 100, action: Optional[str] = None,
-                dt: Optional[datetime.datetime] = None) -> List[Dict[str, Any]]:
+def query_audit(
+    limit: int = 100, action: Optional[str] = None, dt: Optional[datetime.datetime] = None
+) -> List[Dict[str, Any]]:
     """查询今日（或指定日期）审计记录，返回最近 limit 条。
 
     Args:

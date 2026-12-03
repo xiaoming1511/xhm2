@@ -51,8 +51,7 @@ def _save_state(config_path, state):
     directory = os.path.dirname(state_path) or "."
     tmp_path = None
     try:
-        fd, tmp_path = tempfile.mkstemp(
-            prefix=".runtime_", suffix=".tmp", dir=directory)
+        fd, tmp_path = tempfile.mkstemp(prefix=".runtime_", suffix=".tmp", dir=directory)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
         with contextlib.suppress(OSError):

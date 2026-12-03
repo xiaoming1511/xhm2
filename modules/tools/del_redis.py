@@ -78,8 +78,7 @@ def _assert_local_modules() -> None:
                 "导入到了别的项目副本：{0}\n"
                 "  当前脚本属于 {1}\n"
                 "  通常是 PYTHONPATH 里残留旧部署（如 /projects/xhm）抢在前面。\n"
-                "  处理：unset PYTHONPATH 后重跑，或 export PYTHONPATH={1}".format(
-                    path, _REPO_ROOT)
+                "  处理：unset PYTHONPATH 后重跑，或 export PYTHONPATH={1}".format(path, _REPO_ROOT)
             )
 
 
@@ -110,6 +109,7 @@ def __getattr__(name: str) -> Any:
         RELOAD_MAX_RETRIES,
         RELOAD_WAIT_SEC,
     )
+
     _exports = {
         "_DECRYPT_TOOL": DECRYPT_TOOL,
         "_REDIS_KEY_PREFIX": KEY_PREFIX,
@@ -152,13 +152,13 @@ def _parse_probe(output: str) -> Tuple[str, str, Optional[int]]:
     body = []
     for line in str(output).splitlines():
         if line.startswith(_IDENTITY_TAG):
-            parts = line[len(_IDENTITY_TAG):].split()
+            parts = line[len(_IDENTITY_TAG) :].split()
             host = parts[0] if parts else "?"
             user = parts[1] if len(parts) > 1 else "?"
             identity = "HOST={0} USER={1}".format(host, user)
             continue
         if line.startswith(_RC_TAG):
-            raw = line[len(_RC_TAG):].strip()
+            raw = line[len(_RC_TAG) :].strip()
             rc = int(raw) if raw.isdigit() else None
             continue
         body.append(line)
@@ -237,6 +237,7 @@ def get_password(ip_num: str = "") -> str:
         )
 
     from modules.tools.config import DECRYPT_TOOL as _DECRYPT_TOOL
+
     # 工具调用协议（argv/stdin、超时、空输出拦截）与 ClickHouse 口令共用
     # common/secret_tool.py，两个模块不再各写一份。
     tool_error = check_decrypt_tool(_DECRYPT_TOOL)
@@ -244,8 +245,9 @@ def get_password(ip_num: str = "") -> str:
         raise XhmError("解密工具不存在", detail=str(_DECRYPT_TOOL))
     if tool_error is not None:
         raise XhmError("解密工具不可用或不可执行", detail=str(_DECRYPT_TOOL))
-    outcome = invoke_decrypt_tool(cipher, _DECRYPT_TOOL, run_command,
-                                 timeout=DEFAULT_SECRET_TOOL_TIMEOUT)
+    outcome = invoke_decrypt_tool(
+        cipher, _DECRYPT_TOOL, run_command, timeout=DEFAULT_SECRET_TOOL_TIMEOUT
+    )
     if outcome.stage == STAGE_RUN_FAILED:
         raise XhmError("解密工具执行失败", detail=outcome.detail)
     if outcome.stage == STAGE_EMPTY:
@@ -309,8 +311,10 @@ def _resolve_host(hostname: str) -> str:
         resolved = (raw.get("hosts_addr_map", {}) or {}).get(host)
         if resolved:
             return str(resolved)
-        safe_print("[!] 主机名 {0} 未在 Ansible 清单中解析到 IP（清单缺失或别名不存在），"
-                   "将原样交给 ssh，可能报 Could not resolve hostname".format(host))
+        safe_print(
+            "[!] 主机名 {0} 未在 Ansible 清单中解析到 IP（清单缺失或别名不存在），"
+            "将原样交给 ssh，可能报 Could not resolve hostname".format(host)
+        )
     except Exception as exc:
         safe_print("[!] 主机名 {0} 解析失败: {1}".format(host, exc))
     return host
@@ -338,9 +342,14 @@ def _heredoc_wrap(payload: str) -> str:
     return "sh -s <<'__XHM_EOF__'\n{0}\n__XHM_EOF__".format(body)
 
 
-def _remote_exec(host: str, command: str, *, timeout: int = 60,
-                 stdin_data: Optional[str] = None,
-                 user: Optional[str] = None) -> Tuple[bool, str]:
+def _remote_exec(
+    host: str,
+    command: str,
+    *,
+    timeout: int = 60,
+    stdin_data: Optional[str] = None,
+    user: Optional[str] = None,
+) -> Tuple[bool, str]:
     """远程执行适配层：兼容不支持 ``stdin_data`` 的旧版 run_remote_command。
 
     生产上出现过 ``common/ssh_utils.py`` 与 ``del_redis.py`` 版本不一致：
@@ -366,13 +375,13 @@ def _remote_exec(host: str, command: str, *, timeout: int = 60,
 
     try:
         params = inspect.signature(run_remote_command).parameters
-        accepts_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD
-                             for p in params.values())
+        accepts_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
         def _supports(name: str) -> bool:
             """判断目标函数是否接受某个关键字参数。"""
             return accepts_kwargs or name in params
     except (TypeError, ValueError):  # 被装饰器包裹时取不到签名
+
         def _supports(name: str) -> bool:
             """签名不可用时按新版假设。"""
             return True
@@ -409,8 +418,7 @@ def _remote_exec(host: str, command: str, *, timeout: int = 60,
 # ==================== 命令构造 ====================
 
 
-def _build_feed_line(cli: str, extra_args: List[str], args: List[str],
-                     password: str = "") -> str:
+def _build_feed_line(cli: str, extra_args: List[str], args: List[str], password: str = "") -> str:
     """构造「把命令喂给 rediscli stdin」的 shell 片段。
 
     ``rediscli`` 是纯交互式入口：不带命令时打印提示符
@@ -435,7 +443,8 @@ def _build_feed_line(cli: str, extra_args: List[str], args: List[str],
     invocation = " ".join([cli] + [str(x) for x in extra_args])
     env_prefix = "REDISCLI_AUTH={0} ".format(shell_quote(password)) if password else ""
     return "printf '%s\\n' {0} | {1}bash -lc {2}".format(
-        shell_quote(" ".join(args)), env_prefix, shell_quote(invocation))
+        shell_quote(" ".join(args)), env_prefix, shell_quote(invocation)
+    )
 
 
 def _masked_cmd(cmd: str, password: str) -> str:
@@ -497,9 +506,15 @@ def _reply_text(body: str) -> str:
     return lines[-1] if lines else ""
 
 
-def _remote_redis(host: str, cli: str, extra_args: List[str], args: List[str],
-                  password: str = "", show_identity: bool = False,
-                  timeout: int = 45) -> Tuple[bool, str]:
+def _remote_redis(
+    host: str,
+    cli: str,
+    extra_args: List[str],
+    args: List[str],
+    password: str = "",
+    show_identity: bool = False,
+    timeout: int = 45,
+) -> Tuple[bool, str]:
     """在节点上执行一条 redis 命令（写进 rediscli 的 stdin）。
 
     Args:
@@ -523,16 +538,27 @@ def _remote_redis(host: str, cli: str, extra_args: List[str], args: List[str],
         lines.append(_IDENTITY_ECHO)
     lines.append(feed)
     lines.append(_RC_ECHO)
-    return _remote_exec(host_ip, "sh -s", user=DEFAULT_REMOTE_USER, timeout=timeout,
-                        stdin_data="\n".join(lines) + "\n")
+    return _remote_exec(
+        host_ip,
+        "sh -s",
+        user=DEFAULT_REMOTE_USER,
+        timeout=timeout,
+        stdin_data="\n".join(lines) + "\n",
+    )
 
 
 # ==================== 单节点处理 ====================
 
 
-def _process_single_node(ip_num: str, idx: int, total: int, cache_key: str,
-                         cli: str, extra_args: List[str],
-                         password: str = "") -> bool:
+def _process_single_node(
+    ip_num: str,
+    idx: int,
+    total: int,
+    cache_key: str,
+    cli: str,
+    extra_args: List[str],
+    password: str = "",
+) -> bool:
     """处理单个 Redis 节点：PING 自检 → GET 预读 → DEL → 等待重载。
 
     Args:
@@ -563,16 +589,22 @@ def _process_single_node(ip_num: str, idx: int, total: int, cache_key: str,
 
     full_key = "{prefix}{key}".format(prefix=KEY_PREFIX, key=cache_key)
     safe_print("[i] 节点 {0} 目标地址: {1}".format(ip_num, node_ip))
-    safe_print("[i] 节点 {0} 执行方式: {1}".format(
-        ip_num,
-        _masked_cmd("printf '{0}\\n' | {1}{2}".format(
-            "GET/DEL " + full_key,
-            "REDISCLI_AUTH=**** " if password else "",
-            cli), password)))
+    safe_print(
+        "[i] 节点 {0} 执行方式: {1}".format(
+            ip_num,
+            _masked_cmd(
+                "printf '{0}\\n' | {1}{2}".format(
+                    "GET/DEL " + full_key, "REDISCLI_AUTH=**** " if password else "", cli
+                ),
+                password,
+            ),
+        )
+    )
 
     # 1) 连通性自检：PING 不通就不要往下走，避免把「连错实例」当成「键不存在」
-    ok_ping, ping_out = _remote_redis(node_host, cli, extra_args, ["PING"], password,
-                                      show_identity=True, timeout=30)
+    ok_ping, ping_out = _remote_redis(
+        node_host, cli, extra_args, ["PING"], password, show_identity=True, timeout=30
+    )
     identity, ping_body, ping_rc = _parse_probe(ping_out)
     if identity:
         safe_print("[i] 节点 {0} 执行落点: {1}".format(ip_num, identity))
@@ -580,11 +612,16 @@ def _process_single_node(ip_num: str, idx: int, total: int, cache_key: str,
     if ping_rc is not None:
         ok_ping = ping_rc == 0
     if not ok_ping or ping_text.upper() != "PONG":
-        safe_print("[!] 节点 {0}({1}) PING 失败，中止该节点: {2}".format(
-            ip_num, node_ip, ping_text[:200] or "无输出"))
+        safe_print(
+            "[!] 节点 {0}({1}) PING 失败，中止该节点: {2}".format(
+                ip_num, node_ip, ping_text[:200] or "无输出"
+            )
+        )
         if "NOAUTH" in ping_text.upper():
-            safe_print("    该实例要求认证：加 --with-auth 并导出 XHM_REDIS_PASSWORD"
-                       "（或 XHM_REDIS_ENC_PASS）后重跑。")
+            safe_print(
+                "    该实例要求认证：加 --with-auth 并导出 XHM_REDIS_PASSWORD"
+                "（或 XHM_REDIS_ENC_PASS）后重跑。"
+            )
         return False
 
     # 2) 预读：读不成功就不允许删（否则真实根因会被 DEL 结果掩盖）
@@ -595,8 +632,11 @@ def _process_single_node(ip_num: str, idx: int, total: int, cache_key: str,
         ok_get = get_rc == 0
     get_text = _reply_text(get_body)
     if not ok_get:
-        safe_print("[!] 节点 {0}({1}) 预读缓存值失败，中止删除: {2}".format(
-            ip_num, node_ip, get_text[:200] or "无输出"))
+        safe_print(
+            "[!] 节点 {0}({1}) 预读缓存值失败，中止删除: {2}".format(
+                ip_num, node_ip, get_text[:200] or "无输出"
+            )
+        )
         return False
     safe_print("[GET] {0}".format(get_text or "(无输出)"))
 
@@ -613,16 +653,20 @@ def _process_single_node(ip_num: str, idx: int, total: int, cache_key: str,
     deleted = _parse_del_count(del_text)
     safe_print("[DEL] {0}".format(del_text or "(无输出)"))
     if deleted == 0:
-        safe_print("[!] DEL 返回 0：键此前不存在。可能是键名/环境不对，或值本就没缓存；"
-                   "继续等待重载（应用首次读取时会写入）。")
+        safe_print(
+            "[!] DEL 返回 0：键此前不存在。可能是键名/环境不对，或值本就没缓存；"
+            "继续等待重载（应用首次读取时会写入）。"
+        )
 
     # 4) 轮询等待应用重新加载
-    safe_print("--- 等待缓存从数据库重新加载（每{0}秒重试，最多{1}次） ---".format(
-        RELOAD_WAIT_SEC, RELOAD_MAX_RETRIES))
+    safe_print(
+        "--- 等待缓存从数据库重新加载（每{0}秒重试，最多{1}次） ---".format(
+            RELOAD_WAIT_SEC, RELOAD_MAX_RETRIES
+        )
+    )
     for retry in range(1, RELOAD_MAX_RETRIES + 1):
         time.sleep(RELOAD_WAIT_SEC)
-        ok_poll, poll_out = _remote_redis(node_host, cli, extra_args,
-                                          ["GET", full_key], password)
+        ok_poll, poll_out = _remote_redis(node_host, cli, extra_args, ["GET", full_key], password)
         _, poll_body, poll_rc = _parse_probe(poll_out)
         if poll_rc is not None:
             ok_poll = poll_rc == 0
@@ -672,6 +716,7 @@ def _parse_args(argv: List[str]) -> Tuple[str, List[str]]:
             "    all - 所有节点（兼容别名）"
         )
     from modules.tools.config import DEFAULT_IP_NUM
+
     selector = args[1] if len(args) > 1 else DEFAULT_IP_NUM
     return args[0], _resolve_node_selector(selector)
 
@@ -689,11 +734,13 @@ def _resolve_node_selector(selector: str) -> List[str]:
         ValidationError: 选择器非法
     """
     from modules.tools.config import IP_MAP
+
     if str(selector).lower() in ("all", "3"):
         return sorted(IP_MAP.keys())
     if selector not in IP_MAP:
         raise ValidationError(
-            "Invalid ip_num: {0}. Must be one of 1, 2, 3, or 'all'".format(selector))
+            "Invalid ip_num: {0}. Must be one of 1, 2, 3, or 'all'".format(selector)
+        )
     return [selector]
 
 
@@ -759,6 +806,7 @@ def _debug_targets(argv: List[str]) -> List[Tuple[str, str]]:
     if explicit:
         return [(h, h) for h in explicit]
     from modules.tools.config import IP_MAP
+
     return [(n, IP_MAP[n]) for n in sorted(IP_MAP.keys())]
 
 
@@ -794,8 +842,10 @@ def _dbg_local(cli: str, extra_args: List[str], want_auth: bool) -> None:
     ok, out, _ = run_command(["hostname", "-I"], timeout=10)
     if ok and str(out).strip():
         _dbg("INFO", "本机地址: {0}".format(" ".join(str(out).split())))
-    _dbg("INFO", "本机执行用户: {0}".format(
-        os.environ.get("USER") or os.environ.get("USERNAME") or "?"))
+    _dbg(
+        "INFO",
+        "本机执行用户: {0}".format(os.environ.get("USER") or os.environ.get("USERNAME") or "?"),
+    )
 
     path = os.path.abspath(__file__)
     try:
@@ -810,15 +860,20 @@ def _dbg_local(cli: str, extra_args: List[str], want_auth: bool) -> None:
         _dbg("INFO", "md5: {0}".format(str(out).split()[0].lstrip("\\")))
 
     _dbg("OK", "远端命令: {0} {1}".format(cli, " ".join(extra_args)).strip())
-    _dbg("INFO", "认证方式: {0}".format(
-        "注入 REDISCLI_AUTH（--with-auth）" if want_auth
-        else "沿用节点本机 rediscli 配置（不注入口令）"))
+    _dbg(
+        "INFO",
+        "认证方式: {0}".format(
+            "注入 REDISCLI_AUTH（--with-auth）"
+            if want_auth
+            else "沿用节点本机 rediscli 配置（不注入口令）"
+        ),
+    )
 
     # 混装自查：这两个模块若来自别的目录，后面所有行为都不可信
     import common.config as _common_config
     import modules.tools.config as _tools_config
-    for label, mod in (("common.config", _common_config),
-                       ("modules.tools.config", _tools_config)):
+
+    for label, mod in (("common.config", _common_config), ("modules.tools.config", _tools_config)):
         path = os.path.abspath(getattr(mod, "__file__", "") or "")
         local = path.startswith(_REPO_ROOT + os.sep)
         _dbg("OK" if local else "FAIL", "{0} → {1}".format(label, path))
@@ -827,18 +882,25 @@ def _dbg_local(cli: str, extra_args: List[str], want_auth: bool) -> None:
 def _dbg_env(want_auth: bool) -> None:
     """1/4：口令变量现状（默认不参与，仅提示）。"""
     _dbg_section("1/4 口令变量")
-    names = ("XHM_REDIS_PASSWORD", "XHM_REDIS_ENC_PASS",
-             "XHM_REDIS_PASSWORD_1", "XHM_REDIS_PASSWORD_2",
-             "XHM_REDIS_ENC_PASS_1", "XHM_REDIS_ENC_PASS_2")
+    names = (
+        "XHM_REDIS_PASSWORD",
+        "XHM_REDIS_ENC_PASS",
+        "XHM_REDIS_PASSWORD_1",
+        "XHM_REDIS_PASSWORD_2",
+        "XHM_REDIS_ENC_PASS_1",
+        "XHM_REDIS_ENC_PASS_2",
+    )
     found = [n for n in names if os.environ.get(n, "")]
     if not found:
         _dbg("OK", "未设置任何口令变量（默认路径不需要口令，符合预期）")
     else:
-        _dbg("WARN" if not want_auth else "INFO",
-             "检测到口令变量 {0} —— {1}".format(
-                 "/".join(found),
-                 "将用于注入 REDISCLI_AUTH" if want_auth
-                 else "本次不会使用（未加 --with-auth）"))
+        _dbg(
+            "WARN" if not want_auth else "INFO",
+            "检测到口令变量 {0} —— {1}".format(
+                "/".join(found),
+                "将用于注入 REDISCLI_AUTH" if want_auth else "本次不会使用（未加 --with-auth）",
+            ),
+        )
 
 
 def _dbg_cli_script(host: str, cli_path: str) -> None:
@@ -853,15 +915,17 @@ def _dbg_cli_script(host: str, cli_path: str) -> None:
         host: 节点地址
         cli_path: ``command -v`` 解析出的实际路径
     """
-    probe = "\n".join([
-        "exec 2>&1",
-        'if head -c 2 {0} 2>/dev/null | grep -q "#!"; then'.format(shell_quote(cli_path)),
-        '  echo "__XHM_SCRIPT__"; head -20 {0}'.format(shell_quote(cli_path)),
-        'else echo "__XHM_BINARY__"; fi',
-    ])
-    ok, out = _remote_exec(_resolve_host(host), "sh -s",
-                           user=DEFAULT_REMOTE_USER, timeout=20,
-                           stdin_data=probe + "\n")
+    probe = "\n".join(
+        [
+            "exec 2>&1",
+            'if head -c 2 {0} 2>/dev/null | grep -q "#!"; then'.format(shell_quote(cli_path)),
+            '  echo "__XHM_SCRIPT__"; head -20 {0}'.format(shell_quote(cli_path)),
+            'else echo "__XHM_BINARY__"; fi',
+        ]
+    )
+    ok, out = _remote_exec(
+        _resolve_host(host), "sh -s", user=DEFAULT_REMOTE_USER, timeout=20, stdin_data=probe + "\n"
+    )
     text = str(out)
     if "__XHM_BINARY__" in text or not ok:
         _dbg("INFO", "{0} 不是 shell 脚本（二进制或不可读），跳过内容查看".format(cli_path))
@@ -892,38 +956,43 @@ def _mask_secrets(text: str) -> str:
     out = re.sub(r"(\s-a\s+)" + quoted, r"\1****", out)
     out = re.sub(r"(--requirepass[=\s]+)" + quoted, r"\1****", out)
     out = re.sub(
-        r"(\b[A-Za-z_]*(?:PASSWORD|PASSWD|PASS|SECRET|AUTH)[A-Za-z_]*=)" + quoted,
-        r"\1****", out)
+        r"(\b[A-Za-z_]*(?:PASSWORD|PASSWD|PASS|SECRET|AUTH)[A-Za-z_]*=)" + quoted, r"\1****", out
+    )
     return out
 
 
-def _dbg_node_probe(host: str, cli: str, extra_args: List[str], password: str,
-                    cache_key: str) -> str:
+def _dbg_node_probe(
+    host: str, cli: str, extra_args: List[str], password: str, cache_key: str
+) -> str:
     """2/4 + 3/4：单节点的落点、cli 解析、PING、键值。"""
     from modules.tools.config import KEY_PREFIX
 
     host_ip = _resolve_host(host)
-    safe_print("\n--- 节点 {0}{1} ---".format(
-        host, "" if host_ip == host else " -> " + host_ip))
+    safe_print("\n--- 节点 {0}{1} ---".format(host, "" if host_ip == host else " -> " + host_ip))
 
-    ok, out = _remote_exec(host_ip, "hostname; id -un; hostname -I",
-                           user=DEFAULT_REMOTE_USER, timeout=20)
+    ok, out = _remote_exec(
+        host_ip, "hostname; id -un; hostname -I", user=DEFAULT_REMOTE_USER, timeout=20
+    )
     if not ok:
-        _dbg("FAIL", "SSH 不通（命令未发出，仍停在控制机）: {0}".format(
-            str(out).strip()[:200]))
+        _dbg("FAIL", "SSH 不通（命令未发出，仍停在控制机）: {0}".format(str(out).strip()[:200]))
         return "SSH"
     parts = [p.strip() for p in str(out).splitlines() if p.strip()]
-    _dbg("OK", "SSH 已登录远端 → 主机={0} 用户={1} 地址={2}".format(
-        parts[0] if parts else "?",
-        parts[1] if len(parts) > 1 else "?",
-        " ".join(parts[2:]) if len(parts) > 2 else "?"))
+    _dbg(
+        "OK",
+        "SSH 已登录远端 → 主机={0} 用户={1} 地址={2}".format(
+            parts[0] if parts else "?",
+            parts[1] if len(parts) > 1 else "?",
+            " ".join(parts[2:]) if len(parts) > 2 else "?",
+        ),
+    )
 
     # cli 是否真能执行：走登录 shell 的 PATH（能顺带看出是二进制还是 wrapper）
     ok_cli, cli_out = _remote_exec(
         host_ip,
-        "bash -lc {0} || echo __XHM_NOCLI__".format(
-            shell_quote("command -v {0}".format(cli))),
-        user=DEFAULT_REMOTE_USER, timeout=20)
+        "bash -lc {0} || echo __XHM_NOCLI__".format(shell_quote("command -v {0}".format(cli))),
+        user=DEFAULT_REMOTE_USER,
+        timeout=20,
+    )
     cli_line = str(cli_out).strip().splitlines()
     cli_found = cli_line[0].strip() if cli_line else ""
     if not ok_cli or "__XHM_NOCLI__" in cli_found or not cli_found:
@@ -932,8 +1001,9 @@ def _dbg_node_probe(host: str, cli: str, extra_args: List[str], password: str,
     _dbg("OK", "{0} 实际路径: {1}".format(cli, cli_found[:160]))
     _dbg_cli_script(host_ip, cli_found)
 
-    ok_ping, ping_out = _remote_redis(host, cli, extra_args, ["PING"], password,
-                                      show_identity=True, timeout=30)
+    ok_ping, ping_out = _remote_redis(
+        host, cli, extra_args, ["PING"], password, show_identity=True, timeout=30
+    )
     identity, body, rc = _parse_probe(ping_out)
     if identity:
         _dbg("OK", "命令执行落点（远端）: {0}".format(identity))
@@ -944,8 +1014,9 @@ def _dbg_node_probe(host: str, cli: str, extra_args: List[str], password: str,
         _dbg("OK", "PING=PONG，{0} 可用".format(cli))
     elif "NOAUTH" in ping_text.upper():
         _dbg("FAIL", "PING 被要求认证: {0}".format(ping_text[:160]))
-        _dbg("INFO", "该实例需要口令 → 加 --with-auth 并导出 XHM_REDIS_PASSWORD / "
-                     "XHM_REDIS_ENC_PASS")
+        _dbg(
+            "INFO", "该实例需要口令 → 加 --with-auth 并导出 XHM_REDIS_PASSWORD / XHM_REDIS_ENC_PASS"
+        )
         return "AUTH"
     else:
         _dbg("FAIL", "PING 失败（rc={0}，无 __XHM_RC__ 标记说明脚本没跑完）".format(rc))
@@ -959,17 +1030,22 @@ def _dbg_node_probe(host: str, cli: str, extra_args: List[str], password: str,
     full_key = "{prefix}{key}".format(prefix=KEY_PREFIX, key=cache_key)
     ok_get, get_out = _remote_redis(host, cli, extra_args, ["GET", full_key], password)
     _, get_body, _ = _parse_probe(get_out)
-    _dbg("OK" if ok_get else "WARN", "GET {0} → {1}".format(
-        full_key, _reply_text(get_body)[:160] or "(无输出)"))
+    _dbg(
+        "OK" if ok_get else "WARN",
+        "GET {0} → {1}".format(full_key, _reply_text(get_body)[:160] or "(无输出)"),
+    )
 
-    ok_slot, slot_out = _remote_redis(host, cli, extra_args,
-                                      ["CLUSTER", "KEYSLOT", full_key], password)
+    ok_slot, slot_out = _remote_redis(
+        host, cli, extra_args, ["CLUSTER", "KEYSLOT", full_key], password
+    )
     _, slot_body, _ = _parse_probe(slot_out)
     if ok_slot:
         _dbg("INFO", "CLUSTER KEYSLOT → {0}".format(_reply_text(slot_body)[:60]))
     else:
-        _dbg("INFO", "CLUSTER KEYSLOT 不可用（非集群模式可忽略）: {0}".format(
-            _reply_text(slot_body)[:100]))
+        _dbg(
+            "INFO",
+            "CLUSTER KEYSLOT 不可用（非集群模式可忽略）: {0}".format(_reply_text(slot_body)[:100]),
+        )
     return "OK"
 
 
@@ -985,8 +1061,7 @@ def run_debug(argv: List[str]) -> None:
     cli, extra_args = _get_redis_config()
     targets = _debug_targets(argv)
     safe_print("[i] 调试模式：只读探测（PING / GET / CLUSTER KEYSLOT），不会删除任何键")
-    safe_print("[i] 待探测节点: {0}".format(
-        ", ".join("{0}({1})".format(n, h) for n, h in targets)))
+    safe_print("[i] 待探测节点: {0}".format(", ".join("{0}({1})".format(n, h) for n, h in targets)))
 
     _dbg_local(cli, extra_args, want_auth)
     _dbg_env(want_auth)
@@ -1041,12 +1116,21 @@ def main() -> None:
 
     safe_print("[i] 远端命令: {0} {1}".format(cli, " ".join(extra_args)).strip())
     safe_print("[i] 缓存键: {0}{1}".format(KEY_PREFIX, cache_key))
-    safe_print("[i] 目标节点: {0}".format(
-        ", ".join("{0}({1} -> {2})".format(n, IP_MAP[n], _resolve_host(IP_MAP[n]))
-                  for n in ip_num_list)))
-    safe_print("[i] 认证方式: {0}".format(
-        "注入 REDISCLI_AUTH（--with-auth）" if want_auth
-        else "沿用节点本机 rediscli 配置（不注入口令）"))
+    safe_print(
+        "[i] 目标节点: {0}".format(
+            ", ".join(
+                "{0}({1} -> {2})".format(n, IP_MAP[n], _resolve_host(IP_MAP[n]))
+                for n in ip_num_list
+            )
+        )
+    )
+    safe_print(
+        "[i] 认证方式: {0}".format(
+            "注入 REDISCLI_AUTH（--with-auth）"
+            if want_auth
+            else "沿用节点本机 rediscli 配置（不注入口令）"
+        )
+    )
 
     _confirm_del(cache_key, ip_num_list, assume_yes)
 
@@ -1055,8 +1139,9 @@ def main() -> None:
         password = ""
         if want_auth:
             password = get_password(ip_num)
-        results.append(_process_single_node(
-            ip_num, i, len(ip_num_list), cache_key, cli, extra_args, password))
+        results.append(
+            _process_single_node(ip_num, i, len(ip_num_list), cache_key, cli, extra_args, password)
+        )
 
     if any(not r for r in results):
         safe_print("[!] 操作完成，但部分节点存在错误。")

@@ -7,6 +7,7 @@ sql_dml 是唯一会**删改生产数据**的入口，它的两道闸门都在�
 2. 含 DDL 的语句没有 --allow-ddl 一律不执行。
 此前这两个模块的测试覆盖为 0。
 """
+
 import argparse
 import os
 import sys
@@ -44,7 +45,8 @@ class ConfirmHighRiskTest(unittest.TestCase):
             with mock.patch("builtins.input", return_value=answer):
                 self.assertFalse(
                     dml_ui.confirm_high_risk("a.sql", ["DROP"], "DROP TABLE t", False),
-                    "输入 {!r} 不该被视为确认".format(answer))
+                    "输入 {!r} 不该被视为确认".format(answer),
+                )
         sleep.assert_not_called()
 
     @mock.patch.object(dml_ui, "safe_print")
@@ -53,8 +55,9 @@ class ConfirmHighRiskTest(unittest.TestCase):
         """首尾空白被 strip 掉：这是设计意图，锁住以免被「收紧」成误伤。"""
         for answer in ("YES", "YES ", "  YES  "):
             with mock.patch("builtins.input", return_value=answer):
-                self.assertTrue(dml_ui.confirm_high_risk(
-                    "a.sql", ["DROP"], "DROP TABLE t", False), repr(answer))
+                self.assertTrue(
+                    dml_ui.confirm_high_risk("a.sql", ["DROP"], "DROP TABLE t", False), repr(answer)
+                )
         self.assertEqual(sleep.call_count, 3)
 
     @mock.patch.object(dml_ui, "safe_print")
@@ -62,7 +65,7 @@ class ConfirmHighRiskTest(unittest.TestCase):
     def test_exact_yes_passes_after_delay(self, sleep, _p):
         with mock.patch("builtins.input", return_value="YES"):
             self.assertTrue(dml_ui.confirm_high_risk("a.sql", ["DROP"], "DROP TABLE t", False))
-        sleep.assert_called_once_with(5)     # 强制延迟，防误操作
+        sleep.assert_called_once_with(5)  # 强制延迟，防误操作
 
 
 class DdlGateTest(unittest.TestCase):
@@ -70,8 +73,13 @@ class DdlGateTest(unittest.TestCase):
 
     def _args(self, allow_ddl=False, dry_run=False):
         return argparse.Namespace(
-            allow_ddl=allow_ddl, dry_run=dry_run, no_transaction=False,
-            verbose=False, timeout=30, json=False)
+            allow_ddl=allow_ddl,
+            dry_run=dry_run,
+            no_transaction=False,
+            verbose=False,
+            timeout=30,
+            json=False,
+        )
 
     def _run(self, content, allow_ddl=False, dry_run=False):
         """返回 (结果, execute 是否被调用)。
@@ -81,23 +89,28 @@ class DdlGateTest(unittest.TestCase):
         """
         args = self._args(allow_ddl, dry_run)
         task = {"login_path": "p", "database": "d", "charset": "utf8mb4"}
-        with mock.patch.object(cli, "write_audit_log") as audit, \
-                mock.patch.object(cli, "print_step"), \
-                mock.patch.object(cli, "print_result"), \
-                mock.patch.object(cli, "_validate_sql_syntax", return_value=True), \
-                mock.patch.object(cli, "confirm_high_risk", return_value=True), \
-                mock.patch.object(cli, "execute_sql_file") as execute:
+        with mock.patch.object(cli, "write_audit_log") as audit, mock.patch.object(
+            cli, "print_step"
+        ), mock.patch.object(cli, "print_result"), mock.patch.object(
+            cli, "_validate_sql_syntax", return_value=True
+        ), mock.patch.object(cli, "confirm_high_risk", return_value=True), mock.patch.object(
+            cli, "execute_sql_file"
+        ) as execute:
             execute.return_value = (True, 1, 1, "", False)
             result = cli._execute_sql_content(
-                content, "a.sql", task, args, "batch", "/tmp/x.log", 1, 1)
+                content, "a.sql", task, args, "batch", "/tmp/x.log", 1, 1
+            )
         return result, execute, audit
 
     def test_ddl_blocked_without_flag(self):
-        for content in ("DROP TABLE t;", "TRUNCATE TABLE t;",
-                        "ALTER TABLE t ADD COLUMN c INT;",
-                        "CREATE TABLE x (id INT);"):
+        for content in (
+            "DROP TABLE t;",
+            "TRUNCATE TABLE t;",
+            "ALTER TABLE t ADD COLUMN c INT;",
+            "CREATE TABLE x (id INT);",
+        ):
             result, execute, audit = self._run(content)
-            execute.assert_not_called()             # 关键：一行都没执行
+            execute.assert_not_called()  # 关键：一行都没执行
             self.assertEqual(result["status"], "failed")
             self.assertIn("--allow-ddl", result["error"])
             audit.assert_called_once()
@@ -123,11 +136,12 @@ class RollbackClaimTest(unittest.TestCase):
 
     def _run(self, sql, use_transaction=True, ok=False):
         from modules.sql.sql_dml import dml_runner as runner
-        with mock.patch.object(runner, "_prepare_sql_and_cmd",
-                               return_value=((None, ["mysql"], sql, "utf-8"), None)), \
-                mock.patch.object(runner, "_run_mysql_subprocess",
-                                  return_value=(ok, "", "boom", 0.1)), \
-                mock.patch.object(runner, "safe_print"):
+
+        with mock.patch.object(
+            runner, "_prepare_sql_and_cmd", return_value=((None, ["mysql"], sql, "utf-8"), None)
+        ), mock.patch.object(
+            runner, "_run_mysql_subprocess", return_value=(ok, "", "boom", 0.1)
+        ), mock.patch.object(runner, "safe_print"):
             return runner.execute_sql_file({}, sql, "a.sql", 30, use_transaction)
 
     def test_plain_dml_failure_reports_rolled_back(self):
@@ -138,7 +152,8 @@ class RollbackClaimTest(unittest.TestCase):
     def test_lock_tables_failure_does_not_claim_rollback(self):
         # 原实现只认 DDL，LOCK TABLES 会被包进事务，失败后谎报我已回滚
         _ok, _n, _rows, _err, rolled_back = self._run(
-            "LOCK TABLES t WRITE; DELETE FROM t WHERE id=1;")
+            "LOCK TABLES t WRITE; DELETE FROM t WHERE id=1;"
+        )
         self.assertFalse(_ok)
         self.assertFalse(rolled_back, "含隐式提交语句时不能承诺回滚")
 
@@ -181,14 +196,18 @@ class ImplicitCommitDetectionTest(unittest.TestCase):
 
     def test_matrix(self):
         from modules.sql.sql_dml import dml_safety as safety
+
         for sql, expected in self.CASES:
             self.assertEqual(
-                safety.has_implicit_commit(sql), expected,
-                "SQL {!r} 应判为 {}".format(sql, expected))
+                safety.has_implicit_commit(sql),
+                expected,
+                "SQL {!r} 应判为 {}".format(sql, expected),
+            )
 
     def test_ddl_is_subset(self):
         """contains_ddl 仍只用于「必须 --allow-ddl」的硬拦截，不应被放宽。"""
         from modules.sql.sql_dml import dml_safety as safety
+
         # LOCK TABLES 不该被 DDL 闸门拦（它不改表结构）
         self.assertFalse(safety.contains_ddl("LOCK TABLES t WRITE;"))
         self.assertTrue(safety.has_implicit_commit("LOCK TABLES t WRITE;"))

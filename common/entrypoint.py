@@ -64,8 +64,7 @@ def _make_entry(module_import: str) -> Callable[[List[str]], Any]:
         old_argv = sys.argv
         # OCR 批次二十五：__file__ 对 namespace/frozen 模块可能是 None，
         # 直接进 sys.argv 会让下游 os.path.dirname(argv[0]) 抛 TypeError
-        sys.argv = [getattr(module, "__file__", None) or module_import,
-                    *list(remaining_args)]
+        sys.argv = [getattr(module, "__file__", None) or module_import, *list(remaining_args)]
         try:
             return module.main()
         finally:
@@ -74,10 +73,12 @@ def _make_entry(module_import: str) -> Callable[[List[str]], Any]:
     return _handler
 
 
-def register_module_entry(command: str,
-                          module_import: Optional[str] = None,
-                          aliases: Optional[List[str]] = None,
-                          help_text: Optional[str] = None) -> Callable:
+def register_module_entry(
+    command: str,
+    module_import: Optional[str] = None,
+    aliases: Optional[List[str]] = None,
+    help_text: Optional[str] = None,
+) -> Callable:
     """注册业务模块到 cli.py 路由（模块 import 时调用）。
 
     参数缺省时从 :mod:`common.command_catalog` 取——命令名/别名/说明/模块
@@ -103,12 +104,15 @@ def register_module_entry(command: str,
         if spec is None or not spec.module:
             raise ValueError(
                 "命令 {!r} 未在 common.command_catalog 登记模块路径，"
-                "请先登记或显式传入 module_import".format(command))
+                "请先登记或显式传入 module_import".format(command)
+            )
         module_import = spec.module
     if aliases is None:
         aliases = list(spec.aliases) if spec is not None else []
     if help_text is None:
         help_text = spec.help_text if spec is not None else ""
     return _register_command(
-        command, aliases=aliases or [], help_text=help_text,
+        command,
+        aliases=aliases or [],
+        help_text=help_text,
     )(_make_entry(module_import))

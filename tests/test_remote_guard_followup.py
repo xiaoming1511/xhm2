@@ -42,15 +42,13 @@ from common.remote_ops import (
 _PLAYBOOK_DIR = os.path.join(_ROOT, "ansible", "playbook")
 
 
-def _call_guard(guard, extra, argv, *, isatty=False, input_value=None,
-                count=(1, ""), stderr=None):
+def _call_guard(guard, extra, argv, *, isatty=False, input_value=None, count=(1, ""), stderr=None):
     """在受控环境里调用 guard；默认把清单主机数固定为 1 台。"""
     captured = stderr if stderr is not None else io.StringIO()
     with ExitStack() as stack:
         stack.enter_context(mock.patch("sys.stdin.isatty", return_value=isatty))
         stack.enter_context(redirect_stderr(captured))
-        stack.enter_context(
-            mock.patch.object(remote_ops, "_target_host_count", return_value=count))
+        stack.enter_context(mock.patch.object(remote_ops, "_target_host_count", return_value=count))
         if input_value is not None:
             stack.enter_context(mock.patch("builtins.input", return_value=input_value))
         rc = guard(extra, argv)
@@ -88,8 +86,8 @@ class ArchiveGuardTest(unittest.TestCase):
     def test_non_interactive_with_yes_confirms(self):
         extra = _archive_extra()
         rc, _stderr = _call_guard(
-            apply_archive_guard, extra,
-            ["archive", "jara1", "--yes"], isatty=False)
+            apply_archive_guard, extra, ["archive", "jara1", "--yes"], isatty=False
+        )
         self.assertIsNone(rc)
         self.assertEqual(extra["confirm"], "true")
         self.assertNotIn(REJECT_REASON_KEY, extra)
@@ -98,81 +96,76 @@ class ArchiveGuardTest(unittest.TestCase):
         """交互环境的前置确认不写 confirm=true，保留 playbook 逐台 pause。"""
         extra = _archive_extra()
         rc, _stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "jara1"],
-            isatty=True, input_value="YES")
+            apply_archive_guard, extra, ["archive", "jara1"], isatty=True, input_value="YES"
+        )
         self.assertIsNone(rc)
         self.assertEqual(extra["confirm"], "false")
 
     def test_interactive_cancel_rejected(self):
         extra = _archive_extra()
         rc, stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "jara1"],
-            isatty=True, input_value="no")
+            apply_archive_guard, extra, ["archive", "jara1"], isatty=True, input_value="no"
+        )
         self.assertEqual(rc, 2)
         self.assertNotIn("confirm", extra)
         self.assertIn("取消", stderr)
 
     def test_remove_source_false_is_not_destructive(self):
         extra = _archive_extra(remove_source="false")
-        rc, _stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "jara1"], isatty=False)
+        rc, _stderr = _call_guard(apply_archive_guard, extra, ["archive", "jara1"], isatty=False)
         self.assertIsNone(rc)
         self.assertNotIn("confirm", extra)
 
     def test_remove_source_t_variant_requires_yes(self):
         """Ansible bool 的 t 简写不能被当成「不用删」。"""
         extra = _archive_extra(remove_source="t")
-        rc, stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "jara1"], isatty=False)
+        rc, stderr = _call_guard(apply_archive_guard, extra, ["archive", "jara1"], isatty=False)
         self.assertEqual(rc, 2)
         self.assertIn("--yes", stderr)
 
     def test_home_exact_source_rejected(self):
         extra = _archive_extra(src="/home")
-        rc, stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "jara1", "--yes"])
+        rc, stderr = _call_guard(apply_archive_guard, extra, ["archive", "jara1", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("系统/顶层", stderr)
 
     def test_relative_source_rejected(self):
         extra = _archive_extra(src="relative/path")
-        rc, stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "jara1", "--yes"])
+        rc, stderr = _call_guard(apply_archive_guard, extra, ["archive", "jara1", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("绝对路径", stderr)
 
     def test_log_source_rejected(self):
         extra = _archive_extra(src="/data/logs")
-        rc, stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "jara1", "--yes"])
+        rc, stderr = _call_guard(apply_archive_guard, extra, ["archive", "jara1", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("log", stderr)
 
     def test_sensitive_source_rejected(self):
-        for src in ("/home/app/.ssh/authorized_keys",
-                    "/home/app/.bashrc",
-                    "/home/app/.profile",
-                    "/home/app/.netrc",
-                    "/home/app/.my.cnf"):
+        for src in (
+            "/home/app/.ssh/authorized_keys",
+            "/home/app/.bashrc",
+            "/home/app/.profile",
+            "/home/app/.netrc",
+            "/home/app/.my.cnf",
+        ):
             with self.subTest(src=src):
                 extra = _archive_extra(src=src)
-                rc, stderr = _call_guard(
-                    apply_archive_guard, extra, ["archive", "jara1", "--yes"])
+                rc, stderr = _call_guard(apply_archive_guard, extra, ["archive", "jara1", "--yes"])
                 self.assertEqual(rc, 2)
                 self.assertIn("敏感路径", stderr)
 
     def test_broadcast_target_requires_yes_without_remove_source(self):
         extra = _archive_extra(target="all", remove_source="false")
-        rc, stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "all"], isatty=True)
+        rc, stderr = _call_guard(apply_archive_guard, extra, ["archive", "all"], isatty=True)
         self.assertEqual(rc, 2)
         self.assertIn("--yes", stderr)
 
     def test_broadcast_target_with_yes_allowed(self):
         extra = _archive_extra(target="all", remove_source="false")
         rc, _stderr = _call_guard(
-            apply_archive_guard, extra, ["archive", "all", "--yes"],
-            count=(2, ""))
+            apply_archive_guard, extra, ["archive", "all", "--yes"], count=(2, "")
+        )
         self.assertIsNone(rc)
 
 
@@ -180,8 +173,7 @@ class BroadcastTargetTest(unittest.TestCase):
     """遗留项 2：all/* 与通配符目标必须显式 --yes。"""
 
     def test_detection(self):
-        for target in ("all", "ALL", "*", "all:!monitor", "jar*", "jar?",
-                       "jara1,all"):
+        for target in ("all", "ALL", "*", "all:!monitor", "jar*", "jar?", "jara1,all"):
             with self.subTest(target=target):
                 self.assertTrue(is_broadcast_target(target))
         for target in ("", None, "jar_a", "jara1", "10.108.232.134"):
@@ -191,39 +183,44 @@ class BroadcastTargetTest(unittest.TestCase):
     def test_clean_all_interactive_still_requires_yes(self):
         extra = _clean_extra(target="all")
         rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "all", "/tmp/*.tmp"],
-            isatty=True)
+            apply_clean_guard, extra, ["clean", "all", "/tmp/*.tmp"], isatty=True
+        )
         self.assertEqual(rc, 2)
         self.assertIn("--yes", stderr)
 
     def test_clean_star_interactive_requires_yes(self):
         extra = _clean_extra(target="*")
         rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "*", "/tmp/*.tmp"], isatty=True)
+            apply_clean_guard, extra, ["clean", "*", "/tmp/*.tmp"], isatty=True
+        )
         self.assertEqual(rc, 2)
         self.assertIn("--yes", stderr)
 
     def test_clean_wildcard_requires_yes(self):
         extra = _clean_extra(target="jar*")
         rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar*", "/tmp/*.tmp"],
-            isatty=True)
+            apply_clean_guard, extra, ["clean", "jar*", "/tmp/*.tmp"], isatty=True
+        )
         self.assertEqual(rc, 2)
         self.assertIn("--yes", stderr)
 
     def test_clean_all_with_yes_allowed(self):
         extra = _clean_extra(target="all")
         rc, _stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "all", "/tmp/*.tmp", "--yes"],
-            isatty=False, count=(2, ""))
+            apply_clean_guard,
+            extra,
+            ["clean", "all", "/tmp/*.tmp", "--yes"],
+            isatty=False,
+            count=(2, ""),
+        )
         self.assertIsNone(rc)
         self.assertEqual(extra["confirm"], "true")
 
     def test_normal_group_interactive_keeps_pause(self):
         extra = _clean_extra(target="jar_a")
         rc, _stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "/tmp/*.tmp"],
-            isatty=True)
+            apply_clean_guard, extra, ["clean", "jar_a", "/tmp/*.tmp"], isatty=True
+        )
         self.assertIsNone(rc)
         self.assertEqual(extra["confirm"], "false")
 
@@ -232,32 +229,30 @@ class SensitivePathTest(unittest.TestCase):
     """遗留项 4：/home 下的用户级敏感路径禁止删除。"""
 
     def test_clean_sensitive_paths_rejected(self):
-        for path in ("/home/app/.ssh/authorized_keys",
-                     "/home/app/.ssh",
-                     "/home/app/.bashrc",
-                     "/home/app/.bash_profile",
-                     "/home/app/.profile",
-                     "/home/app/.netrc",
-                     "/home/app/.my.cnf"):
+        for path in (
+            "/home/app/.ssh/authorized_keys",
+            "/home/app/.ssh",
+            "/home/app/.bashrc",
+            "/home/app/.bash_profile",
+            "/home/app/.profile",
+            "/home/app/.netrc",
+            "/home/app/.my.cnf",
+        ):
             with self.subTest(path=path):
                 extra = _clean_extra(clean_path=path)
-                rc, stderr = _call_guard(
-                    apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
+                rc, stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
                 self.assertEqual(rc, 2)
                 self.assertIn("敏感路径", stderr)
 
     def test_clean_sensitive_dir_rejected(self):
-        extra = _clean_extra(clean_path=None, clean_dir="/home/app/.ssh",
-                             clean_pattern="*.tmp")
-        rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
+        extra = _clean_extra(clean_path=None, clean_dir="/home/app/.ssh", clean_pattern="*.tmp")
+        rc, stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("敏感路径", stderr)
 
     def test_clean_normal_home_subdir_allowed(self):
         extra = _clean_extra(clean_path="/home/app/cache/*.tmp")
-        rc, _stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
+        rc, _stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
         self.assertIsNone(rc)
 
     def test_sensitive_detection_avoids_substring_false_positive(self):
@@ -272,49 +267,44 @@ class CleanCliSemanticsTest(unittest.TestCase):
     """遗留项 5：clean_path / clean_dir 二选一与目录+模式。"""
 
     def test_dir_pattern_mode_passes(self):
-        extra = _clean_extra(clean_path=None, clean_dir="/tmp/cache/",
-                             clean_pattern="*.tmp")
+        extra = _clean_extra(clean_path=None, clean_dir="/tmp/cache/", clean_pattern="*.tmp")
         rc, _stderr = _call_guard(
-            apply_clean_guard, extra,
-            ["clean", "jar_a", "clean_dir=/tmp/cache/", "clean_pattern=*.tmp",
-             "--yes"])
+            apply_clean_guard,
+            extra,
+            ["clean", "jar_a", "clean_dir=/tmp/cache/", "clean_pattern=*.tmp", "--yes"],
+        )
         self.assertIsNone(rc)
         self.assertEqual(extra["confirm"], "true")
 
     def test_dir_mode_interactive_keeps_pause(self):
-        extra = _clean_extra(clean_path=None, clean_dir="/tmp/cache/",
-                             clean_pattern="*.tmp")
+        extra = _clean_extra(clean_path=None, clean_dir="/tmp/cache/", clean_pattern="*.tmp")
         rc, _stderr = _call_guard(
-            apply_clean_guard, extra,
-            ["clean", "jar_a", "clean_dir=/tmp/cache/"], isatty=True)
+            apply_clean_guard, extra, ["clean", "jar_a", "clean_dir=/tmp/cache/"], isatty=True
+        )
         self.assertIsNone(rc)
         self.assertEqual(extra["confirm"], "false")
 
     def test_mixed_path_and_dir_rejected(self):
         extra = _clean_extra(clean_dir="/tmp/cache", clean_pattern="*.tmp")
-        rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "/tmp/x", "--yes"])
+        rc, stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "/tmp/x", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("二选一", stderr)
 
     def test_missing_both_rejected(self):
         extra = {"target": "jar_a"}
-        rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
+        rc, stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("clean_path", stderr)
 
     def test_pattern_without_dir_rejected(self):
         extra = _clean_extra(clean_pattern="*.tmp")
-        rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
+        rc, stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("clean_dir", stderr)
 
     def test_age_without_dir_rejected(self):
         extra = _clean_extra(clean_age_days="7")
-        rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
+        rc, stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("clean_age_days", stderr)
 
@@ -326,20 +316,21 @@ class CleanCliRunTest(unittest.TestCase):
         stderr = io.StringIO()
         with ExitStack() as stack:
             run_mock = stack.enter_context(
-                mock.patch.object(remote_cmd, "_run_playbook", return_value=0))
+                mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+            )
             audit_mock = stack.enter_context(mock.patch("common.audit.log_audit"))
             stack.enter_context(mock.patch("sys.stdin.isatty", return_value=isatty))
             stack.enter_context(
-                mock.patch.object(remote_ops, "_target_host_count",
-                                  return_value=(1, "")))
+                mock.patch.object(remote_ops, "_target_host_count", return_value=(1, ""))
+            )
             stack.enter_context(redirect_stderr(stderr))
             rc = remote_cmd.run(list(argv))
         return rc, run_mock, audit_mock, stderr.getvalue()
 
     def test_dir_pattern_from_cli(self):
-        rc, run_mock, audit_mock, _stderr = self._run([
-            "clean", "jar_a", "clean_dir=/tmp/cache", "clean_pattern=*.tmp",
-            "--yes"])
+        rc, run_mock, audit_mock, _stderr = self._run(
+            ["clean", "jar_a", "clean_dir=/tmp/cache", "clean_pattern=*.tmp", "--yes"]
+        )
         self.assertEqual(rc, 0)
         extra_vars = run_mock.call_args[0][1]
         self.assertEqual(extra_vars["clean_dir"], "/tmp/cache")
@@ -349,8 +340,9 @@ class CleanCliRunTest(unittest.TestCase):
         self.assertTrue(audit_mock.call_args.kwargs["ok"])
 
     def test_mixed_path_and_dir_from_cli_rejected(self):
-        rc, run_mock, audit_mock, stderr = self._run([
-            "clean", "jar_a", "/tmp/x", "clean_dir=/tmp/y", "--yes"])
+        rc, run_mock, audit_mock, stderr = self._run(
+            ["clean", "jar_a", "/tmp/x", "clean_dir=/tmp/y", "--yes"]
+        )
         self.assertEqual(rc, 2)
         run_mock.assert_not_called()
         self.assertIn("二选一", stderr)
@@ -359,16 +351,16 @@ class CleanCliRunTest(unittest.TestCase):
         self.assertFalse(kwargs["ok"])
 
     def test_extra_positional_from_cli_rejected(self):
-        rc, run_mock, audit_mock, stderr = self._run([
-            "clean", "jar_a", "/tmp/a", "/tmp/b", "--yes"])
+        rc, run_mock, audit_mock, stderr = self._run(
+            ["clean", "jar_a", "/tmp/a", "/tmp/b", "--yes"]
+        )
         self.assertEqual(rc, 2)
         run_mock.assert_not_called()
         self.assertIn("位置参数过多", stderr)
         self.assertIn("参数校验失败", audit_mock.call_args.kwargs["detail"])
 
     def test_empty_clean_dir_rejected(self):
-        rc, run_mock, _audit_mock, stderr = self._run([
-            "clean", "jar_a", "clean_dir=", "--yes"])
+        rc, run_mock, _audit_mock, stderr = self._run(["clean", "jar_a", "clean_dir=", "--yes"])
         self.assertEqual(rc, 2)
         run_mock.assert_not_called()
         self.assertIn("必须提供", stderr)
@@ -381,24 +373,21 @@ class CleanCliRunTest(unittest.TestCase):
         self.assertFalse(audit_mock.call_args.kwargs["ok"])
 
     def test_trailing_yes_not_treated_as_path(self):
-        rc, run_mock, _audit_mock, _stderr = self._run(
-            ["clean", "jar_a", "/tmp/x", "--yes"])
+        rc, run_mock, _audit_mock, _stderr = self._run(["clean", "jar_a", "/tmp/x", "--yes"])
         self.assertEqual(rc, 0)
         extra_vars = run_mock.call_args[0][1]
         self.assertEqual(extra_vars["clean_path"], "/tmp/x")
         self.assertEqual(extra_vars["confirm"], "true")
 
     def test_leading_yes_stripped(self):
-        rc, run_mock, _audit_mock, _stderr = self._run(
-            ["clean", "--yes", "jar_a", "/tmp/x"])
+        rc, run_mock, _audit_mock, _stderr = self._run(["clean", "--yes", "jar_a", "/tmp/x"])
         self.assertEqual(rc, 0)
         extra_vars = run_mock.call_args[0][1]
         self.assertEqual(extra_vars["clean_path"], "/tmp/x")
         self.assertEqual(extra_vars["confirm"], "true")
 
     def test_interactive_without_yes_keeps_pause(self):
-        rc, run_mock, _audit_mock, _stderr = self._run(
-            ["clean", "jar_a", "/tmp/x"], isatty=True)
+        rc, run_mock, _audit_mock, _stderr = self._run(["clean", "jar_a", "/tmp/x"], isatty=True)
         self.assertEqual(rc, 0)
         self.assertEqual(run_mock.call_args[0][1]["confirm"], "false")
 
@@ -409,7 +398,8 @@ class YesFlagPassThroughTest(unittest.TestCase):
     def _run(self, argv):
         with ExitStack() as stack:
             run_mock = stack.enter_context(
-                mock.patch.object(remote_cmd, "_run_playbook", return_value=0))
+                mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+            )
             stack.enter_context(mock.patch("common.audit.log_audit"))
             stack.enter_context(mock.patch("sys.stdin.isatty", return_value=False))
             stack.enter_context(redirect_stderr(io.StringIO()))
@@ -439,19 +429,21 @@ class AuditTest(unittest.TestCase):
         stderr = io.StringIO()
         with ExitStack() as stack:
             run_mock = stack.enter_context(
-                mock.patch.object(remote_cmd, "_run_playbook", return_value=0))
+                mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+            )
             audit_mock = stack.enter_context(mock.patch("common.audit.log_audit"))
             stack.enter_context(mock.patch("sys.stdin.isatty", return_value=isatty))
             stack.enter_context(
-                mock.patch.object(remote_ops, "_target_host_count",
-                                  return_value=(1, "")))
+                mock.patch.object(remote_ops, "_target_host_count", return_value=(1, ""))
+            )
             stack.enter_context(redirect_stderr(stderr))
             rc = remote_cmd.run(list(argv))
         return rc, run_mock, audit_mock, stderr.getvalue()
 
     def test_guard_rejection_is_audited(self):
-        rc, run_mock, audit_mock, _stderr = self._run([
-            "clean", "jar_a", "/home/app/.ssh/authorized_keys", "--yes"])
+        rc, run_mock, audit_mock, _stderr = self._run(
+            ["clean", "jar_a", "/home/app/.ssh/authorized_keys", "--yes"]
+        )
         self.assertEqual(rc, 2)
         run_mock.assert_not_called()
         kwargs = audit_mock.call_args.kwargs
@@ -466,16 +458,18 @@ class AuditTest(unittest.TestCase):
         stderr = io.StringIO()
         with ExitStack() as stack:
             run_mock = stack.enter_context(
-                mock.patch.object(remote_cmd, "_run_playbook", return_value=0))
+                mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+            )
             audit_mock = stack.enter_context(mock.patch("common.audit.log_audit"))
             stack.enter_context(mock.patch("sys.stdin.isatty", return_value=True))
             stack.enter_context(mock.patch("builtins.input", return_value="no"))
-            stack.enter_context(mock.patch.object(
-                remote_ops, "_target_host_count", return_value=(1, "")))
+            stack.enter_context(
+                mock.patch.object(remote_ops, "_target_host_count", return_value=(1, ""))
+            )
             stack.enter_context(redirect_stderr(stderr))
-            rc = remote_cmd.run([
-                "archive", "jara1", "/tmp/old", "/tmp/old.tar.gz",
-                "remove_source=true"])
+            rc = remote_cmd.run(
+                ["archive", "jara1", "/tmp/old", "/tmp/old.tar.gz", "remove_source=true"]
+            )
         self.assertEqual(rc, 2)
         run_mock.assert_not_called()
         kwargs = audit_mock.call_args.kwargs
@@ -496,16 +490,18 @@ class AuditTest(unittest.TestCase):
         self.assertIn("rc=2", kwargs["detail"])
 
     def test_guard_rejection_redacts_sensitive_vars(self):
-        rc, _run_mock, audit_mock, _stderr = self._run([
-            "clean", "all", "/tmp/x", "token=SECRET-VALUE"])
+        rc, _run_mock, audit_mock, _stderr = self._run(
+            ["clean", "all", "/tmp/x", "token=SECRET-VALUE"]
+        )
         self.assertEqual(rc, 2)
         kwargs = audit_mock.call_args.kwargs
         self.assertNotIn("SECRET-VALUE", kwargs["command"])
         self.assertIn("***", kwargs["command"])
 
     def test_execution_audit_redacts_sensitive_vars(self):
-        rc, _run_mock, audit_mock, _stderr = self._run([
-            "clean", "jar_a", "/tmp/x", "token=SECRET-VALUE", "--yes"])
+        rc, _run_mock, audit_mock, _stderr = self._run(
+            ["clean", "jar_a", "/tmp/x", "token=SECRET-VALUE", "--yes"]
+        )
         self.assertEqual(rc, 0)
         kwargs = audit_mock.call_args.kwargs
         self.assertTrue(kwargs["ok"])
@@ -515,13 +511,14 @@ class AuditTest(unittest.TestCase):
     def test_audit_failure_does_not_block(self):
         stderr = io.StringIO()
         with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(remote_cmd, "_run_playbook", return_value=0))
             stack.enter_context(
-                mock.patch.object(remote_cmd, "_run_playbook", return_value=0))
-            stack.enter_context(mock.patch(
-                "common.audit.log_audit", side_effect=RuntimeError("disk full")))
+                mock.patch("common.audit.log_audit", side_effect=RuntimeError("disk full"))
+            )
             stack.enter_context(mock.patch("sys.stdin.isatty", return_value=False))
-            stack.enter_context(mock.patch.object(
-                remote_ops, "_target_host_count", return_value=(1, "")))
+            stack.enter_context(
+                mock.patch.object(remote_ops, "_target_host_count", return_value=(1, ""))
+            )
             stack.enter_context(redirect_stderr(stderr))
             rc = remote_cmd.run(["clean", "jar_a", "/tmp/x", "--yes"])
         self.assertEqual(rc, 0)
@@ -541,8 +538,9 @@ class TargetCountTest(unittest.TestCase):
     }
 
     def test_counts_from_inventory(self):
-        with mock.patch("common.inventory_utils.get_raw_inventory",
-                        return_value=self._FAKE_INVENTORY):
+        with mock.patch(
+            "common.inventory_utils.get_raw_inventory", return_value=self._FAKE_INVENTORY
+        ):
             self.assertEqual(_target_host_count("g1"), (2, ""))
             self.assertEqual(_target_host_count("all"), (3, ""))
             self.assertEqual(_target_host_count("*"), (3, ""))
@@ -550,15 +548,17 @@ class TargetCountTest(unittest.TestCase):
             self.assertEqual(_target_host_count("10.0.0.2"), (1, ""))
 
     def test_unknown_target_reports_instead_of_rejecting(self):
-        with mock.patch("common.inventory_utils.get_raw_inventory",
-                        return_value=self._FAKE_INVENTORY):
+        with mock.patch(
+            "common.inventory_utils.get_raw_inventory", return_value=self._FAKE_INVENTORY
+        ):
             count, warning = _target_host_count("no-such-host")
         self.assertIsNone(count)
         self.assertIn("无法在清单中解析", warning)
 
     def test_inventory_failure_reports_instead_of_crashing(self):
-        with mock.patch("common.inventory_utils.get_raw_inventory",
-                        side_effect=RuntimeError("boom")):
+        with mock.patch(
+            "common.inventory_utils.get_raw_inventory", side_effect=RuntimeError("boom")
+        ):
             count, warning = _target_host_count("g1")
         self.assertIsNone(count)
         self.assertIn("清单解析失败", warning)
@@ -567,8 +567,8 @@ class TargetCountTest(unittest.TestCase):
         extra = _clean_extra()
         with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
             rc, stderr = _call_guard(
-                apply_clean_guard, extra, ["clean", "jar_a", "--yes"],
-                count=(3, ""))
+                apply_clean_guard, extra, ["clean", "jar_a", "--yes"], count=(3, "")
+            )
         self.assertEqual(rc, 2)
         self.assertIn("上限", stderr)
 
@@ -576,15 +576,18 @@ class TargetCountTest(unittest.TestCase):
         extra = _clean_extra()
         with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "0"}):
             rc, _stderr = _call_guard(
-                apply_clean_guard, extra, ["clean", "jar_a", "--yes"],
-                count=(999, ""))
+                apply_clean_guard, extra, ["clean", "jar_a", "--yes"], count=(999, "")
+            )
         self.assertIsNone(rc)
 
     def test_unresolvable_count_warns_and_continues(self):
         extra = _clean_extra()
         rc, stderr = _call_guard(
-            apply_clean_guard, extra, ["clean", "jar_a", "--yes"],
-            count=(None, "目标无法在清单中解析，跳过目标数量校验"))
+            apply_clean_guard,
+            extra,
+            ["clean", "jar_a", "--yes"],
+            count=(None, "目标无法在清单中解析，跳过目标数量校验"),
+        )
         self.assertIsNone(rc)
         self.assertIn("跳过目标数量校验", stderr)
 

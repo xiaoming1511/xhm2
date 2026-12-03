@@ -14,10 +14,12 @@ hint_analyzer.py - GoldenDB SQL 自动优化 hint 分析器
   6. 解析失败或元数据缺失 → 不加 hint（交给优化器）
 """
 
+from __future__ import annotations
+
 import contextlib
 import re
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from common.mysql_client import run_mysql_query
 from common.utils import safe_print
@@ -56,7 +58,7 @@ class TableInfo:
         # 与 0 区分——行数查询失败/表不在 information_schema 时原先落 0，
         # 被规则引擎当成真实的 0 行估计，矛盾地输出「小表(0行)→leading+use_nl」）
         self.has_join_index: bool = False  # JOIN 列是否有索引
-        self.shard_key: Optional[str] = None  # 分片键（查不到为 None）
+        self.shard_key: str | None = None  # 分片键（查不到为 None）
 
     def __repr__(self) -> str:
         """返回 TableInfo 的调试字符串。"""
@@ -70,7 +72,7 @@ class TableInfo:
 # ============================================================
 
 
-def _parse_from_clause(sql_clean: str, tables: List[TableInfo]) -> None:
+def _parse_from_clause(sql_clean: str, tables: list[TableInfo]) -> None:
     """解析 FROM 子句，提取所有表名和别名。"""
     from_match = re.search(
         r"\bfrom\s+(.*?)\s*(?:\bwhere\b|\bgroup\s+by\b|\border\s+by\b|\blimit\b|;|$)",
@@ -132,10 +134,10 @@ def _parse_from_clause(sql_clean: str, tables: List[TableInfo]) -> None:
         tables.append(TableInfo(name, alias or name.split(".")[-1]))
 
 
-def parse_sql(sql: str) -> List[TableInfo]:
+def parse_sql(sql: str) -> list[TableInfo]:
     """解析 SQL，提取表名、别名、JOIN 列、WHERE 过滤的表。"""
     sql_clean = re.sub(r"\s+", " ", sql.strip())
-    tables: List[TableInfo] = []
+    tables: list[TableInfo] = []
 
     _parse_from_clause(sql_clean, tables)
 
@@ -147,7 +149,7 @@ def parse_sql(sql: str) -> List[TableInfo]:
     return tables
 
 
-def _extract_join_columns(sql_clean: str, tables: List[TableInfo]) -> None:
+def _extract_join_columns(sql_clean: str, tables: list[TableInfo]) -> None:
     """提取 ON 条件中的 JOIN 列，填充到 tables 的 join_column 字段。"""
     for m in re.finditer(r"\bon\s+(\w+)\.(\w+)\s*=\s*(\w+)\.(\w+)", sql_clean, re.IGNORECASE):
         left_alias, left_col, right_alias, right_col = m.groups()
@@ -158,7 +160,7 @@ def _extract_join_columns(sql_clean: str, tables: List[TableInfo]) -> None:
                 t.join_column = right_col
 
 
-def _extract_where_tables(sql_clean: str, tables: List[TableInfo]) -> None:
+def _extract_where_tables(sql_clean: str, tables: list[TableInfo]) -> None:
     """提取 WHERE 中出现的表别名，标记 in_where=True。"""
     where_match = re.search(
         r"\bwhere\s+(.*?)(?:\bgroup\s+by\b|\border\s+by\b|\blimit\b|;|$)", sql_clean, re.IGNORECASE
@@ -186,7 +188,7 @@ def _extract_where_tables(sql_clean: str, tables: List[TableInfo]) -> None:
 _METADATA_QUERY_TIMEOUT = 30
 
 # {(schema_lower, table_lower): {"rows": int|None, "columns": set, "primary": str|None, "shard": str|None}}
-_METADATA_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_METADATA_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 _METADATA_CACHE_LOCK = threading.Lock()
 
 
@@ -196,7 +198,7 @@ def clear_metadata_cache() -> None:
         _METADATA_CACHE.clear()
 
 
-def _or_conditions(pairs: List[Tuple[str, str]]) -> str:
+def _or_conditions(pairs: list[tuple[str, str]]) -> str:
     """构造 ``(TABLE_SCHEMA='x' AND TABLE_NAME='y') OR (...)`` 条件串。
 
     不用行构造器 ``(a,b) IN ((..),(..))``：部分 MySQL 分支（含 GoldenDB）支持不佳。
@@ -209,14 +211,14 @@ def _or_conditions(pairs: List[Tuple[str, str]]) -> str:
     )
 
 
-def _parse_tsv(out: str) -> List[List[str]]:
+def _parse_tsv(out: str) -> list[list[str]]:
     """拆分 mysql ``-N -B`` 的 TSV 输出为二维列表。"""
     return [line.split("\t") for line in out.splitlines() if line]
 
 
 def _query_rows_batch(
-    task: Dict[str, Any], pairs: List[Tuple[str, str]]
-) -> Tuple[bool, Dict[Tuple[str, str], int]]:
+    task: dict[str, Any], pairs: list[tuple[str, str]]
+) -> tuple[bool, dict[tuple[str, str], int]]:
     """一次查询取多张表的 TABLE_ROWS。
 
     Returns:
@@ -237,7 +239,7 @@ def _query_rows_batch(
             )
         )
         return False, {}
-    result: Dict[Tuple[str, str], int] = {}
+    result: dict[tuple[str, str], int] = {}
     for cols in _parse_tsv(out):
         if len(cols) < 3:
             continue
@@ -249,8 +251,8 @@ def _query_rows_batch(
 
 
 def _query_index_batch(
-    task: Dict[str, Any], pairs: List[Tuple[str, str]]
-) -> Tuple[bool, Dict[Tuple[str, str], Dict[str, Any]]]:
+    task: dict[str, Any], pairs: list[tuple[str, str]]
+) -> tuple[bool, dict[tuple[str, str], dict[str, Any]]]:
     """一次查询取多张表的索引列与主键首列。
 
     Returns:
@@ -266,7 +268,7 @@ def _query_index_batch(
     if not ok:
         safe_print("[i] 索引批量查询失败（索引按未知处理，本轮不缓存）")
         return False, {}
-    result: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    result: dict[tuple[str, str], dict[str, Any]] = {}
     for cols in _parse_tsv(out):
         if len(cols) < 4:
             continue
@@ -289,7 +291,7 @@ def _query_index_batch(
     return True, result
 
 
-def _query_shard_by(task: Dict[str, Any], schema: str, table_name: str) -> Optional[str]:
+def _query_shard_by(task: dict[str, Any], schema: str, table_name: str) -> str | None:
     """查询 SHOW CREATE TABLE 中的 SHARD BY 子句。"""
     sql = "SHOW CREATE TABLE {}.{}".format(
         _sql_literal_escape(schema), _sql_literal_escape(table_name)
@@ -309,7 +311,7 @@ def _query_shard_by(task: Dict[str, Any], schema: str, table_name: str) -> Optio
     return None
 
 
-def _resolve_table_key(t: TableInfo, db: str) -> Optional[Tuple[str, str]]:
+def _resolve_table_key(t: TableInfo, db: str) -> tuple[str, str] | None:
     """把 TableInfo 解析为 (schema, table)，表名非法时返回 None。"""
     parts = t.name.split(".")
     schema = parts[0] if len(parts) > 1 else db
@@ -320,7 +322,7 @@ def _resolve_table_key(t: TableInfo, db: str) -> Optional[Tuple[str, str]]:
     return schema, table_name
 
 
-def _ensure_cached(task: Dict[str, Any], pairs: List[Tuple[str, str]]) -> None:
+def _ensure_cached(task: dict[str, Any], pairs: list[tuple[str, str]]) -> None:
     """把尚未缓存的表一次性批量查询并写入缓存。
 
     评审 P3-⑦：只有「全部查询成功」才写缓存。任一维度失败时本轮按未知
@@ -355,13 +357,13 @@ def _ensure_cached(task: Dict[str, Any], pairs: List[Tuple[str, str]]) -> None:
             _METADATA_CACHE[key] = info
 
 
-def query_table_metadata(task: Dict[str, Any], tables: List[TableInfo]) -> None:
+def query_table_metadata(task: dict[str, Any], tables: list[TableInfo]) -> None:
     """查询每张表的行数、JOIN 列索引、分片键（批量查询 + 缓存）。"""
     from modules.sql.execute_sql.config import DEFAULT_DATABASE_HINT
 
     db = task.get("database") or DEFAULT_DATABASE_HINT
 
-    resolved: List[Tuple[TableInfo, Tuple[str, str]]] = []
+    resolved: list[tuple[TableInfo, tuple[str, str]]] = []
     for t in tables:
         key = _resolve_table_key(t, db)
         if key is not None:
@@ -407,7 +409,7 @@ def _estimate_join_resultset(driver: TableInfo) -> int:
     return int(driver.rows * JOIN_ESTIMATION_MULTIPLIER)
 
 
-def decide_hint(tables: List[TableInfo]) -> Tuple[str, str]:
+def decide_hint(tables: list[TableInfo]) -> tuple[str, str]:
     """根据表信息决策最优 hint。
 
     Returns:
@@ -430,7 +432,7 @@ def decide_hint(tables: List[TableInfo]) -> Tuple[str, str]:
     return _decide_two_table(tables[0], tables[1])
 
 
-def _decide_two_table(t1: TableInfo, t2: TableInfo) -> Tuple[str, str]:
+def _decide_two_table(t1: TableInfo, t2: TableInfo) -> tuple[str, str]:
     """两表 JOIN 的决策（6 条规则）。"""
     from modules.sql.execute_sql.config import HASH_JOIN_THRESHOLD
 
@@ -447,7 +449,7 @@ def _decide_two_table(t1: TableInfo, t2: TableInfo) -> Tuple[str, str]:
     return _apply_join_rules(driver, driven)
 
 
-def _determine_driver_driven(t1: TableInfo, t2: TableInfo) -> Tuple[TableInfo, TableInfo]:
+def _determine_driver_driven(t1: TableInfo, t2: TableInfo) -> tuple[TableInfo, TableInfo]:
     """确定驱动表和被驱动表（被 WHERE 过滤且行数少的做驱动）。"""
     filtered = [t for t in (t1, t2) if t.in_where]
     unfiltered = [t for t in (t1, t2) if not t.in_where]
@@ -460,7 +462,7 @@ def _determine_driver_driven(t1: TableInfo, t2: TableInfo) -> Tuple[TableInfo, T
     return driver, driven
 
 
-def _apply_join_rules(driver: TableInfo, driven: TableInfo) -> Tuple[str, str]:
+def _apply_join_rules(driver: TableInfo, driven: TableInfo) -> tuple[str, str]:
     """应用规则 2-6 决策 JOIN hint。"""
     from modules.sql.execute_sql.config import LARGE_RESULTSET_THRESHOLD, SMALL_DRIVER_THRESHOLD
 
@@ -506,7 +508,7 @@ def _apply_join_rules(driver: TableInfo, driven: TableInfo) -> Tuple[str, str]:
     )
 
 
-def _decide_multi_table(tables: List[TableInfo]) -> Tuple[str, str]:
+def _decide_multi_table(tables: list[TableInfo]) -> tuple[str, str]:
     """三表及以上 JOIN 的决策"""
     # 按行数排序，最小的做驱动
     sorted_tables = sorted(tables, key=lambda t: t.rows)
@@ -533,7 +535,7 @@ def _decide_multi_table(tables: List[TableInfo]) -> Tuple[str, str]:
 # ============================================================
 
 
-def auto_optimize(task: Dict[str, Any], sql: str) -> Tuple[str, str]:
+def auto_optimize(task: dict[str, Any], sql: str) -> tuple[str, str]:
     """自动分析 SQL 并返回优化后的 SQL 和决策理由。
 
     Args:

@@ -17,9 +17,10 @@
 ``unknown variable 'login-path=xxx'``（BUG #70856/#94239）。
 """
 
+from __future__ import annotations
+
 import os
 import sys
-from typing import Dict, List
 
 from common.importer import lazy_module
 from common.utils import MySQLQueryError, run_command, safe_main, safe_print
@@ -52,7 +53,7 @@ def usage() -> None:
         safe_print(line)
 
 
-def build_mysql_cmd(sql: str) -> List[str]:
+def build_mysql_cmd(sql: str) -> list[str]:
     """构建 mysql 命令行（显式连接参数形式）。
 
     形如::
@@ -87,7 +88,7 @@ def build_mysql_cmd(sql: str) -> List[str]:
     return cmd
 
 
-def _mysql_env() -> Dict[str, str]:
+def _mysql_env() -> dict[str, str]:
     """构造子进程环境：口令经 MYSQL_PWD 传递，避免出现在进程命令行里。
 
     评审 S3：``--password=xxx`` 会出现在 ``ps``/``/proc/<pid>/cmdline``，
@@ -122,12 +123,12 @@ def build_update_sql(paramname: str, value_raw: str) -> str:
     )
 
 
-def parse_rows(out: str) -> List[List[str]]:
+def parse_rows(out: str) -> list[list[str]]:
     """解析 mysql 输出。"""
     return param_core.parse_rows(out, _config.SEP)
 
 
-def print_switch(rows: List[List[str]]) -> None:
+def print_switch(rows: list[list[str]]) -> None:
     """按「开关」语义输出查询/更新结果（简洁三行式）。"""
     safe_print(param_core.format_switch(rows))
 

@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 """短信告警入口：日志扫描/规则触发/发送编排。"""
 
+from __future__ import annotations
+
 import argparse
 import contextlib
 import glob
@@ -12,7 +14,7 @@ import shutil
 import sys
 import time
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, cast
 
 from common.config_path import resolve_config_path
 from common.text import decode_bytes, open_file_with_encoding, read_text_auto
@@ -48,8 +50,8 @@ def _log_alert(message: str) -> None:
 
 
 # 告警去重与限流（评审 P1-12）：同一 (规则, 对象, 异常值) 在窗口内最多发送 N 次
-_state_cache: Optional[Dict[str, Any]] = None
-_state_path_cache: Optional[str] = None
+_state_cache: dict[str, Any] | None = None
+_state_path_cache: str | None = None
 _cycle_token: float = 0.0  # 本轮监控周期号 = 最新鲜监控文件的 mtime
 # 评审 P2-4：记录本进程「判定过的键」与「prune 掉的键」，落盘时据此与磁盘
 # 合并 —— 只覆盖自己碰过的键，不回滚同分钟其他规则进程刚写入的状态。
@@ -58,7 +60,7 @@ _dropped_keys: set = set()
 # 本轮「本该发但没发出去」的条目：通道返回失败、模板渲染失败。
 # 原实现只在控制台打一行，退出码仍为 0 —— 短信通道挂了之后整条告警链
 # 末端静默失效，cron 显示正常，与「没有告警」完全无法区分。
-_send_failures: List[str] = []
+_send_failures: list[str] = []
 
 
 def _record_send_failure(dedup_key: str, reason: str) -> None:
@@ -84,7 +86,7 @@ def _ds() -> Any:
     return dedup_state
 
 
-def _open_state() -> Dict[str, Any]:
+def _open_state() -> dict[str, Any]:
     """惰性加载告警状态（周期去重状态机，见 dedup_state）。"""
     global _state_cache, _state_path_cache
     if _state_cache is None:
@@ -110,7 +112,7 @@ def _flush_state() -> None:
         _send_failures.append("去重状态保存失败: {}".format(_state_path_cache))
 
 
-def _edge_decision(key: str, now_ts: float) -> Tuple[bool, str]:
+def _edge_decision(key: str, now_ts: float) -> tuple[bool, str]:
     """周期去重判定：监控文件每更新一轮（新周期）放行 1 条。"""
     allowed, reason = _ds().edge_decision(_open_state(), key, now_ts, _cycle_token)
     _dirty_keys.add(key)
@@ -148,7 +150,7 @@ def _get_sendsms_command() -> str:
     return str(configured)
 
 
-def find_config(custom_path: Optional[str] = None) -> Optional[str]:
+def find_config(custom_path: str | None = None) -> str | None:
     """寻找 config.json：framework.yaml alert.config_json > 脚本目录 > CWD。
 
     2026-09-05 修复：候选须为含 alert_rules 的 JSON 对象（防误加载其它模块
@@ -176,7 +178,7 @@ def find_config(custom_path: Optional[str] = None) -> Optional[str]:
     return None
 
 
-def load_config(config_path: Optional[str]) -> Dict[str, Any]:
+def load_config(config_path: str | None) -> dict[str, Any]:
     """加载并解析 JSON 配置文件"""
     if not config_path:
         raise ConfigParseError("未找到 config.json 配置文件")
@@ -201,7 +203,7 @@ def load_config(config_path: Optional[str]) -> Dict[str, Any]:
 _IDENTITY_FIELDS = ("app_name", "name", "ip", "api")
 
 
-def _alert_identity(data_context: Dict[str, Any], rule: Optional[Dict[str, Any]] = None) -> str:
+def _alert_identity(data_context: dict[str, Any], rule: dict[str, Any] | None = None) -> str:
     """提取「谁出问题了」的身份标识，作为去重键的一部分。
 
     Args:
@@ -219,7 +221,7 @@ def _alert_identity(data_context: Dict[str, Any], rule: Optional[Dict[str, Any]]
         fields = rule.get("identity_fields")
     if not isinstance(fields, (list, tuple)) or not fields:
         fields = _IDENTITY_FIELDS
-    parts: List[str] = []
+    parts: list[str] = []
     for field in fields:
         value = data_context.get(field)
         text = str(value).strip() if value is not None else ""
@@ -273,7 +275,7 @@ def _safe_gbk(value: str) -> bytes:
         return cleaned
 
 
-def call_send_sms(message: str, channel: str, code: str) -> Tuple[bool, str]:
+def call_send_sms(message: str, channel: str, code: str) -> tuple[bool, str]:
     """调用系统 shell 命令执行短信/告警发送
 
     直接以 GBK 编码字节方式传参，避免 shell 编码解析问题。
@@ -316,7 +318,7 @@ def call_send_sms(message: str, channel: str, code: str) -> Tuple[bool, str]:
 
 
 # 辅助函数：降低复杂度
-def _open_file_with_encoding(file_path: str) -> Optional[Any]:
+def _open_file_with_encoding(file_path: str) -> Any | None:
     """尝试多种编码打开文件（使用统一的 text 模块）"""
     try:
         fp, _ = open_file_with_encoding(file_path)
@@ -325,7 +327,7 @@ def _open_file_with_encoding(file_path: str) -> Optional[Any]:
         return None
 
 
-def _parse_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Dict[str, Any]:
+def _parse_line(line: str, config: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any]:
     """解析单行数据。
 
     OCR 批次八：合法 JSON 但不是对象（数组/数字/字符串/null）时不能直接
@@ -354,7 +356,7 @@ def _parse_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Dict
     return parsed
 
 
-def _parse_json_or_delim(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Any:
+def _parse_json_or_delim(line: str, config: dict[str, Any], rule: dict[str, Any]) -> Any:
     """auto 兜底解析：先试 JSON，非对象/失败按 fields 位置切分。
 
     返回值可能是 dict / 标量 / 数组，由调用方统一收口为 dict。
@@ -396,12 +398,12 @@ def register_line_format(name: str, parser: LineFormatParser, *, replace: bool =
     _LINE_FORMATS[name] = parser
 
 
-def available_line_formats() -> List[str]:
+def available_line_formats() -> list[str]:
     """返回已注册的行格式名列表（自动解析除外）。"""
     return sorted(_LINE_FORMATS)
 
 
-def _parse_tok_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Dict[str, Any]:
+def _parse_tok_line(line: str, config: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any]:
     """tok 行格式：``<前缀><key>|<指标名>|<值>|<时间戳>``。
 
     典型来源为 dpzs 采集输出。值字段取第 3 段（可被 float_fields 转型），
@@ -409,7 +411,7 @@ def _parse_tok_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> 
     供 ``_alert_identity`` 与模板引用。字段不足 4 段时按可用段数回退。
     """
     parts = line.split(rule.get("separator", "|"))
-    data: Dict[str, Any] = {}
+    data: dict[str, Any] = {}
     if len(parts) >= 4:
         data["key"] = parts[0]
         data["name"] = parts[1]
@@ -425,7 +427,7 @@ def _parse_tok_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> 
 
 
 # 行格式注册表（默认内置两种）+ 向后兼容的 auto 解析
-_LINE_FORMATS: Dict[str, LineFormatParser] = {
+_LINE_FORMATS: dict[str, LineFormatParser] = {
     "json": _parse_json_or_delim,
     "delim": lambda line, config, rule: dict(
         zip(config.get("fields", []), line.split(rule.get("separator", "|")))
@@ -438,8 +440,8 @@ _TIMESTAMP_FORMATS = ["%Y-%m-%d %H:%M:%S", "%Y%m%d%H%M%S", "%Y%m%d%H%M"]
 
 
 def _probe_dt_format(
-    evt_time_str: str, cached_dt_fmt: Optional[str]
-) -> Tuple[Optional[datetime], Optional[str]]:
+    evt_time_str: str, cached_dt_fmt: str | None
+) -> tuple[datetime | None, str | None]:
     """探测事件时间格式（_validate_timestamp 辅助，评审 P2-16）。"""
     if cached_dt_fmt:
         try:
@@ -455,11 +457,11 @@ def _probe_dt_format(
 
 
 def _validate_timestamp(
-    data_context: Dict[str, Any],
-    cached_dt_fmt: Optional[str],
+    data_context: dict[str, Any],
+    cached_dt_fmt: str | None,
     content_valid_sec: int,
     now_ts: float,
-) -> Tuple[bool, Optional[str]]:
+) -> tuple[bool, str | None]:
     """验证时间戳是否有效"""
     evt_time_str = data_context.get("event_time")
     if not evt_time_str:
@@ -588,14 +590,14 @@ def _send_triggered_alert(
 
 def _process_line(
     line: str,
-    config: Dict[str, Any],
-    rule: Dict[str, Any],
+    config: dict[str, Any],
+    rule: dict[str, Any],
     template: str,
     rule_name: str,
-    cached_dt_fmt: Optional[str],
+    cached_dt_fmt: str | None,
     content_valid_sec: int,
     now_ts: float,
-) -> Optional[str]:
+) -> str | None:
     """处理单行日志"""
     data_context = _parse_line(line, config, rule)
     _apply_percent_fields(data_context, config)
@@ -640,14 +642,14 @@ def _process_line(
 
 def _parse_data_file(
     data_file: str,
-    config: Dict[str, Any],
-    rule: Dict[str, Any],
+    config: dict[str, Any],
+    rule: dict[str, Any],
     template: str,
     rule_name: str,
-    cached_dt_fmt: Optional[str],
+    cached_dt_fmt: str | None,
     content_valid_sec: float,
     now_ts: float,
-) -> Optional[str]:
+) -> str | None:
     """解析单个数据文件并返回最新 cached_dt_fmt（mode_file_parsing 辅助）。"""
     if not os.path.isfile(data_file):
         return cached_dt_fmt
@@ -669,7 +671,7 @@ def _parse_data_file(
     return cached_dt_fmt
 
 
-def _stat_files(paths: List[str]) -> List[Tuple[str, float]]:
+def _stat_files(paths: list[str]) -> list[tuple[str, float]]:
     """一次性采集文件的 (路径, mtime)，跳过已消失/无权限的项（评审 P2-9）。
 
     旧实现用列表推导对同一文件调两次 ``getmtime``，且 ``isfile()`` 与
@@ -679,7 +681,7 @@ def _stat_files(paths: List[str]) -> List[Tuple[str, float]]:
     Returns:
         [(可读文件的路径, mtime)]
     """
-    result: List[Tuple[str, float]] = []
+    result: list[tuple[str, float]] = []
     for path in paths:
         try:
             if os.path.isfile(path):
@@ -689,7 +691,7 @@ def _stat_files(paths: List[str]) -> List[Tuple[str, float]]:
     return result
 
 
-def mode_file_parsing(args: argparse.Namespace, config: Dict[str, Any]) -> None:
+def mode_file_parsing(args: argparse.Namespace, config: dict[str, Any]) -> None:
     """模式一：日志扫描解析"""
     global _cycle_token
     _open_state()  # 预加载状态
@@ -769,7 +771,7 @@ def _finalize_run(now_ts: float) -> None:
     _dropped_keys.clear()
 
 
-def mode_direct_trigger(args: argparse.Namespace, config: Dict[str, Any]) -> None:
+def mode_direct_trigger(args: argparse.Namespace, config: dict[str, Any]) -> None:
     """模式二：手动/直接触发"""
     templates = config.get("templates", {})
     template = templates.get(args.rule)
@@ -778,7 +780,7 @@ def mode_direct_trigger(args: argparse.Namespace, config: Dict[str, Any]) -> Non
             "模板 '{}' 未定义（config.json 的 templates 节），无法生成告警内容。".format(args.rule)
         )
 
-    data_context: Dict[str, str] = {}
+    data_context: dict[str, str] = {}
     if args.params:
         for item in args.params:
             if "=" in item:

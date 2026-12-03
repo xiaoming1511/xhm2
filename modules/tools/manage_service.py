@@ -2,11 +2,13 @@
 # -*- coding: utf-8 -*-
 """统一管理服务状态工具 (Nacos/Nginx/Redis)."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import os as _os
 import sys as _sys
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 _sys.path.insert(
     0,
@@ -28,7 +30,7 @@ def _get_playbook_path() -> str:
     return SERVICE_PLAYBOOK
 
 
-def get_inventory_data() -> Dict[str, Any]:
+def get_inventory_data() -> dict[str, Any]:
     """Fetch inventory data from ``ansible-inventory --list``."""
     try:
         # 显式 -i + 固定可执行名：多版本 ansible 共存时避免版本漂移与 cwd 差异
@@ -72,10 +74,10 @@ def parse_target_input(target_input: str, inventory_data: dict) -> str:
 def _execute_ansible(
     service: str,
     action: str,
-    target: Optional[str] = None,
-    cluster: Optional[str] = None,
+    target: str | None = None,
+    cluster: str | None = None,
     batch_mode: bool = False,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Run the service management playbook."""
     from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
 
@@ -119,7 +121,7 @@ def _execute_ansible(
     return success, stdout if success else (stderr or stdout)
 
 
-def _get_user_choice() -> Optional[str]:
+def _get_user_choice() -> str | None:
     """Prompt for the desired management action."""
     safe_print("\n" + "=" * 45)
     safe_print("         统一服务管理工具")
@@ -178,8 +180,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _validate_batch_request(
-    target: Optional[str], cluster: Optional[str], action: Optional[str], yes: bool
-) -> Optional[str]:
+    target: str | None, cluster: str | None, action: str | None, yes: bool
+) -> str | None:
     """校验批量管理请求，返回错误描述（None 表示通过）。
 
     评审 P0-3：批量模式禁止「无目标作用于全清单」；stop 为高危动作，

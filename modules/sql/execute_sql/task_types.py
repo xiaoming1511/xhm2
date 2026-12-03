@@ -49,7 +49,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 __all__ = [
     "DEFAULT_TASK_TYPE",
@@ -92,7 +92,7 @@ class TaskType(object):
         return "TaskType(name={!r}, requires_sql={!r})".format(self.name, self.requires_sql)
 
 
-_TASK_TYPES: Dict[str, TaskType] = {}
+_TASK_TYPES: dict[str, TaskType] = {}
 
 
 def register_task_type(
@@ -147,12 +147,12 @@ def get_task_type(name: Any) -> TaskType:
     return _TASK_TYPES[DEFAULT_TASK_TYPE]
 
 
-def task_type_names() -> List[str]:
+def task_type_names() -> list[str]:
     """已登记的任务类型名（排序）。"""
     return sorted(_TASK_TYPES)
 
 
-def available_task_types() -> List[str]:
+def available_task_types() -> list[str]:
     """已登记任务类型的展示串（``名字: 说明``），用于帮助信息。"""
     names = task_type_names()
     return [

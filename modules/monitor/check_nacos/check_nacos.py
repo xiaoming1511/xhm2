@@ -2,13 +2,14 @@
 # -*- coding: utf-8 -*-
 """Nacos 巡检：实例/配置一致性核查与结果输出。"""
 
+from __future__ import annotations
+
 import argparse
 import contextlib
 import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, List, Optional, Tuple
 
 from common.utils import (
     ConfigParseError,
@@ -51,7 +52,7 @@ def close_http_client() -> None:
             _http_client = None
 
 
-def _split_http_code(out: str) -> Tuple[bool, str]:
+def _split_http_code(out: str) -> tuple[bool, str]:
     """拆分 curl ``-w`` 追加的 HTTP 状态码，非 2xx 判失败（OCR 批次八）。
 
     ``curl -s`` 对 401/403/500 仍以 0 退出——鉴权失败/网关错误的响应体
@@ -64,7 +65,7 @@ def _split_http_code(out: str) -> Tuple[bool, str]:
     return True, out
 
 
-def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[bool, str]:
+def _curl_post_form(url: str, data: dict[str, str], timeout: int = 30) -> tuple[bool, str]:
     """curl 回退：POST 表单。
 
     评审 M3：
@@ -113,7 +114,7 @@ def _curl_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[
                 os.unlink(tmp_name)
 
 
-def _curl_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
+def _curl_get_json(url: str, token: str, timeout: int = 30) -> tuple[bool, str]:
     """curl 回退：GET，token 经 Authorization 头（不入 URL）。"""
     ok, out, _err = run_command(
         [
@@ -132,7 +133,7 @@ def _curl_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
     return _split_http_code(out) if ok else (False, out)
 
 
-def _http_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[bool, str]:
+def _http_post_form(url: str, data: dict[str, str], timeout: int = 30) -> tuple[bool, str]:
     """POST 表单：httpx 优先，异常或无 httpx 时回退 curl。"""
     if _httpx is not None:
         try:
@@ -143,7 +144,7 @@ def _http_post_form(url: str, data: Dict[str, str], timeout: int = 30) -> Tuple[
     return _curl_post_form(url, data, timeout)
 
 
-def _http_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
+def _http_get_json(url: str, token: str, timeout: int = 30) -> tuple[bool, str]:
     """GET（带 Authorization 头）：httpx 优先，异常或无 httpx 时回退 curl。"""
     if _httpx is not None:
         try:
@@ -159,7 +160,7 @@ def _http_get_json(url: str, token: str, timeout: int = 30) -> Tuple[bool, str]:
 # --- 配置常量 ---
 # 评审 P2-11：端口/命名空间/账号配置化（framework.yaml check_nacos 节，环境变量可覆盖）
 # 评审 L-4：不再在 import 时取值，改为每次调用读取，支持运行期注入/热更新。
-def _nacos_pass() -> Optional[str]:
+def _nacos_pass() -> str | None:
     """Nacos 口令（每次实时读环境变量，避免 import 后修改 env 失效）。"""
     return os.environ.get("NACOS_PASS")
 
@@ -212,7 +213,7 @@ def _nacos_port() -> int:
         return 8848
 
 
-def get_expected_map_for_env(label: str) -> Dict[str, List[str]]:
+def get_expected_map_for_env(label: str) -> dict[str, list[str]]:
     """
     根据环境标签（a/b/c）从 Ansible 清单中获取预期的应用部署映射关系。
     """
@@ -221,7 +222,7 @@ def get_expected_map_for_env(label: str) -> Dict[str, List[str]]:
     apps_base = gv_jar.get("apps_base", [])
     host_vars = raw_inv.get("host_vars", {})
 
-    expected_map: Dict[str, List[str]] = {}
+    expected_map: dict[str, list[str]] = {}
     target_group = "jar_{}".format(label)
 
     for group_name, hosts in raw_inv.get("hosts_by_group", {}).items():
@@ -241,7 +242,7 @@ def get_expected_map_for_env(label: str) -> Dict[str, List[str]]:
     return expected_map
 
 
-def detect_env() -> Optional[str]:
+def detect_env() -> str | None:
     """
     环境自动检测逻辑
     """
@@ -249,7 +250,7 @@ def detect_env() -> Optional[str]:
     return active[0] if active else None
 
 
-def write_results(results: List[Tuple[str, str, str, int]]) -> bool:
+def write_results(results: list[tuple[str, str, str, int]]) -> bool:
     """
     仅输出最新的实时结果文件，并采用 JSON 格式以解决字段偏移问题。
 
@@ -266,7 +267,7 @@ def write_results(results: List[Tuple[str, str, str, int]]) -> bool:
     """
     temp_file = os.path.join(LOG_DIR, "check_nacos_server_temp.txt")
 
-    json_lines: List[str] = []
+    json_lines: list[str] = []
     for row in results:
         data_entry = {
             "event_time": row[0],
@@ -286,7 +287,7 @@ def write_results(results: List[Tuple[str, str, str, int]]) -> bool:
     return True
 
 
-def _login_nacos(nacos_ips: List[str]) -> Tuple[Optional[str], Optional[str]]:
+def _login_nacos(nacos_ips: list[str]) -> tuple[str | None, str | None]:
     """登录 Nacos 获取 token（密码走请求体，不落命令行；httpx 优先，curl 回退）。
 
     访问协议取 framework.yaml check_nacos.scheme（默认 http，可配 https）。
@@ -313,7 +314,7 @@ def _login_nacos(nacos_ips: List[str]) -> Tuple[Optional[str], Optional[str]]:
     return None, None
 
 
-def _query_one_app(active_nacos: str, token: str, app_name: str) -> Tuple[str, List[str], bool]:
+def _query_one_app(active_nacos: str, token: str, app_name: str) -> tuple[str, list[str], bool]:
     """查询单个应用在 Nacos 中的实例 IP 列表。
 
     评审 P1-13：查询失败（网络抖动/超时/响应异常）返回 failed=True，
@@ -357,8 +358,8 @@ def _query_one_app(active_nacos: str, token: str, app_name: str) -> Tuple[str, L
 
 
 def _query_app_instances(
-    active_nacos: str, token: str, expected_map: Dict[str, List[str]]
-) -> Dict[str, Tuple[List[str], bool]]:
+    active_nacos: str, token: str, expected_map: dict[str, list[str]]
+) -> dict[str, tuple[list[str], bool]]:
     """并行查询所有应用的 Nacos 实例。
 
     评审 P1-13：查询失败（网络抖动/超时）必须与「实例确实缺失」区分。
@@ -367,7 +368,7 @@ def _query_app_instances(
     Returns:
         app -> (实际实例列表, 本次查询是否失败)
     """
-    app_results: Dict[str, Tuple[List[str], bool]] = {}
+    app_results: dict[str, tuple[list[str], bool]] = {}
     with ThreadPoolExecutor(max_workers=8) as executor:
         futures = {
             executor.submit(_query_one_app, active_nacos, token, app): app for app in expected_map
@@ -385,10 +386,10 @@ def _query_app_instances(
 
 
 def _compare_results(
-    expected_map: Dict[str, List[str]],
-    app_results: Dict[str, Tuple[List[str], bool]],
+    expected_map: dict[str, list[str]],
+    app_results: dict[str, tuple[list[str], bool]],
     current_time: str,
-) -> List[Tuple[str, str, str, int]]:
+) -> list[tuple[str, str, str, int]]:
     """比较预期和实际结果。
 
     状态码语义：0=实例缺失（业务异常-缩容）、1=正常、2=查询失败（环境异常，
@@ -402,7 +403,7 @@ def _compare_results(
     Returns:
         结果行列表 (时间, 应用, IP, 状态码)
     """
-    all_results: List[Tuple[str, str, str, int]] = []
+    all_results: list[tuple[str, str, str, int]] = []
     for app_name, target_ips in expected_map.items():
         actual_ips, failed = app_results.get(app_name, ([], True))
         for target_ip in target_ips:

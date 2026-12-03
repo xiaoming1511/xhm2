@@ -10,20 +10,22 @@
 ``framework.yaml check_files.output_retention_days``（默认 7 天）清理。
 """
 
+from __future__ import annotations
+
 import contextlib
 import glob as glob_mod
 import json
 import os
 import re
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any
 
 from common.utils import atomic_write_lines, ensure_dir
 
 _FILE_NAME_RE = re.compile(r"^file_check_(\d{8})\.txt$")
 
 
-def write_results(rows: List[Dict[str, Any]], date_str: str) -> str:
+def write_results(rows: list[dict[str, Any]], date_str: str) -> str:
     """把结果写为 JSON 行文件（每行一 JSON），返回文件路径。
 
     评审 P3-⑨：改为原子写（tmp + os.replace）。alert 会并发 glob 扫描这些

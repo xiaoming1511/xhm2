@@ -9,14 +9,16 @@
 从这里取，业务代码不再出现裸字符串键名。
 """
 
+from __future__ import annotations
+
 import os
-from typing import Any, List
+from typing import Any
 
 from common.framework_config import get as _fc_get
 from common.settings import make_lazy_attrs
 
 
-def _abs_dirs(dirs: Any) -> List[str]:
+def _abs_dirs(dirs: Any) -> list[str]:
     """把白名单条目里的相对路径按仓库根展开。
 
     framework.yaml 的 ``sql.allowed_output_dirs`` 允许写 ``dpzs_data``、``temp``
@@ -32,7 +34,7 @@ def _abs_dirs(dirs: Any) -> List[str]:
     # 的清晰白名单而不是垃圾白名单。
     if isinstance(dirs, str):
         dirs = [dirs]
-    resolved: List[str] = []
+    resolved: list[str] = []
     for item in dirs or []:
         text = str(item).strip()
         if not text:
@@ -70,7 +72,7 @@ _SPEC = {
 __getattr__ = make_lazy_attrs(_SPEC)
 
 
-def disallow_functions(config_section: str) -> List[str]:
+def disallow_functions(config_section: str) -> list[str]:
     """读取指定数据源的禁用函数黑名单。
 
     ``config_section`` 由调用方动态传入（``sql`` / ``clickhouse``），无法写成

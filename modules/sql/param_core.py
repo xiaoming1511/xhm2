@@ -17,8 +17,10 @@
 ``run_sql`` + ``render`` 两个可调用对象即可。
 """
 
+from __future__ import annotations
+
 import re
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Sequence
 
 from common.utils import ValidationError
 
@@ -86,7 +88,7 @@ def validate_paramvalue(value: str, *, max_len: int = PARAMVALUE_MAX_LEN) -> Non
             )
 
 
-def normalize_paramvalue(value: str, *, uppercase_codes: bool = False) -> Tuple[str, str]:
+def normalize_paramvalue(value: str, *, uppercase_codes: bool = False) -> tuple[str, str]:
     """规整 PARAMVALUE 并判定类型（NUM / CODE / STR）。
 
     Args:
@@ -191,7 +193,7 @@ def build_update_sql(
     )
 
 
-def parse_rows(out: str, sep: str) -> List[List[str]]:
+def parse_rows(out: str, sep: str) -> list[list[str]]:
     """把 ``mysql -N -s`` 输出解析成二维表（丢弃空行与不含分隔符的行）。
 
     Args:
@@ -201,7 +203,7 @@ def parse_rows(out: str, sep: str) -> List[List[str]]:
     Returns:
         每行为 ``[PARAMNAME, PARAMDESC, PARAMVALUE]``
     """
-    rows: List[List[str]] = []
+    rows: list[list[str]] = []
     for line in [x for x in out.splitlines() if x.strip()]:
         if sep in line:
             rows.append([c.strip() for c in line.split(sep)])
@@ -257,12 +259,12 @@ class ParamOps:
         self,
         *,
         run_sql: Callable[[str], str],
-        render: Callable[[List[List[str]], List[str]], None],
+        render: Callable[[list[list[str]], list[str]], None],
         table: str,
         sep: str,
         command: str = "query",
         uppercase_codes: bool = False,
-        usage: Optional[Callable[[], None]] = None,
+        usage: Callable[[], None] | None = None,
     ) -> None:
         self._run_sql = run_sql
         self._render = render
@@ -287,12 +289,12 @@ class ParamOps:
             uppercase_codes=self._uppercase_codes,
         )
 
-    def query(self, paramname: str) -> List[List[str]]:
+    def query(self, paramname: str) -> list[list[str]]:
         """查询单个参数并返回结果行。"""
         validate_paramname(paramname)
         return parse_rows(self._run_sql(self.build_query_sql(paramname)), self._sep)
 
-    def update(self, paramname: str, value: str) -> List[List[str]]:
+    def update(self, paramname: str, value: str) -> list[list[str]]:
         """更新单个参数并返回回读结果行（空表示 PARAMNAME 不存在）。"""
         validate_paramname(paramname)
         rows = parse_rows(self._run_sql(self.build_update_sql(paramname, value)), self._sep)
@@ -345,7 +347,7 @@ class ParamOps:
             self._usage()
 
 
-def build_usage(prog: str, *, json_flag: bool = False) -> List[str]:
+def build_usage(prog: str, *, json_flag: bool = False) -> list[str]:
     """生成用法提示行（入口模块 ``usage()`` 直接 :func:`print` 即可）。
 
     Args:

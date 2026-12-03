@@ -13,7 +13,7 @@ import os
 import sys
 import time
 import uuid
-from typing import Any, Dict, List, NamedTuple, Tuple
+from typing import Any, NamedTuple
 
 from common.file_lock import acquire_lock, release_lock
 
@@ -68,7 +68,7 @@ def validate_file_integrity(content: str, file_name: str) -> Any:
     return _get_dml_safety().validate_file_integrity(content, file_name)
 
 
-def validate_syntax(task: Dict[str, Any], content: str, timeout: int = 30) -> Any:
+def validate_syntax(task: dict[str, Any], content: str, timeout: int = 30) -> Any:
     """validate syntax
 
     Args:
@@ -107,7 +107,7 @@ def split_statements(content: str) -> Any:
 
 
 def execute_sql_file(
-    task: Dict[str, Any],
+    task: dict[str, Any],
     sql_content: str,
     file_name: str,
     timeout: int,
@@ -216,11 +216,11 @@ def print_summary(*args, **kwargs) -> Any:
     return _get_dml_ui().print_summary(*args, **kwargs)
 
 
-def collect_sql_files(args: argparse.Namespace) -> List[str]:
+def collect_sql_files(args: argparse.Namespace) -> list[str]:
     """收集 SQL 文件列表，按文件名排序。"""
-    files: List[str] = []
+    files: list[str] = []
     seen: set = set()
-    files: List[str] = []
+    files: list[str] = []
     for path in args.paths:
         # OCR 批次八：规范化 + 去重——同一路径传两次、或目录与目录内文件
         # 混传时，同一 DML 文件会被重复执行（对生产数据是双重变更）。
@@ -270,7 +270,7 @@ def parse_args() -> argparse.Namespace:
 
 # [EXTENSION]: 新增处理步骤（如 SQL 审批流、备份前置检查）时在 process_one_file 中添加
 # 使用方式: 在流程中插入新步骤，保持步骤编号和返回字典结构
-def _init_result(idx: int, total: int, file_name: str) -> Dict[str, Any]:
+def _init_result(idx: int, total: int, file_name: str) -> dict[str, Any]:
     """初始化结果字典。"""
     return {
         "idx": idx,
@@ -287,7 +287,7 @@ def _init_result(idx: int, total: int, file_name: str) -> Dict[str, Any]:
 
 def _read_and_validate(
     file_path: str, log_path: str, batch_id: str, idx: int, total: int, file_name: str
-) -> Tuple[Dict[str, Any], str]:
+) -> tuple[dict[str, Any], str]:
     """读取 SQL 文件并校验完整性。
 
     Returns:
@@ -349,7 +349,7 @@ def _read_and_validate(
 class _ExecutionContext(NamedTuple):
     """Carry immutable metadata through one SQL file execution."""
 
-    task: Dict[str, Any]
+    task: dict[str, Any]
     args: Any
     batch_id: str
     log_path: str
@@ -359,7 +359,7 @@ class _ExecutionContext(NamedTuple):
 
 
 def _validate_sql_syntax(
-    content: str, risk_level: str, result: Dict[str, Any], context: _ExecutionContext
+    content: str, risk_level: str, result: dict[str, Any], context: _ExecutionContext
 ) -> bool:
     """Validate SQL syntax and audit a rejected statement."""
     syntax_ok, syntax_err = validate_syntax(context.task, content, timeout=30)
@@ -390,8 +390,8 @@ def _validate_sql_syntax(
 def _handle_execution_skip(
     content: str,
     risk_level: str,
-    risk_hits: List[str],
-    result: Dict[str, Any],
+    risk_hits: list[str],
+    result: dict[str, Any],
     context: _ExecutionContext,
 ) -> bool:
     """Handle dry-run and rejected high-risk operations before execution."""
@@ -442,8 +442,8 @@ def _handle_execution_skip(
 
 
 def _run_sql_content(
-    content: str, risk_level: str, result: Dict[str, Any], context: _ExecutionContext
-) -> Dict[str, Any]:
+    content: str, risk_level: str, result: dict[str, Any], context: _ExecutionContext
+) -> dict[str, Any]:
     """Execute validated SQL and write the final audit record."""
     use_transaction = not context.args.no_transaction
     print_step("执行", "启动", "事务: {}".format("是" if use_transaction else "否"))
@@ -498,13 +498,13 @@ def _run_sql_content(
 def _execute_sql_content(
     content: str,
     file_name: str,
-    task: Dict[str, Any],
+    task: dict[str, Any],
     args: argparse.Namespace,
     batch_id: str,
     log_path: str,
     idx: int,
     total: int,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """执行 SQL 内容（风险→语法→dry-run→确认→执行→审计）。
 
     Returns:
@@ -550,10 +550,10 @@ def process_one_file(
     total: int,
     file_path: str,
     args: argparse.Namespace,
-    task: Dict[str, Any],
+    task: dict[str, Any],
     batch_id: str,
     log_path: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """处理单个 SQL 文件。
 
     Returns:
@@ -572,10 +572,10 @@ def process_one_file(
 
 
 def _process_files(
-    files: List[str], args: Any, task: Dict[str, Any], batch_id: str, log_path: str, lock_file: str
-) -> Tuple[List[Dict[str, Any]], float]:
+    files: list[str], args: Any, task: dict[str, Any], batch_id: str, log_path: str, lock_file: str
+) -> tuple[list[dict[str, Any]], float]:
     """Process SQL files sequentially and always release the process lock."""
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     total_start = time.time()
     try:
         for idx, file_path in enumerate(files, start=1):
@@ -591,7 +591,7 @@ def _process_files(
 
 
 def _output_summary(
-    results: List[Dict[str, Any]], elapsed: float, log_path: str, batch_id: str, args: Any, fmt: Any
+    results: list[dict[str, Any]], elapsed: float, log_path: str, batch_id: str, args: Any, fmt: Any
 ) -> None:
     """Write text and optional JSON summaries for a SQL DML batch."""
     counts = {

@@ -14,11 +14,13 @@
   事务不可回滚，单独执行不包裹事务。
 """
 
+from __future__ import annotations
+
 import contextlib
 import os
 import re
 import time
-from typing import Any, Dict, Tuple
+from typing import Any
 
 from common.importer import import_from_root, lazy_module
 from common.text import decode_bytes
@@ -177,13 +179,13 @@ def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
 # [EXTENSION]: 新增执行策略（如非事务模式、批量模式）时扩展此函数
 # 使用方式: 新增参数控制执行行为，保持返回签名 (bool, int, int, str, bool)
 def execute_sql_file(
-    task: Dict[str, Any],
+    task: dict[str, Any],
     sql_content: str,
     file_name: str,
     timeout: int,
     use_transaction: bool,
     verbose: bool = False,
-) -> Tuple[bool, int, int, str, bool]:
+) -> tuple[bool, int, int, str, bool]:
     """执行单个 SQL 文件的内容。
 
     处理流程: DDL 检测 → 事务决策 → 字符集适配 → 子进程执行 → 结果解析
@@ -327,7 +329,7 @@ def write_audit_log(
         return False
 
 
-def ensure_audit_writable(log_path: str) -> Tuple[bool, str]:
+def ensure_audit_writable(log_path: str) -> tuple[bool, str]:
     """执行前的审计可写性预检（fail-closed）。
 
     删改生产数据前先确认「这次操作能留下记录」。目录不可写、磁盘满、路径被

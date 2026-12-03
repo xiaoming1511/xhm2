@@ -6,10 +6,12 @@
 使用方式: 在 _deploy_by_jar 中新增部署模式分支
 """
 
+from __future__ import annotations
+
 import os
 import shlex
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 from common.importer import lazy_module
 from common.utils import (
@@ -49,7 +51,7 @@ def _get_checksum() -> Any:
 
 def deploy_jar_to_remote(
     host_ip: str, remote_dir: str, local_jar_path: str, jar_filename: str, remote_user: str
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """deploy jar to remote
 
     Args:
@@ -92,17 +94,17 @@ def process_backup_and_md5_check(
 # ---------------------------------------------------------------------------
 
 
-def _apps_to_jars(apps: Any) -> List[str]:
+def _apps_to_jars(apps: Any) -> list[str]:
     """从配置项中提取 JAR 名称列表。"""
     if not isinstance(apps, list):
         return []
     return [app["jar"] for app in apps if isinstance(app, dict) and app.get("jar")]
 
 
-def _dedupe(values: List[str]) -> List[str]:
+def _dedupe(values: list[str]) -> list[str]:
     """去重并保持原有顺序。"""
     seen = set()
-    deduped: List[str] = []
+    deduped: list[str] = []
     for value in values:
         if value not in seen:
             seen.add(value)
@@ -121,13 +123,13 @@ def _as_bool(value: Any) -> bool:
 
 # OCR 批次二十八：raw_inventory 参数从未被读取（映射纯由 discover_role_group_names
 # 与 group_vars 文件构建），删除误导性签名参数。
-def _build_role_jars_map() -> Dict[str, List[str]]:
+def _build_role_jars_map() -> dict[str, list[str]]:
     """构建角色组 → JAR 列表映射（角色组名由 group_vars 目录发现）。
 
     与 ``inventory_utils.discover_role_group_names`` 共用同一份发现逻辑，
     新增角色只需新增 ``group_vars/role_xxx.yml``，不必改本文件。
     """
-    role_jars: Dict[str, List[str]] = {}
+    role_jars: dict[str, list[str]] = {}
     for role_group in discover_role_group_names():
         group_vars = _yaml_load(os.path.join(ANSIBLE_GROUP_VARS_DIR, "{}.yml".format(role_group)))
         jars = _apps_to_jars(group_vars.get("apps_base", []) or [])
@@ -137,8 +139,8 @@ def _build_role_jars_map() -> Dict[str, List[str]]:
 
 
 def _get_scope_hostnames(
-    target_ips: List[str], raw_inventory: Dict[str, Any]
-) -> Tuple[Set[str], Dict[str, str]]:
+    target_ips: list[str], raw_inventory: dict[str, Any]
+) -> tuple[set[str], dict[str, str]]:
     """获取范围内的主机名和 IP→主机名映射。"""
     hosts_addr_map = raw_inventory.get("hosts_addr_map", {}) or {}
     ip_to_hostname = {v: k for k, v in hosts_addr_map.items()}
@@ -150,7 +152,7 @@ def _get_scope_hostnames(
     return scope_hostnames, hosts_addr_map
 
 
-def _get_emergency_jars(raw_inventory: Dict[str, Any]) -> Set[str]:
+def _get_emergency_jars(raw_inventory: dict[str, Any]) -> set[str]:
     """获取紧急模式 JAR 集合。"""
     jar_group_vars = raw_inventory.get("group_vars", {}).get("jar", {}) or {}
     emergency_enabled = _as_bool(jar_group_vars.get("emergency_enabled", False))
@@ -161,14 +163,14 @@ def _get_emergency_jars(raw_inventory: Dict[str, Any]) -> Set[str]:
 
 
 def _build_role_host_map(
-    role_jars: Dict[str, List[str]],
-    aliases_lookup: Dict[str, List[str]],
-    hosts_addr_map: Dict[str, str],
-    scope_hostnames: Set[str],
-    target_set: Set[str],
-) -> Dict[str, List[str]]:
+    role_jars: dict[str, list[str]],
+    aliases_lookup: dict[str, list[str]],
+    hosts_addr_map: dict[str, str],
+    scope_hostnames: set[str],
+    target_set: set[str],
+) -> dict[str, list[str]]:
     """构建角色组 → 范围内主机 IP 映射。"""
-    role_hosts: Dict[str, List[str]] = {}
+    role_hosts: dict[str, list[str]] = {}
     for role_group in role_jars:
         role_hosts[role_group] = [
             hosts_addr_map[h]
@@ -178,9 +180,9 @@ def _build_role_host_map(
     return role_hosts
 
 
-def _build_host_extra_jars(host_vars: Dict[str, Any]) -> Dict[str, List[str]]:
+def _build_host_extra_jars(host_vars: dict[str, Any]) -> dict[str, list[str]]:
     """Build the per-host extra JAR routing map."""
-    host_extra_jars: Dict[str, List[str]] = {}
+    host_extra_jars: dict[str, list[str]] = {}
     for hostname, variables in host_vars.items():
         extra_jars = _apps_to_jars(variables.get("apps_extra", []) or [])
         if extra_jars:
@@ -190,14 +192,14 @@ def _build_host_extra_jars(host_vars: Dict[str, Any]) -> Dict[str, List[str]]:
 
 def _match_jar_hosts(
     jar_name: str,
-    role_jars: Dict[str, List[str]],
-    role_hosts: Dict[str, List[str]],
-    host_extra_jars: Dict[str, List[str]],
-    hosts_addr_map: Dict[str, str],
-    target_set: Set[str],
-) -> List[str]:
+    role_jars: dict[str, list[str]],
+    role_hosts: dict[str, list[str]],
+    host_extra_jars: dict[str, list[str]],
+    hosts_addr_map: dict[str, str],
+    target_set: set[str],
+) -> list[str]:
     """Resolve hosts assigned to one JAR through roles and host overrides."""
-    matched: List[str] = []
+    matched: list[str] = []
     for role_group, jars in role_jars.items():
         if jar_name in jars:
             matched.extend(role_hosts.get(role_group, []))
@@ -211,10 +213,10 @@ def _match_jar_hosts(
 # OCR 批次二十八：提升为公开 API——入口模块 beifen.py 需调用本函数，
 # 原下划线私有命名使拆分模块边界依赖非公开接口，重构时易被误改。
 def build_jar_hosts_map(
-    target_ips: List[str],
-    local_jars: List[str],
-    raw_inventory: Dict[str, Any],
-) -> Dict[str, List[str]]:
+    target_ips: list[str],
+    local_jars: list[str],
+    raw_inventory: dict[str, Any],
+) -> dict[str, list[str]]:
     """构建 JAR 文件名 → 目标主机 IP 列表的路由映射（beifen.py 入口调用）。"""
     target_set = set(target_ips)
     host_vars = raw_inventory.get("host_vars", {}) or {}
@@ -231,7 +233,7 @@ def build_jar_hosts_map(
 
     host_extra_jars = _build_host_extra_jars(host_vars)
 
-    jar_hosts: Dict[str, List[str]] = {}
+    jar_hosts: dict[str, list[str]] = {}
     for jar_name in local_jars:
         if jar_name in emergency_jars:
             jar_hosts[jar_name] = list(target_ips)
@@ -256,15 +258,15 @@ def build_jar_hosts_map(
 # ---------------------------------------------------------------------------
 
 
-def _check_single_ssh(host_ip: str, remote_user: str) -> Tuple[str, bool]:
+def _check_single_ssh(host_ip: str, remote_user: str) -> tuple[str, bool]:
     """检查单台主机的 SSH 连通性。"""
     ok, _ = run_remote_command(host_ip, "echo 'OK'", user=remote_user, timeout=10)
     return host_ip, ok
 
 
-def _check_ssh_batch(host_ips: List[str], remote_user: str) -> Dict[str, bool]:
+def _check_ssh_batch(host_ips: list[str], remote_user: str) -> dict[str, bool]:
     """并行检查 SSH 连通性。"""
-    reachable: Dict[str, bool] = {}
+    reachable: dict[str, bool] = {}
     safe_print("\n--- 检查 SSH 连通性 ---")
     with ThreadPoolExecutor(max_workers=_get_parallel_max_workers()) as executor:
         # OCR 批次二十六：future 异常时原先只记日志，失败的 host 身份丢失，
@@ -328,12 +330,12 @@ def _deploy_single_to_host(
     local_path: str,
     remote_user: str,
     timestamp: str,
-) -> Tuple[str, str, Optional[str]]:
+) -> tuple[str, str, str | None]:
     """向单台主机部署一个 JAR。返回 (状态, JAR名, 错误信息)."""
     # OCR 批次二十六：记录是否已完成备份——上传中途抛异常（scp 包装器异常、
     # 部分写入后崩溃）时，原实现的宽 except 直接返回 FAIL，不会尝试
     # _restore_from_backup，远端 JAR 可能已被截断/损坏且无恢复提示。
-    backup_state: Optional[str] = None
+    backup_state: str | None = None
     try:
         result = process_backup_and_md5_check(
             host_ip, remote_dir, jar_name, local_path, remote_user, timestamp
@@ -385,7 +387,7 @@ def _restore_after_failed_upload(
 
 def _count_result(
     status: str, msg: str, jar_name: str, host_ip: str, success: int, skip: int, fail: int
-) -> Tuple[int, int, int]:
+) -> tuple[int, int, int]:
     """按部署结果统计 success/skip/fail 并输出（_deploy_single_jar_distribution 辅助）。"""
     if status == "OK":
         safe_print("  [OK] {} -> {} 上传成功".format(jar_name, host_ip))
@@ -399,14 +401,14 @@ def _count_result(
 
 def _deploy_single_jar_distribution(
     jar_name: str,
-    host_ips: List[str],
+    host_ips: list[str],
     update_dir: str,
     remote_target_dir: str,
-    reachable: Dict[str, bool],
+    reachable: dict[str, bool],
     dry_run: bool,
     remote_user: str,
     timestamp: str,
-) -> Tuple[int, int, int]:
+) -> tuple[int, int, int]:
     """分发单个 JAR 到所有匹配主机。返回 (success, skip, fail)。"""
     local_path = os.path.join(update_dir, jar_name)
     if not os.path.exists(local_path):
@@ -465,13 +467,13 @@ def _deploy_single_jar_distribution(
 
 
 def deploy_by_jar(
-    jar_hosts_map: Dict[str, List[str]],
+    jar_hosts_map: dict[str, list[str]],
     update_dir: str,
-    raw_inventory: Dict[str, Any],
+    raw_inventory: dict[str, Any],
     remote_user: str,
     timestamp: str,
     dry_run: bool = False,
-) -> Tuple[int, int, int]:
+) -> tuple[int, int, int]:
     """按 JAR 粒度并行分发到各自匹配的主机。"""
     success_count = skip_count = fail_count = 0
 

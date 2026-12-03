@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """短信发送实现：调用发送命令并解析结果。"""
 
+from __future__ import annotations
+
 import os
 import sys
-from typing import Tuple
 
 from common.utils import (
     ValidationError,
@@ -26,7 +27,7 @@ def read_file_content(file_path: str) -> str:
     return read_text_auto(file_path, strip=True)
 
 
-def _sms_gateway() -> Tuple[str, str]:
+def _sms_gateway() -> tuple[str, str]:
     """解析短信网关（评审 P1-16：禁止代码硬编码，配置集中）。
 
     优先级：环境变量 SMS_REMOTE_HOST/SMS_REMOTE_USER > framework.yaml
@@ -47,7 +48,7 @@ def _sms_gateway() -> Tuple[str, str]:
     return str(remote_host), str(remote_user)
 
 
-def send_sms(message: str, channel: str, code: str) -> Tuple[bool, str]:
+def send_sms(message: str, channel: str, code: str) -> tuple[bool, str]:
     """send sms"""
     import shlex
 

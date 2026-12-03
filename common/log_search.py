@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """Remote log search helpers."""
 
+from __future__ import annotations
+
 import shlex
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, List, Optional, Tuple
 
 from common.framework_config import get_ssh_user
 from common.utils import run_remote_command, safe_print
@@ -13,7 +14,7 @@ from common.utils import run_remote_command, safe_print
 # 原实现 refresh_runtime_config 写 DEFAULT_USER 但 _resolve_user 直读配置，
 # 该全局变量只写不读，刷新是空操作。现在 _resolve_user 优先用缓存，
 # 未刷新（None）时回退实时读取，行为兼容且 refresh 语义成立。
-_user_cache: Optional[str] = None
+_user_cache: str | None = None
 
 
 def refresh_runtime_config() -> None:
@@ -22,7 +23,7 @@ def refresh_runtime_config() -> None:
     _user_cache = get_ssh_user()
 
 
-def _resolve_user(user: Optional[str]) -> str:
+def _resolve_user(user: str | None) -> str:
     """Return the effective SSH user for one search call."""
     return user or _user_cache or get_ssh_user()
 
@@ -71,11 +72,11 @@ def search_logs(
     log_path: str = "/",
     file_pattern: str = "*.log",
     *,
-    user: Optional[str] = None,
+    user: str | None = None,
     recent_minutes: int = 0,
     max_lines: int = 500,
     max_files: int = 200,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Search logs on a remote host through SSH."""
     cmd = _build_search_cmd(
         keyword,
@@ -94,7 +95,7 @@ def search_logs(
     return ok, output
 
 
-def _process_search_result(host: str, ok: bool, out: str) -> Tuple[bool, str]:
+def _process_search_result(host: str, ok: bool, out: str) -> tuple[bool, str]:
     """Print and return a single-host search result.
 
     OCR 批次七：ok=False（SSH 认证失败 / 超时 / 远端命令报错）必须如实报告，
@@ -116,19 +117,19 @@ def _process_search_result(host: str, ok: bool, out: str) -> Tuple[bool, str]:
 
 
 def search_logs_parallel(
-    hosts: List[str],
+    hosts: list[str],
     keyword: str,
     log_path: str = "/",
     file_pattern: str = "*.log",
     *,
-    user: Optional[str] = None,
+    user: str | None = None,
     recent_minutes: int = 0,
     max_lines: int = 500,
     max_files: int = 200,
     max_workers: int = 4,
-) -> Dict[str, Tuple[bool, str]]:
+) -> dict[str, tuple[bool, str]]:
     """Search logs on multiple remote hosts in parallel."""
-    results: Dict[str, Tuple[bool, str]] = {}
+    results: dict[str, tuple[bool, str]] = {}
     resolved_user = _resolve_user(user)
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:

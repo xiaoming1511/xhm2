@@ -6,10 +6,12 @@ text.py - 统一文本处理工具
 提供编码检测、文件读取等文本处理功能，消除代码重复。
 """
 
+from __future__ import annotations
+
 import contextlib
 import os
 import sys
-from typing import IO, Optional, Sequence, Tuple
+from typing import IO, Sequence
 
 # 默认编码回退列表
 DEFAULT_ENCODINGS: Sequence[str] = ("utf-8", "gbk", "gb18030", "latin-1")
@@ -27,7 +29,7 @@ def _normalize_encoding_name(name: str) -> str:
     return normalized
 
 
-def align_stdio_encoding(encoding: Optional[str] = None) -> None:
+def align_stdio_encoding(encoding: str | None = None) -> None:
     """把本进程 stdout/stderr 对齐到生产终端编码（幂等、best-effort）。
 
     默认按 ``XHM_PYTHONIO_ENCODING``（缺省 gbk）重设两个输出流。重复调用
@@ -53,7 +55,7 @@ def align_stdio_encoding(encoding: Optional[str] = None) -> None:
             stream.reconfigure(encoding=target, errors="replace")
 
 
-def decode_bytes(data: bytes, encodings: Optional[Sequence[str]] = None) -> str:
+def decode_bytes(data: bytes, encodings: Sequence[str] | None = None) -> str:
     """
     尝试使用多种编码解析字节流，若均失败则使用 utf-8 强制替换解析
 
@@ -78,7 +80,7 @@ def decode_bytes(data: bytes, encodings: Optional[Sequence[str]] = None) -> str:
 
 def read_text_auto(
     path: str,
-    encodings: Optional[Sequence[str]] = None,
+    encodings: Sequence[str] | None = None,
     strip: bool = False,
 ) -> str:
     """
@@ -96,7 +98,7 @@ def read_text_auto(
         IOError: 文件读取失败
     """
     encs = encodings or DEFAULT_ENCODINGS
-    last_error: Optional[Exception] = None
+    last_error: Exception | None = None
 
     for enc in encs:
         try:
@@ -121,8 +123,8 @@ def read_text_auto(
 def open_file_with_encoding(
     path: str,
     mode: str = "r",
-    encodings: Optional[Sequence[str]] = None,
-) -> Tuple[IO, str]:
+    encodings: Sequence[str] | None = None,
+) -> tuple[IO, str]:
     """
     尝试多种编码打开文件，返回 (file_object, encoding)
 
@@ -144,7 +146,7 @@ def open_file_with_encoding(
     if "b" in mode:
         raise ValueError("二进制模式 {} 不需要编码探测，请直接 open()".format(mode))
     encs = encodings or DEFAULT_ENCODINGS
-    last_error: Optional[Exception] = None
+    last_error: Exception | None = None
 
     for enc in encs:
         fp = None

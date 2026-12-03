@@ -13,30 +13,30 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import yaml
 
 HostGroups = Dict[str, List[Dict[str, str]]]
 
-INVENTORY_FILE_NAMES: Tuple[str, ...] = ("hosts.yml", "hosts.yaml")
+INVENTORY_FILE_NAMES: tuple[str, ...] = ("hosts.yml", "hosts.yaml")
 
 # `_yaml_group_nodes` 的文件级缓存：同一进程里 enabled 判定与分组解析各需要
 # 一次完整的 yaml.safe_load，原实现等于把整份清单解析两遍（实测 PyYAML 纯
 # Python 解析 6.4KB 约 15ms，两次 30ms；本机没装 libyaml 时无法更快）。
 # 键包含 (mtime_ns, size)，清单改写后自动失效；多线程下最坏只是重复解析一次。
-_YAML_NODES_CACHE: Dict[str, Tuple[Tuple[int, int], Dict[str, Any]]] = {}
+_YAML_NODES_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
 _YAML_NODES_LOCK = threading.Lock()
 
 
-def parse_group_header(line: str) -> Optional[str]:
+def parse_group_header(line: str) -> str | None:
     """解析 inventory 分组头如 [jar_a] 并返回组名。"""
     if line.startswith("[") and line.endswith("]"):
         return line[1:-1].strip()
     return None
 
 
-def parse_host_entry(parts: List[str]) -> Tuple[str, str]:
+def parse_host_entry(parts: list[str]) -> tuple[str, str]:
     """解析一行主机条目为 (name, ansible_host IP)。"""
     name = parts[0]
     ip = name
@@ -47,7 +47,7 @@ def parse_host_entry(parts: List[str]) -> Tuple[str, str]:
     return name, ip
 
 
-def split_group_name(group: str) -> Tuple[str, str]:
+def split_group_name(group: str) -> tuple[str, str]:
     """拆分组名与后缀（如 jar_a -> ('jar', 'a')）。"""
     if ":" in group:
         name, kind = group.split(":", 1)
@@ -60,7 +60,7 @@ def split_group_name(group: str) -> Tuple[str, str]:
 _MAX_EXPAND_HOSTS = 10000
 
 
-def expand_host_pattern(name: str) -> List[str]:
+def expand_host_pattern(name: str) -> list[str]:
     """展开主机范围模式（如 jara[1:3]）为具体主机名列表。"""
     match = re.match(r"^([^\[]+)\[(\d+):(\d+)\](.*)$", name)
     if not match:
@@ -83,7 +83,7 @@ def expand_host_pattern(name: str) -> List[str]:
     return ["{}{}{}".format(prefix, i, suffix) for i in range(start, end + step, step)]
 
 
-def dedupe_hosts(hosts: List[Dict[str, str]]) -> List[Dict[str, str]]:
+def dedupe_hosts(hosts: list[dict[str, str]]) -> list[dict[str, str]]:
     """按 (name, ansible_host) 去重主机条目列表。"""
     seen = set()
     out = []
@@ -100,7 +100,7 @@ def _add_host_entry(
     group: str,
     line: str,
     direct_groups: HostGroups,
-    hosts_addr_map: Dict[str, str],
+    hosts_addr_map: dict[str, str],
 ) -> None:
     """将一行主机条目追加到直接分组并处理范围展开。"""
     name, ip = parse_host_entry(line.split())
@@ -118,12 +118,12 @@ def _add_host_entry(
 
 def read_inventory_sections(
     file_path: str,
-) -> Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]:
+) -> tuple[HostGroups, dict[str, list[str]], dict[str, str]]:
     """读取 hosts.ini 各分组及主机条目。"""
     direct_groups: HostGroups = {}
-    child_groups: Dict[str, List[str]] = {}
-    hosts_addr_map: Dict[str, str] = {}
-    current: Optional[str] = None
+    child_groups: dict[str, list[str]] = {}
+    hosts_addr_map: dict[str, str] = {}
+    current: str | None = None
     current_kind = "hosts"
 
     with open(file_path, "r", encoding="utf-8") as f:
@@ -148,12 +148,12 @@ def read_inventory_sections(
 
 def resolve_inventory_groups(
     direct_groups: HostGroups,
-    child_groups: Dict[str, List[str]],
-    hosts_addr_map: Dict[str, str],
+    child_groups: dict[str, list[str]],
+    hosts_addr_map: dict[str, str],
 ) -> HostGroups:
     """解析 inventory 分组、聚合组与主机映射关系。"""
 
-    def resolve_group(group: str, stack: Optional[List[str]] = None) -> List[Dict[str, str]]:
+    def resolve_group(group: str, stack: list[str] | None = None) -> list[dict[str, str]]:
         """解析单个分组的层级结构与子组。"""
         stack = stack or []
         if group in stack:
@@ -175,7 +175,7 @@ def resolve_inventory_groups(
         _memo[group] = result
         return result
 
-    _memo: Dict[str, List[Dict[str, str]]] = {}
+    _memo: dict[str, list[dict[str, str]]] = {}
 
     group_names = sorted(set(direct_groups.keys()) | set(child_groups.keys()))
     return {group: resolve_group(group) for group in group_names}
@@ -206,7 +206,7 @@ def resolve_inventory_file(base_dir: str) -> str:
 # 登记顺序即匹配优先级；``ini`` 作为兜底（match 恒真）排在最后。
 InventorySectionsReader = Callable[[str], Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]]
 InventoryEnabledReader = Callable[[str], Dict[str, bool]]
-_FORMATS: Dict[str, Dict[str, Any]] = {}
+_FORMATS: dict[str, dict[str, Any]] = {}
 _DEFAULT_FORMAT = "ini"
 
 
@@ -246,7 +246,7 @@ def register_inventory_format(
     }
 
 
-def available_inventory_formats() -> List[str]:
+def available_inventory_formats() -> list[str]:
     """返回已登记的清单格式名（按匹配优先级排序）。"""
     return list(_FORMATS)
 
@@ -263,7 +263,7 @@ def detect_inventory_format(file_path: str) -> str:
     return _DEFAULT_FORMAT
 
 
-def _format_entry(file_path: str) -> Dict[str, Any]:
+def _format_entry(file_path: str) -> dict[str, Any]:
     """取该文件对应的格式登记项（含兜底默认格式）。"""
     return _FORMATS[detect_inventory_format(file_path)]
 
@@ -273,12 +273,12 @@ def _is_yaml_inventory(file_path: str) -> bool:
     return detect_inventory_format(file_path) == "yaml"
 
 
-def _as_dict(value: Any) -> Dict[str, Any]:
+def _as_dict(value: Any) -> dict[str, Any]:
     """把 None / 非字典值统一成空字典，减少调用方的分支判断。"""
     return value if isinstance(value, dict) else {}
 
 
-def _yaml_group_nodes(file_path: str) -> Dict[str, Any]:
+def _yaml_group_nodes(file_path: str) -> dict[str, Any]:
     """读取 hosts.yml，返回 ``all.children`` 节点表（空文件返回空字典）。
 
     带 (mtime_ns, size) 缓存：一份清单在一次进程生命周期内只解析一次。
@@ -307,7 +307,7 @@ def _yaml_group_nodes(file_path: str) -> Dict[str, Any]:
     return children
 
 
-def _yaml_host_entries(pattern: str, host_vars: Any, default_ip: str) -> List[Tuple[str, str]]:
+def _yaml_host_entries(pattern: str, host_vars: Any, default_ip: str) -> list[tuple[str, str]]:
     """把一条 YAML 主机条目（可含范围写法）展开成 (主机名, 地址) 列表。"""
     ip = str(_as_dict(host_vars).get("ansible_host") or default_ip or pattern)
     names = expand_host_pattern(str(pattern))
@@ -318,7 +318,7 @@ def _yaml_host_entries(pattern: str, host_vars: Any, default_ip: str) -> List[Tu
 
 def read_inventory_sections_yaml(
     file_path: str,
-) -> Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]:
+) -> tuple[HostGroups, dict[str, list[str]], dict[str, str]]:
     """读取 hosts.yml 各分组、子组与主机地址（结构对齐 ini 版）。
 
     只解析 ``all.children``，与 ansible 的 YAML inventory 规范一致；
@@ -326,8 +326,8 @@ def read_inventory_sections_yaml(
     作为该组主机的默认地址。
     """
     direct_groups: HostGroups = {}
-    child_groups: Dict[str, List[str]] = {}
-    hosts_addr_map: Dict[str, str] = {}
+    child_groups: dict[str, list[str]] = {}
+    hosts_addr_map: dict[str, str] = {}
 
     for group, node in _yaml_group_nodes(file_path).items():
         node = _as_dict(node)
@@ -353,9 +353,9 @@ def _as_bool(value: Any) -> bool:
     return str(value).strip().lower() not in ("false", "0", "no", "off", "")
 
 
-def _enabled_flags_yaml(file_path: str) -> Dict[str, bool]:
+def _enabled_flags_yaml(file_path: str) -> dict[str, bool]:
     """从 hosts.yml 收集 enabled 标记（组 vars 为默认值，主机级覆盖）。"""
-    flags: Dict[str, bool] = {}
+    flags: dict[str, bool] = {}
     for _group, node in _yaml_group_nodes(file_path).items():
         node = _as_dict(node)
         group_enabled = _as_bool(_as_dict(node.get("vars")).get("enabled", True))
@@ -373,9 +373,9 @@ def _enabled_flags_yaml(file_path: str) -> Dict[str, bool]:
     return flags
 
 
-def _enabled_flags_ini(file_path: str) -> Dict[str, bool]:
+def _enabled_flags_ini(file_path: str) -> dict[str, bool]:
     """从 hosts.ini 收集 enabled 标记（行为与原实现一致）。"""
-    flags: Dict[str, bool] = {}
+    flags: dict[str, bool] = {}
     with open(file_path, "r", encoding="utf-8") as handle:
         for raw in handle:
             line = raw.strip()
@@ -392,7 +392,7 @@ def _enabled_flags_ini(file_path: str) -> Dict[str, bool]:
     return flags
 
 
-def read_enabled_flags(file_path: str) -> Dict[str, bool]:
+def read_enabled_flags(file_path: str) -> dict[str, bool]:
     """读取主机 enabled 标记，自动适配已登记的清单格式。"""
     if not file_path or not os.path.exists(file_path):
         return {}
@@ -401,8 +401,8 @@ def read_enabled_flags(file_path: str) -> Dict[str, bool]:
 
 def load_inventory_file(
     file_path: str,
-    warn: Optional[Callable[[str], None]] = None,
-) -> Tuple[HostGroups, List[str], Dict[str, str]]:
+    warn: Callable[[str], None] | None = None,
+) -> tuple[HostGroups, list[str], dict[str, str]]:
     """加载清单文件（按格式注册表自动识别），返回分组/主机/地址映射。"""
     if not os.path.exists(file_path):
         return {}, [], {}
@@ -420,7 +420,7 @@ def load_inventory_file(
             logging.warning(message)
         return {}, [], {}
 
-    all_hosts: List[str] = []
+    all_hosts: list[str] = []
     # OCR 批次二十六：原实现用列表线性扫描去重，O(n²)；范围展开最多可达
     # _MAX_EXPAND_HOSTS 个主机，坏清单下是数亿次字符串比较。改用 set 做成员判断。
     seen_hosts = set()

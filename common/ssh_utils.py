@@ -6,10 +6,12 @@ ssh_utils.py - SSH/SCP 操作工具
 提供 SSH 远程命令执行、SCP 文件传输等功能。
 """
 
+from __future__ import annotations
+
 import os
 import re
 import shlex
-from typing import List, Optional, Tuple, cast
+from typing import Tuple, cast
 
 from common.framework_config import get_ssh_user
 from common.utils import run_command, safe_print
@@ -22,7 +24,7 @@ DEFAULT_USER = get_ssh_user()
 # 是导入时刻的快照，刷新不会传播。
 
 # OpenSSH >= 7.6 才支持 StrictHostKeyChecking=accept-new（安全评审 M1）
-_SSH_ACCEPT_NEW: Optional[bool] = None
+_SSH_ACCEPT_NEW: bool | None = None
 
 # ControlPath 默认收敛到用户级目录（评审 M1/M6：避免 /tmp 可预测全局路径）
 DEFAULT_CONTROL_PATH = os.path.join("~", ".ssh", "controlmasters", "xhm_%h_%p_%r")
@@ -65,7 +67,7 @@ def _ssh_supports_accept_new() -> bool:
     return _SSH_ACCEPT_NEW
 
 
-_SCP_SFTP: Optional[bool] = None
+_SCP_SFTP: bool | None = None
 
 
 def _scp_uses_sftp() -> bool:
@@ -124,7 +126,7 @@ def build_rsync_ssh_e_option(connect_timeout: int = 5) -> str:
     return opt
 
 
-def _ensure_control_dir(control_path: str) -> Optional[str]:
+def _ensure_control_dir(control_path: str) -> str | None:
     """确保 ControlPath 的目录存在且权限 700（ssh 不自动创建目录）。
 
     Args:
@@ -149,7 +151,7 @@ def _ensure_control_dir(control_path: str) -> Optional[str]:
 
 def control_master_options(
     control_path: str = DEFAULT_CONTROL_PATH, *, quiet: bool = False
-) -> List[str]:
+) -> list[str]:
     """返回 ControlMaster 连接复用所需的 ``-o`` 参数串。
 
     评审 P2-5：``ssh`` 与 ``scp`` 两条通道必须共用同一套 ``ControlPath``，
@@ -188,7 +190,7 @@ def refresh_runtime_config() -> None:
     DEFAULT_USER = get_ssh_user()
 
 
-def _resolve_user(user: Optional[str]) -> str:
+def _resolve_user(user: str | None) -> str:
     """Return the effective SSH user for one operation.
 
     OCR 批次二十八：优先使用模块级 DEFAULT_USER（refresh_runtime_config
@@ -197,7 +199,7 @@ def _resolve_user(user: Optional[str]) -> str:
     return user or DEFAULT_USER or get_ssh_user()
 
 
-def _host_key_checking_mode_for(strict_host_key_checking: Optional[bool]) -> str:
+def _host_key_checking_mode_for(strict_host_key_checking: bool | None) -> str:
     """计算 StrictHostKeyChecking 模式：None 自动、True 严格、False 关闭。"""
     if strict_host_key_checking is None:
         return _host_key_checking_mode()
@@ -207,15 +209,15 @@ def _host_key_checking_mode_for(strict_host_key_checking: Optional[bool]) -> str
 def build_ssh_command(
     host: str,
     command: str,
-    user: Optional[str] = None,
+    user: str | None = None,
     *,
     connect_timeout: int = 10,
     batch_mode: bool = True,
-    strict_host_key_checking: Optional[bool] = None,
+    strict_host_key_checking: bool | None = None,
     quiet: bool = False,
     control_master: bool = True,
     control_path: str = DEFAULT_CONTROL_PATH,
-) -> List[str]:
+) -> list[str]:
     """构建 SSH 远程命令列表
 
     Args:
@@ -257,10 +259,10 @@ def build_ssh_command(
 def run_remote_command(
     host: str,
     command: str,
-    user: Optional[str] = None,
+    user: str | None = None,
     timeout: int = 60,
-    stdin_data: Optional[str] = None,
-) -> Tuple[bool, str]:
+    stdin_data: str | None = None,
+) -> tuple[bool, str]:
     """执行 SSH 远程命令并获取输出
 
     Args:
@@ -283,12 +285,12 @@ def run_scp_command(
     local_path: str,
     remote_path: str,
     *,
-    host: Optional[str] = None,
-    user: Optional[str] = None,
+    host: str | None = None,
+    user: str | None = None,
     timeout: int = 60,
     recursive: bool = False,
     preserve_perms: bool = False,
-) -> Tuple[bool, str, str]:
+) -> tuple[bool, str, str]:
     """执行 SCP 文件拷贝。
 
     Args:
@@ -326,7 +328,7 @@ def shell_quote(s: str) -> str:
     return shlex.quote(str(s))
 
 
-def cmd_to_str(cmd: List[str]) -> str:
+def cmd_to_str(cmd: list[str]) -> str:
     """将命令列表转换为转义后的单行 Shell 字符串"""
     return " ".join(shell_quote(x) for x in cmd)
 

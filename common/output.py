@@ -16,13 +16,15 @@ output.py - 统一输出格式化器
 ``render(payload) -> str``（把结果字典渲染成最终输出文本）。
 """
 
+from __future__ import annotations
+
 import json
 import sys
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 #: 结构化输出（JSON/YAML…）里结果字典的字段顺序由构造时决定，扩展格式无需关心
-_FORMATTER_FACTORIES: Dict[str, Callable[..., "OutputFormatter"]] = {}
+_FORMATTER_FACTORIES: dict[str, Callable[..., "OutputFormatter"]] = {}
 
 
 class OutputFormatter:
@@ -54,7 +56,7 @@ class OutputFormatter:
         self.command = command
         self.json_indent = json_indent
         self._exit_code = 0
-        self._data: Dict[str, Any] = {
+        self._data: dict[str, Any] = {
             "success": True,
             "command": command,
             "timestamp": datetime.now().isoformat(),
@@ -67,7 +69,7 @@ class OutputFormatter:
     # ------------------------------------------------------------------
     # 序列化扩展点
     # ------------------------------------------------------------------
-    def render(self, payload: Dict[str, Any]) -> str:
+    def render(self, payload: dict[str, Any]) -> str:
         """把结果字典渲染成最终输出文本（扩展格式覆盖此方法）。
 
         Args:
@@ -194,13 +196,13 @@ def register_formatter(
     _FORMATTER_FACTORIES[key] = factory
 
 
-def available_formats() -> List[str]:
+def available_formats() -> list[str]:
     """返回已注册的输出格式名（排序后，便于 `--format` 的帮助文案）"""
     return sorted(_FORMATTER_FACTORIES)
 
 
 def create_formatter(
-    json_mode: bool = False, command: str = "", *, fmt: Optional[str] = None, json_indent: int = 2
+    json_mode: bool = False, command: str = "", *, fmt: str | None = None, json_indent: int = 2
 ) -> OutputFormatter:
     """
     创建输出格式化器
@@ -242,7 +244,7 @@ def print_version() -> None:
     print("xhm v{}".format(__version__))
 
 
-def get_version_json() -> Dict[str, str]:
+def get_version_json() -> dict[str, str]:
     """获取版本信息（JSON 格式）"""
     try:
         from xhm.version import __author__, __description__, __version__

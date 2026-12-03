@@ -15,12 +15,14 @@ ansible_ops.py - Ansible 远程操作封装
   6. 远程文件压缩（archive，使用 archive 模块）
 """
 
+from __future__ import annotations
+
 import fnmatch
 import json
 import os
 import posixpath
 import shutil
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from common.framework_config import get as get_config
 from common.paths import get_playbook_path
@@ -41,7 +43,7 @@ _BIN_KEYS = {
 #
 # 注：``fetch`` 与 ``copy`` 复用同一个 ``remote_copy.yml``，只是 extra_vars 不同，
 # 因此登记的是「操作名」而不是「playbook 名」。
-PLAYBOOK_FILES: Dict[str, str] = {
+PLAYBOOK_FILES: dict[str, str] = {
     "command": "remote_command.yml",
     "config": "remote_config.yml",
     "fetch": "remote_copy.yml",
@@ -75,7 +77,7 @@ def register_playbook(op: str, filename: str, *, replace: bool = False) -> None:
     PLAYBOOK_FILES[name] = target
 
 
-def available_playbook_ops() -> List[str]:
+def available_playbook_ops() -> list[str]:
     """返回已登记的远程操作名（排序后，便于提示与自检）。"""
     return sorted(PLAYBOOK_FILES)
 
@@ -151,7 +153,7 @@ def _is_utf8_locale(value: str) -> bool:
     return "utf-8" in text or "utf8" in text
 
 
-def get_ansible_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+def get_ansible_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """构造 ansible 子进程的环境变量。
 
     走版本目录软链后不再经过 ``/home/wasadmin/bin/ansible-playbook221`` 那类
@@ -223,12 +225,12 @@ def _allow_missing_inventory() -> bool:
 
 def _build_playbook_cmd(
     pb_path: str,
-    extra_vars: Dict[str, Any],
+    extra_vars: dict[str, Any],
     check: bool,
     diff: bool,
-    limit: Optional[str],
+    limit: str | None,
     quiet: bool,
-) -> Tuple[Optional[List[str]], str]:
+) -> tuple[list[str] | None, str]:
     """拼装 ``ansible-playbook`` 命令行；前置条件不满足时返回 (None, 原因)。
 
     清单文件缺失默认 fail closed：返回 (None, 原因)，由调用方拒绝执行，
@@ -293,7 +295,7 @@ def _build_playbook_cmd(
     return cmd, ""
 
 
-def _playbook_timeout(timeout: Optional[int]) -> int:
+def _playbook_timeout(timeout: int | None) -> int:
     """超时秒数：显式传入优先，否则取 ``defaults.playbook_timeout``（默认 600）。"""
     if timeout is not None:
         return timeout
@@ -303,7 +305,7 @@ def _playbook_timeout(timeout: Optional[int]) -> int:
         return 600
 
 
-def _display_cmd(cmd: List[str], extra_vars: Dict[str, Any]) -> str:
+def _display_cmd(cmd: list[str], extra_vars: dict[str, Any]) -> str:
     """生成可打印的命令行：extra vars 的敏感键先脱敏。
 
     评审：``XHM_VERBOSE=1`` 时原实现整条命令原样回显，``config_block`` 等
@@ -335,13 +337,13 @@ def _display_cmd(cmd: List[str], extra_vars: Dict[str, Any]) -> str:
 
 def _run_playbook(
     playbook: str,
-    extra_vars: Dict[str, Any],
+    extra_vars: dict[str, Any],
     check: bool = False,
     diff: bool = False,
-    limit: Optional[str] = None,
-    timeout: Optional[int] = None,
+    limit: str | None = None,
+    timeout: int | None = None,
     quiet: bool = False,
-) -> Tuple[int, str, str]:
+) -> tuple[int, str, str]:
     """执行 Ansible Playbook 并返回结果。
 
     Args:
@@ -391,14 +393,14 @@ def _run_playbook(
 
 def run_playbook_checked(
     playbook: str,
-    extra_vars: Dict[str, Any],
+    extra_vars: dict[str, Any],
     *,
     check: bool = False,
     diff: bool = False,
-    limit: Optional[str] = None,
-    timeout: Optional[int] = None,
+    limit: str | None = None,
+    timeout: int | None = None,
     quiet: bool = False,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """执行 playbook 并返回 ``(是否成功, 输出)``，失败时用 stderr 兜底输出。
 
     这是**所有对外操作函数共用的唯一出口**：退出码 → 布尔的转换、以及
@@ -427,7 +429,7 @@ def run_playbook_checked(
 
 def run_command_on(
     target: str, cmd: str, workdir: str = "/", quiet: bool = False
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """在远程主机执行命令。
 
     Args:
@@ -450,12 +452,12 @@ def run_command_on(
 def modify_config(
     target: str,
     config_path: str,
-    line: Optional[str] = None,
-    block: Optional[str] = None,
-    regexp: Optional[str] = None,
+    line: str | None = None,
+    block: str | None = None,
+    regexp: str | None = None,
     mode: str = "replace",
     backup: bool = True,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """修改远程主机配置文件。"""
     extra_vars = {
         "target": target,
@@ -473,7 +475,7 @@ def modify_config(
     return run_playbook_checked("config", extra_vars)
 
 
-def fetch_file(target: str, remote_path: str, local_dir: str) -> Tuple[bool, str]:
+def fetch_file(target: str, remote_path: str, local_dir: str) -> tuple[bool, str]:
     """从远程主机拉取文件到本地控制机。"""
     os.makedirs(local_dir, exist_ok=True)
     return run_playbook_checked(
@@ -489,7 +491,7 @@ def fetch_file(target: str, remote_path: str, local_dir: str) -> Tuple[bool, str
 
 def transfer_file(
     src_host: str, src_path: str, dest_host: str, dest_path: str, cleanup: bool = True
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """在远程主机之间传输文件。"""
     return run_playbook_checked(
         "copy",
@@ -536,7 +538,7 @@ def _could_expand_to_log(value: str) -> bool:
 _SHELL_METACHARS = set(";|&$`<>")
 
 
-def _reject_shell_metachars(*values: Optional[str]) -> Optional[str]:
+def _reject_shell_metachars(*values: str | None) -> str | None:
     """拒绝含 shell 元字符或控制字符的清理参数。
 
     playbook 侧已改为 argv 传参（模式不进代码），此处是第二道闸：即便
@@ -564,8 +566,8 @@ def _reject_shell_metachars(*values: Optional[str]) -> Optional[str]:
 
 
 def _reject_log_path(
-    path: Optional[str], pattern: Optional[str], directory: Optional[str] = None
-) -> Optional[str]:
+    path: str | None, pattern: str | None, directory: str | None = None
+) -> str | None:
     """安全拦截：路径/目录/模式含 'log' 或可展开成 log 时返回错误描述。
 
     评审 P1-4：directory 参数此前不参与过滤，`remote clean --directory /logs/*`
@@ -598,13 +600,13 @@ def _reject_log_path(
 
 
 def _build_clean_vars(
-    path: Optional[str],
-    directory: Optional[str],
-    pattern: Optional[str],
-    older_than_days: Optional[int],
-) -> Dict[str, Any]:
+    path: str | None,
+    directory: str | None,
+    pattern: str | None,
+    older_than_days: int | None,
+) -> dict[str, Any]:
     """构造 clean playbook extra_vars（clean_files 辅助）。"""
-    extra_vars: Dict[str, Any] = {}
+    extra_vars: dict[str, Any] = {}
     if path:
         extra_vars["clean_path"] = path
     if directory:
@@ -617,8 +619,8 @@ def _build_clean_vars(
 
 
 def validate_clean_args(
-    path: Optional[str] = None, directory: Optional[str] = None, pattern: Optional[str] = None
-) -> Optional[str]:
+    path: str | None = None, directory: str | None = None, pattern: str | None = None
+) -> str | None:
     """清理参数的统一安全校验（CLI 与 :func:`clean_files` 共用）。
 
     两道闸：先拒 shell 元字符（防注入），再拒含 log / 可展开成 log 的目标。
@@ -633,13 +635,13 @@ def validate_clean_args(
 
 def clean_files(
     target: str,
-    path: Optional[str] = None,
-    directory: Optional[str] = None,
-    pattern: Optional[str] = None,
-    older_than_days: Optional[int] = None,
-    limit: Optional[str] = None,
+    path: str | None = None,
+    directory: str | None = None,
+    pattern: str | None = None,
+    older_than_days: int | None = None,
+    limit: str | None = None,
     confirm: bool = False,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """清理远程主机文件（安全限制：禁止删除含 log 的文件）。
 
     Args:
@@ -672,9 +674,9 @@ def archive_files(
     dest: str,
     format: str = "gz",
     remove_source: bool = False,
-    transfer_to: Optional[str] = None,
+    transfer_to: str | None = None,
     transfer_dest: str = "/tmp/",
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """压缩远程主机文件。"""
     extra_vars = {
         "target": target,

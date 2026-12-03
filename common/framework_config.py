@@ -7,12 +7,14 @@ framework_config.py - 框架配置加载器
 配置项优先级：环境变量 > framework.yaml > 内置默认值
 """
 
+from __future__ import annotations
+
 import copy
 import json
 import os
 import re
 import sys
-from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
+from typing import Any, Dict, Sequence, cast
 
 from common.exceptions import ConfigParseError
 from common.runtime_refresh import refresh_runtime_snapshots
@@ -71,10 +73,10 @@ _SENSITIVE_COMPOUND_PREFIXES = (
 _SENSITIVE_COMPOUND_DENYLIST = {"bypass", "compass", "surpass", "passenger"}
 
 # 全局缓存
-_cache: Optional[Dict[str, Any]] = None
+_cache: dict[str, Any] | None = None
 
 # 内置默认值（当 framework.yaml 不存在时使用）
-_DEFAULTS: Dict[str, Any] = {
+_DEFAULTS: dict[str, Any] = {
     "defaults": {
         "ssh_user": "wasadmin",
         "ssh_timeout": 60,
@@ -272,7 +274,7 @@ _DEFAULTS: Dict[str, Any] = {
 }
 
 
-def default_section_names() -> List[str]:
+def default_section_names() -> list[str]:
     """返回默认值表里登记的全部顶层配置节名（排序）。
 
     [EXTENSION] 新增业务配置节只需在 ``_DEFAULTS`` 加一段：配置校验器的
@@ -281,7 +283,7 @@ def default_section_names() -> List[str]:
     return sorted(_DEFAULTS)
 
 
-def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """递归合并两个字典，override 优先。"""
     result = copy.deepcopy(base)
     for key, value in override.items():
@@ -328,7 +330,7 @@ def _coerce_float(raw: str, env_name: str, original: Any) -> Any:
         return original
 
 
-def _coerce_list(raw: str, env_name: str, original: Any) -> List[str]:
+def _coerce_list(raw: str, env_name: str, original: Any) -> list[str]:
     """环境变量列表转换（逗号分隔）。
 
     OCR：空串产生 ['']、`a,,b` 产生 ['a', '', 'b']——空字符串条目会被
@@ -362,7 +364,7 @@ _ENV_COERCERS = {
 }
 
 
-def _env_override(config: Dict[str, Any]) -> Dict[str, Any]:
+def _env_override(config: dict[str, Any]) -> dict[str, Any]:
     """用环境变量覆盖配置。格式：XHM_<SECTION>_<KEY>=value
 
     评审 P2-*：原实现仅处理 int/float/list，布尔被字符串化、嵌套 dict 被忽略、
@@ -381,7 +383,7 @@ def _env_override(config: Dict[str, Any]) -> Dict[str, Any]:
     return config
 
 
-def _load_yaml_config(filepath: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+def _load_yaml_config(filepath: str) -> tuple[dict[str, Any] | None, str | None]:
     """从 YAML 文件加载配置，返回 (config_dict, error_msg)。"""
     import yaml
 
@@ -400,7 +402,7 @@ def _load_yaml_config(filepath: str) -> Tuple[Optional[Dict[str, Any]], Optional
         return None, "framework.yaml 读取失败: {}".format(str(e))
 
 
-def _resolve_config_placeholders(config: Dict[str, Any]) -> Dict[str, Any]:
+def _resolve_config_placeholders(config: dict[str, Any]) -> dict[str, Any]:
     """递归解析配置中所有字符串值的环境变量占位符（load 阶段宽松模式）。
 
     load 阶段对**所有**键占位符未解析保留原文（含 ${} 标记），
@@ -418,7 +420,7 @@ def _resolve_config_placeholders(config: Dict[str, Any]) -> Dict[str, Any]:
     return config
 
 
-def _resolve_config_placeholders_inner(config: Dict[str, Any], path: str) -> None:
+def _resolve_config_placeholders_inner(config: dict[str, Any], path: str) -> None:
     """递归解析占位符（原地修改），load 阶段一律宽松不抛错。"""
     for key, value in config.items():
         key_path = "{}.{}".format(path, key)
@@ -461,8 +463,8 @@ def _resolve_env_placeholder(value: str, key_path: str = "config", strict: bool 
     Raises:
         ConfigParseError: strict 且存在未定义环境变量的占位符
     """
-    unresolved: List[str] = []
-    seen: List[str] = []  # 同一变量只报一次
+    unresolved: list[str] = []
+    seen: list[str] = []  # 同一变量只报一次
 
     def _replace(match: Any) -> str:
         """Replace one environment placeholder."""
@@ -560,7 +562,7 @@ def redact_config(value: Any, key: str = "") -> Any:
     return copy.deepcopy(value)
 
 
-def load_config() -> Dict[str, Any]:
+def load_config() -> dict[str, Any]:
     """加载并缓存框架配置。"""
     global _cache
     if _cache is not None:
@@ -604,7 +606,7 @@ def _resolve_sensitive_subtree(data: Any, path: str) -> Any:
     return data
 
 
-def get(section: str, key: Optional[str] = None, default: Any = None) -> Any:
+def get(section: str, key: str | None = None, default: Any = None) -> Any:
     """获取配置项。
 
     用法::
@@ -630,7 +632,7 @@ def get(section: str, key: Optional[str] = None, default: Any = None) -> Any:
     return value
 
 
-def get_services() -> Dict[str, Dict[str, str]]:
+def get_services() -> dict[str, dict[str, str]]:
     """获取监控服务类型注册表。"""
     return cast(Dict[str, Dict[str, str]], get("monitor", "services", {}))
 
@@ -640,7 +642,7 @@ def get_ssh_user() -> str:
     return cast(str, get("defaults", "ssh_user", "wasadmin"))
 
 
-def get_timeouts() -> Dict[str, int]:
+def get_timeouts() -> dict[str, int]:
     """获取所有超时配置。"""
     defaults = get("defaults", default={})
     return {

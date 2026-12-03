@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
-from typing import Optional
 
 _PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _REPO_ROOT = os.path.dirname(_PACKAGE_ROOT)
@@ -118,7 +117,7 @@ def get_module_script_path(*parts: str) -> str:
     return os.path.join(get_package_root(), *parts)
 
 
-def with_pythonpath(env: Optional[dict] = None) -> dict:
+def with_pythonpath(env: dict | None = None) -> dict:
     """构造含项目根 PYTHONPATH 的子进程环境变量。"""
     # OCR 批次二十六：原实现把 env 当作整个子进程环境使用，调用方传入部分
     # 字典（如 with_pythonpath({"XHM_DEBUG": "1"})）会丢失 PATH/HOME 等系统

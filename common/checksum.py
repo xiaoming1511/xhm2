@@ -14,15 +14,16 @@
 已移除；若将来恢复增量同步需求，请在此重新实现并补用例。
 """
 
+from __future__ import annotations
+
 import hashlib
 import re
 import shlex
-from typing import Optional, Tuple
 
 from common.utils import run_remote_command, safe_print
 
 
-def compute_md5(file_path: str, chunk_size: int = 65536) -> Optional[str]:
+def compute_md5(file_path: str, chunk_size: int = 65536) -> str | None:
     """分块计算本地文件 MD5（不整读大文件）。
 
     Args:
@@ -64,7 +65,7 @@ _MD5_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 
 def compute_remote_md5_status(
     host: str, remote_path: str, user: str, timeout: int = 30
-) -> Tuple[str, Optional[str]]:
+) -> tuple[str, str | None]:
     """探测远端文件状态并计算 MD5（一次 SSH 往返完成）。
 
     远端脚本：文件存在则输出 md5sum 首列，不存在则输出标记串。这样
@@ -100,7 +101,7 @@ def compute_remote_md5_status(
     return MD5_ERROR, None
 
 
-def compute_remote_md5(host: str, remote_path: str, user: str, timeout: int = 30) -> Optional[str]:
+def compute_remote_md5(host: str, remote_path: str, user: str, timeout: int = 30) -> str | None:
     """通过 SSH 计算远端文件 MD5（兼容旧接口）。
 
     评审 P1-② 后内部改用 :func:`compute_remote_md5_status`；本函数只保留

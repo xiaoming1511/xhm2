@@ -6,18 +6,20 @@ cli.py - 命令注册框架
 提供命令注册装饰器和命令查找功能，替代硬编码的命令映射。
 """
 
+from __future__ import annotations
+
 import sys
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 # 全局命令注册表
-_COMMANDS: Dict[str, Callable] = {}
-_COMMAND_ALIASES: Dict[str, str] = {}
-_COMMAND_HELP: Dict[str, str] = {}
+_COMMANDS: dict[str, Callable] = {}
+_COMMAND_ALIASES: dict[str, str] = {}
+_COMMAND_HELP: dict[str, str] = {}
 
 
 def register_command(
     name: str,
-    aliases: Optional[List[str]] = None,
+    aliases: list[str] | None = None,
     help_text: str = "",
 ) -> Callable:
     """
@@ -64,7 +66,7 @@ def register_command(
     return decorator
 
 
-def get_command(name: str) -> Optional[Callable]:
+def get_command(name: str) -> Callable | None:
     """
     获取命令处理函数
 
@@ -92,7 +94,7 @@ def resolve_command(name: str) -> str:
     return _COMMAND_ALIASES.get(name, name)
 
 
-def list_commands() -> Dict[str, str]:
+def list_commands() -> dict[str, str]:
     """
     列出所有已注册的命令
 
@@ -102,7 +104,7 @@ def list_commands() -> Dict[str, str]:
     return _COMMAND_HELP.copy()
 
 
-def get_all_commands() -> Dict[str, Callable]:
+def get_all_commands() -> dict[str, Callable]:
     """
     获取所有已注册的命令
 
@@ -115,7 +117,7 @@ def get_all_commands() -> Dict[str, Callable]:
 class ParsedArgs:
     """解析后的参数"""
 
-    def __init__(self, command: str, args: Dict[str, Any]) -> None:
+    def __init__(self, command: str, args: dict[str, Any]) -> None:
         """初始化解析结果
 
         Args:
@@ -150,15 +152,15 @@ class XhmParser:
             description: 框架描述
         """
         self.description = description
-        self._commands: Dict[str, Dict[str, Any]] = {}
+        self._commands: dict[str, dict[str, Any]] = {}
 
     def add_command(
         self,
         name: str,
         help_text: str,
         handler: Callable,
-        arguments: Optional[List[Dict[str, Any]]] = None,
-        aliases: Optional[List[str]] = None,
+        arguments: list[dict[str, Any]] | None = None,
+        aliases: list[str] | None = None,
     ) -> None:
         """
         添加命令
@@ -180,7 +182,7 @@ class XhmParser:
         # 注册到全局命令表
         register_command(name, aliases=aliases, help_text=help_text)(handler)
 
-    def _build_short_to_long(self, arguments: List[Dict[str, Any]]) -> Dict[str, str]:
+    def _build_short_to_long(self, arguments: list[dict[str, Any]]) -> dict[str, str]:
         """构建短选项到长选项的映射
 
         Args:
@@ -210,7 +212,7 @@ class XhmParser:
                     short_to_long[short] = short
         return short_to_long
 
-    def _build_known_option_names(self, arguments: List[Dict[str, Any]]) -> set:
+    def _build_known_option_names(self, arguments: list[dict[str, Any]]) -> set:
         """收集所有已声明选项名（去横线），用于未知选项与取值判定。"""
         known = set()
         for arg_def in arguments:
@@ -220,11 +222,11 @@ class XhmParser:
 
     def _parse_option(
         self,
-        remaining: List[str],
+        remaining: list[str],
         i: int,
-        short_to_long: Dict[str, str],
+        short_to_long: dict[str, str],
         known_names: set,
-        flag_names: Optional[set] = None,
+        flag_names: set | None = None,
     ) -> tuple:
         """解析单个选项
 
@@ -265,7 +267,7 @@ class XhmParser:
         # 已到末尾：与旧行为兼容（无法进一步判定），按开关处理
         return key, True, i + 1
 
-    def parse_args(self, args: Optional[List[str]] = None) -> ParsedArgs:
+    def parse_args(self, args: list[str] | None = None) -> ParsedArgs:
         """
         解析命令行参数
 
@@ -333,7 +335,7 @@ class XhmParser:
         return ParsedArgs(command=cmd, args=parsed_args)
 
 
-_parser_singleton: Optional[XhmParser] = None
+_parser_singleton: XhmParser | None = None
 
 
 def get_main_parser() -> XhmParser:

@@ -14,6 +14,8 @@ audit.py - 统一操作审计（评审 P1-1 合规红线）
 配置：framework.yaml ``audit.log_dir``（默认 ~/.xhm/audit）。
 """
 
+from __future__ import annotations
+
 import collections
 import contextlib
 import datetime
@@ -21,7 +23,7 @@ import getpass
 import json
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from common.framework_config import get as get_config
 from common.utils import safe_print
@@ -34,7 +36,7 @@ def audit_dir() -> str:
     return str(get_config("audit", "log_dir", DEFAULT_AUDIT_DIR) or DEFAULT_AUDIT_DIR)
 
 
-def _audit_file_path(dt: Optional[datetime.datetime] = None) -> str:
+def _audit_file_path(dt: datetime.datetime | None = None) -> str:
     """纯计算某天的审计文件路径（按日滚动），无副作用。"""
     day = (dt or datetime.datetime.now()).strftime("%Y%m%d")
     directory = os.path.expanduser(audit_dir())
@@ -57,7 +59,7 @@ def _ensure_audit_dir() -> None:
         os.chmod(directory, 0o700)
 
 
-def _audit_file(dt: Optional[datetime.datetime] = None) -> str:
+def _audit_file(dt: datetime.datetime | None = None) -> str:
     """计算并确保某天的审计文件路径（写路径使用）。"""
     path = _audit_file_path(dt)
     _ensure_audit_dir()
@@ -83,9 +85,7 @@ def _current_user() -> str:
         return os.environ.get("USERNAME") or "unknown"
 
 
-def log_audit(
-    action: str, target: str, command: str, ok: bool, detail: Optional[str] = None
-) -> None:
+def log_audit(action: str, target: str, command: str, ok: bool, detail: str | None = None) -> None:
     """写入一条操作审计记录（JSONL 追加，0o600）。
 
     Args:
@@ -95,7 +95,7 @@ def log_audit(
         ok: 执行是否成功
         detail: 详情摘要（可选，截断至 500 字符防爆库）
     """
-    record: Dict[str, Any] = {
+    record: dict[str, Any] = {
         # OCR 批次二十八：带本地时区偏移（aware timestamp），跨时区/夏令时期间
         # 的审计记录仍可可靠排序与关联；按日滚动的文件名仍用本地日期。
         "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -128,8 +128,8 @@ def log_audit(
 
 
 def query_audit(
-    limit: int = 100, action: Optional[str] = None, dt: Optional[datetime.datetime] = None
-) -> List[Dict[str, Any]]:
+    limit: int = 100, action: str | None = None, dt: datetime.datetime | None = None
+) -> list[dict[str, Any]]:
     """查询今日（或指定日期）审计记录，返回最近 limit 条。
 
     Args:

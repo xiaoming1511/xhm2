@@ -5,24 +5,26 @@
 负责数据库字符集自动探测、MySQL 字符集 → Python codec 映射、缓存管理。
 """
 
+from __future__ import annotations
+
 import contextlib
 import os
 import subprocess
 import threading
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from common.framework_config import get as get_config
 from common.utils import safe_print
 
 # 按 (login_path, database) 缓存自动探测到的数据库字符集，避免重复探测
-_charset_cache: Dict[Tuple[str, str], str] = {}
+_charset_cache: dict[tuple[str, str], str] = {}
 _charset_cache_lock = threading.Lock()
 
 # MySQL 字符集名 → Python codec 名。同时充当「支持的字符集白名单」：
 # 探测结果与映射表共用同一份数据，新增字符集只改这里一处。
 # 注意：MySQL 字符集名与 Python codec 名不同（utf8mb4/utf8mb3 → utf-8），
 # 不能直接拿去 encode()；映射后只用于本地编解码，传 mysql 命令行仍用原始名。
-_MYSQL_CHARSET_CODECS: Dict[str, str] = {
+_MYSQL_CHARSET_CODECS: dict[str, str] = {
     "utf8mb4": "utf-8",
     "utf8mb3": "utf-8",
     "utf8": "utf-8",
@@ -34,7 +36,7 @@ _MYSQL_CHARSET_CODECS: Dict[str, str] = {
 }
 
 
-def _get_task_charset(task: Dict[str, Any]) -> str:
+def _get_task_charset(task: dict[str, Any]) -> str:
     """获取任务字符集，优先级：task.charset 显式指定 > 自动探测 > 配置默认值。
 
     自动探测：先用 utf8mb4 发一条纯 ASCII 的元数据查询，读取 information_schema
@@ -107,8 +109,8 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
 
 
 def _execute_charset_probe(
-    probe_cmd: List[str], sql_bytes: bytes, default_charset: str
-) -> Tuple[str, bool]:
+    probe_cmd: list[str], sql_bytes: bytes, default_charset: str
+) -> tuple[str, bool]:
     """执行字符集探测命令，返回 (探测到的字符集名称, 是否成功)。
 
     OCR 批次七：超时必须终止**整棵**进程树并完成收割，而不是只杀直接
@@ -158,7 +160,7 @@ def _execute_charset_probe(
     return default_charset, False
 
 
-def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> Tuple[str, bool]:
+def _probe_db_charset(task: dict[str, Any], default_charset: str) -> tuple[str, bool]:
     """探测数据库默认字符集。
 
     用 utf8mb4 连接发一条纯 ASCII 的 information_schema 查询，

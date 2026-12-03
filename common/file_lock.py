@@ -10,13 +10,14 @@
 以区分不同业务场景。
 """
 
+from __future__ import annotations
+
 import atexit
 import contextlib
 import hashlib
 import json
 import os
 import re
-from typing import Optional
 
 from common.framework_config import get as get_config
 from common.utils import ensure_dir, safe_print
@@ -85,7 +86,7 @@ def pid_alive(pid: int) -> bool:
         return os.name != "nt"
 
 
-def _proc_starttime(pid: int) -> Optional[int]:
+def _proc_starttime(pid: int) -> int | None:
     """读取进程启动时间（Linux /proc/<pid>/stat 第 22 字段，单位 tick）。
 
     评审 P2-*：与 PID 联合用于判定锁占用者，PID 被系统复用（新进程恰好
@@ -164,8 +165,8 @@ def _handle_existing_lock(lock_file: str, resource_desc: str) -> bool:
         lock_file: 锁文件路径
         resource_desc: 资源描述（用于日志，如配置文件路径）
     """
-    old_pid: Optional[int] = None
-    old_start: Optional[int] = None
+    old_pid: int | None = None
+    old_start: int | None = None
     try:
         with open(lock_file, "r", encoding="utf-8", errors="replace") as f:
             content = f.read().strip()
@@ -206,7 +207,7 @@ def _handle_existing_lock(lock_file: str, resource_desc: str) -> bool:
     return False
 
 
-def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> Optional[str]:
+def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> str | None:
     """获取进程级锁文件，防止同一资源被多个进程同时占用。
 
     使用原子创建（O_CREAT|O_EXCL）避免 TOCTOU 竞态。

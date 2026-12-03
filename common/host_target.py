@@ -14,12 +14,12 @@ IP 只是 ``ansible_host`` 属性。直接传 IP 得到 ``no hosts matched``，�
   （``xhm remote`` 允许整组操作）。
 """
 
-from typing import Dict, List, Optional, Tuple
+from __future__ import annotations
 
 from common.inventory_utils import get_raw_inventory, parse_ips
 
 
-def _alias_of_ip(ip: str, addr_map: Dict[str, str]) -> Optional[str]:
+def _alias_of_ip(ip: str, addr_map: dict[str, str]) -> str | None:
     """按 IP 反查清单主机名；找不到返回 None。"""
     for name, value in addr_map.items():
         if value == ip:
@@ -42,8 +42,8 @@ def _single_ip(token: str) -> str:
 
 
 def _single_group_host(
-    token: str, hosts_by_group: Dict[str, List[Dict[str, str]]], addr_map: Dict[str, str]
-) -> Tuple[str, str]:
+    token: str, hosts_by_group: dict[str, list[dict[str, str]]], addr_map: dict[str, str]
+) -> tuple[str, str]:
     """组名转单台主机；组内多于一台时抛 ValueError。
 
     Raises:
@@ -55,7 +55,7 @@ def _single_group_host(
     return names[0], addr_map.get(names[0], names[0])
 
 
-def resolve_host_target(token: str) -> Tuple[str, str]:
+def resolve_host_target(token: str) -> tuple[str, str]:
     """把主机标识解析为 (Ansible 目标名, 展示用标识)。
 
     Args:

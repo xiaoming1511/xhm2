@@ -6,13 +6,14 @@
 （带路径分隔符边界）。白名单目录由调用方传入，common 不读取业务配置。
 """
 
+from __future__ import annotations
+
 import os
-from typing import List
 
 from common.utils import safe_print
 
 
-def validate_path_whitelist(path: str, allowed_dirs: List[str], label: str = "") -> bool:
+def validate_path_whitelist(path: str, allowed_dirs: list[str], label: str = "") -> bool:
     """校验 path 是否位于 allowed_dirs 之一（realpath 规范化后前缀匹配）。
 
     使用 realpath 规范化路径，解析 ..、符号链接、重复分隔符，

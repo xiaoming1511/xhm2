@@ -7,7 +7,6 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
-from typing import Optional
 
 # 终端显示宽度：优先使用 wcwidth（正确处理组合字符/零宽字符/emoji），
 # 缺失时回退到下方手写的东亚宽度实现（评审 P2-*：可选依赖带 try/except）。
@@ -165,9 +164,9 @@ def safe_input(prompt: str) -> str:
 
 def ask_str(
     label: str,
-    default: Optional[str] = None,
+    default: str | None = None,
     *,
-    example: Optional[str] = None,
+    example: str | None = None,
     required: bool = False,
 ) -> str:
     """交互式字符串输入"""
@@ -189,11 +188,11 @@ def ask_str(
 
 def ask_int(
     label: str,
-    default: Optional[int] = None,
+    default: int | None = None,
     *,
-    example: Optional[str] = None,
+    example: str | None = None,
     required: bool = False,
-) -> Optional[int]:
+) -> int | None:
     """交互式整数输入"""
     raw = ask_str(
         label,

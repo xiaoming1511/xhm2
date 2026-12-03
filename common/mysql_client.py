@@ -7,6 +7,8 @@
 _start_proc, _stream_output_to_file, _finalize_mysql_proc, create_secure_tmp, _cleanup_on_exception
 """
 
+from __future__ import annotations
+
 import codecs
 import contextlib
 import os
@@ -16,7 +18,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Any, BinaryIO, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO
 
 from common.exceptions import ValidationError
 from common.framework_config import get as get_config
@@ -55,17 +57,17 @@ def _safe_positional(value: Any, kind: str) -> str:
 
 
 # 模块级 DB 连接限流信号量，懒加载
-_db_semaphore: Optional[threading.Semaphore] = None
+_db_semaphore: threading.Semaphore | None = None
 _db_semaphore_lock = threading.Lock()
 
 # 无换行缓冲上限（评审 P2-8）：超过后先落盘，避免大字段把内存吃满
 _MAX_PENDING_BYTES = 4 * 1024 * 1024
 
-_mysql_cmd_cache: Optional[str] = None
-_mysqldump_cmd_cache: Optional[str] = None
+_mysql_cmd_cache: str | None = None
+_mysqldump_cmd_cache: str | None = None
 
 
-def create_secure_tmp(output_path: str) -> Tuple[int, str]:
+def create_secure_tmp(output_path: str) -> tuple[int, str]:
     """在输出目录内创建随机命名临时输出文件（0o600），防可预测路径攻击（评审 M6）。
 
     使用 tempfile.mkstemp 生成不可预测文件名并原子创建（0o600）；
@@ -144,7 +146,7 @@ _DUMP_OPTION_DENYLIST = {
 }
 
 
-def _validate_dump_options(task: Dict[str, Any]) -> List[str]:
+def _validate_dump_options(task: dict[str, Any]) -> list[str]:
     """白名单校验 mysqldump 选项，返回合法选项列表（评审 M2）。
 
     只允许 ``sql.mysqldump_allowed_options`` 配置中列出的选项；
@@ -176,7 +178,7 @@ def _validate_dump_options(task: Dict[str, Any]) -> List[str]:
     )
     allowed_set = set(allowed)
     raw = task.get("dump_options", "--single-transaction --no-tablespaces")
-    validated: List[str] = []
+    validated: list[str] = []
     for token in [] if not raw else raw.split():
         if not token.startswith("--"):
             safe_print("[!] 忽略非选项参数: {}".format(token))
@@ -192,7 +194,7 @@ def _validate_dump_options(task: Dict[str, Any]) -> List[str]:
     return validated
 
 
-def build_mysqldump_cmd(task: Dict[str, Any]) -> List[str]:
+def build_mysqldump_cmd(task: dict[str, Any]) -> list[str]:
     """Build mysqldump command arguments."""
     charset = _get_task_charset(task)
     login_path = task.get("login_path") or get_config("sql", "default_login_path", "")
@@ -211,7 +213,7 @@ def build_mysqldump_cmd(task: Dict[str, Any]) -> List[str]:
     return cmd
 
 
-def build_mysql_cmd(task: Dict[str, Any], sql: Optional[str] = None) -> List[str]:
+def build_mysql_cmd(task: dict[str, Any], sql: str | None = None) -> list[str]:
     """Build mysql command arguments.
 
     Args:
@@ -272,7 +274,7 @@ def _read_stream_to_bytes(stream: BinaryIO, buffer: dict, key: str) -> None:
             stream.close()
 
 
-def _make_timeout_handler(proc: subprocess.Popen, timeout: int) -> Optional[threading.Timer]:
+def _make_timeout_handler(proc: subprocess.Popen, timeout: int) -> threading.Timer | None:
     """创建子进程超时终止处理器。"""
     if not timeout or timeout <= 0:
         return None
@@ -290,11 +292,11 @@ def _make_timeout_handler(proc: subprocess.Popen, timeout: int) -> Optional[thre
 
 
 def _start_proc(
-    cmd: List[str],
+    cmd: list[str],
     timeout: int,
-    stdin_data: Optional[bytes] = None,
-    extra_env: Optional[Dict[str, str]] = None,
-) -> Tuple[subprocess.Popen, Optional[threading.Timer], threading.Thread, dict]:
+    stdin_data: bytes | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[subprocess.Popen, threading.Timer | None, threading.Thread, dict]:
     """启动子进程，返回 (proc, timer, stderr_thread, stderr_buffer)。
 
     严格控制子进程环境变量，仅保留 PATH 和 HOME（mysql --login-path 依赖 ~/.mylogin.cnf）。
@@ -387,7 +389,7 @@ def _stream_output_to_file(
     last_progress_time = time.time()
     start_time = last_progress_time
     pending = b""
-    overflow_decoder: Optional[Any] = None
+    overflow_decoder: Any | None = None
 
     def _flush_overflow() -> None:
         """把超长行的前半段落盘（增量解码，保留不完整字符）。"""
@@ -491,10 +493,10 @@ _FINALIZE_WAIT_SECONDS = 30
 
 def _finalize_mysql_proc(
     proc: subprocess.Popen,
-    timer: Optional[threading.Timer],
+    timer: threading.Timer | None,
     stderr_thread: threading.Thread,
     stderr_buffer: dict,
-) -> Tuple[int, str]:
+) -> tuple[int, str]:
     """收尾：取消计时器、关闭 stdout、等待 stderr 线程、注销子进程。
 
     Returns:
@@ -530,7 +532,7 @@ def _remove_tmp_file(tmp_path: str) -> None:
         pass
 
 
-def _cleanup_on_exception(proc: Optional[subprocess.Popen], tmp_path: str) -> None:
+def _cleanup_on_exception(proc: subprocess.Popen | None, tmp_path: str) -> None:
     """异常时清理子进程和临时文件。"""
     if proc and proc.poll() is None:
         try:
@@ -547,8 +549,8 @@ def _cleanup_on_exception(proc: Optional[subprocess.Popen], tmp_path: str) -> No
 
 
 def run_mysql_streaming(
-    task: Dict[str, Any], sql: str, output_path: str, separator: str, timeout: int, label: str
-) -> Tuple[bool, int, str]:
+    task: dict[str, Any], sql: str, output_path: str, separator: str, timeout: int, label: str
+) -> tuple[bool, int, str]:
     """流式执行 mysql 并写入输出文件，避免大结果集 OOM。
 
     使用双线程并发读取 stdout/stderr，防止 stderr 缓冲写满导致死锁：
@@ -594,13 +596,13 @@ def run_mysql_streaming(
 
 
 def run_mysql_streaming_multi(
-    task: Dict[str, Any],
-    statements: List[str],
+    task: dict[str, Any],
+    statements: list[str],
     output_path: str,
     separator: str,
     timeout: int,
     label: str,
-) -> Tuple[bool, int, str]:
+) -> tuple[bool, int, str]:
     """顺序执行多条 SELECT，结果连续写入同一输出文件（sqls 支持）。
 
     每条语句单独起一个 mysql 进程（各自超时），但共用同一个临时输出文件：
@@ -624,7 +626,7 @@ def run_mysql_streaming_multi(
     """
     ensure_dir(os.path.dirname(output_path))
 
-    proc: Optional[subprocess.Popen] = None
+    proc: subprocess.Popen | None = None
     rows = 0
     tmp_path = ""
     total = len(statements)
@@ -665,8 +667,8 @@ def run_mysql_streaming_multi(
 
 
 def run_mysqldump(
-    task: Dict[str, Any], output_path: str, timeout: int, label: str
-) -> Tuple[bool, int, str]:
+    task: dict[str, Any], output_path: str, timeout: int, label: str
+) -> tuple[bool, int, str]:
     """执行 mysqldump 导出表数据和结构到文件。
 
     流式写入输出文件，避免大表导出 OOM。
@@ -702,7 +704,7 @@ def run_mysqldump(
         return False, rows, str(exc)
 
 
-def run_mysql_query(task: Dict[str, Any], sql: str, timeout: int = 60) -> Tuple[bool, str, str]:
+def run_mysql_query(task: dict[str, Any], sql: str, timeout: int = 60) -> tuple[bool, str, str]:
     """轻量 SQL 查询（用于 EXPLAIN、元数据查询等），SQL 通过 stdin 传入避免编码问题。
 
     Returns:

@@ -35,12 +35,12 @@ playbook 映射、清单文件路径、日志检索默认用户等）。配置�
 from __future__ import annotations
 
 import sys
-from typing import Callable, Dict, List
+from typing import Callable
 
 #: 钩子签名：无参、无返回值
 RefreshHook = Callable[[], None]
 
-_HOOKS: Dict[str, RefreshHook] = {}
+_HOOKS: dict[str, RefreshHook] = {}
 
 
 def register_refresh_hook(name: str, hook: RefreshHook, *, replace: bool = False) -> None:
@@ -70,12 +70,12 @@ def unregister_refresh_hook(name: str) -> bool:
     return _HOOKS.pop(str(name or "").strip(), None) is not None
 
 
-def available_refresh_hooks() -> List[str]:
+def available_refresh_hooks() -> list[str]:
     """返回已登记的钩子名（排序，便于日志展示）。"""
     return sorted(_HOOKS)
 
 
-def refresh_runtime_snapshots(*, raise_errors: bool = False) -> List[str]:
+def refresh_runtime_snapshots(*, raise_errors: bool = False) -> list[str]:
     """依次调用全部钩子。
 
     Args:
@@ -86,7 +86,7 @@ def refresh_runtime_snapshots(*, raise_errors: bool = False) -> List[str]:
     Returns:
         失败项列表，元素形如 ``"ssh_utils: <异常>"``；全部成功时为空列表。
     """
-    failures: List[str] = []
+    failures: list[str] = []
     for name in sorted(_HOOKS):
         try:
             _HOOKS[name]()

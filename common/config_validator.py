@@ -6,9 +6,11 @@ config_validator.py - 配置验证模块
 提供配置文件验证、Schema 定义、验证错误处理等功能。
 """
 
+from __future__ import annotations
+
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import yaml
 
@@ -19,7 +21,7 @@ class ValidationError:
 
     path: str
     message: str
-    expected_type: Optional[str] = None
+    expected_type: str | None = None
     actual_value: Any = None
 
 
@@ -28,9 +30,9 @@ class ConfigSchema:
 
     def __init__(
         self,
-        required_fields: Optional[Dict[str, type]] = None,
-        optional_fields: Optional[Dict[str, type]] = None,
-        nested_schemas: Optional[Dict[str, "ConfigSchema"]] = None,
+        required_fields: dict[str, type] | None = None,
+        optional_fields: dict[str, type] | None = None,
+        nested_schemas: dict[str, "ConfigSchema"] | None = None,
     ):
         """初始化 Schema
 
@@ -43,7 +45,7 @@ class ConfigSchema:
         self.optional_fields = optional_fields or {}
         self.nested_schemas = nested_schemas or {}
 
-    def validate(self, config: Dict[str, Any], path: str = "") -> List[ValidationError]:
+    def validate(self, config: dict[str, Any], path: str = "") -> list[ValidationError]:
         """验证配置
 
         Args:
@@ -53,7 +55,7 @@ class ConfigSchema:
         Returns:
             验证错误列表
         """
-        errors: List[ValidationError] = []
+        errors: list[ValidationError] = []
 
         # OCR 批次七：根必须是 mapping——YAML 根为标量/列表时，
         # 后面的 `in` 成员检查与下标访问会抛 TypeError 或产出误导性错误。
@@ -137,13 +139,13 @@ class ConfigSchema:
 # （例如依赖缺失的极端情况），正常路径不会用到。
 
 #: 必填顶层节（校验器要求存在）
-_REQUIRED_SECTIONS: Dict[str, type] = {
+_REQUIRED_SECTIONS: dict[str, type] = {
     "defaults": dict,
     "network": dict,
 }
 
 #: 兜底：默认值表不可导入时使用的业务节名单（历史全量）
-_FALLBACK_SECTIONS: Tuple[str, ...] = (
+_FALLBACK_SECTIONS: tuple[str, ...] = (
     "inventory",
     "ansible",
     "logging",
@@ -168,7 +170,7 @@ _FALLBACK_SECTIONS: Tuple[str, ...] = (
 )
 
 
-def optional_section_names() -> List[str]:
+def optional_section_names() -> list[str]:
     """返回配置校验器认的「可选业务节」名（排序）。"""
     try:
         from common.framework_config import default_section_names
@@ -179,7 +181,7 @@ def optional_section_names() -> List[str]:
     return names
 
 
-def _optional_section_types() -> Dict[str, type]:
+def _optional_section_types() -> dict[str, type]:
     """可选业务节 -> 期望类型（目前统一为 dict）。"""
     return dict.fromkeys(optional_section_names(), dict)
 
@@ -361,8 +363,8 @@ FRAMEWORK_SCHEMA = ConfigSchema(
 
 def validate_config_file(
     config_path: str,
-    schema: Optional[ConfigSchema] = None,
-) -> Tuple[bool, List[ValidationError]]:
+    schema: ConfigSchema | None = None,
+) -> tuple[bool, list[ValidationError]]:
     """验证配置文件
 
     Args:
@@ -399,9 +401,9 @@ def validate_config_file(
 
 
 def validate_config_dict(
-    config: Dict[str, Any],
-    schema: Optional[ConfigSchema] = None,
-) -> Tuple[bool, List[ValidationError]]:
+    config: dict[str, Any],
+    schema: ConfigSchema | None = None,
+) -> tuple[bool, list[ValidationError]]:
     """验证配置字典
 
     Args:
@@ -418,7 +420,7 @@ def validate_config_dict(
     return len(errors) == 0, errors
 
 
-def format_validation_errors(errors: List[ValidationError]) -> str:
+def format_validation_errors(errors: list[ValidationError]) -> str:
     """格式化验证错误
 
     Args:

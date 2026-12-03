@@ -37,10 +37,10 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Sequence
 
 #: 分组展示顺序（help 输出按此顺序打印）
-_GROUP_ORDER: Tuple[str, ...] = ("监控", "数据", "部署", "告警", "工具", "菜单", "内置")
+_GROUP_ORDER: tuple[str, ...] = ("监控", "数据", "部署", "告警", "工具", "菜单", "内置")
 
 
 class CommandSpec:
@@ -61,7 +61,7 @@ class CommandSpec:
         name: str,
         group: str,
         help_text: str,
-        module: Optional[str] = None,
+        module: str | None = None,
         aliases: Sequence[str] = (),
     ) -> None:
         self.name = str(name)
@@ -92,9 +92,9 @@ class CommandSpec:
 
 
 #: 登记表（列表保持声明顺序，help 分组内按此顺序展示）
-_SPECS: List[CommandSpec] = []
-_NAME_INDEX: Dict[str, CommandSpec] = {}
-_ALIAS_INDEX: Dict[str, str] = {}
+_SPECS: list[CommandSpec] = []
+_NAME_INDEX: dict[str, CommandSpec] = {}
+_ALIAS_INDEX: dict[str, str] = {}
 
 
 def register_command_spec(spec: CommandSpec, *, replace: bool = False) -> None:
@@ -145,17 +145,17 @@ def register_command_spec(spec: CommandSpec, *, replace: bool = False) -> None:
     _SPECS.append(spec)
 
 
-def iter_commands() -> Tuple[CommandSpec, ...]:
+def iter_commands() -> tuple[CommandSpec, ...]:
     """返回全部命令登记项（按声明顺序）。"""
     return tuple(_SPECS)
 
 
-def group_order() -> Tuple[str, ...]:
+def group_order() -> tuple[str, ...]:
     """返回 help 的分组展示顺序。"""
     return _GROUP_ORDER
 
 
-def get_command_spec(name: str) -> Optional[CommandSpec]:
+def get_command_spec(name: str) -> CommandSpec | None:
     """按命令名或别名查找登记项（找不到返回 ``None``）。"""
     key = str(name or "").strip()
     if not key:
@@ -166,26 +166,26 @@ def get_command_spec(name: str) -> Optional[CommandSpec]:
     return _NAME_INDEX.get(real) if real else None
 
 
-def commands_in_group(group: str) -> List[CommandSpec]:
+def commands_in_group(group: str) -> list[CommandSpec]:
     """返回某分组下的命令（按声明顺序）。"""
     return [spec for spec in _SPECS if spec.group == group]
 
 
-def all_command_names() -> List[str]:
+def all_command_names() -> list[str]:
     """返回全部补全候选：命令名 + 别名（按声明顺序，去重）。"""
-    names: List[str] = []
+    names: list[str] = []
     for spec in _SPECS:
         names.append(spec.name)
         names.extend(spec.aliases)
     return list(dict.fromkeys(names))
 
 
-def alias_map() -> Dict[str, str]:
+def alias_map() -> dict[str, str]:
     """返回 别名 -> 命令名 映射（副本）。"""
     return dict(_ALIAS_INDEX)
 
 
-def module_map() -> Dict[str, str]:
+def module_map() -> dict[str, str]:
     """返回 命令名 -> 模块导入路径（仅业务命令）。"""
     return {spec.name: spec.module for spec in _SPECS if spec.module}
 

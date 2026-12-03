@@ -13,9 +13,11 @@
 crontab 脚本模式下不可靠，见 common/code_quality.py 的 P2-14 规则）。
 """
 
+from __future__ import annotations
+
 import re
 import shlex
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from common.ansible_ops import run_command_on
 
@@ -63,7 +65,7 @@ def remote_rule_cmd(index: int, check_dir: str, pattern: str) -> str:
     )
 
 
-def build_batch_cmd(entries: List[Tuple[int, str, str]]) -> str:
+def build_batch_cmd(entries: list[tuple[int, str, str]]) -> str:
     """把多条 (下标, 目录, 模式) 拼成一条远程命令。"""
     return " ; ".join(remote_rule_cmd(*entry) for entry in entries)
 
@@ -82,7 +84,7 @@ def _clean_output_line(raw_line: str) -> str:
     return line.strip('"').strip()
 
 
-def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
+def parse_batch_output(out: str) -> dict[int, dict[str, Any]]:
     """解析批量远程输出，返回 ``{规则下标: {"files": [...], "nodir": bool}}``。
 
     Args:
@@ -98,8 +100,8 @@ def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
     text = (
         out.replace("\\\\", "\x00").replace("\\n", "\n").replace('\\"', '"').replace("\x00", "\\")
     )
-    sections: Dict[int, Dict[str, Any]] = {}
-    current: Optional[int] = None
+    sections: dict[int, dict[str, Any]] = {}
+    current: int | None = None
 
     for raw_line in text.splitlines():
         line = _clean_output_line(raw_line)
@@ -123,8 +125,8 @@ def parse_batch_output(out: str) -> Dict[int, Dict[str, Any]]:
 
 
 def check_remote_batch(
-    target: str, items: List[Tuple[int, Dict[str, Any]]], quiet: bool = False
-) -> Dict[int, Tuple[List[str], Optional[str]]]:
+    target: str, items: list[tuple[int, dict[str, Any]]], quiet: bool = False
+) -> dict[int, tuple[list[str], str | None]]:
     """一次 Ansible 调用检查同一主机上的多条规则。
 
     Args:
@@ -154,7 +156,7 @@ def check_remote_batch(
         )
         return {index: ([], err) for index, _ in items}
 
-    results: Dict[int, Tuple[List[str], Optional[str]]] = {}
+    results: dict[int, tuple[list[str], str | None]] = {}
     for index, _context in items:
         section = sections.get(index)
         if section is None:

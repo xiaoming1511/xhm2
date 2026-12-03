@@ -5,13 +5,15 @@
 从 common/inventory_utils 拆出的小型纯函数，供旧监控配置构建与主机解析复用。
 """
 
+from __future__ import annotations
+
 import sys
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Sequence
 
 
-def expand_group_hosts(group_items: List[Dict[str, str]]) -> List[str]:
+def expand_group_hosts(group_items: list[dict[str, str]]) -> list[str]:
     """展开主机组列表为具体 IP 列表。"""
-    expanded: List[str] = []
+    expanded: list[str] = []
     for item in group_items:
         ip = item.get("ansible_host") or item.get("name")
         if ip:
@@ -20,7 +22,7 @@ def expand_group_hosts(group_items: List[Dict[str, str]]) -> List[str]:
 
 
 def is_app_host(
-    inventory_name: str, hosts_enabled: Dict[str, Any], app_host_names: Sequence[str]
+    inventory_name: str, hosts_enabled: dict[str, Any], app_host_names: Sequence[str]
 ) -> bool:
     """判断主机是否为已启用的应用主机（按组归属判定，取代名字前缀）。
 
@@ -33,7 +35,7 @@ def is_app_host(
     return hosts_enabled.get(inventory_name) is not False
 
 
-def app_service_prefixes() -> List[str]:
+def app_service_prefixes() -> list[str]:
     """返回所有 ``service_port_map`` 策略服务的前缀（应用主机判定依据）。
 
     新增应用类服务类型只要在 ``framework.yaml`` 注册为
@@ -51,7 +53,7 @@ def app_service_prefixes() -> List[str]:
             file=sys.stderr,
         )
         services = {}
-    prefixes: List[str] = []
+    prefixes: list[str] = []
     for name, meta in services.items():
         # OCR 批次二十五：get_services 只做了 cast 未校验结构，非映射值
         # （如 `jar: service_port_map`）会让 (meta or {}).get 抛 AttributeError
@@ -64,7 +66,7 @@ def app_service_prefixes() -> List[str]:
 
 
 def collect_app_host_names(
-    hosts_by_group: Dict[str, List[Dict[str, str]]], prefixes: Sequence[str]
+    hosts_by_group: dict[str, list[dict[str, str]]], prefixes: Sequence[str]
 ) -> set:
     """收集归属于任一应用服务前缀分组的主机名集合。"""
     names = set()
@@ -77,7 +79,7 @@ def collect_app_host_names(
     return names
 
 
-def build_legacy_header(jar_group_vars: Dict[str, Any], default_user: str) -> Dict[str, Any]:
+def build_legacy_header(jar_group_vars: dict[str, Any], default_user: str) -> dict[str, Any]:
     """构造旧监控配置头部（含 jar_clusters 占位）。"""
     return {
         "default_user": default_user,
@@ -90,8 +92,8 @@ def build_legacy_header(jar_group_vars: Dict[str, Any], default_user: str) -> Di
 
 def find_host_in_groups(
     host: str,
-    hosts_by_group: Dict[str, List[Dict[str, str]]],
-) -> Optional[str]:
+    hosts_by_group: dict[str, list[dict[str, str]]],
+) -> str | None:
     """在所有主机组中按名字查找并返回其 ansible_host。"""
     for entries in hosts_by_group.values():
         match = next((item for item in entries if item.get("name") == host), None)

@@ -13,10 +13,12 @@
 - **locale**：``get_ansible_env()`` 注入 UTF-8，否则 GBK 终端下 ansible 直接拒跑
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
-from typing import Dict, List, Optional, Sequence
+from typing import Sequence
 
 from common.remote_ops import (
     REJECT_REASON_KEY,
@@ -49,7 +51,7 @@ _OWN_FLAGS = frozenset({"--yes", "-y"})
 _TARGET_KEYS = ("target", "src_host", "dest_host")
 
 
-def _resolve_ansible_playbook() -> Optional[str]:
+def _resolve_ansible_playbook() -> str | None:
     """定位 ansible-playbook：只认 framework.yaml ``ansible.playbook_bin``。
 
     ``bin/ansible-bin`` 转接脚本兜底已移除：那与全局 ``~/bin/*221``、``
@@ -62,7 +64,7 @@ def _resolve_ansible_playbook() -> Optional[str]:
     return binary if is_executable(binary) else None
 
 
-def _normalize_targets(extra_vars: Dict[str, object]) -> Dict[str, object]:
+def _normalize_targets(extra_vars: dict[str, object]) -> dict[str, object]:
     """把 target/src_host/dest_host 转成清单可匹配的名字（IP→别名，组名保留）。"""
     from common.host_target import normalize_host_token
 
@@ -73,7 +75,7 @@ def _normalize_targets(extra_vars: Dict[str, object]) -> Dict[str, object]:
     return resolved
 
 
-def _run_playbook(op, extra_vars: Dict[str, object]) -> int:
+def _run_playbook(op, extra_vars: dict[str, object]) -> int:
     """拼 ansible-playbook 命令行并执行。"""
     from common.ansible_ops import (
         get_ansible_bin,
@@ -97,7 +99,7 @@ def _run_playbook(op, extra_vars: Dict[str, object]) -> int:
         )
         return 1
 
-    cmd: List[str] = [binary, playbook]
+    cmd: list[str] = [binary, playbook]
 
     inventory = get_inventory_file()
     # OCR 批次二十七：清单文件不存在时原先静默不带 -i，ansible 会回落到
@@ -144,7 +146,7 @@ def _run_playbook(op, extra_vars: Dict[str, object]) -> int:
     return run_command_streaming(cmd, env=env, timeout=timeout)
 
 
-def _split_own_flags(args: Sequence[str], guarded: bool) -> List[str]:
+def _split_own_flags(args: Sequence[str], guarded: bool) -> list[str]:
     """按子命令语义剥离本入口自己的选项（``--yes`` / ``-y``）。
 
     只有带 guard 的子命令（clean/archive）才认这两个选项，且只剥离选项区
@@ -160,7 +162,7 @@ def _split_own_flags(args: Sequence[str], guarded: bool) -> List[str]:
     """
     if not guarded:
         return list(args)
-    kept: List[str] = []
+    kept: list[str] = []
     in_option_region = True
     for arg in args:
         if in_option_region and arg in _OWN_FLAGS:
@@ -218,7 +220,7 @@ def run(argv: Sequence[str]) -> int:
         return 2
 
     try:
-        extra_vars: Dict[str, object] = op.build_extra_vars(positional)
+        extra_vars: dict[str, object] = op.build_extra_vars(positional)
     except ValueError as exc:
         # 参数语义错误（如 clean 位置参数过多）：给出明确原因而不是 traceback。
         sys.stderr.write("[!] {}\n".format(exc))
@@ -260,7 +262,7 @@ def run(argv: Sequence[str]) -> int:
 
 
 def _audit_remote(
-    sub: str, extra_vars: Dict[str, object], rc: int, detail: Optional[str] = None
+    sub: str, extra_vars: dict[str, object], rc: int, detail: str | None = None
 ) -> None:
     """记录一次远程操作审计（评审 H5 / 后续遗留项）。
 

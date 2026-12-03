@@ -28,10 +28,12 @@
 - ``--with-auth`` 时的口令同样只走 ``REDISCLI_AUTH``，日志只打印长度。
 """
 
+from __future__ import annotations
+
 import os
 import sys
 import time
-from typing import Any, List, Optional, Tuple
+from typing import Any
 
 # 仓库根自举（必须早于 common/modules 的任何导入）：
 # 生产控制机的 PYTHONPATH 里可能仍留着旧部署路径（如 /projects/xhm），
@@ -138,7 +140,7 @@ _RC_TAG = "__XHM_RC__"
 _RC_ECHO = 'echo "{0} $?"'.format(_RC_TAG)
 
 
-def _parse_probe(output: str) -> Tuple[str, str, Optional[int]]:
+def _parse_probe(output: str) -> tuple[str, str, int | None]:
     """从探测输出里摘出身份行与退出码行，返回剩余正文。
 
     Args:
@@ -185,7 +187,7 @@ def _log_password_source(ip_num: str, source: str, password: str) -> None:
     safe_print("[i] 节点 {0} 口令来源: {1} 长度={2}".format(node, source, len(password)))
 
 
-def _env_value(ip_num: str, base_name: str) -> Tuple[str, str]:
+def _env_value(ip_num: str, base_name: str) -> tuple[str, str]:
     """按「节点优先、全局兜底」读取环境变量。
 
     Args:
@@ -260,7 +262,7 @@ def get_password(ip_num: str = "") -> str:
 # ==================== 配置 ====================
 
 
-def _get_redis_config() -> Tuple[str, List[str]]:
+def _get_redis_config() -> tuple[str, list[str]]:
     """读取远端 redis 客户端命令与附加参数。
 
     默认 ``rediscli`` 且**不带任何附加参数**：``rediscli`` 是节点上的 wrapper
@@ -282,7 +284,7 @@ def _get_redis_config() -> Tuple[str, List[str]]:
 
     cli = str(getattr(_cfg, "CLI_PATH", "") or "rediscli").strip() or "rediscli"
     raw_extra = getattr(_cfg, "CLI_EXTRA_ARGS", None)
-    extra: List[str] = []
+    extra: list[str] = []
     if isinstance(raw_extra, (list, tuple)):
         extra = [str(x) for x in raw_extra if str(x)]
     elif isinstance(raw_extra, str) and raw_extra.strip():
@@ -347,9 +349,9 @@ def _remote_exec(
     command: str,
     *,
     timeout: int = 60,
-    stdin_data: Optional[str] = None,
-    user: Optional[str] = None,
-) -> Tuple[bool, str]:
+    stdin_data: str | None = None,
+    user: str | None = None,
+) -> tuple[bool, str]:
     """远程执行适配层：兼容不支持 ``stdin_data`` 的旧版 run_remote_command。
 
     生产上出现过 ``common/ssh_utils.py`` 与 ``del_redis.py`` 版本不一致：
@@ -418,7 +420,7 @@ def _remote_exec(
 # ==================== 命令构造 ====================
 
 
-def _build_feed_line(cli: str, extra_args: List[str], args: List[str], password: str = "") -> str:
+def _build_feed_line(cli: str, extra_args: list[str], args: list[str], password: str = "") -> str:
     """构造「把命令喂给 rediscli stdin」的 shell 片段。
 
     ``rediscli`` 是纯交互式入口：不带命令时打印提示符
@@ -462,7 +464,7 @@ def _masked_cmd(cmd: str, password: str) -> str:
     return cmd.replace(shell_quote(password), "'****'")
 
 
-def _parse_del_count(text: str) -> Optional[int]:
+def _parse_del_count(text: str) -> int | None:
     """从 DEL 的输出里取出删除条数。
 
     redis-cli 默认输出 ``(integer) 1``，加 ``--no-raw`` 时是 ``1``。
@@ -509,12 +511,12 @@ def _reply_text(body: str) -> str:
 def _remote_redis(
     host: str,
     cli: str,
-    extra_args: List[str],
-    args: List[str],
+    extra_args: list[str],
+    args: list[str],
     password: str = "",
     show_identity: bool = False,
     timeout: int = 45,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """在节点上执行一条 redis 命令（写进 rediscli 的 stdin）。
 
     Args:
@@ -556,7 +558,7 @@ def _process_single_node(
     total: int,
     cache_key: str,
     cli: str,
-    extra_args: List[str],
+    extra_args: list[str],
     password: str = "",
 ) -> bool:
     """处理单个 Redis 节点：PING 自检 → GET 预读 → DEL → 等待重载。
@@ -686,7 +688,7 @@ def _process_single_node(
 # ==================== 参数 / 确认 ====================
 
 
-def _parse_args(argv: List[str]) -> Tuple[str, List[str]]:
+def _parse_args(argv: list[str]) -> tuple[str, list[str]]:
     """解析命令行参数。
 
     支持：
@@ -721,7 +723,7 @@ def _parse_args(argv: List[str]) -> Tuple[str, List[str]]:
     return args[0], _resolve_node_selector(selector)
 
 
-def _resolve_node_selector(selector: str) -> List[str]:
+def _resolve_node_selector(selector: str) -> list[str]:
     """把节点选择器解析成节点编号列表。
 
     Args:
@@ -744,7 +746,7 @@ def _resolve_node_selector(selector: str) -> List[str]:
     return [selector]
 
 
-def _confirm_del(cache_key: str, nodes: List[str], assume_yes: bool) -> None:
+def _confirm_del(cache_key: str, nodes: list[str], assume_yes: bool) -> None:
     """DEL 前的人工确认。
 
     - ``--yes`` 跳过；
@@ -790,7 +792,7 @@ def _dbg(level: str, text: str) -> None:
     safe_print("  [{0:<4}] {1}".format(level, text))
 
 
-def _debug_targets(argv: List[str]) -> List[Tuple[str, str]]:
+def _debug_targets(argv: list[str]) -> list[tuple[str, str]]:
     """解析 ``--host`` 参数得到待探测节点，缺省为 inventory 里的全部节点。
 
     Args:
@@ -799,7 +801,7 @@ def _debug_targets(argv: List[str]) -> List[Tuple[str, str]]:
     Returns:
         (节点标识, 地址) 二元组列表
     """
-    explicit: List[str] = []
+    explicit: list[str] = []
     for idx, item in enumerate(argv):
         if item in ("--host", "--hosts") and idx + 1 < len(argv):
             explicit = [h for h in argv[idx + 1].replace(",", " ").split() if h]
@@ -810,7 +812,7 @@ def _debug_targets(argv: List[str]) -> List[Tuple[str, str]]:
     return [(n, IP_MAP[n]) for n in sorted(IP_MAP.keys())]
 
 
-def _debug_cache_key(argv: List[str]) -> str:
+def _debug_cache_key(argv: list[str]) -> str:
     """从调试命令行里取出用于探测的缓存键名。
 
     Args:
@@ -833,7 +835,7 @@ def _debug_cache_key(argv: List[str]) -> str:
     return "__xhm_debug_probe__"
 
 
-def _dbg_local(cli: str, extra_args: List[str], want_auth: bool) -> None:
+def _dbg_local(cli: str, extra_args: list[str], want_auth: bool) -> None:
     """0/4：本机身份、脚本版本、生效配置。"""
     _dbg_section("0/4 本机与生效配置")
     ok, out, _ = run_command(["hostname"], timeout=10)
@@ -962,7 +964,7 @@ def _mask_secrets(text: str) -> str:
 
 
 def _dbg_node_probe(
-    host: str, cli: str, extra_args: List[str], password: str, cache_key: str
+    host: str, cli: str, extra_args: list[str], password: str, cache_key: str
 ) -> str:
     """2/4 + 3/4：单节点的落点、cli 解析、PING、键值。"""
     from modules.tools.config import KEY_PREFIX
@@ -1049,7 +1051,7 @@ def _dbg_node_probe(
     return "OK"
 
 
-def run_debug(argv: List[str]) -> None:
+def run_debug(argv: list[str]) -> None:
     """``--debug`` 入口：只读分层自检，不删除任何键。
 
     Args:

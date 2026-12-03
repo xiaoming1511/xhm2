@@ -78,12 +78,13 @@ push.py - 文件推送公共模块
 默认输出到 stdout（经 safe_print），若指定 log_file 则同时追加写入文件。
 """
 
+from __future__ import annotations
+
 import datetime
 import os
 import shlex
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import List, Optional
 
 from common.framework_config import get_ssh_user
 from common.ssh_utils import run_remote_command, run_scp_command
@@ -133,7 +134,7 @@ class PushChannel(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def push(self, local_path: str, file_mode: Optional[int] = None) -> PushResult:
+    def push(self, local_path: str, file_mode: int | None = None) -> PushResult:
         """执行推送。
 
         Args:
@@ -173,8 +174,8 @@ class LocalCopyChannel(PushChannel):
     def __init__(
         self,
         dest_dir: str,
-        file_mode: Optional[int] = None,
-        copy_flags: Optional[List[str]] = None,
+        file_mode: int | None = None,
+        copy_flags: list[str] | None = None,
     ) -> None:
         """Configure a local-copy destination and optional file mode."""
         self.dest_dir = dest_dir
@@ -193,7 +194,7 @@ class LocalCopyChannel(PushChannel):
             return False
         return True
 
-    def push(self, local_path: str, file_mode: Optional[int] = None) -> PushResult:
+    def push(self, local_path: str, file_mode: int | None = None) -> PushResult:
         """Copy a local file and apply the requested mode to the copy."""
         if not os.path.exists(local_path):
             return PushResult(False, self.name, "源文件不存在: {}".format(local_path))
@@ -258,8 +259,8 @@ class ScpChannel(PushChannel):
         self,
         host: str,
         dest_dir: str,
-        file_mode: Optional[int] = None,
-        user: Optional[str] = None,
+        file_mode: int | None = None,
+        user: str | None = None,
         connect_timeout: int = 30,
         scp_timeout: int = 60,
     ) -> None:
@@ -290,7 +291,7 @@ class ScpChannel(PushChannel):
         """Return the configured or framework-default SSH user."""
         return self.user or get_ssh_user()
 
-    def push(self, local_path: str, file_mode: Optional[int] = None) -> PushResult:
+    def push(self, local_path: str, file_mode: int | None = None) -> PushResult:
         """Create the remote directory, transfer one file, then set remote mode."""
         if not os.path.exists(local_path):
             return PushResult(False, self.name, "源文件不存在: {}".format(local_path))
@@ -367,11 +368,11 @@ class PushManager:
 
     def __init__(
         self,
-        channels: Optional[List[PushChannel]] = None,
-        log_file: Optional[str] = None,
+        channels: list[PushChannel] | None = None,
+        log_file: str | None = None,
     ) -> None:
         """Register initial channels and an optional audit log file."""
-        self._channels: List[PushChannel] = []
+        self._channels: list[PushChannel] = []
         self.log_file = log_file
         self._index: dict = {}
         for channel in channels or []:
@@ -398,22 +399,22 @@ class PushManager:
         self._index[channel.name] = channel
         return self
 
-    def get_channel(self, name: str) -> Optional[PushChannel]:
+    def get_channel(self, name: str) -> PushChannel | None:
         """按名称获取渠道"""
         return self._index.get(name)
 
-    def list_channels(self) -> List[str]:
+    def list_channels(self) -> list[str]:
         """列出所有已注册渠道名称"""
         return [c.name for c in self._channels]
 
     # -- 推送 --
 
-    def push_all(self, local_path: str, file_mode: Optional[int] = None) -> List[PushResult]:
+    def push_all(self, local_path: str, file_mode: int | None = None) -> list[PushResult]:
         """推送文件到所有已注册渠道。
 
         单渠道失败不影响其他渠道，返回所有渠道的结果列表。
         """
-        results: List[PushResult] = []
+        results: list[PushResult] = []
         for channel in self._channels:
             result = self._safe_push(channel, local_path, file_mode)
             results.append(result)
@@ -423,7 +424,7 @@ class PushManager:
         self,
         channel_name: str,
         local_path: str,
-        file_mode: Optional[int] = None,
+        file_mode: int | None = None,
     ) -> PushResult:
         """推送文件到指定渠道。
 
@@ -442,7 +443,7 @@ class PushManager:
         self,
         channel: PushChannel,
         local_path: str,
-        file_mode: Optional[int],
+        file_mode: int | None,
     ) -> PushResult:
         """安全推送：捕获异常，确保单渠道失败不影响其他渠道"""
         try:
@@ -477,10 +478,10 @@ class PushManager:
 
 def push_file(
     local_path: str,
-    channels: List[PushChannel],
-    file_mode: Optional[int] = None,
-    log_file: Optional[str] = None,
-) -> List[PushResult]:
+    channels: list[PushChannel],
+    file_mode: int | None = None,
+    log_file: str | None = None,
+) -> list[PushResult]:
     """便捷推送函数：一次性推送到多个渠道。
 
     Args:

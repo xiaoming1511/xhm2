@@ -16,7 +16,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Sequence
 
 import common.terminal_ui as tui
 from common.clickhouse_client import run_ch_streaming
@@ -45,8 +45,8 @@ class QueryResult:
 
     request: QueryRequest
     sql: str
-    headers: List[str] = field(default_factory=list)
-    rows: List[List[str]] = field(default_factory=list)
+    headers: list[str] = field(default_factory=list)
+    rows: list[list[str]] = field(default_factory=list)
     total_rows: int = 0
     truncated: bool = False
     elapsed_sec: float = 0.0
@@ -106,10 +106,10 @@ def target_host() -> str:
 # ============================================================
 
 
-def split_statements(sql: str) -> List[str]:
+def split_statements(sql: str) -> list[str]:
     """按顶层分号拆分语句（忽略单引号字符串内的分号）。"""
-    statements: List[str] = []
-    buffer: List[str] = []
+    statements: list[str] = []
+    buffer: list[str] = []
     in_string = False
     for char in sql:
         if char == "'":
@@ -156,9 +156,9 @@ def ensure_read_only(sql: str) -> None:
 # ============================================================
 
 
-def render_sql(request: QueryRequest, limit: Optional[int] = None) -> str:
+def render_sql(request: QueryRequest, limit: int | None = None) -> str:
     """渲染该请求对应的 SQL（含只读校验）。"""
-    params: Dict[str, str] = dict(request.params)
+    params: dict[str, str] = dict(request.params)
     params["limit"] = str(limit if limit is not None else default_limit())
     sql = render_template(request.template, params)
     ensure_read_only(sql)
@@ -173,7 +173,7 @@ def _output_path(request: QueryRequest) -> str:
     return os.path.join(directory, "ch_query_{}_{}_{}.tsv".format(request.vid, stamp, os.getpid()))
 
 
-def _parse_output(path: str, display_cap: int) -> Tuple[List[str], List[List[str]], int, bool]:
+def _parse_output(path: str, display_cap: int) -> tuple[list[str], list[list[str]], int, bool]:
     """解析 TabSeparatedWithNames 输出。
 
     Returns:
@@ -182,8 +182,8 @@ def _parse_output(path: str, display_cap: int) -> Tuple[List[str], List[List[str
     if not os.path.isfile(path) or os.path.getsize(path) == 0:
         return [], [], 0, False
 
-    headers: List[str] = []
-    rows: List[List[str]] = []
+    headers: list[str] = []
+    rows: list[list[str]] = []
     truncated = False
     extra = 0
     with open(path, "r", encoding="utf-8", errors="replace", newline="") as handle:
@@ -204,9 +204,9 @@ def _parse_output(path: str, display_cap: int) -> Tuple[List[str], List[List[str
 def run_query(
     request: QueryRequest,
     *,
-    limit: Optional[int] = None,
-    timeout: Optional[int] = None,
-    database: Optional[str] = None,
+    limit: int | None = None,
+    timeout: int | None = None,
+    database: str | None = None,
     verbose: bool = False,
 ) -> QueryResult:
     """执行查询并返回结构化结果。
@@ -223,7 +223,7 @@ def run_query(
     db = target_database() if database is None else str(database)
     effective_timeout = query_timeout() if timeout is None else int(timeout)
 
-    task: Dict[str, Any] = {"format": "TabSeparatedWithNames"}
+    task: dict[str, Any] = {"format": "TabSeparatedWithNames"}
     if db:
         task["database"] = db
 
@@ -273,9 +273,9 @@ def _cell_width(text: str, width: int) -> str:
 def format_table(
     headers: Sequence[str],
     rows: Sequence[Sequence[str]],
-    cell_limit: Optional[int] = None,
-    total_width: Optional[int] = None,
-) -> List[str]:
+    cell_limit: int | None = None,
+    total_width: int | None = None,
+) -> list[str]:
     """把结果渲染成对齐的文本表格（中文按两列宽计算）。
 
     Args:
@@ -323,7 +323,7 @@ def format_table(
     return [header_line, separator, *body]
 
 
-def format_vertical(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> List[str]:
+def format_vertical(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     """按「一条记录一块」竖排渲染（列名: 值），单元格一律不截断。
 
     表格在终端里放不下时用它：字段值完整可读，也不会因折行错位。
@@ -337,7 +337,7 @@ def format_vertical(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> Li
     names = list(headers) + ["col{}".format(i + 1) for i in range(column_count - len(headers))]
     name_width = max((tui.display_width(name) for name in names), default=0)
 
-    lines: List[str] = []
+    lines: list[str] = []
     for index, row in enumerate(rows, 1):
         cells = list(row) + [""] * (column_count - len(row))
         lines.append("---- 第 {} 条 ----".format(index))
@@ -351,7 +351,7 @@ def print_result(
     result: QueryResult,
     *,
     show_sql: bool = False,
-    cell_limit: Optional[int] = None,
+    cell_limit: int | None = None,
     vertical: bool = False,
 ) -> None:
     """在终端输出查询结果（表头摘要 + 表格/竖排 + 截断提示）。
@@ -401,7 +401,7 @@ def print_result(
         )
 
 
-def result_as_dict(result: QueryResult) -> Dict[str, Any]:
+def result_as_dict(result: QueryResult) -> dict[str, Any]:
     """把结果转成 JSON 可序列化的字典。"""
     return {
         "command": result.request.command,

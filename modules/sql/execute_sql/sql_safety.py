@@ -6,8 +6,9 @@
 所有校验仅作用于 SELECT 语句，拒绝多语句、UNION、注释绕过和危险子句。
 """
 
+from __future__ import annotations
+
 import re
-from typing import List, Optional, Tuple
 
 from common.utils import safe_print
 
@@ -80,7 +81,7 @@ def _normalize_sql(sql: str, literal_pattern: "re.Pattern[str]") -> str:
     return masked
 
 
-def _masked_variants(sql: str) -> List[str]:
+def _masked_variants(sql: str) -> list[str]:
     """按两种字面量边界解释分别遮蔽字符串（保留注释与关键字原文）。
 
     注释标记、可执行注释等"必须在剥离前检查"的规则要在这两种结果上都跑一遍。
@@ -88,7 +89,7 @@ def _masked_variants(sql: str) -> List[str]:
     return [pattern.sub("?", sql) for pattern in _SQL_LITERAL_PATTERNS]
 
 
-def _normalized_variants(sql: str) -> List[str]:
+def _normalized_variants(sql: str) -> list[str]:
     """按两种字面量边界解释分别规范化，供关键字/危险模式校验逐份检查。
 
     两种解释对应服务端的默认 sql_mode 与 NO_BACKSLASH_ESCAPES；只有两份结果
@@ -139,7 +140,7 @@ def _skip_single_quoted(sql: str, start: int, backslash_escapes: bool) -> int:
     return length
 
 
-def _scan_quoted_ident(sql: str, start: int, quote: str) -> Tuple[str, int]:
+def _scan_quoted_ident(sql: str, start: int, quote: str) -> tuple[str, int]:
     """扫描 ``quote`` 包裹的标识符正文，返回 (内容, 结束下标)。
 
     ``quote`` 连续出现两次表示一个字面量引号字符（ANSI_QUOTES 的 ``""`` /
@@ -148,7 +149,7 @@ def _scan_quoted_ident(sql: str, start: int, quote: str) -> Tuple[str, int]:
     """
     index = start + 1
     length = len(sql)
-    chars: List[str] = []
+    chars: list[str] = []
     while index < length:
         if sql[index] == quote:
             if index + 1 < length and sql[index + 1] == quote:
@@ -181,7 +182,7 @@ def _is_line_comment_start(sql: str, index: int) -> bool:
     return index + 2 >= len(sql) or sql[index + 2] in " \t\r\n"
 
 
-def _append_word_token(sql: str, index: int, tokens: List[Tuple[str, str, bool]]) -> int:
+def _append_word_token(sql: str, index: int, tokens: list[tuple[str, str, bool]]) -> int:
     """追加一个普通标识符或单字符分隔 token，返回下一扫描下标。"""
     match = _ANSI_IDENT_WORD.match(sql, index)
     if match:
@@ -191,7 +192,7 @@ def _append_word_token(sql: str, index: int, tokens: List[Tuple[str, str, bool]]
     return index + 1
 
 
-def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool]]:
+def _ansi_tokens(sql: str, backslash_escapes: bool) -> list[tuple[str, str, bool]]:
     """按 ANSI_QUOTES 词法切出标识符/点号/左括号。
 
     字符串与注释视为分隔符（不产出标识符 token），因此
@@ -203,7 +204,7 @@ def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool
         ``(kind, value, quoted)`` 列表，kind 为 ``ident`` / ``dot`` /
         ``lparen`` / ``sep``；``quoted`` 表示标识符由双引号包裹。
     """
-    tokens: List[Tuple[str, str, bool]] = []
+    tokens: list[tuple[str, str, bool]] = []
     index = 0
     length = len(sql)
     while index < length:
@@ -234,10 +235,10 @@ def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool
     return tokens
 
 
-def _ansi_references_for_mode(sql: str, backslash_escapes: bool) -> List[str]:
+def _ansi_references_for_mode(sql: str, backslash_escapes: bool) -> list[str]:
     """单种单引号解释下，收集双引号标识符的函数名/限定名引用。"""
     tokens = _ansi_tokens(sql, backslash_escapes)
-    references: List[str] = []
+    references: list[str] = []
     for index, (kind, value, quoted) in enumerate(tokens):
         if kind != "ident" or not quoted:
             continue
@@ -261,19 +262,19 @@ def _ansi_references_for_mode(sql: str, backslash_escapes: bool) -> List[str]:
     return references
 
 
-def _ansi_quoted_references(sql: str) -> List[str]:
+def _ansi_quoted_references(sql: str) -> list[str]:
     """收集 ANSI_QUOTES 语义下「双引号标识符作为函数名/限定名组件」的引用。
 
     单引号字符串边界同样有默认 / NO_BACKSLASH_ESCAPES 两种解释，两种都要
     扫描：服务端 sql_mode 未知，任何一种解释下暴露出的标识符都必须过黑名单。
     """
-    references: List[str] = []
+    references: list[str] = []
     for backslash_escapes in (True, False):
         references.extend(_ansi_references_for_mode(sql, backslash_escapes))
     return references
 
 
-def _find_disallowed(sql_lower: str, disallowed: List[str]) -> Optional[Tuple[str, bool]]:
+def _find_disallowed(sql_lower: str, disallowed: list[str]) -> tuple[str, bool] | None:
     """在文本中查找禁用函数/关键字，返回 (命中项, 是否为函数调用)。"""
     for func in disallowed:
         func_lower = func.lower()
@@ -472,7 +473,7 @@ def validate_sql_safety(sql: str, label: str) -> bool:
     return True
 
 
-def validate_table_names(tables: List[str], label: str) -> bool:
+def validate_table_names(tables: list[str], label: str) -> bool:
     """验证表名只包含合法字符，防止命令注入。
 
     表名必须匹配 ^[a-zA-Z_][a-zA-Z0-9_]*$ 模式。

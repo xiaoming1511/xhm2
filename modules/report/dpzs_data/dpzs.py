@@ -2,12 +2,14 @@
 # -*- coding: utf-8 -*-
 """DPZS 数据报表生成与结果推送。"""
 
+from __future__ import annotations
+
 import datetime
 import glob
 import importlib
 import os
 import sys
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from common.importer import import_sibling
 from common.utils import (
@@ -56,7 +58,7 @@ resolve_path = _common.resolve_path
 locate_config = _common.locate_config
 
 
-def _parse_3col(parts: List[str], cat_map: Dict, stats_category: Dict) -> None:
+def _parse_3col(parts: list[str], cat_map: dict, stats_category: dict) -> None:
     """解析 3 列格式：BUSINESS_TYPE|STATE|cnt，计入大类汇总。"""
     b_code = parts[0].upper()
     status = parts[1].upper()
@@ -72,7 +74,7 @@ def _parse_3col(parts: List[str], cat_map: Dict, stats_category: Dict) -> None:
         stats_category[category][1] += val
 
 
-def _parse_4col(parts: List[str], stats_city: Dict, val_idx: int) -> None:
+def _parse_4col(parts: list[str], stats_city: dict, val_idx: int) -> None:
     """解析 4/5 列格式：REGION|BUSINESS_TYPE|STATE|...|cnt，计入地市明细。"""
     c_code = parts[0].lower()
     b_code = parts[1].upper()
@@ -89,7 +91,7 @@ def _parse_4col(parts: List[str], stats_city: Dict, val_idx: int) -> None:
         stats_city[key_city][1] += val
 
 
-def _parse_line(line: str, cat_map: Dict, stats_city: Dict, stats_category: Dict) -> None:
+def _parse_line(line: str, cat_map: dict, stats_city: dict, stats_category: dict) -> None:
     """解析单行数据，自动适配 3/4/5 列格式。
 
     避免重复计算：大类汇总只从无地市文件（3列）统计，地市明细只从有地市文件（4/5列）统计。
@@ -105,13 +107,13 @@ def _parse_line(line: str, cat_map: Dict, stats_city: Dict, stats_category: Dict
 
 
 def _write_format_v1(
-    stats_city: Dict,
-    city_map: Dict,
-    cat_map: Dict,
-    biz_name_map: Dict,
+    stats_city: dict,
+    city_map: dict,
+    cat_map: dict,
+    biz_name_map: dict,
     ts_min: str,
     output_dir: str = "",
-) -> List[str]:
+) -> list[str]:
     """写入格式一（地市明细）。
 
     家庭群组数据单独输出为 bsm_dashboard_yx_jtqz_ds_{ts_min}.txt，
@@ -167,10 +169,10 @@ def _write_format_v1(
 
 
 def _write_format_v2(
-    stats_category: Dict,
-    cat_map: Dict,
-    suffix_map: Dict,
-    prefix_map: Dict,
+    stats_category: dict,
+    cat_map: dict,
+    suffix_map: dict,
+    prefix_map: dict,
     ts_min: str,
     ts_long: str,
     h_name: str,
@@ -208,7 +210,7 @@ def _write_format_v2(
     return file_v2
 
 
-def _scan_result_files(src_dir: str) -> List[str]:
+def _scan_result_files(src_dir: str) -> list[str]:
     """扫描目录下所有 *_result.txt 文件"""
     if not os.path.isdir(src_dir):
         safe_print("错误：源数据目录未找到: " + src_dir)
@@ -219,7 +221,7 @@ def _scan_result_files(src_dir: str) -> List[str]:
     return result_files
 
 
-def _scan_csv_files(src_dir: str) -> List[str]:
+def _scan_csv_files(src_dir: str) -> list[str]:
     """扫描目录下所有 *.csv 文件"""
     if not os.path.isdir(src_dir):
         safe_print("错误：源数据目录未找到: " + src_dir)
@@ -233,7 +235,7 @@ def _scan_csv_files(src_dir: str) -> List[str]:
 _CSV_SKIP_COUNT = 0  # OCR 批次二十七：CSV 解析失败被跳过的行数（计入汇总）
 
 
-def _parse_csv_line(line: str) -> Optional[dict]:
+def _parse_csv_line(line: str) -> dict | None:
     """解析CSV单行数据，提取 capability_code, success_count, chenggonglv, time_bucket_end"""
     parts = line.strip().split(",")
     if len(parts) < 6:
@@ -273,7 +275,7 @@ def _parse_csv_line(line: str) -> Optional[dict]:
 
 
 def _write_format_v3(
-    csv_data: List[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = ""
+    csv_data: list[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = ""
 ) -> str:
     """写入格式三（CSV输入模式）：YX*HSH*{capability_code}|table|value|time"""
     file_name = "{}_nk_{}_{}.tok".format(h_name, h_ip, ts_min)
@@ -327,7 +329,7 @@ def _write_format_v3(
 # 定位后的配置文件路径；与 ``process_data_by_collect`` 签名一致。
 ReportModeHandler = Callable[[Any, str], None]
 
-_REPORT_MODES: Dict[str, ReportModeHandler] = {}
+_REPORT_MODES: dict[str, ReportModeHandler] = {}
 
 
 def _handler_collect(args: Any, config_path: str) -> None:
@@ -358,7 +360,7 @@ def register_report_mode(name: str, handler: ReportModeHandler, *, replace: bool
     _REPORT_MODES[key] = handler
 
 
-def available_report_modes() -> List[str]:
+def available_report_modes() -> list[str]:
     """返回已注册的报表模式名（排序后）。"""
     return sorted(_REPORT_MODES)
 
@@ -452,8 +454,8 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     if config.has_section("OUTPUT"):
         output_dir = resolve_path(dict(config.items("OUTPUT")).get("output_dir", "").strip())
 
-    stats_city: Dict[str, Any] = {}
-    stats_category: Dict[str, Any] = {}
+    stats_city: dict[str, Any] = {}
+    stats_category: dict[str, Any] = {}
 
     for f in result_files:
         safe_print("正在解析: " + os.path.basename(f))

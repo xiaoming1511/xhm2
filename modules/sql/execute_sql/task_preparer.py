@@ -5,6 +5,8 @@
 负责任务加载、校验、参数渲染、hint 注入、安全检查、路径白名单验证。
 """
 
+from __future__ import annotations
+
 import os
 import re
 
@@ -14,7 +16,7 @@ import re
 # 模块查找要逐条比对（也把仓库根挤到后面，脚本模式反而更容易命中旧副本）。
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 while _HERE in sys.path:
@@ -83,7 +85,7 @@ def _get_hint_analyzer():
     return _hint_analyzer_module.load()
 
 
-def _validate_task(index: int, task: Dict[str, Any]) -> bool:
+def _validate_task(index: int, task: dict[str, Any]) -> bool:
     """Validate required task keys.
 
     login_path / database 可从 framework.yaml 默认值获取，非必填。
@@ -119,7 +121,7 @@ def _validate_task(index: int, task: Dict[str, Any]) -> bool:
 _PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 
 
-def _apply_placeholders(text: str, time_params: Dict[str, str], index: int, field: str) -> str:
+def _apply_placeholders(text: str, time_params: dict[str, str], index: int, field: str) -> str:
     """只替换**已知**占位符，其余花括号原样保留（评审 P2-2）。
 
     为什么不直接用 ``str.format``：它会把 SQL 里任何 ``{}`` 当格式说明符，
@@ -142,7 +144,7 @@ def _apply_placeholders(text: str, time_params: Dict[str, str], index: int, fiel
     Returns:
         替换后的文本
     """
-    unknown: List[str] = []
+    unknown: list[str] = []
 
     def _sub(match: "re.Match[str]") -> str:
         """单个占位符替换。"""
@@ -164,8 +166,8 @@ def _apply_placeholders(text: str, time_params: Dict[str, str], index: int, fiel
 
 
 def _render_sql_statements(
-    index: int, task: Dict[str, Any], time_params: Dict[str, str]
-) -> List[str]:
+    index: int, task: dict[str, Any], time_params: dict[str, str]
+) -> list[str]:
     """渲染任务 SQL 为「语句列表」。
 
     支持两种写法（两者同时存在时以 sqls 为准）：
@@ -186,7 +188,7 @@ def _render_sql_statements(
     return [stmt for stmt in rendered if stmt.strip()]
 
 
-def _join_statements(statements: List[str]) -> str:
+def _join_statements(statements: list[str]) -> str:
     """将语句列表拼接为 multiquery 串（';\\n' 分隔，去掉各段首尾分号）。
 
     clickhouse-client 的 --multiquery 按顺序执行各语句，结果连续写入同一
@@ -195,7 +197,7 @@ def _join_statements(statements: List[str]) -> str:
     return ";\n".join(stmt.strip().rstrip(";").strip() for stmt in statements)
 
 
-def _render_output_path(index: int, task: Dict[str, Any], time_params: Dict[str, str]) -> str:
+def _render_output_path(index: int, task: dict[str, Any], time_params: dict[str, str]) -> str:
     """渲染输出路径中的动态占位符，并把相对路径按仓库根展开。
 
     任务配置里的 output_path 不再写死 /projects/xhm 这类部署名：相对路径
@@ -210,8 +212,8 @@ def _render_output_path(index: int, task: Dict[str, Any], time_params: Dict[str,
 
 
 def _render_task_values(
-    index: int, task: Dict[str, Any], time_params: Dict[str, str]
-) -> Tuple[str, str]:
+    index: int, task: dict[str, Any], time_params: dict[str, str]
+) -> tuple[str, str]:
     """Render dynamic placeholders in SQL and output path.
 
     SQL 侧：sql 单条 / sqls 多条；多条按 ';\\n' 拼接为 multiquery 串。
@@ -220,7 +222,7 @@ def _render_task_values(
     return final_sql, _render_output_path(index, task, time_params)
 
 
-def _build_task_label(index: int, task: Dict[str, Any]) -> str:
+def _build_task_label(index: int, task: dict[str, Any]) -> str:
     """构建任务标签（含备注，若存在）。"""
     label = "任务 #{}".format(index + 1)
     comment = task.get("_comment", "")
@@ -275,7 +277,7 @@ def _log_task_to_file(
     write_text(log_path, "".join(lines), append=True)
 
 
-def _check_task_enabled(index: int, task: Dict[str, Any]) -> bool:
+def _check_task_enabled(index: int, task: dict[str, Any]) -> bool:
     """检查任务是否启用。返回 True=禁用(跳过视为成功)，False=启用。"""
     if task.get("enabled", True):
         return False
@@ -290,7 +292,7 @@ def _sql_has_optimizer_hint(sql: str) -> bool:
 
 
 def _inject_hint(
-    final_sql: str, task: Dict[str, Any], auto_hint: bool, hint: str, label: str
+    final_sql: str, task: dict[str, Any], auto_hint: bool, hint: str, label: str
 ) -> str:
     """注入优化 hint 到 SQL（auto_hint 优先，未注入时回退到配置 hint）。
 
@@ -346,7 +348,7 @@ def _report_task_result(
 
 def _finish_select_prepare(
     final_sql: str, final_output_path: str, separator: str, timeout: int, label: str
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """SELECT 任务准备的公共尾部处理：路径白名单、LIMIT 提示、返回结果。
 
     Notes:
@@ -393,11 +395,11 @@ def _finish_select_prepare(
 
 def _prepare_dump(
     index: int,
-    task: Dict[str, Any],
-    time_params: Dict[str, str],
+    task: dict[str, Any],
+    time_params: dict[str, str],
     label: str,
     auto_hint: bool = False,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """准备 dump 任务：校验表名、输出路径。"""
     _, final_output_path = _render_task_values(index, task, time_params)
     # OCR 批次二十七：tables 先规范化并强制校验为字符串数组——裸字符串
@@ -445,11 +447,11 @@ def _prepare_dump(
 
 def _prepare_clickhouse(
     index: int,
-    task: Dict[str, Any],
-    time_params: Dict[str, str],
+    task: dict[str, Any],
+    time_params: dict[str, str],
     label: str,
     auto_hint: bool = False,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """准备 ClickHouse 任务：校验、渲染、安全检查。
 
     ClickHouse 使用 UTF-8 编码，无需 charset 探测；不注入 MySQL hint。
@@ -495,8 +497,8 @@ def _prepare_clickhouse(
 
 
 def _prepare_task(
-    index: int, task: Dict[str, Any], time_params: Dict[str, str], auto_hint: bool
-) -> Optional[Dict[str, Any]]:
+    index: int, task: dict[str, Any], time_params: dict[str, str], auto_hint: bool
+) -> dict[str, Any] | None:
     """准备任务：校验后按任务类型分派（类型表见 task_types 注册表）。
 
     Returns:
@@ -515,11 +517,11 @@ def _prepare_task(
 
 def _prepare_select(
     index: int,
-    task: Dict[str, Any],
-    time_params: Dict[str, str],
+    task: dict[str, Any],
+    time_params: dict[str, str],
     label: str,
     auto_hint: bool = False,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """默认类型（MySQL 查询导出，sql/sqls）的准备逻辑。"""
     statements = _render_sql_statements(index, task, time_params)
     final_output_path = _render_output_path(index, task, time_params)
@@ -548,7 +550,7 @@ def _prepare_select(
     # SQL 安全校验前移到 hint 注入之前（评审 M3：先校验后分析，
     # 防止 hint_analyzer 的 SHOW CREATE TABLE 元数据查询先于校验触发）。
     # sqls 逐条校验：每条仍是单条 SELECT，安全规则不放松；任一条不通过则整体拒绝。
-    validated: List[str] = []
+    validated: list[str] = []
     for seq, stmt in enumerate(statements, 1):
         stmt_label = label if len(statements) == 1 else "{} 语句#{}".format(label, seq)
         if not validate_sql_safety(stmt, stmt_label):

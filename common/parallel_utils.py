@@ -6,13 +6,15 @@ parallel_utils.py - 并行执行工具
 提供批量并行执行、同步分发等功能。
 """
 
+from __future__ import annotations
+
 import os
 import shlex
 import subprocess
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable
 
 from common.framework_config import get as get_config
 from common.ssh_utils import DEFAULT_USER, build_rsync_ssh_e_option, build_ssh_command
@@ -59,7 +61,7 @@ def reset_cancel() -> None:
     _cancel_event.clear()
 
 
-def _create_batches(items: List[Any], batch_size: int) -> List[List[Any]]:
+def _create_batches(items: list[Any], batch_size: int) -> list[list[Any]]:
     """将列表分批。
 
     OCR：batch_size<=0 时 range(0, n, 0) 抛晦涩 ValueError、负数静默
@@ -70,7 +72,7 @@ def _create_batches(items: List[Any], batch_size: int) -> List[List[Any]]:
     return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
 
-def _process_future(future: Future, results: List[Any], errors: List[Exception]) -> None:
+def _process_future(future: Future, results: list[Any], errors: list[Exception]) -> None:
     """处理单个 future 的结果。
 
     OCR 批次七：只按 ``if result`` 过滤会把合法的假值结果（0 / False / ""
@@ -87,13 +89,13 @@ def _process_future(future: Future, results: List[Any], errors: List[Exception])
 
 
 def parallel_batch_execute(
-    items: List[Any],
-    worker_fn: Callable[[List[Any]], Any],
+    items: list[Any],
+    worker_fn: Callable[[list[Any]], Any],
     batch_size: int = 6,
     max_workers: int = 4,
-    progress_callback: Optional[Callable[[int, int], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
-) -> Tuple[List[Any], List[Exception]]:
+    progress_callback: Callable[[int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[Any], list[Exception]]:
     """
     将列表按 batch_size 分批，使用线程池并行执行 worker_fn。
 
@@ -110,8 +112,8 @@ def parallel_batch_execute(
     """
     batches = _create_batches(items, batch_size)
     total = len(batches)
-    results: List[Any] = []
-    errors: List[Exception] = []
+    results: list[Any] = []
+    errors: list[Exception] = []
     done = 0
     event = cancel_event or _cancel_event
 
@@ -130,7 +132,7 @@ def parallel_batch_execute(
     return results, errors
 
 
-def _rsync_cmd(src: str, dest: str) -> List[str]:
+def _rsync_cmd(src: str, dest: str) -> list[str]:
     """构造 rsync 命令（拉取与推送共用，统一沿用 ControlMaster 复用连接）。
 
     ``src``/``dest`` 里带主机的一侧由调用方自行拼好并 ``shlex.quote``——
@@ -166,7 +168,7 @@ def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> boo
 
 
 def _report_sync_result(
-    success_count: int, failed: List[Tuple[str, str]], total: int, start_time: float
+    success_count: int, failed: list[tuple[str, str]], total: int, start_time: float
 ) -> int:
     """输出同步汇总并返回退出码。
 
@@ -239,7 +241,7 @@ def parallel_sync(remote_src_host: str, src_path: str, target_input: str, dest_p
             run_command(["rm", "-rf", tmp_base])
 
 
-def _run_with_cleanup(cmd: List[str], timeout: int) -> Tuple[bool, str, str]:
+def _run_with_cleanup(cmd: list[str], timeout: int) -> tuple[bool, str, str]:
     """执行子进程并返回 (ok, stdout, stderr)，杜绝管道死锁与超时挂起。
 
     评审 P0-1：旧实现裸 ``Popen(stdout=PIPE)`` 后仅轮询 ``poll()``，成功路径不读管道，
@@ -275,7 +277,7 @@ def _run_with_cleanup(cmd: List[str], timeout: int) -> Tuple[bool, str, str]:
 
 def _sync_one(
     ip: str, local_src: str, dest_path: str, bak_suffix: str, timeout: int
-) -> Optional[Tuple[str, str]]:
+) -> tuple[str, str] | None:
     """对单台主机执行 备份 + rsync 同步。
 
     Args:
@@ -314,7 +316,7 @@ def _sync_one(
     return None
 
 
-def _collect_dispatch_results(futures: dict, failed: List[Tuple[str, str]]) -> None:
+def _collect_dispatch_results(futures: dict, failed: list[tuple[str, str]]) -> None:
     """消费已完成的分发任务，打印逐项进度并累积失败项。"""
     total = len(futures)
     for done, future in enumerate(as_completed(futures), 1):
@@ -339,8 +341,8 @@ def _collect_dispatch_results(futures: dict, failed: List[Tuple[str, str]]) -> N
 
 
 def dispatch_files(
-    local_files: List[str], ips: List[str], dest_path: str, timeout: Optional[int] = None
-) -> Tuple[int, List[Tuple[str, str]]]:
+    local_files: list[str], ips: list[str], dest_path: str, timeout: int | None = None
+) -> tuple[int, list[tuple[str, str]]]:
     """带进度与失败明细的并行分发（单线程池跨「文件×主机」，rsync 连接复用）。
 
     性能优化：原实现按「文件」逐个建线程池、文件之间串行；现改为**一个线程池**
@@ -360,7 +362,7 @@ def dispatch_files(
     max_procs = get_dynamic_parallel_count()
     full_timestamp = format_timestamp("%Y%m%d_%H%M%S")
     step_timeout = timeout if timeout and timeout > 0 else _get_rsync_timeout()
-    failed: List[Tuple[str, str]] = []
+    failed: list[tuple[str, str]] = []
 
     tasks = [(local_src, ip) for local_src in local_files for ip in ips]
     if not tasks:

@@ -8,7 +8,7 @@ import datetime
 import os
 import re
 import shlex
-from typing import Any, Dict, List, Optional, Set, Tuple, cast
+from typing import Any, List, cast
 
 # 批量探测的分段标记与端口提取（batch_probe_host 使用）
 _MARK_PROC = "@@XHM_PROC@@"
@@ -37,7 +37,7 @@ DEFAULT_COMPANION_TEMPLATE = "jar_{suffix}"
 GROUP_SUFFIX_SEPARATOR = "_"
 
 #: service -> 伴随组模板（占位符 ``{suffix}``）
-_ENV_SERVICES: Dict[str, str] = {DEFAULT_ENV_SERVICE: DEFAULT_COMPANION_TEMPLATE}
+_ENV_SERVICES: dict[str, str] = {DEFAULT_ENV_SERVICE: DEFAULT_COMPANION_TEMPLATE}
 
 
 def register_env_service(
@@ -65,7 +65,7 @@ def register_env_service(
     _ENV_SERVICES[name] = template
 
 
-def available_env_services() -> List[str]:
+def available_env_services() -> list[str]:
     """返回已登记的环境服务名（排序，便于日志/报错展示）。"""
     return sorted(_ENV_SERVICES)
 
@@ -111,20 +111,20 @@ def env_group_suffix(group: str, *, separator: str = GROUP_SUFFIX_SEPARATOR) -> 
 DEFAULT_PROCESS_MATCH = "cmdline"
 
 #: pgrep 参数模板：策略名 -> pgrep 参数元组
-_PROCESS_MATCH_ARGS: Dict[str, Tuple[str, ...]] = {
+_PROCESS_MATCH_ARGS: dict[str, tuple[str, ...]] = {
     "cmdline": ("-f",),
     "exact": ("-x",),
 }
 
 #: 策略名 -> 一句话说明（日志/告警展示用）
-_PROCESS_MATCH_DOCS: Dict[str, str] = {
+_PROCESS_MATCH_DOCS: dict[str, str] = {
     "cmdline": "匹配完整命令行（java 应用、redis-server 等）",
     "exact": "精确匹配进程名 comm（nginx 这类二进制名）",
 }
 
 
 def register_process_match(
-    name: str, pgrep_args: Tuple[str, ...], *, description: str = "", replace: bool = False
+    name: str, pgrep_args: tuple[str, ...], *, description: str = "", replace: bool = False
 ) -> None:
     """登记一种进程匹配策略。
 
@@ -149,7 +149,7 @@ def register_process_match(
     _PROCESS_MATCH_DOCS[key] = str(description or "")
 
 
-def available_process_matches() -> List[str]:
+def available_process_matches() -> list[str]:
     """返回已登记的进程匹配策略名（排序，便于报错展示）。"""
     return sorted(_PROCESS_MATCH_ARGS)
 
@@ -157,7 +157,7 @@ def available_process_matches() -> List[str]:
 #: 监听端口探测命令链：按顺序尝试，第一条能出结果的就是准。
 #: 老机器可能只有 ``netstat``（net-tools），新机器只有 ``ss``（iproute2）。
 #: 探测方式集中在登记表里，业务代码不再各写一遍 ``ss 失败退 netstat``。
-_PORT_PROBE_COMMANDS: List[Tuple[str, str]] = [
+_PORT_PROBE_COMMANDS: list[tuple[str, str]] = [
     ("ss", "ss -lnt"),
     ("netstat", "netstat -lnt"),
 ]
@@ -196,7 +196,7 @@ def register_port_probe_command(
         _PORT_PROBE_COMMANDS.append((key, cmd))
 
 
-def available_port_probe_commands() -> List[str]:
+def available_port_probe_commands() -> list[str]:
     """返回已登记的端口探测命令名（按尝试顺序）。"""
     return [name for name, _ in _PORT_PROBE_COMMANDS]
 
@@ -212,7 +212,7 @@ def _port_probe_chain(pipe: str = "") -> str:
     return " || ".join(parts)
 
 
-def get_process_match(name: Optional[str]) -> str:
+def get_process_match(name: str | None) -> str:
     """把配置值解析成已登记的策略名。
 
     未登记/留空时回退到 :data:`DEFAULT_PROCESS_MATCH` 并给出提示——监控类
@@ -234,7 +234,7 @@ def get_process_match(name: Optional[str]) -> str:
     return key
 
 
-def process_match_args(name: Optional[str]) -> Tuple[str, ...]:
+def process_match_args(name: str | None) -> tuple[str, ...]:
     """返回策略对应的 pgrep 参数（未登记时按默认策略，见 :func:`get_process_match`）。"""
     return _PROCESS_MATCH_ARGS[get_process_match(name)]
 
@@ -247,11 +247,11 @@ def _match_marker(strategy: str) -> str:
 def check_remote_process(
     host: str,
     process_name: str,
-    user: Optional[str] = None,
+    user: str | None = None,
     exact: bool = False,
     *,
-    match: Optional[str] = None,
-) -> Tuple[bool, List[str]]:
+    match: str | None = None,
+) -> tuple[bool, list[str]]:
     """Return whether the remote process exists and its PID list.
 
     ``match`` 指定进程匹配策略（见 :func:`register_process_match`）：
@@ -286,9 +286,7 @@ def check_remote_process(
     return bool(pids), pids
 
 
-def _add_probe_names(
-    probes: Dict[str, List[str]], strategy: str, names: Optional[List[str]]
-) -> None:
+def _add_probe_names(probes: dict[str, list[str]], strategy: str, names: list[str] | None) -> None:
     """把一批进程名并入对应策略桶，同名时从其他策略桶移除（后写优先）。"""
     key = get_process_match(strategy)
     bucket = probes.setdefault(key, [])
@@ -304,12 +302,12 @@ def _add_probe_names(
 
 
 def _collect_probe_names(
-    exact_names: Optional[List[str]],
-    fuzzy_names: Optional[List[str]],
-    matches: Optional[Dict[str, Optional[str]]],
-) -> Dict[str, List[str]]:
+    exact_names: list[str] | None,
+    fuzzy_names: list[str] | None,
+    matches: dict[str, str | None] | None,
+) -> dict[str, list[str]]:
     """把 exact/fuzzy/matches 三类入参归并成 {策略: [进程名]}。"""
-    probes: Dict[str, List[str]] = {}
+    probes: dict[str, list[str]] = {}
     _add_probe_names(probes, "exact", exact_names)
     _add_probe_names(probes, DEFAULT_PROCESS_MATCH, fuzzy_names)
     for name, strategy in (matches or {}).items():
@@ -318,13 +316,13 @@ def _collect_probe_names(
     return {key: names for key, names in probes.items() if names}
 
 
-def _build_probe_script(probes: Dict[str, List[str]]) -> str:
+def _build_probe_script(probes: dict[str, list[str]]) -> str:
     """拼装一次 SSH 批量探测脚本（进程段 + 端口段）。"""
 
-    def _quote_all(names: List[str]) -> str:
+    def _quote_all(names: list[str]) -> str:
         return " ".join(shlex.quote(n) for n in names)
 
-    script: List[str] = [
+    script: list[str] = [
         "printf '%s\\n' {!r}".format(_MARK_PROC),
     ]
     # 每个策略一段循环；pgrep 参数来自登记表，新增策略无需改这里
@@ -342,7 +340,7 @@ def _build_probe_script(probes: Dict[str, List[str]]) -> str:
     return "; ".join(script)
 
 
-def _parse_proc_line(line: str, result: Dict[str, Any]) -> None:
+def _parse_proc_line(line: str, result: dict[str, Any]) -> None:
     """解析 ``<标记>\t<进程名>\t<pid,pid,>`` 一行。"""
     parts = line.split("\t")
     if len(parts) < 2:
@@ -352,16 +350,16 @@ def _parse_proc_line(line: str, result: Dict[str, Any]) -> None:
     result["processes"][name] = [pid for pid in pids_text.split(",") if pid.strip().isdigit()]
 
 
-def _parse_port_line(line: str, result: Dict[str, Any]) -> None:
+def _parse_port_line(line: str, result: dict[str, Any]) -> None:
     """解析监听端口快照中的一行。"""
     match = _PORT_RE.search(line)
     if match:
         result["listening"].add(int(match.group(1)))
 
 
-def _parse_probe_output(output: str, requested_ports: Set[int]) -> Dict[str, Any]:
+def _parse_probe_output(output: str, requested_ports: set[int]) -> dict[str, Any]:
     """解析批量探测输出；无输出时 ok=False（调用方按「探测不可用」处理）。"""
-    result: Dict[str, Any] = {"ok": True, "processes": {}, "listening": set()}
+    result: dict[str, Any] = {"ok": True, "processes": {}, "listening": set()}
     section = "proc"
     for raw_line in output.splitlines():
         line = raw_line.strip()
@@ -381,13 +379,13 @@ def _parse_probe_output(output: str, requested_ports: Set[int]) -> Dict[str, Any
 
 def batch_probe_host(
     host: str,
-    exact_names: Optional[List[str]] = None,
-    fuzzy_names: Optional[List[str]] = None,
-    ports: Optional[List[int]] = None,
-    user: Optional[str] = None,
+    exact_names: list[str] | None = None,
+    fuzzy_names: list[str] | None = None,
+    ports: list[int] | None = None,
+    user: str | None = None,
     *,
-    matches: Optional[Dict[str, Optional[str]]] = None,
-) -> Dict[str, Any]:
+    matches: dict[str, str | None] | None = None,
+) -> dict[str, Any]:
     """一次 SSH 采集一台主机上多个进程与监听端口（评审 P2-⑥）。
 
     原实现每个应用一次 ``pgrep``、每个端口一次 ``ss``，10 台×10 应用×2 端口
@@ -425,7 +423,7 @@ def batch_probe_host(
 
     command = _build_probe_script(probes)
     ok, output = utils.run_remote_command(host, command, inv_utils._resolve_user(user))
-    result: Dict[str, Any] = {"ok": ok, "processes": {}, "listening": set()}
+    result: dict[str, Any] = {"ok": ok, "processes": {}, "listening": set()}
     if not ok:
         return result
     # OCR：SSH 成功但无任何可用输出（ss 与 netstat 都失败、shell 异常）
@@ -440,8 +438,8 @@ def batch_probe_host(
 
 def check_remote_port(
     host: str,
-    port: Optional[int],
-    user: Optional[str] = None,
+    port: int | None,
+    user: str | None = None,
 ) -> bool:
     """Return whether the remote port is listening.
 
@@ -470,7 +468,7 @@ def check_remote_port(
     return ok and bool(out.strip())
 
 
-def normalize_ports(value: Any) -> List[int]:
+def normalize_ports(value: Any) -> list[int]:
     """Normalize a port value into a list of integers."""
     if value is None:
         return []
@@ -484,7 +482,7 @@ def normalize_ports(value: Any) -> List[int]:
         return []
 
 
-def _merge_host_extra_ports(host_cfg: Dict[str, Any], service: str, ports: List[int]) -> None:
+def _merge_host_extra_ports(host_cfg: dict[str, Any], service: str, ports: list[int]) -> None:
     """合并主机独立配置中的额外端口（build_layered_service_config 辅助）。"""
     extra_key = "{}_extra".format(service)
     if not host_cfg.get(extra_key):
@@ -493,7 +491,7 @@ def _merge_host_extra_ports(host_cfg: Dict[str, Any], service: str, ports: List[
         ports.extend(normalize_ports(item.get("ports") or item.get("port")))
 
 
-def _read_group_vars(name: str) -> Dict[str, Any]:
+def _read_group_vars(name: str) -> dict[str, Any]:
     """按需读取 group_vars/<name>.yml；文件不存在时返回空字典且不告警。"""
     from common import inventory_utils as inv_utils
 
@@ -503,7 +501,7 @@ def _read_group_vars(name: str) -> Dict[str, Any]:
     return inv_utils._yaml_load(path) or {}
 
 
-def _layered_group_cfg(service: str, group_name: str) -> Dict[str, Any]:
+def _layered_group_cfg(service: str, group_name: str) -> dict[str, Any]:
     """按层合并 group_vars：服务级 <service>.yml ← 集群级 <group>.yml。
 
     集群级（如 nginx_a.yml）覆盖服务级（如 nginx.yml），未覆盖的键继续继承。
@@ -544,7 +542,7 @@ def build_layered_service_config(service: str, group_name: str, host_name: str) 
 def parse_compact_datetime(
     time_str: str,
     fmt: str = "%Y%m%d%H%M",
-) -> Optional[datetime.datetime]:
+) -> datetime.datetime | None:
     """Parse a compact timestamp such as 202310101200."""
     try:
         if len(time_str) == len(datetime.datetime.now().strftime(fmt)):
@@ -563,7 +561,7 @@ def format_compact_minute(raw_time: Any) -> str:
 
 
 def validate_config(
-    config: Optional[Dict[str, Any]] = None,
+    config: dict[str, Any] | None = None,
     strict: bool = False,
 ) -> bool:
     """Validate the legacy monitoring configuration shape."""
@@ -584,11 +582,11 @@ def validate_config(
 
 
 def _check_host_active(
-    host_item: Dict[str, str],
+    host_item: dict[str, str],
     group: str,
     check_ports: bool,
     service: str = DEFAULT_ENV_SERVICE,
-) -> Optional[str]:
+) -> str | None:
     """Return the active environment suffix for one host of ``service`` group."""
     host_name = host_item.get("name") or ""
     ip = host_item.get("ansible_host") or host_name
@@ -630,11 +628,11 @@ def _check_host_active(
 
 
 def detect_active_env_suffixes(
-    labels: Optional[List[str]] = None,
+    labels: list[str] | None = None,
     check_ports: bool = True,
     *,
     service: str = DEFAULT_ENV_SERVICE,
-) -> List[str]:
+) -> list[str]:
     """Scan ``service`` groups and return active environment suffixes.
 
     Args:
@@ -662,7 +660,7 @@ def detect_active_env_suffixes(
             if GROUP_SUFFIX_SEPARATOR in group and group.lower().startswith(prefix.lower())
         ]
 
-    active_suffixes: Set[str] = set()
+    active_suffixes: set[str] = set()
     for group in service_subgroups:
         for host_item in hosts_by_group.get(group, []):
             suffix = _check_host_active(host_item, group, check_ports, service)
@@ -673,7 +671,7 @@ def detect_active_env_suffixes(
     return sorted(active_suffixes)
 
 
-def get_active_cluster_jar_hosts(*, service: str = DEFAULT_ENV_SERVICE) -> List[str]:
+def get_active_cluster_jar_hosts(*, service: str = DEFAULT_ENV_SERVICE) -> list[str]:
     """通过 ``service`` 进程状态判断活跃集群，返回对应应用主机 IP 列表。
 
     Args:

@@ -11,9 +11,11 @@
 新增客户端只需实现: build_xxx_cmd() 构建命令, run_xxx_streaming() 编排调用
 """
 
+from __future__ import annotations
+
 import os
 import shutil
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from common.exceptions import XhmError
 from common.framework_config import get as get_config
@@ -37,7 +39,7 @@ from common.utils import ensure_dir, run_command, safe_print
 _ch_cmd_cache = None
 
 #: 密文 -> 明文缓存；单进程内只调解密工具一次，明文不落盘
-_DECRYPT_CACHE: Dict[str, str] = {}
+_DECRYPT_CACHE: dict[str, str] = {}
 
 #: 解密工具超时（秒）：与 del_redis 保持一致
 DECRYPT_TIMEOUT = 30
@@ -120,7 +122,7 @@ def decrypt_secret(cipher: str, *, verbose: bool = True) -> str:
     return plain
 
 
-def resolve_task_password(task: Dict[str, Any], *, verbose: bool = True) -> str:
+def resolve_task_password(task: dict[str, Any], *, verbose: bool = True) -> str:
     """解析 ClickHouse 口令：任务级 ``password`` 只接受 ``${ENV}`` 写法。
 
     评审 P3-13：任务配置是入库的 JSON，在里面写明文口令等于把口令提交进
@@ -182,13 +184,13 @@ def get_ch_cmd(*, verbose: bool = True) -> str:
 
 
 def _resolve_conn_value(
-    task: Dict[str, Any], key: str, section: str, cfg_key: str, default: Any
+    task: dict[str, Any], key: str, section: str, cfg_key: str, default: Any
 ) -> Any:
     """解析连接参数：任务字段优先，回退配置默认（build_ch_cmd 辅助）。"""
     return task.get(key) or get_config(section, cfg_key, default)
 
 
-def build_ch_cmd(task: Dict[str, Any], *, verbose: bool = True) -> List[str]:
+def build_ch_cmd(task: dict[str, Any], *, verbose: bool = True) -> list[str]:
     """构建 clickhouse-client 命令参数。
 
     连接参数优先级：任务字段 > framework.yaml 默认值。
@@ -233,7 +235,7 @@ def build_ch_cmd(task: Dict[str, Any], *, verbose: bool = True) -> List[str]:
 
 
 def run_ch_streaming(
-    task: Dict[str, Any],
+    task: dict[str, Any],
     sql: str,
     output_path: str,
     separator: str,
@@ -241,7 +243,7 @@ def run_ch_streaming(
     label: str,
     *,
     verbose: bool = True,
-) -> Tuple[bool, int, str]:
+) -> tuple[bool, int, str]:
     """流式执行 clickhouse-client 并写入输出文件。
 
     评审 P1-6：SQL 经 **stdin 管道**传入（配合 ``--multiquery``），不再使用

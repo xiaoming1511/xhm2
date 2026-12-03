@@ -24,7 +24,7 @@ import json
 import shlex
 import sys
 from datetime import datetime, timedelta
-from typing import List, Optional, Sequence
+from typing import Sequence
 
 import common.terminal_ui as tui
 from common.exceptions import XhmError
@@ -82,8 +82,8 @@ def _emit_json(result: QueryResult) -> None:
 def execute_argv(
     argv: Sequence[str],
     *,
-    limit: Optional[int] = None,
-    timeout: Optional[int] = None,
+    limit: int | None = None,
+    timeout: int | None = None,
     json_mode: bool = False,
     dry_run: bool = False,
     verbose: bool = False,
@@ -133,7 +133,7 @@ def _menu_nycx_5min() -> None:
     execute_argv(["nycx", "5min"])
 
 
-def _ask_range() -> Optional[List[str]]:
+def _ask_range() -> list[str] | None:
     """交互收集「接口 + 时间范围」，取消时返回 None。"""
     interface = tui.ask_str("请输入接口名称", example="/carry/reApply", required=True)
     if not interface:
@@ -210,7 +210,7 @@ def _menu_templates() -> None:
             )
 
 
-def build_menus() -> List[MenuItem]:
+def build_menus() -> list[MenuItem]:
     """构建交互菜单结构。"""
     return [
         MenuItem("1", "nycx 近 5 分钟库表数据", "nycx 5min", handler=_menu_nycx_5min),

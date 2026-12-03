@@ -42,7 +42,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, List
 
 __all__ = [
     "ParamCollector",
@@ -60,8 +60,8 @@ TaskRunner = Callable[[Any, List[str]], List[str]]
 #: 收集一组参数：``(prompt, out) -> bool``，返回 False 表示用户取消
 ParamCollector = Callable[[Any, List[str]], bool]
 
-_TASK_RUNNERS: Dict[str, TaskRunner] = {}
-_PARAM_COLLECTORS: Dict[str, ParamCollector] = {}
+_TASK_RUNNERS: dict[str, TaskRunner] = {}
+_PARAM_COLLECTORS: dict[str, ParamCollector] = {}
 
 
 def _check_name(kind: str, name: Any) -> str:
@@ -145,12 +145,12 @@ def get_param_collector(name: Any) -> ParamCollector:
     return collector
 
 
-def available_task_runners() -> List[str]:
+def available_task_runners() -> list[str]:
     """已登记的 Task 执行方式（排序）。"""
     return sorted(_TASK_RUNNERS)
 
 
-def available_param_types() -> List[str]:
+def available_param_types() -> list[str]:
     """已登记的参数类型（排序）。"""
     return sorted(_PARAM_COLLECTORS)
 

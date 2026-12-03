@@ -11,11 +11,13 @@
 - 脚本模式：``cd 本目录 && python3 dpzs.py``（crontab）
 """
 
+from __future__ import annotations
+
 import configparser
 import datetime
 import os
 import socket
-from typing import Callable, Dict, List
+from typing import Callable
 
 from common.push import LocalCopyChannel, PushManager, ScpChannel
 from common.utils import read_text_auto, safe_print
@@ -36,7 +38,7 @@ def load_config(config_path: str) -> configparser.ConfigParser:
     return config
 
 
-def get_prefix(category: str, prefix_map: Dict[str, str]) -> str:
+def get_prefix(category: str, prefix_map: dict[str, str]) -> str:
     """根据业务大类映射前缀。"""
     return prefix_map.get(category, "UNKNOWN")
 
@@ -180,7 +182,7 @@ PushRoute = Callable[[PushManager, str], None]
 DEFAULT_PUSH_ROUTE_KEY = "*"
 
 #: 扩展名（含点、小写）或 ``*`` → 路由
-_PUSH_ROUTES: Dict[str, PushRoute] = {}
+_PUSH_ROUTES: dict[str, PushRoute] = {}
 
 
 def _normalize_ext(ext: str) -> str:
@@ -235,7 +237,7 @@ def get_push_route(ext: str) -> PushRoute:
     return _PUSH_ROUTES.get(key) or _PUSH_ROUTES.get(DEFAULT_PUSH_ROUTE_KEY, _route_all_channels)
 
 
-def available_push_routes() -> List[str]:
+def available_push_routes() -> list[str]:
     """已登记的推送路由键（``*`` 排在最前）。"""
     return sorted(_PUSH_ROUTES, key=lambda k: (k != DEFAULT_PUSH_ROUTE_KEY, k))
 

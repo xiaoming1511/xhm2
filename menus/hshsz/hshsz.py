@@ -6,9 +6,11 @@ hshsz.py - 宏盛上载菜单入口
 复用 menus/menu_tools.py 通用菜单引擎。
 """
 
+from __future__ import annotations
+
 import os
 from datetime import date
-from typing import Any, Dict, List
+from typing import Any
 
 from common.paths import get_repo_root
 from common.utils import safe_main
@@ -17,13 +19,13 @@ from menus import menu_tools
 # 按仓库根派生，不绑定项目名：软链切换或项目改名后仍指向本套代码。
 _REPO_ROOT = get_repo_root()
 
-SCRIPTS: Dict[str, str] = {
+SCRIPTS: dict[str, str] = {
     "beifen": os.path.join(_REPO_ROOT, "modules", "deploy", "beifen", "beifen.py"),
     "jar": os.path.join(_REPO_ROOT, "modules", "deploy", "run_ansible", "run_ansible.py"),
 }
 
 
-def _build_menu_def() -> List[Dict[str, Any]]:
+def _build_menu_def() -> list[dict[str, Any]]:
     """构建菜单定义。
 
     OCR 批次二十六：备份路径默认值里的日期原先在 import 期固化（模块级

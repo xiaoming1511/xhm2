@@ -46,7 +46,7 @@ import os
 import posixpath
 import re
 import sys
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Optional, Sequence
 
 __all__ = [
     "DEFAULT_MAX_TARGETS",
@@ -108,7 +108,7 @@ class RemoteOp(object):
         usage_args: str = "",
         allow_kv_extras: bool = False,
         description: str = "",
-        guard: Optional[RemoteGuard] = None,
+        guard: RemoteGuard | None = None,
     ) -> None:
         self.name = name
         self.playbook = playbook
@@ -123,7 +123,7 @@ class RemoteOp(object):
         return "RemoteOp(name={!r}, playbook={!r})".format(self.name, self.playbook)
 
 
-_REMOTE_OPS: Dict[str, RemoteOp] = {}
+_REMOTE_OPS: dict[str, RemoteOp] = {}
 
 
 def register_remote_op(
@@ -135,7 +135,7 @@ def register_remote_op(
     usage_args: str = "",
     allow_kv_extras: bool = False,
     description: str = "",
-    guard: Optional[RemoteGuard] = None,
+    guard: RemoteGuard | None = None,
     replace: bool = False,
 ) -> RemoteOp:
     """登记一种远程操作。
@@ -185,18 +185,18 @@ def register_remote_op(
     return op
 
 
-def get_remote_op(name: object) -> Optional[RemoteOp]:
+def get_remote_op(name: object) -> RemoteOp | None:
     """按名字取远程操作；未登记返回 None（调用方决定报错方式）。"""
     key = name.strip() if isinstance(name, str) else ""
     return _REMOTE_OPS.get(key)
 
 
-def available_remote_ops() -> List[str]:
+def available_remote_ops() -> list[str]:
     """已登记的远程操作名（排序）。"""
     return sorted(_REMOTE_OPS)
 
 
-def remote_ops_table() -> Dict[str, str]:
+def remote_ops_table() -> dict[str, str]:
     """子命令名 → playbook 操作名（兼容旧 ``_REMOTE_OPS`` 用法）。"""
     return {name: op.playbook for name, op in _REMOTE_OPS.items()}
 
@@ -235,15 +235,15 @@ def remote_usage() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _build_cmd(positional: Sequence[str]) -> Dict[str, object]:
+def _build_cmd(positional: Sequence[str]) -> dict[str, object]:
     return {"target": positional[0], "cmd": " ".join(positional[1:])}
 
 
-def _build_cfg(positional: Sequence[str]) -> Dict[str, object]:
+def _build_cfg(positional: Sequence[str]) -> dict[str, object]:
     return {"target": positional[0], "config_path": positional[1]}
 
 
-def _build_copy(positional: Sequence[str]) -> Dict[str, object]:
+def _build_copy(positional: Sequence[str]) -> dict[str, object]:
     return {
         "src_host": positional[0],
         "src_path": positional[1],
@@ -252,7 +252,7 @@ def _build_copy(positional: Sequence[str]) -> Dict[str, object]:
     }
 
 
-def _build_fetch(positional: Sequence[str]) -> Dict[str, object]:
+def _build_fetch(positional: Sequence[str]) -> dict[str, object]:
     return {
         "src_host": positional[0],
         "src_path": positional[1],
@@ -261,14 +261,14 @@ def _build_fetch(positional: Sequence[str]) -> Dict[str, object]:
     }
 
 
-def _build_clean(positional: Sequence[str]) -> Dict[str, object]:
+def _build_clean(positional: Sequence[str]) -> dict[str, object]:
     """clean 的 extra vars。
 
     ``clean_path`` 仍走位置参数；目录模式（``clean_dir=... clean_pattern=...``）
     通过 ``k=v`` 传入，因此不能再把 ``positional[1]`` 写死成 clean_path。
     多余的位置参数显式报错，避免 ``clean all /a /b`` 静默只删 ``/a``。
     """
-    extra_vars: Dict[str, object] = {"target": positional[0]}
+    extra_vars: dict[str, object] = {"target": positional[0]}
     if len(positional) > 1:
         extra_vars["clean_path"] = positional[1]
     if len(positional) > 2:
@@ -279,7 +279,7 @@ def _build_clean(positional: Sequence[str]) -> Dict[str, object]:
     return extra_vars
 
 
-def _build_archive(positional: Sequence[str]) -> Dict[str, object]:
+def _build_archive(positional: Sequence[str]) -> dict[str, object]:
     return {"target": positional[0], "src": positional[1], "dest": positional[2]}
 
 
@@ -314,7 +314,7 @@ def _has_yes(argv: Sequence[str]) -> bool:
     return "--yes" in argv or "-y" in argv
 
 
-def _reject(extra_vars: Dict[str, object], message: str, code: int = 2) -> int:
+def _reject(extra_vars: dict[str, object], message: str, code: int = 2) -> int:
     """输出拒绝原因、把原因暂存到 extra_vars 供 run() 写审计，返回退出码。"""
     extra_vars[REJECT_REASON_KEY] = message
     sys.stderr.write("[!] {}\n".format(message))
@@ -361,7 +361,7 @@ def _configured_max_targets() -> int:
         return DEFAULT_MAX_TARGETS
 
 
-def _target_host_count(target: object) -> Tuple[Optional[int], str]:
+def _target_host_count(target: object) -> tuple[int | None, str]:
     """按清单解析目标包含的主机数。
 
     Returns:
@@ -417,8 +417,8 @@ def _target_host_count(target: object) -> Tuple[Optional[int], str]:
 
 
 def _check_target_guard(
-    extra_vars: Dict[str, object], argv: Sequence[str], *, destructive: bool
-) -> Optional[int]:
+    extra_vars: dict[str, object], argv: Sequence[str], *, destructive: bool
+) -> int | None:
     """目标层面的安全校验（clean/archive 共用）。
 
     - target 必填；
@@ -455,7 +455,7 @@ def _check_target_guard(
     return None
 
 
-def _clean_target_paths(clean_path: str, clean_dir: str) -> List[str]:
+def _clean_target_paths(clean_path: str, clean_dir: str) -> list[str]:
     """clean 实际会删除的路径列表（clean_path 支持逗号分隔）。"""
     if clean_path:
         return [item.strip() for item in clean_path.split(",") if item.strip()]
@@ -468,7 +468,7 @@ def _is_sensitive_path(value: str) -> bool:
     return bool(SENSITIVE_PATH_RE.search(normalized))
 
 
-def apply_archive_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> Optional[int]:
+def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
     """archive 子命令的安全校验（评审 H4 / 后续遗留项）。
 
     ``remote_archive.yml`` 支持 ``remove_source=true``：打包成功后**递归删除源**。
@@ -539,7 +539,7 @@ def apply_archive_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> O
     return None
 
 
-def apply_clean_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> Optional[int]:
+def apply_clean_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
     """clean 子命令的安全校验与确认策略（评审 P1-③ / P2-④ / 后续遗留项）。
 
     - 参数含 shell 元字符或指向 log：直接拒绝（playbook 侧已是 argv 传参，

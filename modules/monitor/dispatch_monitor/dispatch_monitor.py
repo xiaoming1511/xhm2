@@ -2,9 +2,11 @@
 # -*- coding: utf-8 -*-
 """并发监控调度：分批分发监控任务并汇总结果。"""
 
+from __future__ import annotations
+
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import common.utils as utils
 
@@ -26,7 +28,7 @@ def get_python_bin() -> str:
     return str(PYTHON_BIN or "python3")
 
 
-def get_components() -> List[Tuple[str, str]]:
+def get_components() -> list[tuple[str, str]]:
     """返回服务组件清单（评审 P2-*：配置化，新增服务类型无需改代码）。"""
     from modules.monitor.dispatch_monitor import config as dispatch_config
 
@@ -41,7 +43,7 @@ def get_components() -> List[Tuple[str, str]]:
     return [("-jar", "jar"), ("-redis", "redis"), ("-nacos", "nacos"), ("-nginx", "nginx")]
 
 
-def get_active_suffixes() -> List[str]:
+def get_active_suffixes() -> list[str]:
     """
     【活跃环境探测】
     通过遍历 Ansible 清单中的 Nginx 组（如 nginx_a, nginx_b），
@@ -53,7 +55,7 @@ def get_active_suffixes() -> List[str]:
 
 def run_monitor_task(
     module_flag: str, cluster_name: str, json_mode: bool = False
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """
     【单体任务执行】
     构造并执行 monitor.py 命令，例如：python3 monitor.py -jar jar_a -no
@@ -90,7 +92,7 @@ def run_monitor_task(
     return ok, str(out if ok else (err or out))
 
 
-def build_tasks_by_suffixes(suffixes: List[str]) -> List[Tuple[str, str]]:
+def build_tasks_by_suffixes(suffixes: list[str]) -> list[tuple[str, str]]:
     """根据后缀列表生成监控任务"""
     # OCR 批次二十七：组件清单对同一批后缀是不变量，原推导式每个 suffix 都
     # 重新执行一次 get_components()（重读配置模块并重建列表），提升到循环外。
@@ -103,14 +105,14 @@ def build_tasks_by_suffixes(suffixes: List[str]) -> List[Tuple[str, str]]:
 # OCR 批次二十七：build_tasks_by_cluster 为死代码（仓库内无任何调用方，
 # main 的 --cluster 路径走 build_tasks_by_suffixes，二者等价）。
 # 为避免两套实现漂移，本函数待下线（deprecated）；确认无外部依赖后删除。
-def build_tasks_by_cluster(cluster: str) -> List[Tuple[str, str]]:
+def build_tasks_by_cluster(cluster: str) -> list[tuple[str, str]]:
     """根据集群标识（如 'a'）生成监控任务（待下线：无调用方）"""
     return [(flag, "{}_{}".format(prefix, cluster)) for flag, prefix in get_components()]
 
 
-def _collect_task_results(futures: Dict[Future, Tuple[str, str]], fmt: Any) -> List[dict]:
+def _collect_task_results(futures: dict[Future, tuple[str, str]], fmt: Any) -> list[dict]:
     """收集并发任务结果并按真实成败记录（评审 P2-* 不虚报成功）。"""
-    results: List[dict] = []
+    results: list[dict] = []
     for future in as_completed(futures):
         task = futures[future]
         try:

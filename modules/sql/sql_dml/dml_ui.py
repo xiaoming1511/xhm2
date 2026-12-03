@@ -2,8 +2,10 @@
 # -*- coding: utf-8 -*-
 """用户交互模块：进度可视化、高风险确认、verbose 输出。"""
 
+from __future__ import annotations
+
 import time
-from typing import Any, Dict, List
+from typing import Any
 
 from common.utils import safe_print
 
@@ -52,7 +54,7 @@ def print_verbose(content: str, verbose: bool) -> None:
 # [EXTENSION]: 新增确认策略（如飞书审批、钉钉审批）时扩展此函数
 # 使用方式: 添加新的确认渠道，返回 bool 表示是否继续执行
 def confirm_high_risk(
-    file_name: str, risk_hits: List[str], sql_preview: str, json_mode: bool
+    file_name: str, risk_hits: list[str], sql_preview: str, json_mode: bool
 ) -> bool:
     """高风险操作交互式确认。
 
@@ -132,8 +134,8 @@ def print_summary(
     failed: int,
     skipped: int,
     elapsed: float,
-    failed_list: List[Dict[str, Any]],
-    skipped_list: List[Dict[str, Any]],
+    failed_list: list[dict[str, Any]],
+    skipped_list: list[dict[str, Any]],
     log_path: str,
 ) -> None:
     """打印总结报告。"""

@@ -54,11 +54,13 @@
 采集字段数量不限、可任意增删；key 列与时间列同样可自选。
 """
 
+from __future__ import annotations
+
 import configparser
 import datetime
 import os
 import warnings
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable
 
 from common.exceptions import ValidationError
 from common.importer import import_sibling
@@ -102,7 +104,7 @@ def _fmt_float2(raw: str) -> str:
     return "{:.2f}".format(float(raw))
 
 
-_COLLECT_VALUE_TYPES: Dict[str, CollectValueFormatter] = {
+_COLLECT_VALUE_TYPES: dict[str, CollectValueFormatter] = {
     "int": _fmt_int,
     "float2": _fmt_float2,
     "raw": lambda raw: raw,
@@ -132,7 +134,7 @@ def register_collect_value_type(
     _COLLECT_VALUE_TYPES[key] = formatter
 
 
-def available_collect_value_types() -> List[str]:
+def available_collect_value_types() -> list[str]:
     """返回已注册的采集字段类型名（排序后）。"""
     return sorted(_COLLECT_VALUE_TYPES)
 
@@ -143,7 +145,7 @@ _COLLECT_FILENAME_DEFAULT = "{host}_{ip}_{ts}.tok"
 _COLLECT_SOURCE_ENCODINGS = ("utf-8-sig", "utf-8", "gbk", "gb18030", "latin-1")
 
 
-def _parse_field_spec(spec: Any) -> Optional[Tuple[int, str, str]]:
+def _parse_field_spec(spec: Any) -> tuple[int, str, str] | None:
     """解析单条字段规格 ``"<列序号>:<指标名>[:<类型>]"``（列序号 1 基）。
 
     Args:
@@ -195,7 +197,7 @@ def _format_field_value(raw: str, vtype: str) -> str:
     return formatter(value)
 
 
-def _parse_field_time(raw: str) -> Optional[str]:
+def _parse_field_time(raw: str) -> str | None:
     """严格解析源文件的时间列，返回 ``YYYYMMDDHHMMSS``；无法解析返回 ``None``。
 
     与 ``format_datetime`` 的区别：本函数解析失败返回 ``None`` 而不是退回
@@ -238,7 +240,7 @@ def _collect_config_path(args: Any) -> str:
     return _COLLECT_DEFAULT_INI
 
 
-def _collect_locate_file(path: str) -> Optional[str]:
+def _collect_locate_file(path: str) -> str | None:
     """定位采集配置文件：先按给定路径，再回退到模块目录（crontab 场景）。"""
     located = locate_config(path)
     return located if os.path.isfile(located) else None
@@ -246,7 +248,7 @@ def _collect_locate_file(path: str) -> Optional[str]:
 
 def _load_collect_profiles(
     path: str,
-) -> Tuple[Dict[str, str], Dict[str, Dict[str, str]], Dict[str, Dict[str, str]]]:
+) -> tuple[dict[str, str], dict[str, dict[str, str]], dict[str, dict[str, str]]]:
     """读取采集任务配置文件（INI，键=值）。
 
     Args:
@@ -264,7 +266,7 @@ def _load_collect_profiles(
     )
     parser.read_string(read_text_auto(path, encodings=("utf-8", "gbk", "gb18030", "latin-1")))
 
-    collect_cfg: Dict[str, str] = {}
+    collect_cfg: dict[str, str] = {}
     if parser.has_section("COLLECT"):
         # OCR 批次二十七：parser.items("COLLECT") 已合并 [DEFAULT]，但原过滤
         # 会把「在 [COLLECT] 里显式覆盖过的同名键」也丢掉——共享 filename/enabled
@@ -277,8 +279,8 @@ def _load_collect_profiles(
             if k not in parser.defaults() or k in section_own
         }
 
-    jobs: Dict[str, Dict[str, str]] = {}
-    renames: Dict[str, Dict[str, str]] = {}
+    jobs: dict[str, dict[str, str]] = {}
+    renames: dict[str, dict[str, str]] = {}
     for name in parser.sections():
         section = name.strip()
         if section.lower() in _COLLECT_RESERVED_SECTIONS:
@@ -298,7 +300,7 @@ def _load_collect_profiles(
     return collect_cfg, jobs, renames
 
 
-def _collect_cli_overrides(args: Any) -> Dict[str, Any]:
+def _collect_cli_overrides(args: Any) -> dict[str, Any]:
     """收集命令行显式传入的临时覆盖项（未传的键不出现在结果里）。"""
     mapping = {
         "file": getattr(args, "src_file", None),
@@ -311,7 +313,7 @@ def _collect_cli_overrides(args: Any) -> Dict[str, Any]:
     return {k: v for k, v in mapping.items() if v not in (None, "")}
 
 
-def _merged_job_settings(job: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
+def _merged_job_settings(job: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
     """合并单个任务的最终取值，优先级：命令行覆盖 > 任务段 > 内置默认。"""
 
     def _get(key: str, builtin: Any) -> Any:
@@ -359,9 +361,9 @@ def _merged_job_settings(job: Dict[str, Any], overrides: Dict[str, Any]) -> Dict
     }
 
 
-def _parse_specs(raw_specs: List[Any]) -> List[Tuple[int, str, str]]:
+def _parse_specs(raw_specs: list[Any]) -> list[tuple[int, str, str]]:
     """解析字段规格列表，忽略非法项并告警。"""
-    specs: List[Tuple[int, str, str]] = []
+    specs: list[tuple[int, str, str]] = []
     for raw in raw_specs:
         parsed = _parse_field_spec(raw)
         if parsed is None:
@@ -373,11 +375,11 @@ def _parse_specs(raw_specs: List[Any]) -> List[Tuple[int, str, str]]:
 
 def _build_collect_rows(
     content: str,
-    opts: Dict[str, Any],
-    specs: List[Tuple[int, str, str]],
-    renames: Optional[Dict[str, str]] = None,
+    opts: dict[str, Any],
+    specs: list[tuple[int, str, str]],
+    renames: dict[str, str] | None = None,
     source: str = "",
-) -> Tuple[List[str], List[str]]:
+) -> tuple[list[str], list[str]]:
     """把源文件文本展开为 tok 行列表。
 
     列位置与列数**完全由配置决定**（``key_field`` / ``time_field`` / ``fields`` 的列序号），
@@ -404,9 +406,9 @@ def _build_collect_rows(
     need_cols = max([s[0] for s in specs] + [key_field, time_field])
     strict = bool(opts.get("strict_value", False))
 
-    rows: List[str] = []
-    timestamps: List[str] = []
-    errors: List[str] = []
+    rows: list[str] = []
+    timestamps: list[str] = []
+    errors: list[str] = []
     for lineno, raw_line in enumerate(content.splitlines(), 1):
         line = raw_line.strip()
         if not line:
@@ -490,7 +492,7 @@ def _build_collect_filename(template: str, h_name: str, h_ip: str, ts_min: str, 
     )
 
 
-def _write_format_collect(rows: List[str], file_name: str, output_dir: str = "") -> str:
+def _write_format_collect(rows: list[str], file_name: str, output_dir: str = "") -> str:
     """写出采集指标文件（``file_name`` 由 ``_build_collect_filename`` 按模板拼装），返回文件路径。
 
     OCR 批次二十七：编码不再写死 gbk，改用 write_text 默认的项目可配置编码
@@ -513,8 +515,8 @@ def _write_format_collect(rows: List[str], file_name: str, output_dir: str = "")
 
 
 def _load_collect_jobs(
-    overrides: Dict[str, Any], prof_path: str, located: Optional[str]
-) -> Tuple[Dict[str, str], Dict[str, Dict[str, str]], Dict[str, Dict[str, str]]]:
+    overrides: dict[str, Any], prof_path: str, located: str | None
+) -> tuple[dict[str, str], dict[str, dict[str, str]], dict[str, dict[str, str]]]:
     """读取任务配置；配置文件缺失时按命令行覆盖项降级或抛业务异常。"""
     if located:
         collect_cfg, jobs, renames_map = _load_collect_profiles(located)
@@ -533,7 +535,7 @@ def _load_collect_jobs(
     )
 
 
-def _print_collect_profiles(jobs: Dict[str, Dict[str, str]]) -> None:
+def _print_collect_profiles(jobs: dict[str, dict[str, str]]) -> None:
     """``--list-profiles``：打印任务清单。"""
     for name, job in jobs.items():
         safe_print(
@@ -542,8 +544,8 @@ def _print_collect_profiles(jobs: Dict[str, Dict[str, str]]) -> None:
 
 
 def _select_collect_jobs(
-    jobs: Dict[str, Dict[str, str]], enabled: List[str], profile: Optional[str]
-) -> List[str]:
+    jobs: dict[str, dict[str, str]], enabled: list[str], profile: str | None
+) -> list[str]:
     """按 --profile / [COLLECT] enabled / 全量 的优先级选出要执行的任务。"""
     if profile:
         if profile not in jobs:
@@ -584,15 +586,15 @@ def _collect_output_dir(config: configparser.ConfigParser) -> str:
 
 def _collect_one_job(
     name: str,
-    job: Dict[str, Any],
-    overrides: Dict[str, Any],
-    renames: Dict[str, str],
+    job: dict[str, Any],
+    overrides: dict[str, Any],
+    renames: dict[str, str],
     h_name: str,
     h_ip: str,
     ts_min: str,
     config_out_dir: str,
-    seen_file_names: Dict[str, str],
-) -> Tuple[int, Optional[str]]:
+    seen_file_names: dict[str, str],
+) -> tuple[int, str | None]:
     """执行单个采集任务，返回 (行数, 生成的文件路径)；跳过时路径为 None。"""
     opts = _merged_job_settings(job, overrides)
     specs = _parse_specs(opts["specs_raw"])
@@ -639,18 +641,18 @@ def _collect_one_job(
 
 
 def _run_collect_jobs(
-    selected: List[str],
-    jobs: Dict[str, Dict[str, Any]],
-    overrides: Dict[str, Any],
-    renames_map: Dict[str, Dict[str, str]],
+    selected: list[str],
+    jobs: dict[str, dict[str, Any]],
+    overrides: dict[str, Any],
+    renames_map: dict[str, dict[str, str]],
     h_name: str,
     h_ip: str,
     ts_min: str,
     config_out_dir: str,
-) -> Tuple[List[str], int]:
+) -> tuple[list[str], int]:
     """逐个执行任务，返回 (生成文件列表, 总行数)。"""
-    generated: List[str] = []
-    seen_file_names: Dict[str, str] = {}
+    generated: list[str] = []
+    seen_file_names: dict[str, str] = {}
     total_rows = 0
     for name in selected:
         row_count, file_path = _collect_one_job(

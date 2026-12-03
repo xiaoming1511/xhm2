@@ -11,6 +11,8 @@
 安全限制详见 print_usage_guide()。
 """
 
+from __future__ import annotations
+
 import contextlib
 import json
 import os
@@ -18,7 +20,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Tuple, cast
 
 
 def _bootstrap_repo_root() -> str:
@@ -208,7 +210,7 @@ _EXECUTE_SQL_USAGE = (
 )
 
 
-def resolve_config_path(raw: Optional[str]) -> str:
+def resolve_config_path(raw: str | None) -> str:
     """解析任务配置文件路径（规则见 ``common.config_path``）。
 
     Args:
@@ -231,7 +233,7 @@ def resolve_config_path(raw: Optional[str]) -> str:
     return cast(str, resolved)
 
 
-def get_dynamic_params(target_date: Optional[str] = None) -> Dict[str, str]:
+def get_dynamic_params(target_date: str | None = None) -> dict[str, str]:
     """get dynamic params.
 
     Args:
@@ -299,7 +301,7 @@ def main() -> None:
     run_mysql_export(config_path, fmt, auto_hint=auto_hint, target_date=target_date)
 
 
-def _load_tasks(file_path: str) -> List[Dict[str, Any]]:
+def _load_tasks(file_path: str) -> list[dict[str, Any]]:
     """加载任务配置"""
     target_file = os.path.abspath(file_path)
     if not os.path.exists(target_file):
@@ -328,7 +330,7 @@ def _load_tasks(file_path: str) -> List[Dict[str, Any]]:
 
 def _check_cron_skip(
     config_path: str, task_key: str, cron_minutes: int, label: str
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """检查定时调度，返回跳过结果或 None。"""
     if config_path and not should_run_task(config_path, task_key, int(cron_minutes)):
         safe_print("[i] {} 未到执行间隔（cron_minutes={}），跳过".format(label, cron_minutes))
@@ -347,8 +349,8 @@ def _check_cron_skip(
 
 
 def _execute_task_by_type(
-    task_type: str, task: Dict[str, Any], prepared: Dict[str, Any], label: str, semaphore
-) -> Tuple[bool, int, str]:
+    task_type: str, task: dict[str, Any], prepared: dict[str, Any], label: str, semaphore
+) -> tuple[bool, int, str]:
     """按任务类型分派执行（类型表见 task_types 注册表）。"""
     sem_ctx = semaphore if semaphore is not None else contextlib.nullcontext()
     with sem_ctx:
@@ -357,8 +359,8 @@ def _execute_task_by_type(
 
 
 def _execute_dump(
-    task: Dict[str, Any], prepared: Dict[str, Any], label: str
-) -> Tuple[bool, int, str]:
+    task: dict[str, Any], prepared: dict[str, Any], label: str
+) -> tuple[bool, int, str]:
     """dump 类型：调用 mysqldump。"""
     return cast(
         Tuple[bool, int, str],
@@ -367,8 +369,8 @@ def _execute_dump(
 
 
 def _execute_clickhouse(
-    task: Dict[str, Any], prepared: Dict[str, Any], label: str
-) -> Tuple[bool, int, str]:
+    task: dict[str, Any], prepared: dict[str, Any], label: str
+) -> tuple[bool, int, str]:
     """clickhouse 类型：走 ClickHouse 流式查询。"""
     return cast(
         Tuple[bool, int, str],
@@ -384,8 +386,8 @@ def _execute_clickhouse(
 
 
 def _execute_sqls(
-    task: Dict[str, Any], prepared: Dict[str, Any], label: str
-) -> Tuple[bool, int, str]:
+    task: dict[str, Any], prepared: dict[str, Any], label: str
+) -> tuple[bool, int, str]:
     """默认类型（sql/sqls）：单条直跑，多条逐条追加写同一文件。"""
     statements = prepared.get("statements") or [prepared["final_sql"]]
     if len(statements) > 1:
@@ -415,12 +417,12 @@ def _execute_sqls(
 
 def _process_task(
     index: int,
-    task: Dict[str, Any],
-    time_params: Dict[str, str],
+    task: dict[str, Any],
+    time_params: dict[str, str],
     auto_hint: bool = False,
     semaphore=None,
-    config_path: Optional[str] = None,
-) -> Dict[str, Any]:
+    config_path: str | None = None,
+) -> dict[str, Any]:
     """执行一个 SQL 导出任务。
 
     Returns:
@@ -506,7 +508,7 @@ def _process_task(
     }
 
 
-def _build_result_entry(task_num: int, result: Dict[str, Any]) -> Dict[str, Any]:
+def _build_result_entry(task_num: int, result: dict[str, Any]) -> dict[str, Any]:
     """构建 JSON 输出的任务结果条目，包含运行时间信息。"""
     entry = {
         "task": task_num,
@@ -527,8 +529,8 @@ def _build_result_entry(task_num: int, result: Dict[str, Any]) -> Dict[str, Any]
 
 
 def _run_single_task(
-    task: Dict[str, Any], time_params: Dict[str, str], auto_hint: bool, semaphore, config_path: str
-) -> Tuple[List[Dict], List[int]]:
+    task: dict[str, Any], time_params: dict[str, str], auto_hint: bool, semaphore, config_path: str
+) -> tuple[list[dict], list[int]]:
     """执行单个任务，返回 (results, failed_indices)。"""
     result = _process_task(
         0, task, time_params, auto_hint=auto_hint, semaphore=semaphore, config_path=config_path
@@ -539,16 +541,16 @@ def _run_single_task(
 
 
 def _run_parallel_tasks(
-    tasks: List[Dict[str, Any]],
-    time_params: Dict[str, str],
+    tasks: list[dict[str, Any]],
+    time_params: dict[str, str],
     auto_hint: bool,
     semaphore,
     max_workers: int,
     config_path: str,
-) -> Tuple[List[Dict], List[int]]:
+) -> tuple[list[dict], list[int]]:
     """并行执行多个任务，返回 (results, failed_indices)。"""
-    results: List[Dict] = []
-    failed_indices: List[int] = []
+    results: list[dict] = []
+    failed_indices: list[int] = []
     safe_print("[i] 共 {} 个任务，并行执行（max_workers={}）".format(len(tasks), max_workers))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
@@ -583,7 +585,7 @@ def _run_parallel_tasks(
     return results, failed_indices
 
 
-def _guard_export_run(lock_file, file_path, max_workers, target_date) -> Tuple:
+def _guard_export_run(lock_file, file_path, max_workers, target_date) -> tuple:
     """执行前守卫检查：锁/任务加载/任务数上限（run_mysql_export 辅助）。
 
     OCR 批次二十七：删除从未使用的 ``fmt`` 形参（本函数所有输出走
@@ -620,9 +622,9 @@ def _guard_export_run(lock_file, file_path, max_workers, target_date) -> Tuple:
 def run_mysql_export(
     file_path: str,
     fmt=None,
-    max_workers: Optional[int] = None,
+    max_workers: int | None = None,
     auto_hint: bool = False,
-    target_date: Optional[str] = None,
+    target_date: str | None = None,
 ) -> None:
     """执行 MySQL 导出：加载任务、并行导出并输出结果。"""
     if fmt is None:

@@ -28,7 +28,6 @@
 from __future__ import annotations
 
 import os
-from typing import List, Optional, Tuple
 
 from common.exceptions import FileOperationError, ValidationError
 
@@ -41,7 +40,7 @@ def has_dir_part(name: str) -> bool:
     return os.path.isabs(name) or os.path.dirname(name) != ""
 
 
-def find_repo_root(module_file: Optional[str]) -> Optional[str]:
+def find_repo_root(module_file: str | None) -> str | None:
     """从模块文件向上找「同时含 common/ 与 modules/」的仓库根。
 
     Args:
@@ -65,16 +64,16 @@ def find_repo_root(module_file: Optional[str]) -> Optional[str]:
     return None
 
 
-def config_search_dirs(module_file: Optional[str] = None) -> List[str]:
+def config_search_dirs(module_file: str | None = None) -> list[str]:
     """返回配置文件搜索目录：当前目录 → 模块目录 → 仓库根（去重保序）。"""
-    ordered: List[str] = [os.getcwd()]
+    ordered: list[str] = [os.getcwd()]
     if module_file:
         ordered.append(os.path.dirname(os.path.abspath(module_file)))
     root = find_repo_root(module_file)
     if root:
         ordered.append(root)
     seen = set()
-    result: List[str] = []
+    result: list[str] = []
     for item in ordered:
         key = os.path.normcase(os.path.abspath(item))
         if key in seen:
@@ -84,14 +83,14 @@ def config_search_dirs(module_file: Optional[str] = None) -> List[str]:
     return result
 
 
-def _not_found_message(name: str, dirs: List[str], label: str) -> Tuple[str, str]:
+def _not_found_message(name: str, dirs: list[str], label: str) -> tuple[str, str]:
     """拼装「找不到配置文件」的错误描述。"""
     tried = "、".join(os.path.join(base, name) for base in dirs)
     return ("找不到{} {}，已尝试: {}".format(label, name, tried), name)
 
 
 def _trust_by_mode(
-    dir_mode: int, file_mode: int, file_uid: int, my_uid: int, dir_uid: Optional[int] = None
+    dir_mode: int, file_mode: int, file_uid: int, my_uid: int, dir_uid: int | None = None
 ) -> bool:
     """按权限位判断候选配置是否可信（纯函数，便于跨平台测试）。
 
@@ -158,12 +157,12 @@ def _candidate_is_trusted(base_dir: str, candidate: str) -> bool:
 
 
 def resolve_config_path(
-    raw: Optional[str],
-    module_file: Optional[str] = None,
+    raw: str | None,
+    module_file: str | None = None,
     label: str = "配置文件",
-    usage: Optional[str] = None,
+    usage: str | None = None,
     required: bool = True,
-) -> Optional[str]:
+) -> str | None:
     """解析配置文件路径（详见模块 docstring 的三条规则）。
 
     Args:
@@ -196,7 +195,7 @@ def resolve_config_path(
         return path
 
     dirs = config_search_dirs(module_file)
-    rejected: List[str] = []
+    rejected: list[str] = []
     for base in dirs:
         candidate = os.path.join(base, name)
         if not os.path.isfile(candidate):

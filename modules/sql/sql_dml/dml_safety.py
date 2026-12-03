@@ -9,8 +9,10 @@
   4. DDL 识别: DDL 在 MySQL 中隐式提交，事务不可回滚
 """
 
+from __future__ import annotations
+
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from common.importer import import_sibling
 from common.utils import safe_print
@@ -114,7 +116,7 @@ def _has_top_level_where(stmt: str) -> bool:
 
 # [EXTENSION]: 新增文件完整性检查规则时，在 validate_file_integrity 中添加检查项
 # 使用方式: 添加新的 if 检查，返回 (False, "原因")
-def validate_file_integrity(content: str, file_name: str) -> Tuple[bool, str]:
+def validate_file_integrity(content: str, file_name: str) -> tuple[bool, str]:
     """校验 SQL 文件完整性。
 
     Returns:
@@ -182,14 +184,14 @@ def _prepare_for_scan(sql_content: str) -> str:
 
 # [EXTENSION]: 新增风险识别规则时，在 classify_risk 中添加检测模式
 # 使用方式: 添加新的正则模式和 hits.append() 调用，返回 RISK_HIGH
-def classify_risk(sql_content: str) -> Tuple[str, List[str]]:
+def classify_risk(sql_content: str) -> tuple[str, list[str]]:
     """识别 SQL 内容的风险级别。
 
     Returns:
         (风险级别, 命中的风险描述列表)
     """
-    hits: List[str] = []
-    medium_hits: List[str] = []
+    hits: list[str] = []
+    medium_hits: list[str] = []
     stripped = _prepare_for_scan(sql_content)
 
     # 高风险：DROP / TRUNCATE / ALTER TABLE
@@ -247,7 +249,7 @@ def has_implicit_commit(sql_content: str) -> bool:
     return bool(_DDL_PATTERN.search(scanned) or _IMPLICIT_COMMIT_PATTERN.search(scanned))
 
 
-def split_statements(sql_content: str) -> List[str]:
+def split_statements(sql_content: str) -> list[str]:
     """粗略切分 SQL 语句（按分号）。
 
     用于计数和语法校验。切分前先遮蔽字符串字面量，否则
@@ -283,7 +285,7 @@ def _is_infra_error(message: str) -> bool:
     return any(marker in text for marker in markers)
 
 
-def validate_syntax(task: Dict[str, Any], sql_content: str, timeout: int = 30) -> Tuple[bool, str]:
+def validate_syntax(task: dict[str, Any], sql_content: str, timeout: int = 30) -> tuple[bool, str]:
     """通过 EXPLAIN 校验 SQL 语法（仅校验首条语句）。
 
     Args:

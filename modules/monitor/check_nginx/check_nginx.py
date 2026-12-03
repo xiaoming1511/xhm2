@@ -15,9 +15,11 @@ check_nginx_active.py - Nginx 运行状态检测脚本（并行优化版）
     "2" 异常 —— 进程在跑但有端口未监听（对外不可用）
 """
 
+from __future__ import annotations
+
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable
 
 import common.utils as utils
 from common.status import NGINX_BIZ_FAIL, NGINX_OFFLINE, STATUS_OK
@@ -40,7 +42,7 @@ _STATUS_TEXT = {
 }
 
 
-def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
+def _collect_nginx_hosts() -> list[tuple[str, str, str, str, list[int], str]]:
     """收集所有 nginx 主机"""
     raw = utils.get_raw_inventory()
     hosts_by_group = raw.get("hosts_by_group", {})
@@ -51,8 +53,8 @@ def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
     if not sorted_groups:
         return []
 
-    checked_ips: Set[str] = set()
-    host_tasks: List[Tuple[str, str, str, str, List[int], str]] = []
+    checked_ips: set[str] = set()
+    host_tasks: list[tuple[str, str, str, str, list[int], str]] = []
 
     for group in sorted_groups:
         for host_item in hosts_by_group[group]:
@@ -84,8 +86,8 @@ def _collect_nginx_hosts() -> List[Tuple[str, str, str, str, List[int], str]]:
 
 
 def _check_host(
-    task: Tuple[str, str, str, str, List[int], str],
-) -> Tuple[str, str, str, str, List[str], bool, List[Tuple[int, bool]]]:
+    task: tuple[str, str, str, str, list[int], str],
+) -> tuple[str, str, str, str, list[str], bool, list[tuple[int, bool]]]:
     """检查单台主机（端口结果为 (端口, 是否监听) 的结构化列表）
 
     评审（性能）：原实现每台主机 1 次 ``pgrep`` + 每端口最多 2 次 SSH
@@ -121,13 +123,13 @@ def _check_host(
     if not ssh_ok:
         raise RuntimeError("SSH 连接失败，主机不可达: {}".format(ip))
     proc_ok, pids = utils.check_remote_process(ip, process_name, default_user, match=process_match)
-    port_results: List[Tuple[int, bool]] = []
+    port_results: list[tuple[int, bool]] = []
     for p in ports:
         port_results.append((p, utils.check_remote_port(ip, p, default_user)))
     return (group, host_name, ip, process_name, pids, proc_ok, port_results)
 
 
-def _host_status(proc_ok: bool, port_results: List[Tuple[int, bool]]) -> str:
+def _host_status(proc_ok: bool, port_results: list[tuple[int, bool]]) -> str:
     """判定主机状态（返回状态码）：进程存活且端口全部监听才算正常。
 
     “进程在跑但端口没监听”意味着 nginx 无法对外提供服务，归为 2（异常），
@@ -145,10 +147,10 @@ def _build_host_info(
     host_name: str,
     ip: str,
     process_name: str,
-    pids: List[str],
+    pids: list[str],
     proc_ok: bool,
-    port_results: List[Tuple[int, bool]],
-) -> Dict[str, Any]:
+    port_results: list[tuple[int, bool]],
+) -> dict[str, Any]:
     """组装单台主机的结构化结果（文本与 JSON 共用同一份数据）。"""
     return {
         "group": group,
@@ -162,7 +164,7 @@ def _build_host_info(
     }
 
 
-def _print_host_result(info: Dict[str, Any], emit: Callable[[str], None]) -> None:
+def _print_host_result(info: dict[str, Any], emit: Callable[[str], None]) -> None:
     """按文本格式输出单台主机结果（JSON 模式下 emit 为空实现，不打印）。"""
     emit(
         " -> 主机: {:<15} IP: {:<15} 状态: {}".format(
@@ -210,9 +212,9 @@ def main() -> None:
 
     # JSON 模式下详情只进 data，不写控制台，避免“文字 + JSON”混出
     emit: Callable[[str], None] = (lambda _msg: None) if args.json_mode else safe_print
-    active: List[Dict[str, Any]] = []
-    abnormal: List[Dict[str, Any]] = []
-    hosts: List[Dict[str, Any]] = []
+    active: list[dict[str, Any]] = []
+    abnormal: list[dict[str, Any]] = []
+    hosts: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=8) as executor:
         futures = {executor.submit(_check_host, t): t for t in host_tasks}
         for future in as_completed(futures):

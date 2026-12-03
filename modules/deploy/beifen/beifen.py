@@ -11,11 +11,13 @@
   beifen_rollback.py  — 回滚功能：备份列表、批量恢复
 """
 
+from __future__ import annotations
+
 import datetime
 import hashlib
 import os
 import sys
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Optional, cast
 
 from common.exceptions import XhmError
 from common.exit_codes import EXIT_CONFIG
@@ -71,12 +73,12 @@ def _get_rollback() -> Any:
 # ---------------------------------------------------------------------------
 # 兼容性导出（供外部直接引用）
 # ---------------------------------------------------------------------------
-def get_local_md5(file_path: str) -> Optional[str]:
+def get_local_md5(file_path: str) -> str | None:
     """计算本地文件 MD5。"""
     return cast(Optional[str], _get_checksum().get_local_md5(file_path))
 
 
-def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> Optional[str]:
+def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> str | None:
     """通过 SSH 计算远端文件 MD5。"""
     return cast(Optional[str], _get_checksum().get_remote_md5(host_ip, remote_path, remote_user))
 
@@ -91,7 +93,7 @@ def _remote_user() -> str:
     return str(DEFAULT_REMOTE_USER)
 
 
-def _filter_enabled_hosts(host_ips: List[str], raw_inventory: Dict[str, Any]) -> List[str]:
+def _filter_enabled_hosts(host_ips: list[str], raw_inventory: dict[str, Any]) -> list[str]:
     """过滤掉 inventory 中禁用的主机。"""
     hosts_addr_map = raw_inventory.get("hosts_addr_map", {}) or {}
     addr_map = {v: k for k, v in hosts_addr_map.items()}
@@ -108,10 +110,10 @@ def _filter_enabled_hosts(host_ips: List[str], raw_inventory: Dict[str, Any]) ->
 # ---------------------------------------------------------------------------
 # CLI 参数解析
 # ---------------------------------------------------------------------------
-def _parse_cli_tokens(argv: List[str]) -> Tuple[List[str], Optional[str]]:
+def _parse_cli_tokens(argv: list[str]) -> tuple[list[str], str | None]:
     """Extract positional arguments and an optional rollback timestamp."""
-    timestamp_val: Optional[str] = None
-    args: List[str] = []
+    timestamp_val: str | None = None
+    args: list[str] = []
     skip_next = False
     for idx, arg in enumerate(argv):
         if skip_next:
@@ -127,7 +129,7 @@ def _parse_cli_tokens(argv: List[str]) -> Tuple[List[str], Optional[str]]:
     return args, timestamp_val
 
 
-def _parse_args() -> Tuple[Optional[str], str, bool, bool, bool, bool, Optional[str]]:
+def _parse_args() -> tuple[str | None, str, bool, bool, bool, bool, str | None]:
     """解析 CLI 参数。
 
     返回:
@@ -160,7 +162,7 @@ def _parse_args() -> Tuple[Optional[str], str, bool, bool, bool, bool, Optional[
     return (args[0], args[1], json_mode, dry_run, False, False, None)
 
 
-def _beifen_lock_key(target_ips: List[str]) -> str:
+def _beifen_lock_key(target_ips: list[str]) -> str:
     """部署与回滚共用的进程锁键：按目标主机集合派生。
 
     OCR 批次六：原先 deploy 锁 ``"{update_dir}:{target}"``、rollback 锁
@@ -173,7 +175,7 @@ def _beifen_lock_key(target_ips: List[str]) -> str:
     )
 
 
-def _validate_update_dir(update_dir: str) -> List[str]:
+def _validate_update_dir(update_dir: str) -> list[str]:
     """验证更新目录并收集本地 JAR 文件。
 
     OCR 批次六：校验失败改为抛 XhmError，由 _main_deploy 统一走
@@ -194,7 +196,7 @@ def _validate_update_dir(update_dir: str) -> List[str]:
     return local_jars
 
 
-def _resolve_target_ips(ip_input: str, raw_inventory: Dict[str, Any]) -> List[str]:
+def _resolve_target_ips(ip_input: str, raw_inventory: dict[str, Any]) -> list[str]:
     """解析目标 IP 并过滤已禁用的主机。"""
     target_ips = parse_ips(ip_input)
     return _filter_enabled_hosts(target_ips, raw_inventory)
@@ -204,7 +206,7 @@ def _resolve_target_ips(ip_input: str, raw_inventory: Dict[str, Any]) -> List[st
 # 部署流程
 # ---------------------------------------------------------------------------
 def _log_distribution_plan(
-    formatter: Any, jar_hosts_map: Dict[str, List[str]], raw_inventory: Dict[str, Any]
+    formatter: Any, jar_hosts_map: dict[str, list[str]], raw_inventory: dict[str, Any]
 ) -> None:
     """Write the resolved JAR-to-host distribution plan."""
     hosts_addr_map = raw_inventory.get("hosts_addr_map", {}) or {}
@@ -217,9 +219,9 @@ def _log_distribution_plan(
 
 def _output_deploy_result(
     formatter: Any,
-    counts: Tuple[int, int, int],
+    counts: tuple[int, int, int],
     start_time: datetime.datetime,
-    jar_hosts_map: Dict[str, List[str]],
+    jar_hosts_map: dict[str, list[str]],
 ) -> None:
     """Write the final deployment counters and affected hosts.
 
@@ -253,13 +255,13 @@ def _output_deploy_result(
 
 def _run_deploy_phase(
     deploy_mod: Any,
-    jar_hosts_map: Dict[str, List[str]],
+    jar_hosts_map: dict[str, list[str]],
     update_dir: str,
-    raw_inventory: Dict[str, Any],
+    raw_inventory: dict[str, Any],
     remote_user: str,
     formatter: Any,
     start_time: datetime.datetime,
-    target_ips: List[str],
+    target_ips: list[str],
 ) -> None:
     """锁定并执行部署，输出统计（评审 P1-10：入口文件锁 + 失败可回滚）。
 
@@ -372,7 +374,7 @@ def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -
 # 回滚流程
 # ---------------------------------------------------------------------------
 def _main_rollback(
-    target: str, json_mode: bool, list_only: bool, timestamp_val: Optional[str]
+    target: str, json_mode: bool, list_only: bool, timestamp_val: str | None
 ) -> None:
     """回滚流程。
 

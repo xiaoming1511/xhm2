@@ -8,7 +8,7 @@ framework.yaml 里路径类配置留空表示「按仓库根自动派生」，�
 「加载的是谁」最直接的一条依据。
 """
 
-from typing import List, Tuple
+from __future__ import annotations
 
 
 def _describe_ansible_bin(kind: str) -> str:
@@ -35,7 +35,7 @@ def _describe_ansible_bin(kind: str) -> str:
     return "{} -> {}".format(name, real) if real != resolved else name
 
 
-def collect_resolved_paths() -> List[Tuple[str, str]]:
+def collect_resolved_paths() -> list[tuple[str, str]]:
     """收集关键路径的派生结果，返回 (名称, 路径) 列表。"""
     from common.paths import get_inventory_base, get_playbook_dir, get_repo_root
     from modules.deploy import config as deploy_cfg

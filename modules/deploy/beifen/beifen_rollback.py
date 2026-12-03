@@ -8,10 +8,12 @@
 并不存在，实际入口是 rollback_execute）
 """
 
+from __future__ import annotations
+
 import os
 import re
 import shlex
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from common.importer import lazy_module
 from common.utils import run_remote_command, safe_print
@@ -33,8 +35,8 @@ def _list_backups(
     host_ip: str,
     remote_dir: str,
     remote_user: str,
-    timestamp_val: Optional[str] = None,
-) -> List[Dict[str, str]]:
+    timestamp_val: str | None = None,
+) -> list[dict[str, str]]:
     """列出远端主机上的备份文件。
 
     评审 M1：原实现把 glob 模式也交给 ``shlex.quote``，单引号会抑制远程
@@ -92,11 +94,11 @@ def _restore_single(
 
 
 def _list_only(
-    active_hosts: List[str],
-    ip_to_name: Dict[str, str],
+    active_hosts: list[str],
+    ip_to_name: dict[str, str],
     remote_target_dir: str,
     remote_user: str,
-    timestamp_val: Optional[str] = None,
+    timestamp_val: str | None = None,
 ) -> None:
     """列出所有活跃主机的可用备份。"""
     for host_ip in active_hosts:
@@ -111,12 +113,12 @@ def _list_only(
 
 
 def _restore_all(
-    active_hosts: List[str],
-    ip_to_name: Dict[str, str],
+    active_hosts: list[str],
+    ip_to_name: dict[str, str],
     remote_target_dir: str,
     remote_user: str,
-    timestamp_val: Optional[str] = None,
-) -> Tuple[int, int]:
+    timestamp_val: str | None = None,
+) -> tuple[int, int]:
     """遍历活跃主机执行回滚恢复。返回 (restored, fail)。"""
     restored = fail = 0
     for host_ip in active_hosts:
@@ -125,7 +127,7 @@ def _restore_all(
         if not backups:
             safe_print("  [--] {} ({}) 无可用备份".format(hostname, host_ip))
             continue
-        jar_backups: Dict[str, Dict[str, str]] = {}
+        jar_backups: dict[str, dict[str, str]] = {}
         for b in backups:
             jar = b["jar"]
             ts = b["timestamp"]
@@ -148,12 +150,12 @@ def _restore_all(
 
 
 def rollback_execute(
-    target_ips: List[str],
-    raw_inventory: Dict[str, Any],
+    target_ips: list[str],
+    raw_inventory: dict[str, Any],
     remote_user: str,
     list_only: bool = False,
-    timestamp_val: Optional[str] = None,
-) -> Tuple[int, int]:
+    timestamp_val: str | None = None,
+) -> tuple[int, int]:
     """回滚入口：列出备份或恢复最新备份。
 
     Returns:

@@ -7,12 +7,14 @@
 兼容 Python 3.13+
 """
 
+from __future__ import annotations
+
 import contextlib
 import os
 import re
 from collections import Counter
 from datetime import datetime, timedelta
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Iterator
 
 from common.config import COMMAND_TIMEOUT, DEFAULT_REMOTE_USER
 from common.inventory_monitoring import get_active_cluster_jar_hosts
@@ -64,7 +66,7 @@ def fetch_remote_logs(host: str, start_ts: str, end_ts: str) -> str:
     return "\n".join(filtered_lines)
 
 
-def _fetch_all_parallel(hosts: List[str], start_ts: str, end_ts: str) -> List[str]:
+def _fetch_all_parallel(hosts: list[str], start_ts: str, end_ts: str) -> list[str]:
     """并行采集多台主机的日志片段（评审 M4）。
 
     单台失败只打印告警并返回空串，不影响其它主机（与原串行行为一致）。
@@ -85,7 +87,7 @@ def _fetch_all_parallel(hosts: List[str], start_ts: str, end_ts: str) -> List[st
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(fetch_remote_logs, h, start_ts, end_ts) for h in hosts]
-        chunks: List[str] = []
+        chunks: list[str] = []
         for future in futures:
             try:
                 chunks.append(future.result())
@@ -112,7 +114,7 @@ def parse_and_count(all_log: str, threshold: int) -> list:
     return [(cnt, jk, gh) for (jk, gh), cnt in counter.most_common() if cnt >= threshold]
 
 
-def _parse_minute_window(time_str: str) -> Optional[Tuple[str, int]]:
+def _parse_minute_window(time_str: str) -> tuple[str, int] | None:
     """从时间串解析 (YYYYMMDDHH, 10 分钟窗口起始分钟)。
 
     评审 P3-15：旧实现直接 ``t[10:12]`` 切分钟，时间串格式一变（或月份/分钟
@@ -218,7 +220,7 @@ def save_anomaly_logs(all_log: str, target_gonghao: str, output_path: str) -> in
     """
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     written = 0
-    chunk: List[str] = []
+    chunk: list[str] = []
     with open(output_path, "w", encoding=get_output_encoding(), newline="\n") as f:
         for line in _iter_lines(all_log):
             fields = line.split("|")
@@ -234,8 +236,8 @@ def save_anomaly_logs(all_log: str, target_gonghao: str, output_path: str) -> in
 
 
 def save_anomaly_logs_multi(
-    all_log: str, targets: List[str], base_dir: str, period: str
-) -> Dict[str, int]:
+    all_log: str, targets: list[str], base_dir: str, period: str
+) -> dict[str, int]:
     """把日志按工号分发到各自文件（分块单遍扫描，评审 P2-10 / P3-10）。
 
     旧实现每个异常工号都完整重扫一遍日志（O(工号数 × 日志量)）；上一版改成
@@ -246,7 +248,7 @@ def save_anomaly_logs_multi(
     Returns:
         {工号: 写入行数}
     """
-    counts: Dict[str, int] = dict.fromkeys(targets, 0)
+    counts: dict[str, int] = dict.fromkeys(targets, 0)
     unique_targets = list(dict.fromkeys(targets))
     for start in range(0, len(unique_targets), _MAX_OPEN_TARGETS):
         chunk = unique_targets[start : start + _MAX_OPEN_TARGETS]
@@ -256,8 +258,8 @@ def save_anomaly_logs_multi(
 
 
 def _scan_chunk_to_files(
-    all_log: str, targets: List[str], base_dir: str, period: str
-) -> Dict[str, int]:
+    all_log: str, targets: list[str], base_dir: str, period: str
+) -> dict[str, int]:
     """单遍扫描日志，把这一批工号的匹配行分别写入各自 item.txt。
 
     Args:
@@ -269,10 +271,10 @@ def _scan_chunk_to_files(
     Returns:
         {工号: 本批写入行数}
     """
-    counts: Dict[str, int] = dict.fromkeys(targets, 0)
+    counts: dict[str, int] = dict.fromkeys(targets, 0)
     # ExitStack 统一托管句柄：正常结束与异常退出都会关闭，避免句柄泄漏
     with contextlib.ExitStack() as stack:
-        handles: Dict[str, Any] = {}
+        handles: dict[str, Any] = {}
         for target in targets:
             path = os.path.join(base_dir, "logs", period, _safe_component(target), "item.txt")
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -346,7 +348,7 @@ def build_mpaasend_file_patterns(start_date: str, end_date: str) -> list:
     return patterns
 
 
-def _read_file_batch(host: str, batch: List[str], timeout_per_batch: Optional[int] = None) -> str:
+def _read_file_batch(host: str, batch: list[str], timeout_per_batch: int | None = None) -> str:
     """分批读取远程文件（支持 .gz 解压）。"""
     from modules.monitor.gonghao.config import LOG_BACKUP_USER, READ_BATCH_TIMEOUT
 
@@ -365,7 +367,7 @@ def _read_file_batch(host: str, batch: List[str], timeout_per_batch: Optional[in
     return result if ok else ""
 
 
-def _extract_date_patterns(file_patterns: list) -> List[str]:
+def _extract_date_patterns(file_patterns: list) -> list[str]:
     """Extract validated ISO dates from generated file patterns."""
     dates = set()
     for pattern in file_patterns or []:
@@ -375,7 +377,7 @@ def _extract_date_patterns(file_patterns: list) -> List[str]:
     return sorted(dates)
 
 
-def _build_historical_find_command(date_patterns: List[str]) -> str:
+def _build_historical_find_command(date_patterns: list[str]) -> str:
     """Build a bounded remote find command for historical log files."""
     from modules.monitor.gonghao.config import LOG_BACKUP_BASE_DIR, LOG_BACKUP_FILE_PREFIX
 
@@ -389,11 +391,11 @@ def _build_historical_find_command(date_patterns: List[str]) -> str:
     return r"find {} \( {} \) -type f 2>/dev/null".format(LOG_BACKUP_BASE_DIR, conditions)
 
 
-def _read_historical_batches(host: str, file_list: List[str]) -> Tuple[List[str], int]:
+def _read_historical_batches(host: str, file_list: list[str]) -> tuple[list[str], int]:
     """Read historical files in bounded batches and count output lines."""
     from modules.monitor.gonghao.config import BATCH_SIZE
 
-    results: List[str] = []
+    results: list[str] = []
     total_lines = 0
     for start in range(0, len(file_list), BATCH_SIZE):
         batch_result = _read_file_batch(host, file_list[start : start + BATCH_SIZE])
@@ -473,7 +475,7 @@ def _step_fetch_logs(hosts, file_patterns):
     # OCR 批次二十七：改用列表累积 + 一次性 join。原 ``all_log += ...`` 在
     # 历史模式下每台主机都要复制整段累积缓冲，N 台主机是 O(N²) 字节拷贝
     # （可达数百 MB 级），与 main() 的 _fetch_all_parallel 模式保持一致。
-    chunks: List[str] = []
+    chunks: list[str] = []
     for host in hosts:
         safe_print("[INFO] [STEP 3/5] 处理主机: {}".format(host))
         log_content = fetch_historical_logs(host, file_patterns)

@@ -8,6 +8,8 @@ Ansible JAR 服务管理工具 (全功能恢复版)
 4. 保持：过滤 Include 和 Verify 相关冗余任务摘要。
 """
 
+from __future__ import annotations
+
 import os as _os
 import sys as _sys
 
@@ -16,7 +18,6 @@ _sys.path.insert(
 )
 import json
 import re
-from typing import Dict, List, Optional, Tuple
 
 import common.utils as utils
 
@@ -28,7 +29,7 @@ safe_main = utils.safe_main
 _JAR_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
-def _validate_jars(jars: List[str]) -> None:
+def _validate_jars(jars: list[str]) -> None:
     """校验 JAR 名，非法直接抛 ValidationError（不进入 playbook）。
 
     Raises:
@@ -140,14 +141,14 @@ def parse_ip_input(ip_input, inventory_data):
     return _resolve_ip_targets(target, ip_to_alias)
 
 
-def _should_skip_task(stripped: str, skip_keywords: List[str]) -> bool:
+def _should_skip_task(stripped: str, skip_keywords: list[str]) -> bool:
     """判断是否应该跳过该任务"""
     if "TASK [" not in stripped:
         return False
     return any(sk in stripped for sk in skip_keywords)
 
 
-def _skip_to_next_task(lines: List[str], start: int) -> int:
+def _skip_to_next_task(lines: list[str], start: int) -> int:
     """跳过当前任务直到下一个 TASK"""
     i = start + 1
     while i < len(lines) and "TASK [" not in lines[i] and "PLAY RECAP" not in lines[i]:
@@ -210,7 +211,7 @@ def extract_task_block(output: str, action: str) -> str:
     return "\n".join(result_lines) if result_lines else "执行完成。"
 
 
-def _extract_available_jars(target_alias: str, inventory_data: Dict) -> set:
+def _extract_available_jars(target_alias: str, inventory_data: dict) -> set:
     """提取可用的 JAR 包列表"""
     available_jars = set()
     hostvars = inventory_data.get("_meta", {}).get("hostvars", {})
@@ -220,7 +221,7 @@ def _extract_available_jars(target_alias: str, inventory_data: Dict) -> set:
         """只接受真正的列表；ansible-inventory --list 可能输出未渲染的模板字符串。"""
         return value if isinstance(value, list) else []
 
-    def _apps_of(d: Dict) -> list:
+    def _apps_of(d: dict) -> list:
         """取一个变量字典里的应用清单（已合并视图优先）。"""
         apps = _as_app_list(d.get("all_apps"))
         if apps:
@@ -268,7 +269,7 @@ def _display_jars_list(available_jars: set) -> None:
     safe_print("-" * 50)
 
 
-def get_jars_input(action: str, target_alias: str, inventory_data: Dict) -> List[str]:
+def get_jars_input(action: str, target_alias: str, inventory_data: dict) -> list[str]:
     """获取 JAR 包输入"""
     if action not in ["start", "stop"]:
         return []
@@ -283,7 +284,7 @@ def get_jars_input(action: str, target_alias: str, inventory_data: Dict) -> List
     return jar_input.split() if jar_input else []
 
 
-def _get_user_choice() -> Optional[str]:
+def _get_user_choice() -> str | None:
     """获取用户选择"""
     safe_print("\n" + "=" * 45)
     safe_print("         Ansible JAR 服务管理工具")
@@ -298,7 +299,7 @@ def _get_user_choice() -> Optional[str]:
     return {"1": "start", "2": "stop", "3": "status"}.get(choice)
 
 
-def _get_target_input() -> Optional[str]:
+def _get_target_input() -> str | None:
     """获取目标输入"""
     safe_print("\n支持格式:")
     safe_print("  集群: a 或 b")
@@ -309,8 +310,8 @@ def _get_target_input() -> Optional[str]:
 
 
 def _execute_ansible(
-    action: str, target_alias: str, jars: List[str], batch_mode: bool = False
-) -> Tuple[bool, str]:
+    action: str, target_alias: str, jars: list[str], batch_mode: bool = False
+) -> tuple[bool, str]:
     """执行 Ansible 命令
 
     Args:

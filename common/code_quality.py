@@ -2,10 +2,12 @@
 # -*- coding: utf-8 -*-
 """Lightweight in-repo code quality checks."""
 
+from __future__ import annotations
+
 import ast
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Iterable, Union
 
 from common.utils import safe_print
 
@@ -67,7 +69,7 @@ _ANNOTATION_CORE_FILES = {
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def annotation_core_files(repo_root: Optional[str] = None) -> List[str]:
+def annotation_core_files(repo_root: str | None = None) -> list[str]:
     """返回白名单中**当前真实存在**的文件（相对仓库根，排序）。
 
     白名单是手写的，模块改名/删除后会留下失效条目。以前这种失效是「静默
@@ -84,7 +86,7 @@ def annotation_core_files(repo_root: Optional[str] = None) -> List[str]:
     return sorted(rel for rel in _ANNOTATION_CORE_FILES if os.path.isfile(os.path.join(root, rel)))
 
 
-def stale_annotation_core_files(repo_root: Optional[str] = None) -> List[str]:
+def stale_annotation_core_files(repo_root: str | None = None) -> list[str]:
     """返回白名单里已不存在于仓库中的条目（应当删除或改名）。"""
     root = repo_root or _REPO_ROOT
     return sorted(
@@ -114,17 +116,17 @@ class QualityIssue:
 class CodeQualityChecker:
     """Run simple AST-based code quality checks."""
 
-    def __init__(self, project_dir: Optional[str] = None):
+    def __init__(self, project_dir: str | None = None):
         """Initialize the checker."""
         self._project_dir = project_dir or os.getcwd()
         self._base_dir = os.path.abspath(self._project_dir)
         # 评审（性能）：同一文件在 run_all_checks 里会被 8~10 个检查项反复解析，
         # 这里按路径缓存 AST，避免重复 IO + 解析。
-        self._tree_cache: Dict[str, Optional[ast.AST]] = {}
+        self._tree_cache: dict[str, ast.AST | None] = {}
         # 父指针表按 tree 缓存：原来每个 ImportFrom 节点都重建一次全树映射（O(k×N)）
-        self._parent_map_cache: Dict[int, Dict[ast.AST, ast.AST]] = {}
+        self._parent_map_cache: dict[int, dict[ast.AST, ast.AST]] = {}
 
-    def _iter_python_files(self, path: Optional[str] = None) -> Iterable[str]:
+    def _iter_python_files(self, path: str | None = None) -> Iterable[str]:
         """Yield Python source files that belong to the active quality scope."""
         target = os.path.abspath(path or self._project_dir)
         # OCR：os.walk 对单文件路径产出为空——传单个 .py 文件会静默得到
@@ -143,7 +145,7 @@ class CodeQualityChecker:
                     continue
                 yield filepath
 
-    def _parse_file(self, filepath: str) -> Optional[ast.AST]:
+    def _parse_file(self, filepath: str) -> ast.AST | None:
         """Parse one Python source file, returning None on failure.
 
         AST 结果按路径缓存（评审：性能），同一轮检查内只解析一次。
@@ -200,8 +202,8 @@ class CodeQualityChecker:
 
     def _iter_functions(
         self,
-        path: Optional[str] = None,
-    ) -> Iterable[Tuple[str, ast.AST, _FuncNode]]:
+        path: str | None = None,
+    ) -> Iterable[tuple[str, ast.AST, _FuncNode]]:
         """Yield parsed function nodes together with their source file path."""
         for filepath in self._iter_python_files(path):
             tree = self._parse_file(filepath)
@@ -213,11 +215,11 @@ class CodeQualityChecker:
 
     def check_function_length(
         self,
-        path: Optional[str] = None,
+        path: str | None = None,
         max_lines: int = 50,
-    ) -> List[QualityIssue]:
+    ) -> list[QualityIssue]:
         """Check functions for line count."""
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         for filepath, _, node in self._iter_functions(path):
             # end_lineno 需 3.8+；旧解释器按子节点最大行号推算，避免 AttributeError
             end = getattr(node, "end_lineno", None) or max(
@@ -239,11 +241,11 @@ class CodeQualityChecker:
 
     def check_file_length(
         self,
-        path: Optional[str] = None,
+        path: str | None = None,
         max_lines: int = 500,
-    ) -> List[QualityIssue]:
+    ) -> list[QualityIssue]:
         """Check files for line count."""
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         for filepath in self._iter_python_files(path):
             try:
                 with open(filepath, "r", encoding="utf-8") as handle:
@@ -266,11 +268,11 @@ class CodeQualityChecker:
 
     def check_complexity(
         self,
-        path: Optional[str] = None,
+        path: str | None = None,
         max_complexity: int = 10,
-    ) -> List[QualityIssue]:
+    ) -> list[QualityIssue]:
         """Check functions for simple cyclomatic complexity."""
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         for filepath, _, node in self._iter_functions(path):
             complexity = self._calculate_complexity(node)
             if complexity > max_complexity:
@@ -316,10 +318,10 @@ class CodeQualityChecker:
 
     def check_missing_docstrings(
         self,
-        path: Optional[str] = None,
-    ) -> List[QualityIssue]:
+        path: str | None = None,
+    ) -> list[QualityIssue]:
         """Check functions for docstrings."""
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         for filepath, _, node in self._iter_functions(path):
             if ast.get_docstring(node):
                 continue
@@ -335,14 +337,14 @@ class CodeQualityChecker:
 
     def check_module_docstrings(
         self,
-        path: Optional[str] = None,
-    ) -> List[QualityIssue]:
+        path: str | None = None,
+    ) -> list[QualityIssue]:
         """Check Python modules for a non-empty module-level docstring.
 
         评审 P2-7：文件头部应有说明职责的模块级 docstring；
         跳过 ``__init__.py``（作为包标记文件允许空）与仅含占位模板的空洞内容。
         """
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         for filepath in self._iter_python_files(path):
             basename = os.path.basename(filepath)
             if basename == "__init__.py":
@@ -365,8 +367,8 @@ class CodeQualityChecker:
 
     def check_placeholder_docstrings(
         self,
-        path: Optional[str] = None,
-    ) -> List[QualityIssue]:
+        path: str | None = None,
+    ) -> list[QualityIssue]:
         """Check for template-generated empty docstrings (评审 P2-7).
 
         识别 add_docstrings.py 模板批量生成的空洞内容：以占位词为主的 docstring
@@ -374,7 +376,7 @@ class CodeQualityChecker:
         """
         placeholder_markers = ("返回值说明", "参数说明", "TODO 描述", "此处填写")
         low_value_marker = " 参数"
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         for filepath, _, node in self._iter_functions(path):
             doc = ast.get_docstring(node)
             if not doc:
@@ -404,7 +406,7 @@ class CodeQualityChecker:
                 )
         return issues
 
-    def check_missing_annotations(self, path: Optional[str] = None) -> List[QualityIssue]:
+    def check_missing_annotations(self, path: str | None = None) -> list[QualityIssue]:
         """检查核心模块白名单内的类型注解缺口（评审 P1-15）。
 
         只对 _ANNOTATION_CORE_FILES 内**存在**的文件生效（失效条目见
@@ -414,7 +416,7 @@ class CodeQualityChecker:
         Returns:
             问题列表
         """
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         core_files = set(annotation_core_files())
         for filepath in self._iter_python_files(path):
             rel = self._relpath(filepath)
@@ -485,7 +487,7 @@ class CodeQualityChecker:
             or module.startswith("xhm.common.")
         )
 
-    def check_module_imports(self, path: Optional[str] = None) -> List[QualityIssue]:
+    def check_module_imports(self, path: str | None = None) -> list[QualityIssue]:
         """检查模块级包内绝对导入（评审 P2-14：AGENTS.md 导入规范）。
 
         ``from modules.xxx`` / ``from xhm.modules.xxx`` 等模块级导入在
@@ -497,7 +499,7 @@ class CodeQualityChecker:
         Returns:
             问题列表
         """
-        issues: List[QualityIssue] = []
+        issues: list[QualityIssue] = []
         for filepath in self._iter_python_files(path):
             rel = self._relpath(filepath)
             # OCR 批次二十五：恢复乱码注释——tests 目录（xhm/tests/... 与
@@ -569,7 +571,7 @@ class CodeQualityChecker:
             current = parent
         return True
 
-    def run_all_checks(self, path: Optional[str] = None) -> Dict[str, Any]:
+    def run_all_checks(self, path: str | None = None) -> dict[str, Any]:
         """Run all quality checks."""
         return {
             "function_length": self.check_function_length(path),
@@ -582,7 +584,7 @@ class CodeQualityChecker:
             "module_import": self.check_module_imports(path),
         }
 
-    def generate_report(self, results: Dict[str, Any]) -> str:
+    def generate_report(self, results: dict[str, Any]) -> str:
         """Generate a compact text report."""
         lines = ["=" * 60, "代码质量检查报告", "=" * 60, ""]
         total_issues = 0
@@ -604,10 +606,10 @@ class CodeQualityChecker:
         return "\n".join(lines)
 
 
-_checker: Optional[CodeQualityChecker] = None
+_checker: CodeQualityChecker | None = None
 
 
-def get_checker(project_dir: Optional[str] = None) -> CodeQualityChecker:
+def get_checker(project_dir: str | None = None) -> CodeQualityChecker:
     """Return the global code quality checker."""
     global _checker
     resolved_dir = project_dir or os.getcwd()
@@ -616,7 +618,7 @@ def get_checker(project_dir: Optional[str] = None) -> CodeQualityChecker:
     return _checker
 
 
-def check_code_quality(path: Optional[str] = None) -> Dict[str, Any]:
+def check_code_quality(path: str | None = None) -> dict[str, Any]:
     """Run code quality checks."""
     # OCR：get_checker 以 cwd 为根——传入 cwd 之外的目录时 _relpath 产出
     # ../ 前缀，白名单/tests 过滤/排除目录全部失效。以 path 推导项目根。
@@ -628,7 +630,7 @@ def check_code_quality(path: Optional[str] = None) -> Dict[str, Any]:
     return checker.run_all_checks(path)
 
 
-def format_quality_report(results: Dict[str, Any]) -> str:
+def format_quality_report(results: dict[str, Any]) -> str:
     """Format quality check results."""
     checker = get_checker()
     return checker.generate_report(results)

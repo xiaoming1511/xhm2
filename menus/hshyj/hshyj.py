@@ -7,10 +7,12 @@ hshyj.py - 宏盛业务参数管理菜单
 支持：查询业务参数、修改业务开关、刷新 Redis 缓存。
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable
 
 import common.utils as utils
 from common.paths import get_repo_root
@@ -30,7 +32,7 @@ REDIS_SCRIPT = os.path.join(_REPO_ROOT, "modules", "tools", "del_redis.py")
 CONFIG_FILE = os.path.join(_REPO_ROOT, "menus", "hshyj", "menu_config.json")
 
 
-def _redis_node_labels() -> Dict[str, str]:
+def _redis_node_labels() -> dict[str, str]:
     """Redis 节点标签（评审 P2-9：配置化，缺省回退原值，IP 不再写死在代码）。"""
     from common.framework_config import get as get_config
 
@@ -51,7 +53,7 @@ REDIS_NODE_LABELS = _redis_node_labels()
 # ================== 辅助函数 ==================
 
 
-def _load_config() -> List[dict]:
+def _load_config() -> list[dict]:
     """从 JSON 文件加载菜单配置。"""
     if not os.path.exists(CONFIG_FILE):
         safe_print(f"\033[33m警告：配置文件 {CONFIG_FILE} 不存在，将使用空配置。\033[0m")
@@ -69,7 +71,7 @@ def _load_config() -> List[dict]:
         safe_print(f"\033[33m配置格式错误：期望数组，实际为 {type(data).__name__}，已忽略。\033[0m")
         return []
     required = ("key", "code", "title")
-    valid: List[dict] = []
+    valid: list[dict] = []
     for it in data:
         if isinstance(it, dict) and all(k in it for k in required):
             valid.append(it)
@@ -103,7 +105,7 @@ def _make_py_runner(py_path: str, *prefix_args) -> Callable:
 
 
 def _ask_str(
-    label: str, default: Optional[str] = None, example: Optional[str] = None, required: bool = False
+    label: str, default: str | None = None, example: str | None = None, required: bool = False
 ) -> str:
     """兼容的字符串输入（复用 terminal_ui）。"""
     return tui.ask_str(label, default, example=example, required=required)
@@ -114,7 +116,7 @@ def _confirm(msg: str = "确认继续操作？输入 YES 确认") -> bool:
     return tui.confirm_yes(msg)
 
 
-def _ask_redis_node() -> Optional[Tuple[str]]:
+def _ask_redis_node() -> tuple[str] | None:
     """
     交互选择 Redis 目标节点。
 
@@ -164,20 +166,20 @@ def _make_menu_item(it: dict, script: str, action: str = "") -> MenuItem:
     )
 
 
-def build_menus() -> List[MenuItem]:
+def build_menus() -> list[MenuItem]:
     """根据配置动态构建菜单对象。"""
     switch_items = _load_config()
-    query_menu: List[MenuItem] = []
-    update_menu: List[MenuItem] = []
-    redis_menu: List[MenuItem] = []
+    query_menu: list[MenuItem] = []
+    update_menu: list[MenuItem] = []
+    redis_menu: list[MenuItem] = []
 
     for it in switch_items:
         query_menu.append(_make_menu_item(it, HSHYJ_SCRIPT, "q"))
 
-        def _make_update_provider(example_val: Optional[str] = it.get("example")) -> Callable:
+        def _make_update_provider(example_val: str | None = it.get("example")) -> Callable:
             """make update provider"""
 
-            def _provider() -> Optional[Tuple[str]]:
+            def _provider() -> tuple[str] | None:
                 """provider"""
                 val = _ask_str("请输入新值", example=example_val, required=True)
                 if not val:

@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Iterable, Sequence
 
 """
 utils.py - 运维与日志工具通用库
@@ -119,9 +119,9 @@ from common.text import (  # noqa: E402,F401  门面再导出，勿删
 # 评审 P3-⑧：句柄常开后，外部 logrotate 把文件改名重建，写入仍落在旧 inode 上，
 # 新日志文件不再增长。这里按固定间隔 stat 一次比较 (st_dev, st_ino)，
 # 发现被替换/删除就重开——间隔 2s，比每行 stat 便宜，又能保证轮转后及时切换。
-_log_file_handle: Optional[Any] = None
-_log_file_path: Optional[str] = None
-_log_file_ident: Optional[tuple] = None
+_log_file_handle: Any | None = None
+_log_file_path: str | None = None
+_log_file_ident: tuple | None = None
 _log_file_checked: float = 0.0
 _LOG_REOPEN_INTERVAL = 2.0
 _log_file_lock = threading.Lock()
@@ -298,9 +298,7 @@ def _output_encoding() -> str:
         return "gbk"
 
 
-def write_text(
-    path: str, content: str, encoding: Optional[str] = None, append: bool = False
-) -> None:
+def write_text(path: str, content: str, encoding: str | None = None, append: bool = False) -> None:
     """将字符串写入文件，支持追加模式
 
     ``encoding`` 缺省取业务输出编码（framework.yaml 的 logging.output_encoding，
@@ -317,13 +315,13 @@ def write_text(
 
 
 def write_lines(
-    path: str, lines: Sequence[str], encoding: Optional[str] = None, append: bool = False
+    path: str, lines: Sequence[str], encoding: str | None = None, append: bool = False
 ) -> None:
     """将字符串列表拼接后写入文件（编码规则同 write_text）"""
     write_text(path, "".join(lines), encoding=encoding, append=append)
 
 
-def atomic_write_lines(path: str, lines: Sequence[str], encoding: Optional[str] = None) -> None:
+def atomic_write_lines(path: str, lines: Sequence[str], encoding: str | None = None) -> None:
     """原子写文件（临时文件 + ``os.replace``），编码规则同 write_text。
 
     覆盖式写入时，读者可能读到「已截断但未写完」的半截文件（评审 P3-⑨：
@@ -356,7 +354,7 @@ def atomic_write_lines(path: str, lines: Sequence[str], encoding: Optional[str] 
             os.fsync(handle.fileno())
         # Windows 上目标文件被读者打开时 replace 会短暂抛 PermissionError，
         # 重试几次即可（Linux 的 rename 不受影响）
-        last_error: Optional[OSError] = None
+        last_error: OSError | None = None
         for attempt in range(5):
             try:
                 os.replace(tmp_path, path)
@@ -371,7 +369,7 @@ def atomic_write_lines(path: str, lines: Sequence[str], encoding: Optional[str] 
         raise
 
 
-def format_timestamp(fmt: str = "%Y%m%d%H%M", dt: Optional[datetime.datetime] = None) -> str:
+def format_timestamp(fmt: str = "%Y%m%d%H%M", dt: datetime.datetime | None = None) -> str:
     """格式化时间戳，默认为 YYYYMMDDHHmm"""
     base = dt or datetime.datetime.now()
     return base.strftime(fmt)
@@ -379,11 +377,11 @@ def format_timestamp(fmt: str = "%Y%m%d%H%M", dt: Optional[datetime.datetime] = 
 
 # --- 按时间粒度 + 维度字段进行两级分组 ---
 def group_by_time_and_key(
-    items: List[Dict],
+    items: list[dict],
     timestamp_field: str,
     key_field: str,
     time_fmt: str = "%Y%m%d_%H",
-) -> Dict[str, Dict[str, List[Dict]]]:
+) -> dict[str, dict[str, list[dict]]]:
     """
     将记录按时间粒度（由 time_fmt 控制）和指定字段进行两级分组。
     例如 time_fmt="%Y%m%d_%H" 表示按小时分组。
@@ -393,7 +391,7 @@ def group_by_time_and_key(
     :param time_fmt: 时间粒度的 strftime 格式
     :return: {time_key: {key_value: [records]}}
     """
-    groups: Dict[str, Dict[str, List[Dict]]] = defaultdict(lambda: defaultdict(list))
+    groups: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for item in items:
         ts = item.get(timestamp_field)
         if ts is None:
@@ -403,7 +401,7 @@ def group_by_time_and_key(
     return groups
 
 
-def _reject_shell_with_sequence(cmd: Union[Iterable[str], str], shell: bool) -> None:
+def _reject_shell_with_sequence(cmd: Iterable[str] | str, shell: bool) -> None:
     """OCR：cmd 为序列且 shell=True 时，POSIX 只执行 cmd[0]、其余元素
     变成 $0/$1...（如 (["cp", src, dst], shell=True) 实际跑裸 cp）。
     直接拒绝这种组合，避免静默丢参数。
@@ -413,14 +411,14 @@ def _reject_shell_with_sequence(cmd: Union[Iterable[str], str], shell: bool) -> 
 
 
 def run_command(
-    cmd: Union[Iterable[str], str],
+    cmd: Iterable[str] | str,
     *,
     shell: bool = False,
     timeout: int = 30,
-    cwd: Optional[str] = None,
-    env: Optional[Dict[str, str]] = None,
-    stdin_data: Optional[Union[str, bytes]] = None,
-) -> Tuple[bool, str, str]:
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    stdin_data: str | bytes | None = None,
+) -> tuple[bool, str, str]:
     """
     在本地执行系统命令
     :return: (是否成功, 标准输出, 标准错误)
@@ -452,14 +450,14 @@ def run_command(
 
 
 def run_command_rc(
-    cmd: Union[Iterable[str], str],
+    cmd: Iterable[str] | str,
     *,
     shell: bool = False,
     timeout: int = 30,
-    cwd: Optional[str] = None,
-    env: Optional[Dict[str, str]] = None,
-    stdin_data: Optional[Union[str, bytes]] = None,
-) -> Tuple[int, str, str]:
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    stdin_data: str | bytes | None = None,
+) -> tuple[int, str, str]:
     """执行系统命令并**透传真实退出码**。
 
     与 :func:`run_command` 的区别只在返回值：``run_command`` 把一切非零压成
@@ -509,13 +507,13 @@ def run_command_rc(
 
 
 def run_foreground_command(
-    cmd: Union[Iterable[str], str],
+    cmd: Iterable[str] | str,
     *,
     shell: bool = False,
-    cwd: Optional[str] = None,
-    env: Optional[Dict[str, str]] = None,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
     check: bool = False,
-    timeout: Optional[int] = None,
+    timeout: int | None = None,
 ) -> int:
     """在前台执行命令（输出直接重定向到终端），返回退出码"""
     _reject_shell_with_sequence(cmd, shell)
@@ -547,9 +545,9 @@ def _emit_transcoded(raw: bytes, source_encoding: str) -> None:
 def run_command_streaming(
     cmd: Sequence[str],
     *,
-    env: Optional[Dict[str, str]] = None,
+    env: dict[str, str] | None = None,
     source_encoding: str = "utf-8",
-    timeout: Optional[int] = None,
+    timeout: int | None = None,
 ) -> int:
     """执行命令并把输出**实时**转成本进程终端编码后打印，返回退出码。
 

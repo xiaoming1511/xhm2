@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence
 
 from common.framework_config import get as get_config
 from common.utils import ValidationError
@@ -55,14 +55,14 @@ TIME_PATTERN = re.compile(
 _INTERFACE_PATTERN = re.compile(r"^[\w\-./:*]+$")
 
 #: 旧格式输入（紧凑格式按长度单独解析）
-_INPUT_TIME_FORMATS: Tuple[str, ...] = (
+_INPUT_TIME_FORMATS: tuple[str, ...] = (
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%d %H:%M",
     "%Y-%m-%d",
 )
 
 #: 紧凑格式：位数 -> 解析模板
-_COMPACT_TIME_FORMATS: Dict[int, str] = {
+_COMPACT_TIME_FORMATS: dict[int, str] = {
     8: "%Y%m%d",
     12: "%Y%m%d%H%M",
     14: "%Y%m%d%H%M%S",
@@ -89,12 +89,12 @@ class Variant:
     usage: str  # 用法串
     summary: str  # 一行说明
     template: str  # SQL 模板文件名（menus/ch_query/sql/ 下）
-    params: Tuple[str, ...]  # 模板必须提供的参数（limit 单独由执行层注入）
+    params: tuple[str, ...]  # 模板必须提供的参数（limit 单独由执行层注入）
     #: 非空表示「最近 N 分钟」类查询，摘要里按「最近 N 分钟」描述（不用写死 vid）
-    recent_minutes: Optional[int] = None
+    recent_minutes: int | None = None
 
 
-VARIANTS: Tuple[Variant, ...] = (
+VARIANTS: tuple[Variant, ...] = (
     Variant(
         vid="nycx_5min",
         command="nycx",
@@ -122,7 +122,7 @@ VARIANTS: Tuple[Variant, ...] = (
     ),
 )
 
-VARIANTS_BY_ID: Dict[str, Variant] = {item.vid: item for item in VARIANTS}
+VARIANTS_BY_ID: dict[str, Variant] = {item.vid: item for item in VARIANTS}
 
 
 @dataclass
@@ -132,8 +132,8 @@ class QueryRequest:
     vid: str
     command: str
     title: str
-    params: Dict[str, str]
-    warnings: List[str] = field(default_factory=list)
+    params: dict[str, str]
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def variant(self) -> Variant:
@@ -222,7 +222,7 @@ def _format_time(value: datetime) -> str:
     return value.strftime(sql_time_format())
 
 
-def _validate_range(start: datetime, end: datetime, now: Optional[datetime] = None) -> List[str]:
+def _validate_range(start: datetime, end: datetime, now: datetime | None = None) -> list[str]:
     """校验时间范围，返回不影响执行的告警列表。
 
     Raises:
@@ -241,7 +241,7 @@ def _validate_range(start: datetime, end: datetime, now: Optional[datetime] = No
             "ch_query.max_range_hours）".format(span_hours, max_hours)
         )
 
-    warnings: List[str] = []
+    warnings: list[str] = []
     current = now or datetime.now()
     if start > current:
         warnings.append(
@@ -268,7 +268,7 @@ def _validate_interface(interface: str, usage: str) -> str:
     return interface
 
 
-def _build_recent(now: Optional[datetime] = None) -> QueryRequest:
+def _build_recent(now: datetime | None = None) -> QueryRequest:
     """构造「近五分钟」请求：时间窗口在执行前按当前时刻计算。"""
     end = (now or datetime.now()).replace(microsecond=0)
     start = end - timedelta(minutes=RECENT_MINUTES)
@@ -286,7 +286,7 @@ def _build_recent(now: Optional[datetime] = None) -> QueryRequest:
 
 
 def _split_interface_and_range(
-    variant: Variant, tokens: Sequence[str], now: Optional[datetime]
+    variant: Variant, tokens: Sequence[str], now: datetime | None
 ) -> QueryRequest:
     """把「接口 + 两个时间」的 token 序列解析成请求。"""
     text = " ".join(tokens).strip()
@@ -327,7 +327,7 @@ def _split_interface_and_range(
     )
 
 
-def _parse_nycx(rest: Sequence[str], now: Optional[datetime]) -> QueryRequest:
+def _parse_nycx(rest: Sequence[str], now: datetime | None) -> QueryRequest:
     """解析 nycx 命令（两种形态：5min / 接口+时间范围）。"""
     if not rest:
         raise ValidationError(
@@ -338,7 +338,7 @@ def _parse_nycx(rest: Sequence[str], now: Optional[datetime]) -> QueryRequest:
     return _split_interface_and_range(VARIANTS_BY_ID["nycx_range"], rest, now)
 
 
-def _parse_nyshowerror(rest: Sequence[str], now: Optional[datetime]) -> QueryRequest:
+def _parse_nyshowerror(rest: Sequence[str], now: datetime | None) -> QueryRequest:
     """解析 nyshowerror 命令（接口 + 时间范围）。"""
     if not rest:
         raise ValidationError(
@@ -347,7 +347,7 @@ def _parse_nyshowerror(rest: Sequence[str], now: Optional[datetime]) -> QueryReq
     return _split_interface_and_range(VARIANTS_BY_ID["nyshowerror_range"], rest, now)
 
 
-def parse_command(argv: Sequence[str], now: Optional[datetime] = None) -> QueryRequest:
+def parse_command(argv: Sequence[str], now: datetime | None = None) -> QueryRequest:
     """把命令 token 序列解析为 QueryRequest。
 
     Args:
@@ -381,7 +381,7 @@ def parse_command(argv: Sequence[str], now: Optional[datetime] = None) -> QueryR
 CommandParser = Callable[[Sequence[str], Optional[datetime]], QueryRequest]
 
 #: 命令名（小写）→ 解析器
-_COMMAND_PARSERS: Dict[str, CommandParser] = {}
+_COMMAND_PARSERS: dict[str, CommandParser] = {}
 
 
 def register_command_parser(
@@ -409,12 +409,12 @@ def register_command_parser(
     return parser
 
 
-def get_command_parser(name: str) -> Optional[CommandParser]:
+def get_command_parser(name: str) -> CommandParser | None:
     """取命令名对应的解析器；未登记返回 None（由调用方决定报错文案）。"""
     return _COMMAND_PARSERS.get(str(name or "").strip().lower())
 
 
-def available_commands() -> List[str]:
+def available_commands() -> list[str]:
     """已登记的查询命令名（排好序，供帮助/补全使用）。"""
     return sorted(_COMMAND_PARSERS)
 

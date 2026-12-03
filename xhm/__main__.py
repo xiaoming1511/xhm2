@@ -20,7 +20,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Sequence
 
 from common.cli import get_command
 from common.command_catalog import (
@@ -35,15 +35,15 @@ from common.command_catalog import (
 # 唯一来源是 common.command_catalog：加命令只改那里 + 模块底部一行自注册，
 # 本文件不再维护第二份表（原先别名/说明在 __main__ 与各模块里各写一遍，
 # 两处不一致时 help 显示一个名字、路由认另一个名字）。
-_SPEC: Tuple[Tuple[str, Sequence[str], str, str, Optional[str]], ...] = tuple(
+_SPEC: tuple[tuple[str, Sequence[str], str, str, str | None], ...] = tuple(
     (item.name, item.aliases, item.group, item.help_text, item.module) for item in iter_commands()
 )
 
 # 命令名 -> 规格；别名 -> 正式命令名
-_BY_NAME: Dict[str, Tuple[str, Sequence[str], str, str, Optional[str]]] = {
+_BY_NAME: dict[str, tuple[str, Sequence[str], str, str, str | None]] = {
     item[0]: item for item in _SPEC
 }
-_ALIASES: Dict[str, str] = {alias: item[0] for item in _SPEC for alias in item[1]}
+_ALIASES: dict[str, str] = {alias: item[0] for item in _SPEC for alias in item[1]}
 
 _GROUP_ORDER = group_order()
 
@@ -135,7 +135,7 @@ def _check_catalog(argv: Sequence[str] = ()) -> int:
     """
     from common.cli import list_commands, resolve_command
 
-    problems: List[str] = []
+    problems: list[str] = []
     for spec in iter_commands():
         if not spec.module:
             continue
@@ -288,7 +288,7 @@ def _cmd_search(argv: Sequence[str]) -> int:
     """跨主机并行日志检索。"""
     from common.log_search import search_logs_parallel
 
-    hosts: List[str] = []
+    hosts: list[str] = []
     keyword = ""
     log_path = "/"
     pattern = "*.log"
@@ -381,7 +381,7 @@ def _cmd_remote(argv: Sequence[str]) -> int:
     return run(argv)
 
 
-_BUILTINS: Dict[str, Callable[[Sequence[str]], int]] = {
+_BUILTINS: dict[str, Callable[[Sequence[str]], int]] = {
     "help": _cmd_help,
     "version": _cmd_version,
     "services": _cmd_services,
@@ -416,7 +416,7 @@ def _run_module(command: str, module_path: str, argv: Sequence[str]) -> int:
     return result if isinstance(result, int) else 0
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """CLI 主入口。"""
     _align_stdio_encoding()
     args = list(sys.argv[1:] if argv is None else argv)

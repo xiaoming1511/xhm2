@@ -21,13 +21,15 @@
   重复发送）。
 """
 
+from __future__ import annotations
+
 import contextlib
 import json
 import os
 import tempfile
 import threading
 import time
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Iterable
 
 try:  # Windows 无 fcntl：退化为不加锁（生产为 Linux）
     import fcntl
@@ -45,7 +47,7 @@ _LOCK_TIMEOUT_SEC = 10.0
 _PROCESS_LOCK = threading.Lock()
 
 
-def load_state(path: str) -> Dict[str, Any]:
+def load_state(path: str) -> dict[str, Any]:
     """从磁盘加载状态文件，损坏/缺失返回空 dict。"""
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -55,7 +57,7 @@ def load_state(path: str) -> Dict[str, Any]:
         return {}
 
 
-def _load_state_strict(path: str) -> Optional[Dict[str, Any]]:
+def _load_state_strict(path: str) -> dict[str, Any] | None:
     """严格版加载：区分「可安全合并」与「读取失败」（OCR 批次八）。
 
     Returns:
@@ -84,7 +86,7 @@ class _StateLock:
     def __init__(self, path: str) -> None:
         """初始化锁对象（不立即获取锁）。"""
         self.path = path + ".lock"
-        self.fd: Optional[int] = None
+        self.fd: int | None = None
 
     def __enter__(self) -> "_StateLock":
         """获取排他锁；拿不到时在超时后降级继续（不阻塞告警）。"""
@@ -132,8 +134,8 @@ class _StateLock:
 
 
 def _merge_state(
-    disk: Dict[str, Any], mine: Dict[str, Any], touched: Iterable[str], dropped: Iterable[str]
-) -> Dict[str, Any]:
+    disk: dict[str, Any], mine: dict[str, Any], touched: Iterable[str], dropped: Iterable[str]
+) -> dict[str, Any]:
     """把本轮内存状态合并进磁盘状态（评审 P2-4 防丢更新）。
 
     规则：本进程判定过的键（``touched``）以内存为准；没碰过的键优先保留
@@ -165,9 +167,9 @@ def _merge_state(
 
 def save_state(
     path: str,
-    state: Dict[str, Any],
-    touched: Optional[Iterable[str]] = None,
-    dropped: Optional[Iterable[str]] = None,
+    state: dict[str, Any],
+    touched: Iterable[str] | None = None,
+    dropped: Iterable[str] | None = None,
 ) -> bool:
     """原子写状态文件（唯一临时名 + flock + os.replace），权限 0600。
 
@@ -223,7 +225,7 @@ def _replace_with_retry(src: str, dst: str, attempts: int = 5) -> None:
         dst: 目标文件
         attempts: 最多尝试次数
     """
-    last: Optional[OSError] = None
+    last: OSError | None = None
     for index in range(attempts):
         try:
             os.replace(src, dst)
@@ -237,8 +239,8 @@ def _replace_with_retry(src: str, dst: str, attempts: int = 5) -> None:
 
 
 def edge_decision(
-    state: Dict[str, Any], key: str, now_ts: float, cycle_token: float
-) -> Tuple[bool, str]:
+    state: dict[str, Any], key: str, now_ts: float, cycle_token: float
+) -> tuple[bool, str]:
     """判定某告警键本轮是否发送。
 
     同一键在同一监控周期（cycle_token 相同）内只发 1 条；
@@ -251,7 +253,7 @@ def edge_decision(
     return True, "new_cycle"
 
 
-def prune_state(state: Dict[str, Any], now_ts: float, max_age_sec: int = 86400) -> int:
+def prune_state(state: dict[str, Any], now_ts: float, max_age_sec: int = 86400) -> int:
     """清理长期未更新的键（默认 24h），防止状态文件无限增长。"""
     stale = []
     for k, v in state.items():

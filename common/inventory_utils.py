@@ -8,7 +8,7 @@ import os
 import re
 import sys
 import threading
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Sequence
 
 import common.inventory_helpers as inventory_helpers
 from common.inventory_parser import resolve_inventory_file
@@ -75,9 +75,9 @@ DEFAULT_SUBNET: str = os.getenv(
 )
 DEFAULT_TEXT_ENCODINGS: Sequence[str] = _fc_enc()
 
-_raw_inventory_cache: Optional[Dict[str, Any]] = None
-_config_cache: Optional[Dict[str, Any]] = None
-_aliases_cache: Optional[Dict[str, List[str]]] = None
+_raw_inventory_cache: dict[str, Any] | None = None
+_config_cache: dict[str, Any] | None = None
+_aliases_cache: dict[str, list[str]] | None = None
 # OCR 批次二十八：改用 RLock——refresh_runtime_config 需在持锁状态下
 # 原子更新路径全局量并清缓存（clear_config_cache 会再次拿同一把锁），
 # 不可重入的 Lock 会自死锁。
@@ -144,7 +144,7 @@ def set_inventory_base(base_path: str) -> None:
     refresh_runtime_config()
 
 
-def _resolve_user(user: Optional[str]) -> str:
+def _resolve_user(user: str | None) -> str:
     """Return the effective SSH user for inventory-driven checks."""
     return user or DEFAULT_USER
 
@@ -165,7 +165,7 @@ def _yaml_load(path: str) -> dict:
         return {}
 
 
-def load_ansible_aliases(file_path: Optional[str] = None) -> Dict[str, List[str]]:
+def load_ansible_aliases(file_path: str | None = None) -> dict[str, list[str]]:
     """Parse inventory groups into host alias lists."""
     from common.inventory_parser import load_inventory_file
 
@@ -190,14 +190,14 @@ def load_ansible_aliases(file_path: Optional[str] = None) -> Dict[str, List[str]
     return aliases
 
 
-def _parse_group_header(line: str) -> Optional[str]:
+def _parse_group_header(line: str) -> str | None:
     """Parse an inventory section header like ``[jar_a]``."""
     if line.startswith("[") and line.endswith("]"):
         return line[1:-1].strip()
     return None
 
 
-def _parse_host_entry(parts: List[str]) -> Tuple[str, str, bool]:
+def _parse_host_entry(parts: list[str]) -> tuple[str, str, bool]:
     """Parse one hosts.ini entry into name, IP and enabled flag."""
     name = parts[0]
     ip = name
@@ -210,8 +210,8 @@ def _parse_host_entry(parts: List[str]) -> Tuple[str, str, bool]:
     return name, ip, enabled
 
 
-def _load_inventory() -> Tuple[
-    Dict[str, List[Dict[str, str]]], List[str], Dict[str, str], Dict[str, bool]
+def _load_inventory() -> tuple[
+    dict[str, list[dict[str, str]]], list[str], dict[str, str], dict[str, bool]
 ]:
     """读取清单文件（hosts.yml），保留主机 enabled 标记。"""
     from common.inventory_parser import load_inventory_file, read_enabled_flags
@@ -243,7 +243,7 @@ def _load_inventory() -> Tuple[
     return hosts_by_group, all_hosts, hosts_addr_map, hosts_enabled
 
 
-def get_raw_inventory() -> Dict[str, Any]:
+def get_raw_inventory() -> dict[str, Any]:
     """Return cached raw inventory data in a thread-safe way."""
     global _raw_inventory_cache
     if _raw_inventory_cache is not None:
@@ -278,8 +278,8 @@ def get_raw_inventory() -> Dict[str, Any]:
 
 def expand_target_hosts(
     target: str,
-    raw_inventory: Optional[Dict[str, Any]] = None,
-) -> List[str]:
+    raw_inventory: dict[str, Any] | None = None,
+) -> list[str]:
     """Expand a target alias or group into concrete IPs."""
     raw = raw_inventory or get_raw_inventory()
     hosts_addr_map = raw.get("hosts_addr_map", {}) or {}
@@ -292,7 +292,7 @@ def expand_target_hosts(
     return [target]
 
 
-def discover_role_group_names() -> List[str]:
+def discover_role_group_names() -> list[str]:
     """Discover role group names from ``group_vars/role_*.yml``.
 
     Replaces the previously hard-coded whitelist. Adding a new role now means
@@ -309,7 +309,7 @@ def discover_role_group_names() -> List[str]:
     )
 
 
-def _load_role_apps(role_group_names: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+def _load_role_apps(role_group_names: Sequence[str]) -> dict[str, dict[str, Any]]:
     """Load app-port mappings from role group vars.
 
     ``service_port_map`` values are normally ``int``. When the same app name is
@@ -317,10 +317,10 @@ def _load_role_apps(role_group_names: Sequence[str]) -> Dict[str, Dict[str, Any]
     listening on 7010 and 7011), the ports are merged into a ``list`` so that
     every instance is monitored instead of only the last one declared.
     """
-    role_apps: Dict[str, Dict[str, Any]] = {}
+    role_apps: dict[str, dict[str, Any]] = {}
     for role_group in role_group_names:
         group_vars = _yaml_load(os.path.join(ANSIBLE_GROUP_VARS_DIR, "{}.yml".format(role_group)))
-        apps: Dict[str, Any] = {}
+        apps: dict[str, Any] = {}
         for app in group_vars.get("apps_base") or []:
             name = app.get("name")
             if not name:
@@ -345,10 +345,10 @@ def _load_role_apps(role_group_names: Sequence[str]) -> Dict[str, Dict[str, Any]
     return role_apps
 
 
-def _build_host_roles(role_group_names: Sequence[str]) -> Dict[str, List[str]]:
+def _build_host_roles(role_group_names: Sequence[str]) -> dict[str, list[str]]:
     """Build host-to-role mappings from inventory aliases."""
     aliases = load_ansible_aliases()
-    host_roles: Dict[str, List[str]] = {}
+    host_roles: dict[str, list[str]] = {}
 
     for role_group in role_group_names:
         for group_name, hosts in aliases.items():
@@ -360,12 +360,12 @@ def _build_host_roles(role_group_names: Sequence[str]) -> Dict[str, List[str]]:
 
 def _build_service_port_map(
     inventory_name: str,
-    host_roles: Dict[str, List[str]],
-    role_apps: Dict[str, Dict[str, Any]],
-    host_vars: Dict[str, Any],
-) -> Dict[str, Any]:
+    host_roles: dict[str, list[str]],
+    role_apps: dict[str, dict[str, Any]],
+    host_vars: dict[str, Any],
+) -> dict[str, Any]:
     """Merge role apps and host-specific extra apps for one host."""
-    service_port_map: Dict[str, Any] = {}
+    service_port_map: dict[str, Any] = {}
     for role_group in host_roles.get(inventory_name, []):
         service_port_map.update(role_apps.get(role_group, {}))
     for app in (host_vars.get(inventory_name) or {}).get("apps_extra") or []:
@@ -374,12 +374,12 @@ def _build_service_port_map(
     return service_port_map
 
 
-def _build_legacy_header(jar_group_vars: Dict[str, Any]) -> Dict[str, Any]:
+def _build_legacy_header(jar_group_vars: dict[str, Any]) -> dict[str, Any]:
     """构造 legacy 配置头部。"""
     return inventory_helpers.build_legacy_header(jar_group_vars, DEFAULT_USER)
 
 
-def _build_legacy_from_raw(raw: Dict[str, Any]) -> Dict[str, Any]:
+def _build_legacy_from_raw(raw: dict[str, Any]) -> dict[str, Any]:
     """Convert raw inventory into the legacy monitoring config shape."""
     jar_group_vars = raw.get("group_vars", {}).get("jar", {}) or {}
     host_vars = raw.get("host_vars", {}) or {}
@@ -411,7 +411,7 @@ def _build_legacy_from_raw(raw: Dict[str, Any]) -> Dict[str, Any]:
     return legacy
 
 
-def get_monitoring_config() -> Dict[str, Any]:
+def get_monitoring_config() -> dict[str, Any]:
     """Return cached legacy monitoring config derived from inventory.
 
     返回的是缓存的同一引用：调用方不得原地修改（OCR 批次二十八）。
@@ -465,19 +465,17 @@ def is_valid_ip(ip: str) -> bool:
         return False
 
 
-def _find_host_in_groups(
-    host: str, hosts_by_group: Dict[str, List[Dict[str, str]]]
-) -> Optional[str]:
+def _find_host_in_groups(host: str, hosts_by_group: dict[str, list[dict[str, str]]]) -> str | None:
     """在所有主机组中按名字查找并返回其 ansible_host。"""
     return inventory_helpers.find_host_in_groups(host, hosts_by_group)
 
 
 def _lookup_host_ip(
     host: str,
-    hosts_addr_map: Dict[str, str],
-    hosts_by_group: Dict[str, List[Dict[str, str]]],
-    host_vars: Dict[str, Any],
-) -> Optional[str]:
+    hosts_addr_map: dict[str, str],
+    hosts_by_group: dict[str, list[dict[str, str]]],
+    host_vars: dict[str, Any],
+) -> str | None:
     """Look up one inventory host and return its concrete IP when known."""
     direct_ip = hosts_addr_map.get(host)
     if direct_ip:
@@ -490,9 +488,9 @@ def _lookup_host_ip(
 
 def _resolve_host_ip(
     host: str,
-    hosts_addr_map: Dict[str, str],
-    hosts_by_group: Dict[str, List[Dict[str, str]]],
-    host_vars: Dict[str, Any],
+    hosts_addr_map: dict[str, str],
+    hosts_by_group: dict[str, list[dict[str, str]]],
+    host_vars: dict[str, Any],
 ) -> str:
     """Resolve a host alias to its IP, checking addr_map → hosts_by_group → host_vars.
 
@@ -513,11 +511,11 @@ def _resolve_host_ip(
 
 
 def _append_alias_hosts(
-    output: List[str],
-    hosts: List[str],
-    hosts_addr_map: Dict[str, str],
-    hosts_by_group: Dict[str, List[Dict[str, str]]],
-    host_vars: Dict[str, Any],
+    output: list[str],
+    hosts: list[str],
+    hosts_addr_map: dict[str, str],
+    hosts_by_group: dict[str, list[dict[str, str]]],
+    host_vars: dict[str, Any],
 ) -> None:
     """Append alias hosts resolved to IPs when possible."""
     for host in hosts:
@@ -526,17 +524,17 @@ def _append_alias_hosts(
 
 def _resolve_ip_part(
     part: str,
-    ansible_aliases: Dict[str, List[str]],
-    hosts_addr_map: Dict[str, str],
-    hosts_by_group: Dict[str, List[Dict[str, str]]],
-    host_vars: Dict[str, Any],
+    ansible_aliases: dict[str, list[str]],
+    hosts_addr_map: dict[str, str],
+    hosts_by_group: dict[str, list[dict[str, str]]],
+    host_vars: dict[str, Any],
     base: str,
-) -> List[str]:
+) -> list[str]:
     """Resolve one comma-delimited target token into IP values."""
     from common.inventory_parser import expand_host_pattern
 
     if part in ansible_aliases:
-        values: List[str] = []
+        values: list[str] = []
         _append_alias_hosts(
             values, ansible_aliases[part], hosts_addr_map, hosts_by_group, host_vars
         )
@@ -569,7 +567,7 @@ def _resolve_ip_part(
     return []
 
 
-def parse_ips(ip_input: str) -> List[str]:
+def parse_ips(ip_input: str) -> list[str]:
     """Parse host input supporting groups, ranges, aliases and short IPs."""
     if not ip_input or not ip_input.strip():
         raise ValueError("IP 输入不能为空")
@@ -579,13 +577,13 @@ def parse_ips(ip_input: str) -> List[str]:
     hosts_by_group = inventory.get("hosts_by_group", {})
     host_vars = inventory.get("host_vars", {})
     base = DEFAULT_SUBNET.rstrip(".") + "."
-    output: List[str] = []
+    output: list[str] = []
     for part in [item.strip() for item in ip_input.split(",") if item.strip()]:
         output.extend(
             _resolve_ip_part(part, ansible_aliases, hosts_addr_map, hosts_by_group, host_vars, base)
         )
     seen = set()
-    deduped: List[str] = []
+    deduped: list[str] = []
     for item in output:
         if item not in seen:
             seen.add(item)

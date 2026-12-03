@@ -6,10 +6,11 @@
 使用方式: 在 process_backup_and_md5_check 中新增判断分支
 """
 
+from __future__ import annotations
+
 import os
 import shlex
 import threading
-from typing import Dict, Optional, Tuple
 
 from common.checksum import (
     MD5_ERROR,
@@ -27,17 +28,17 @@ from common.utils import run_remote_command, run_scp_command, safe_print
 # OCR 批次二十六：本地 MD5 缓存。process_backup_and_md5_check 会对每个
 # (jar, host) 各调用一次，多主机分发时同一本地 JAR 被整文件反复重哈希，
 # 磁盘 I/O 随主机数翻倍，而结果只取决于 (路径, mtime, 大小)。
-_local_md5_cache: Dict[Tuple[str, int, int], Optional[str]] = {}
+_local_md5_cache: dict[tuple[str, int, int], str | None] = {}
 _local_md5_lock = threading.Lock()
 
 
-def get_local_md5(file_path: str) -> Optional[str]:
+def get_local_md5(file_path: str) -> str | None:
     """计算本地文件 MD5（评审 P2-8 委托 common.checksum 分块实现）。
 
     OCR 批次二十六：按 (绝对路径, mtime_ns, size) 缓存结果，同一 JAR
     分发到多主机时只哈希一次；文件被改写后 mtime/size 变化自动失效。
     """
-    cache_key: Optional[Tuple[str, int, int]] = None
+    cache_key: tuple[str, int, int] | None = None
     try:
         stat = os.stat(file_path)
         cache_key = (os.path.abspath(file_path), stat.st_mtime_ns, stat.st_size)
@@ -57,7 +58,7 @@ def get_local_md5(file_path: str) -> Optional[str]:
     return md5
 
 
-def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> Optional[str]:
+def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> str | None:
     """通过 SSH 计算远端文件 MD5（评审 P2-8 委托 common.checksum）。
 
     注意：返回 None 只代表「没拿到 MD5」，**不能**据此判断文件不存在——
@@ -68,7 +69,7 @@ def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> Optional
 
 def get_remote_md5_status(
     host_ip: str, remote_path: str, remote_user: str
-) -> Tuple[str, Optional[str]]:
+) -> tuple[str, str | None]:
     """探测远端文件状态（OK / MISSING / ERROR）并返回 MD5。"""
     return compute_remote_md5_status(host_ip, remote_path, remote_user)
 
@@ -128,7 +129,7 @@ def deploy_jar_to_remote(
     local_jar_path: str,
     jar_filename: str,
     remote_user: str,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """通过 SCP 上传 JAR 到远端。"""
     # OCR 批次二十六：原实现 SCP 目标只有目录，上传文件名隐式取自
     # local_jar_path 的 basename；一旦本地文件名与 jar_filename 不一致

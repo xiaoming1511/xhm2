@@ -20,10 +20,12 @@
 模块这里只写命令名，不再重复抄别名和说明。
 """
 
+from __future__ import annotations
+
 import importlib
 import os
 import sys
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable
 
 from common.cli import register_command as _register_command
 
@@ -47,10 +49,10 @@ def _load_module(module_import: str):
     return module
 
 
-def _make_entry(module_import: str) -> Callable[[List[str]], Any]:
+def _make_entry(module_import: str) -> Callable[[list[str]], Any]:
     """构造 CLI handler：加载模块并调用其 main()，透传剩余参数到 sys.argv。"""
 
-    def _handler(remaining_args: List[str]) -> Any:
+    def _handler(remaining_args: list[str]) -> Any:
         """加载业务模块并调用 main()（剩余参数经 sys.argv 透传）。
 
         OCR 批次二十五：main() 的返回值原样透传——分发器会按
@@ -75,9 +77,9 @@ def _make_entry(module_import: str) -> Callable[[List[str]], Any]:
 
 def register_module_entry(
     command: str,
-    module_import: Optional[str] = None,
-    aliases: Optional[List[str]] = None,
-    help_text: Optional[str] = None,
+    module_import: str | None = None,
+    aliases: list[str] | None = None,
+    help_text: str | None = None,
 ) -> Callable:
     """注册业务模块到 cli.py 路由（模块 import 时调用）。
 

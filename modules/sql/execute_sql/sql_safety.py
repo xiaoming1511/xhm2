@@ -139,6 +139,58 @@ def _skip_single_quoted(sql: str, start: int, backslash_escapes: bool) -> int:
     return length
 
 
+def _scan_quoted_ident(sql: str, start: int, quote: str) -> Tuple[str, int]:
+    """扫描 ``quote`` 包裹的标识符正文，返回 (内容, 结束下标)。
+
+    ``quote`` 连续出现两次表示一个字面量引号字符（ANSI_QUOTES 的 ``""`` /
+    反引号的 ``````）。未闭合时扫描到串尾。双引号固定按 ANSI_QUOTES 解析
+    （反斜杠不转义）；反引号在两种 sql_mode 下都是标识符。
+    """
+    index = start + 1
+    length = len(sql)
+    chars: List[str] = []
+    while index < length:
+        if sql[index] == quote:
+            if index + 1 < length and sql[index + 1] == quote:
+                chars.append(quote)
+                index += 2
+                continue
+            return "".join(chars), index + 1
+        chars.append(sql[index])
+        index += 1
+    return "".join(chars), index
+
+
+def _skip_block_comment(sql: str, start: int) -> int:
+    """跳过 ``/* ... */``，返回结束下标（未闭合则返回串尾）。"""
+    end = sql.find("*/", start + 2)
+    return len(sql) if end < 0 else end + 2
+
+
+def _skip_line_comment(sql: str, start: int) -> int:
+    """跳过 ``--`` / ``#`` 行注释，返回下一行起始下标（未换行则返回串尾）。"""
+    end = sql.find("\n", start)
+    return len(sql) if end < 0 else end + 1
+
+
+def _is_line_comment_start(sql: str, index: int) -> bool:
+    """是否为 MySQL ``--`` 行注释起点（要求后跟空白）。"""
+    # MySQL 的 -- 注释要求后跟空白；`1--1` 是减法，不能当注释吞掉
+    if not sql.startswith("--", index):
+        return False
+    return index + 2 >= len(sql) or sql[index + 2] in " \t\r\n"
+
+
+def _append_word_token(sql: str, index: int, tokens: List[Tuple[str, str, bool]]) -> int:
+    """追加一个普通标识符或单字符分隔 token，返回下一扫描下标。"""
+    match = _ANSI_IDENT_WORD.match(sql, index)
+    if match:
+        tokens.append(("ident", match.group(0), False))
+        return match.end()
+    tokens.append(("sep", sql[index], False))
+    return index + 1
+
+
 def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool]]:
     """按 ANSI_QUOTES 词法切出标识符/点号/左括号。
 
@@ -160,44 +212,15 @@ def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool
             index = _skip_single_quoted(sql, index, backslash_escapes)
             tokens.append(("sep", "?", False))
         elif char == '"':
-            index += 1
-            chars: List[str] = []
-            while index < length:
-                if sql[index] == '"':
-                    if index + 1 < length and sql[index + 1] == '"':
-                        chars.append('"')
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                chars.append(sql[index])
-                index += 1
-            tokens.append(("ident", "".join(chars), True))
+            value, index = _scan_quoted_ident(sql, index, '"')
+            tokens.append(("ident", value, True))
         elif char == "`":
-            # 反引号在两种 sql_mode 下都是标识符，内容同样参与限定名
-            index += 1
-            chars = []
-            while index < length:
-                if sql[index] == "`":
-                    if index + 1 < length and sql[index + 1] == "`":
-                        chars.append("`")
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                chars.append(sql[index])
-                index += 1
-            tokens.append(("ident", "".join(chars), False))
+            value, index = _scan_quoted_ident(sql, index, "`")
+            tokens.append(("ident", value, False))
         elif sql.startswith("/*", index):
-            end = sql.find("*/", index + 2)
-            index = length if end < 0 else end + 2
-        elif sql.startswith("--", index) and (index + 2 >= length or sql[index + 2] in " \t\r\n"):
-            # MySQL 的 -- 注释要求后跟空白；`1--1` 是减法，不能当注释吞掉
-            end = sql.find("\n", index)
-            index = length if end < 0 else end + 1
-        elif char == "#":
-            end = sql.find("\n", index)
-            index = length if end < 0 else end + 1
+            index = _skip_block_comment(sql, index)
+        elif _is_line_comment_start(sql, index) or char == "#":
+            index = _skip_line_comment(sql, index)
         elif char == ".":
             tokens.append(("dot", "", False))
             index += 1
@@ -207,13 +230,7 @@ def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool
         elif char in " \t\r\n":
             index += 1
         else:
-            match = _ANSI_IDENT_WORD.match(sql, index)
-            if match:
-                tokens.append(("ident", match.group(0), False))
-                index = match.end()
-            else:
-                tokens.append(("sep", char, False))
-                index += 1
+            index = _append_word_token(sql, index, tokens)
     return tokens
 
 

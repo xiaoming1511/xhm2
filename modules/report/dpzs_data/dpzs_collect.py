@@ -512,6 +512,165 @@ def _write_format_collect(rows: List[str], file_name: str, output_dir: str = "")
     return file_path
 
 
+def _load_collect_jobs(
+    overrides: Dict[str, Any], prof_path: str, located: Optional[str]
+) -> Tuple[Dict[str, str], Dict[str, Dict[str, str]], Dict[str, Dict[str, str]]]:
+    """读取任务配置；配置文件缺失时按命令行覆盖项降级或抛业务异常。"""
+    if located:
+        collect_cfg, jobs, renames_map = _load_collect_profiles(located)
+        safe_print("[*] 采集配置: {}（共 {} 个任务）".format(located, len(jobs)))
+        return collect_cfg, jobs, renames_map
+    if overrides.get("file") and overrides.get("fields"):
+        # 无配置文件时允许纯命令行临时采集（兼容旧用法）
+        safe_print("[!] 警告: 未找到采集配置文件 {}，按命令行参数执行单次采集".format(prof_path))
+        return {}, {"cli": {}}, {}
+    # OCR 批次二十七：配置/选择类失败原先只打一行就 return，脚本 exit 0、
+    # 无文件无推送——cron 无法与成功采集区分，且与同流程其他失败路径
+    # （源文件缺失、行数据异常抛 ValidationError）的报错契约不一致。
+    # 统一改为抛 ValidationError，让调度器立刻感知失败。
+    raise ValidationError(
+        "未找到采集配置文件 {}，且未通过命令行指定 --src-file/--fields".format(prof_path)
+    )
+
+
+def _print_collect_profiles(jobs: Dict[str, Dict[str, str]]) -> None:
+    """``--list-profiles``：打印任务清单。"""
+    for name, job in jobs.items():
+        safe_print(
+            "  - {:<16} file={} fields={}".format(name, job.get("file", ""), job.get("fields", ""))
+        )
+
+
+def _select_collect_jobs(
+    jobs: Dict[str, Dict[str, str]], enabled: List[str], profile: Optional[str]
+) -> List[str]:
+    """按 --profile / [COLLECT] enabled / 全量 的优先级选出要执行的任务。"""
+    if profile:
+        if profile not in jobs:
+            # OCR 批次二十七：选择失败不再静默 return（exit 0），见 _load_collect_jobs 说明
+            raise ValidationError(
+                "任务不存在: {}（可选: {}）".format(profile, ", ".join(jobs.keys()))
+            )
+        return [profile]
+    if enabled:
+        selected = [n for n in enabled if n in jobs]
+        missing = [n for n in enabled if n not in jobs]
+        if missing:
+            safe_print("[!] 警告: 配置中启用的任务不存在，已忽略: " + ", ".join(missing))
+    else:
+        selected = list(jobs.keys())
+    if not selected:
+        # OCR 批次二十七：无可执行任务同样明确失败（exit 0 会让 cron 误判成功）
+        raise ValidationError("没有可执行的任务（enabled 配置与任务段不匹配或全部为空）")
+    return selected
+
+
+def _load_collect_config(config_path: str) -> configparser.ConfigParser:
+    """加载 config.ini（[OUTPUT]/[PUSH]）；缺失时返回空配置并告警。"""
+    config = configparser.ConfigParser()
+    if os.path.isfile(config_path):
+        config = load_config(config_path)
+    else:
+        safe_print("[!] 警告: 未找到 config.ini（{}），跳过 OUTPUT/PUSH 配置".format(config_path))
+    return config
+
+
+def _collect_output_dir(config: configparser.ConfigParser) -> str:
+    """读取 config.ini 的 [OUTPUT] output_dir；缺节时为空（写当前目录）。"""
+    if config.has_section("OUTPUT"):
+        return dict(config.items("OUTPUT")).get("output_dir", "").strip()
+    return ""
+
+
+def _collect_one_job(
+    name: str,
+    job: Dict[str, Any],
+    overrides: Dict[str, Any],
+    renames: Dict[str, str],
+    h_name: str,
+    h_ip: str,
+    ts_min: str,
+    config_out_dir: str,
+    seen_file_names: Dict[str, str],
+) -> Tuple[int, Optional[str]]:
+    """执行单个采集任务，返回 (行数, 生成的文件路径)；跳过时路径为 None。"""
+    opts = _merged_job_settings(job, overrides)
+    specs = _parse_specs(opts["specs_raw"])
+    if not specs:
+        safe_print("[!] 警告: 任务 {} 未配置有效采集字段，跳过".format(name))
+        return 0, None
+    # 相对路径按仓库根展开，让 collect.ini 与部署目录解耦
+    data_file = resolve_path(opts["file"])
+    if not os.path.isfile(data_file):
+        raise ValidationError("任务 {} 源文件不存在: {}".format(name, data_file))
+    rows, ts_list = _build_collect_rows(
+        read_text_auto(data_file, encodings=_COLLECT_SOURCE_ENCODINGS),
+        opts,
+        specs,
+        renames,
+        source=data_file,
+    )
+    safe_print(
+        "[*] 任务 {}: {} 条记录 × {} 个字段 = {} 行".format(
+            name, len(ts_list), len(specs), len(rows)
+        )
+    )
+    if not rows:
+        safe_print("[!] 警告: 任务 {} 无数据行，未生成文件".format(name))
+        return 0, None
+    # 每个任务各自写一个文件，靠模板里的 {task}（或任务段独立 filename）区分。
+    # 评审：默认模板不含 {task} 时，多任务在同一 run（同 ts_min）会解析出
+    # 同一文件名，_write_format_collect 是 mode="w"——后写覆盖先写，前面
+    # 任务的数据静默丢失，只有最后一个任务的文件被推送。这里检测重名并
+    # 报错终止（不悄悄改默认文件名，避免破坏下游对固定文件名的依赖）。
+    file_name = _build_collect_filename(opts["filename"], h_name, h_ip, ts_min, name)
+    if file_name in seen_file_names:
+        raise ValidationError(
+            "任务 {} 与任务 {} 的输出文件名重复（{}）：filename 模板缺少 "
+            "{{task}} 占位符或两任务配了相同 filename，继续会互相覆盖".format(
+                name, seen_file_names[file_name], file_name
+            )
+        )
+    seen_file_names[file_name] = name
+    # 输出目录：collect.ini 的 output_dir（任务段 > [DEFAULT]）优先，其次 config.ini [OUTPUT]；
+    # 相对路径按仓库根展开，避免配置绑定项目名
+    out_dir = resolve_path(str(opts.get("output_dir", "") or "").strip() or config_out_dir)
+    return len(rows), _write_format_collect(rows, file_name, output_dir=out_dir)
+
+
+def _run_collect_jobs(
+    selected: List[str],
+    jobs: Dict[str, Dict[str, Any]],
+    overrides: Dict[str, Any],
+    renames_map: Dict[str, Dict[str, str]],
+    h_name: str,
+    h_ip: str,
+    ts_min: str,
+    config_out_dir: str,
+) -> Tuple[List[str], int]:
+    """逐个执行任务，返回 (生成文件列表, 总行数)。"""
+    generated: List[str] = []
+    seen_file_names: Dict[str, str] = {}
+    total_rows = 0
+    for name in selected:
+        row_count, file_path = _collect_one_job(
+            name,
+            jobs[name],
+            overrides,
+            renames_map.get(name, {}),
+            h_name,
+            h_ip,
+            ts_min,
+            config_out_dir,
+            seen_file_names,
+        )
+        if file_path is None:
+            continue
+        total_rows += row_count
+        generated.append(file_path)
+    return generated, total_rows
+
+
 def process_data_by_collect(args: Any, config_path: str) -> None:
     """通用字段采集主流程：读任务配置 → 逐任务展开行 → 合并写单个 tok → 推送。
 
@@ -528,138 +687,32 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
 
     prof_path = _collect_config_path(args)
     located = _collect_locate_file(prof_path)
-
-    collect_cfg: Dict[str, str] = {}
-    jobs: Dict[str, Dict[str, str]] = {}
-    renames_map: Dict[str, Dict[str, str]] = {}
-    if located:
-        collect_cfg, jobs, renames_map = _load_collect_profiles(located)
-        safe_print("[*] 采集配置: {}（共 {} 个任务）".format(located, len(jobs)))
-    elif overrides.get("file") and overrides.get("fields"):
-        # 无配置文件时允许纯命令行临时采集（兼容旧用法）
-        safe_print("[!] 警告: 未找到采集配置文件 {}，按命令行参数执行单次采集".format(prof_path))
-        jobs = {"cli": {}}
-    else:
-        # OCR 批次二十七：配置/选择类失败原先只打一行就 return，脚本 exit 0、
-        # 无文件无推送——cron 无法与成功采集区分，且与同流程其他失败路径
-        # （源文件缺失、行数据异常抛 ValidationError）的报错契约不一致。
-        # 统一改为抛 ValidationError，让调度器立刻感知失败。
-        from common.exceptions import ValidationError
-
-        raise ValidationError(
-            "未找到采集配置文件 {}，且未通过命令行指定 --src-file/--fields".format(prof_path)
-        )
+    collect_cfg, jobs, renames_map = _load_collect_jobs(overrides, prof_path, located)
 
     if not jobs:
-        from common.exceptions import ValidationError
-
         raise ValidationError("采集配置文件中没有任何任务段（[任务名]）: {}".format(located))
 
     enabled = [s.strip() for s in (collect_cfg.get("enabled") or "").split(",") if s.strip()]
 
     if getattr(args, "list_profiles", False):
-        for name, job in jobs.items():
-            safe_print(
-                "  - {:<16} file={} fields={}".format(
-                    name, job.get("file", ""), job.get("fields", "")
-                )
-            )
+        _print_collect_profiles(jobs)
         return
 
-    # 选择要执行的任务
-    if profile:
-        if profile not in jobs:
-            # OCR 批次二十七：选择失败不再静默 return（exit 0），见上方说明
-            from common.exceptions import ValidationError
-
-            raise ValidationError(
-                "任务不存在: {}（可选: {}）".format(profile, ", ".join(jobs.keys()))
-            )
-        selected = [profile]
-    elif enabled:
-        selected = [n for n in enabled if n in jobs]
-        missing = [n for n in enabled if n not in jobs]
-        if missing:
-            safe_print("[!] 警告: 配置中启用的任务不存在，已忽略: " + ", ".join(missing))
-    else:
-        selected = list(jobs.keys())
-    if not selected:
-        # OCR 批次二十七：无可执行任务同样明确失败（exit 0 会让 cron 误判成功）
-        from common.exceptions import ValidationError
-
-        raise ValidationError("没有可执行的任务（enabled 配置与任务段不匹配或全部为空）")
+    selected = _select_collect_jobs(jobs, enabled, profile)
 
     # 文件名时间戳取「脚本实际执行时间」（与旧 --csv 行为一致）；
     # 行内末段的时间戳仍取自源数据的时间列，两者用途不同。
     ts_min = datetime.datetime.now().strftime("%Y%m%d%H%M")
     h_name, h_ip = get_host_info()
-
     # config.ini 用于 [OUTPUT]（默认输出目录兜底）与 [PUSH]；缺失时降级（写当前目录、不推送）
-    config = configparser.ConfigParser()
-    if os.path.isfile(config_path):
-        config = load_config(config_path)
-    else:
-        safe_print("[!] 警告: 未找到 config.ini（{}），跳过 OUTPUT/PUSH 配置".format(config_path))
-    config_out_dir = ""
-    if config.has_section("OUTPUT"):
-        config_out_dir = dict(config.items("OUTPUT")).get("output_dir", "").strip()
+    config = _load_collect_config(config_path)
+    config_out_dir = _collect_output_dir(config)
 
-    # 每个任务各自写一个文件，靠模板里的 {task}（或任务段独立 filename）区分。
-    # 评审：默认模板不含 {task} 时，多任务在同一 run（同 ts_min）会解析出
-    # 同一文件名，_write_format_collect 是 mode="w"——后写覆盖先写，前面
-    # 任务的数据静默丢失，只有最后一个任务的文件被推送。这里检测重名并
-    # 报错终止（不悄悄改默认文件名，避免破坏下游对固定文件名的依赖）。
-    generated: List[str] = []
-    seen_file_names: Dict[str, str] = {}
-    total_rows = 0
-    for name in selected:
-        opts = _merged_job_settings(jobs[name], overrides)
-        specs = _parse_specs(opts["specs_raw"])
-        if not specs:
-            safe_print("[!] 警告: 任务 {} 未配置有效采集字段，跳过".format(name))
-            continue
-        # 相对路径按仓库根展开，让 collect.ini 与部署目录解耦
-        data_file = resolve_path(opts["file"])
-        if not os.path.isfile(data_file):
-            from common.exceptions import ValidationError
-
-            raise ValidationError("任务 {} 源文件不存在: {}".format(name, data_file))
-        rows, ts_list = _build_collect_rows(
-            read_text_auto(data_file, encodings=_COLLECT_SOURCE_ENCODINGS),
-            opts,
-            specs,
-            renames_map.get(name, {}),
-            source=data_file,
-        )
-        safe_print(
-            "[*] 任务 {}: {} 条记录 × {} 个字段 = {} 行".format(
-                name, len(ts_list), len(specs), len(rows)
-            )
-        )
-        if not rows:
-            safe_print("[!] 警告: 任务 {} 无数据行，未生成文件".format(name))
-            continue
-        total_rows += len(rows)
-        file_name = _build_collect_filename(opts["filename"], h_name, h_ip, ts_min, name)
-        if file_name in seen_file_names:
-            from common.exceptions import ValidationError
-
-            raise ValidationError(
-                "任务 {} 与任务 {} 的输出文件名重复（{}）：filename 模板缺少 "
-                "{{task}} 占位符或两任务配了相同 filename，继续会互相覆盖".format(
-                    name, seen_file_names[file_name], file_name
-                )
-            )
-        seen_file_names[file_name] = name
-        # 输出目录：collect.ini 的 output_dir（任务段 > [DEFAULT]）优先，其次 config.ini [OUTPUT]；
-        # 相对路径按仓库根展开，避免配置绑定项目名
-        out_dir = resolve_path(str(opts.get("output_dir", "") or "").strip() or config_out_dir)
-        generated.append(_write_format_collect(rows, file_name, output_dir=out_dir))
-
+    generated, total_rows = _run_collect_jobs(
+        selected, jobs, overrides, renames_map, h_name, h_ip, ts_min, config_out_dir
+    )
     if not generated:
         # OCR 批次二十七：零产出原先静默返回 exit 0，cron 无法区分失败
-        from common.exceptions import ValidationError
-
         raise ValidationError("所选任务均未产出数据，未生成任何采集文件")
 
     safe_print(

@@ -206,5 +206,72 @@ class MaskSqlTest(unittest.TestCase):
         self.assertIn("?", masked)
 
 
+class AnsiTokenizationTest(unittest.TestCase):
+    """ANSI_QUOTES 词法辅助函数（_ansi_tokens 拆分后的针对性回归）。"""
+
+    def test_tokens_cover_identifiers_comments_and_separators(self):
+        tokens = sql_safety._ansi_tokens('a."b".c(1) /*x*/ "d"', True)
+        self.assertEqual(
+            tokens,
+            [
+                ("ident", "a", False),
+                ("dot", "", False),
+                ("ident", "b", True),
+                ("dot", "", False),
+                ("ident", "c", False),
+                ("lparen", "", False),
+                ("ident", "1", False),
+                ("sep", ")", False),
+                ("ident", "d", True),
+            ],
+        )
+
+    def test_doubled_quotes_in_identifiers(self):
+        # ANSI_QUOTES："" 表示字面双引号；反引号同理用 `` 转义
+        self.assertEqual(sql_safety._scan_quoted_ident('"a""b"', 0, '"'), ('a"b', 6))
+        self.assertEqual(sql_safety._scan_quoted_ident("`a``b`", 0, "`"), ("a`b", 6))
+        self.assertEqual(
+            sql_safety._scan_quoted_ident('"unterminated', 0, '"'), ("unterminated", 13)
+        )
+
+    def test_single_quoted_literal_is_separator_for_both_modes(self):
+        for backslash_escapes in (True, False):
+            tokens = sql_safety._ansi_tokens('\'x"y\' "z"', backslash_escapes)
+            self.assertEqual(tokens, [("sep", "?", False), ("ident", "z", True)])
+
+    def test_line_comment_requires_whitespace(self):
+        # `--` 后无空白是减法；`#` 任意位置开始注释
+        self.assertEqual(
+            sql_safety._ansi_tokens("a--1", True)[1:],
+            [("sep", "-", False), ("sep", "-", False), ("ident", "1", False)],
+        )
+        self.assertEqual(
+            sql_safety._ansi_tokens("a -- c\nb", True),
+            [("ident", "a", False), ("ident", "b", False)],
+        )
+        self.assertEqual(
+            sql_safety._ansi_tokens("a # c\nb", True),
+            [("ident", "a", False), ("ident", "b", False)],
+        )
+
+    def test_block_comment_and_unterminated_comment(self):
+        self.assertEqual(
+            sql_safety._ansi_tokens("a/*x*/b", True), [("ident", "a", False), ("ident", "b", False)]
+        )
+        self.assertEqual(sql_safety._ansi_tokens("a/*x", True), [("ident", "a", False)])
+
+    def test_helper_reference_collection_still_matches_blacklist(self):
+        refs = sql_safety._ansi_quoted_references("SELECT \"load_file\"('/etc/passwd')")
+        self.assertIn("load_file(", refs)
+        refs = sql_safety._ansi_quoted_references('SELECT * FROM "information_schema".tables')
+        self.assertIn("information_schema.tables", refs)
+
+    def test_skip_single_quoted_boundaries(self):
+        # 默认模式：反斜杠转义引号；NO_BACKSLASH_ESCAPES：引号在此闭合
+        self.assertEqual(sql_safety._skip_single_quoted("'x\\'y'", 0, True), 6)
+        self.assertEqual(sql_safety._skip_single_quoted("'x\\'y'", 0, False), 4)
+        self.assertEqual(sql_safety._skip_single_quoted("'unterminated", 0, True), 13)
+
+
 if __name__ == "__main__":
     unittest.main()

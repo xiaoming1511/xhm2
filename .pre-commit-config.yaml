@@ -8,9 +8,8 @@
 #   pre-commit run --all-files
 #
 # 只做「检查」与「安全的自动修复」。注意：ruff-format hook 会对本次改动的
-# 整个文件执行格式化 —— 存量代码尚未全量 format（83 行超 100 字符），首个
-# 触碰 Python 文件的提交会连带产生该文件的无关格式化 diff；不想引入时可
-# 暂时注释掉该 hook，待独立的 `ruff format` 全量格式化提交完成后再启用。
+# 整个文件执行格式化 —— 存量代码已于纯格式化提交（7908d80）全量 format，
+# 之后改动的文件不会再附带存量格式化 diff，保持本 hook 启用即可。
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # OCR 批次二十九：pyproject.toml 未声明 ruff 版本，rev 需手动与本地/CI
@@ -22,9 +21,8 @@ repos:
         args: [--fix]
         types_or: [python, pyi]
       - id: ruff-format
-        # OCR 批次二十八：本 hook 会格式化被改动的**整个文件**（存量代码尚未
-        # 全量 format，见文件头说明）；若不想引入无关 diff 可暂时注释掉本
-        # hook，待独立 format 提交后再启用。
+        # 本 hook 会格式化被改动的**整个文件**；存量代码已全量 format
+        # （见文件头说明与 docs/CODE_STYLE.md 第 5 节），不再产生无关 diff。
         types_or: [python, pyi]
 
   - repo: https://github.com/pre-commit/pre-commit-hooks

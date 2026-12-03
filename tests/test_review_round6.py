@@ -246,11 +246,15 @@ class InventoryCacheTest(unittest.TestCase):
                 )
 
         write("g1")
+        cached_stat = os.stat(path)
         self.assertEqual(list(parser._yaml_group_nodes(path)), ["g1"])
         self.assertEqual(list(parser._yaml_group_nodes(path)), ["g1"])  # 命中缓存
 
         write("g2")
-        os.utime(path, None)  # 保证 mtime 前进（部分文件系统精度较粗）
+        # 显式把 mtime 设到首次解析之后 2 秒：CI 文件系统时钟粒度较粗时，
+        # write 后紧跟 os.utime(path, None) 可能落在同一刻度，缓存键
+        # (st_mtime_ns, st_size) 不变，会误命中旧缓存（PR #6 偶发失败）。
+        os.utime(path, ns=(cached_stat.st_atime_ns, cached_stat.st_mtime_ns + 2_000_000_000))
         self.assertEqual(list(parser._yaml_group_nodes(path)), ["g2"])
 
     def test_missing_file_returns_empty(self):

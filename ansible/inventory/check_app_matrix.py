@@ -51,6 +51,7 @@ APP_PREFIXES = ("jar", "public")
 
 # ---------------------------------------------------------------- 清单读取
 
+
 def load_hosts():
     """返回 (组名 -> [主机名], 主机名 -> IP, 显式登记的主机名集合)。
 
@@ -267,6 +268,7 @@ def load_host_extras():
 
 # ---------------------------------------------------------------- 解析归属
 
+
 def host_roles(host, groups, role_names):
     """主机归属的角色组（同时匹配 role_x 与 role_x_a/role_x_b）。"""
     out = []
@@ -290,6 +292,7 @@ def _fmt_port(port):
 
 
 # ---------------------------------------------------------------- 主流程
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="应用矩阵自检")
@@ -335,15 +338,29 @@ def main(argv=None):
                 # setdefault 静默丢弃后到角色的端口，输出矩阵可能显示
                 # 对部分主机错误的端口。冲突必须上报（E6）。
                 if name in resolved and resolved[name] != port:
-                    issues.append(("E6", host, name,
-                                   "角色 {} 声明端口 {}，与已解析的 {} 冲突".format(
-                                       role, _fmt_port(port), _fmt_port(resolved[name]))))
+                    issues.append(
+                        (
+                            "E6",
+                            host,
+                            name,
+                            "角色 {} 声明端口 {}，与已解析的 {} 冲突".format(
+                                role, _fmt_port(port), _fmt_port(resolved[name])
+                            ),
+                        )
+                    )
                 resolved.setdefault(name, port)
         for name, port in extras.get(host, {}).items():
             if name in resolved:
-                issues.append(("E5", host, name,
-                               "apps_extra 端口 {} 覆盖角色端口 {}".format(
-                                   port, _fmt_port(resolved[name]))))
+                issues.append(
+                    (
+                        "E5",
+                        host,
+                        name,
+                        "apps_extra 端口 {} 覆盖角色端口 {}".format(
+                            port, _fmt_port(resolved[name])
+                        ),
+                    )
+                )
             resolved[name] = port
         matrix[host] = (app_roles, resolved)
         if is_app_host(host, groups) and not resolved:
@@ -351,7 +368,7 @@ def main(argv=None):
 
     # E4 角色白名单外的组
     for gname in groups:
-        if gname.startswith("role_") and gname not in roles and "_" not in gname[len("role_"):]:
+        if gname.startswith("role_") and gname not in roles and "_" not in gname[len("role_") :]:
             issues.append(("E4", gname, "", "role_ 组没有对应的 group_vars 文件"))
 
     # E7 host_subset_of 不变式
@@ -361,13 +378,18 @@ def main(argv=None):
             continue
         extra_hosts = sorted(set(groups.get(role, [])) - set(groups.get(target, [])))
         for h in extra_hosts:
-            issues.append(("E7", role, h,
-                           "主机不在 {} 里，{} 的机器集合必须 ⊆ {}".format(target, role, target)))
+            issues.append(
+                (
+                    "E7",
+                    role,
+                    h,
+                    "主机不在 {} 里，{} 的机器集合必须 ⊆ {}".format(target, role, target),
+                )
+            )
 
     # ---- 输出
     if args.app:
-        hits = [(h, p) for h, (_, apps) in matrix.items()
-                for n, p in apps.items() if n == args.app]
+        hits = [(h, p) for h, (_, apps) in matrix.items() for n, p in apps.items() if n == args.app]
         print("应用 {} 分布在 {} 台主机：".format(args.app, len(hits)))
         for h, p in sorted(hits, key=lambda x: addr.get(x[0], x[0])):
             print("  {:<10} {:<16} port={}".format(h, addr.get(h, h), _fmt_port(p)))
@@ -385,16 +407,17 @@ def main(argv=None):
             app_owner[name]["roles"].update(app_roles)
     for name in sorted(app_owner):
         info = app_owner[name]
-        print("{:<28} {:<12} {:<10} {}".format(
-            name, _fmt_port(info["port"]), len(info["hosts"]),
-            ",".join(sorted(info["roles"]))))
+        print(
+            "{:<28} {:<12} {:<10} {}".format(
+                name, _fmt_port(info["port"]), len(info["hosts"]), ",".join(sorted(info["roles"]))
+            )
+        )
 
     if multi:
         print()
         print("提示 {} 项（不算缺陷）：".format(len(multi)))
         for role, name, ports in multi:
-            print("  [N1] {:<14} {:<28} 多端口 {} 会逐个检查".format(
-                role, name, _fmt_port(ports)))
+            print("  [N1] {:<14} {:<28} 多端口 {} 会逐个检查".format(role, name, _fmt_port(ports)))
 
     print()
     if issues:

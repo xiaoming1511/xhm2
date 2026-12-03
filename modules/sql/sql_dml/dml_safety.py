@@ -31,34 +31,34 @@ RISK_HIGH = "HIGH"
 # `CREATE UNIQUE INDEX`、`CREATE OR REPLACE VIEW`、`DROP TEMPORARY TABLE`
 # 识别不到，会绕过 --allow-ddl 闸门，也逃过隐式提交检测。
 _DDL_PATTERN = re.compile(
-    r'\b(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMPORARY\s+)?(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?'
-    r'(?:TABLE|DATABASE|INDEX|VIEW|USER|ROLE)|'
-    r'ALTER\s+(?:TABLE|DATABASE|USER)|'
-    r'DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
-    r'TRUNCATE(?:\s+TABLE)?|'
-    r'RENAME\s+(?:TABLE|USER)|'
-    r'GRANT\b|REVOKE\b|SET\s+PASSWORD)\b',
-    re.IGNORECASE
+    r"\b(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMPORARY\s+)?(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?"
+    r"(?:TABLE|DATABASE|INDEX|VIEW|USER|ROLE)|"
+    r"ALTER\s+(?:TABLE|DATABASE|USER)|"
+    r"DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|"
+    r"TRUNCATE(?:\s+TABLE)?|"
+    r"RENAME\s+(?:TABLE|USER)|"
+    r"GRANT\b|REVOKE\b|SET\s+PASSWORD)\b",
+    re.IGNORECASE,
 )
 
 # 高风险操作正则
 _HIGH_RISK_DDL_PATTERN = re.compile(
-    r'\b(?:DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|'
-    r'TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)\b',
-    re.IGNORECASE
+    r"\b(?:DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|"
+    r"TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)\b",
+    re.IGNORECASE,
 )
 
 # 评审 M6：权限/账号类语句单独识别为高风险。
 # 原实现只覆盖 DROP/TRUNCATE/ALTER TABLE，`GRANT ALL ON *.* TO ...`、
 # `CREATE USER`、`SET PASSWORD` 会被判成 LOW，绕过 --allow-ddl 与人工确认。
 _PRIVILEGE_PATTERN = re.compile(
-    r'\b(?:GRANT\b|REVOKE\b|SET\s+PASSWORD|CREATE\s+USER|ALTER\s+USER|'
-    r'DROP\s+USER|RENAME\s+USER|CREATE\s+ROLE|DROP\s+ROLE)\b',
-    re.IGNORECASE
+    r"\b(?:GRANT\b|REVOKE\b|SET\s+PASSWORD|CREATE\s+USER|ALTER\s+USER|"
+    r"DROP\s+USER|RENAME\s+USER|CREATE\s+ROLE|DROP\s+ROLE)\b",
+    re.IGNORECASE,
 )
 
 # 评审 M6：CALL 可能执行存储过程里的任意 DDL/DML，文本级检查看不到内部逻辑
-_CALL_STMT_PATTERN = re.compile(r'^\s*CALL\b', re.IGNORECASE)
+_CALL_STMT_PATTERN = re.compile(r"^\s*CALL\b", re.IGNORECASE)
 
 # MySQL「隐式提交」语句（手册 Statements That Cause an Implicit Commit）。
 # 它们执行时会把**当前事务先提交掉**，之后的语句再失败也无法整体回滚。
@@ -66,19 +66,19 @@ _CALL_STMT_PATTERN = re.compile(r'^\s*CALL\b', re.IGNORECASE)
 # 事务包裹，失败后报告「事务已回滚，数据库状态 = 执行前」—— 而 LOCK 那一步
 # 之后的删除可能已经落库。删数据的工具给出错误的安全承诺，比不承诺更危险。
 _IMPLICIT_COMMIT_PATTERN = re.compile(
-    r'\b(?:LOCK\s+TABLES|UNLOCK\s+TABLES|'
-    r'SET\s+AUTOCOMMIT\s*=\s*(?:1|ON|TRUE)|'
-    r'ANALYZE\s+TABLE|OPTIMIZE\s+TABLE|REPAIR\s+TABLE|'
-    r'FLUSH\b|RESET\b|'
-    r'START\s+TRANSACTION|BEGIN)\b',
-    re.IGNORECASE
+    r"\b(?:LOCK\s+TABLES|UNLOCK\s+TABLES|"
+    r"SET\s+AUTOCOMMIT\s*=\s*(?:1|ON|TRUE)|"
+    r"ANALYZE\s+TABLE|OPTIMIZE\s+TABLE|REPAIR\s+TABLE|"
+    r"FLUSH\b|RESET\b|"
+    r"START\s+TRANSACTION|BEGIN)\b",
+    re.IGNORECASE,
 )
 
 # DELETE / UPDATE 语句识别（按语句切分后逐条判断 WHERE，不再依赖结尾分号）
 # OCR 批次四：只认 `DELETE FROM` 会漏掉多表删除 `DELETE t1 FROM t1 JOIN t2`，
 # 这类语句会抹掉 t1 全部行却被判成 LOW（连 WHERE 检查都进不去）。改为匹配动词本身。
-_DELETE_STMT_PATTERN = re.compile(r'^\s*DELETE\b', re.IGNORECASE)
-_UPDATE_STMT_PATTERN = re.compile(r'^\s*UPDATE\b', re.IGNORECASE)
+_DELETE_STMT_PATTERN = re.compile(r"^\s*DELETE\b", re.IGNORECASE)
+_UPDATE_STMT_PATTERN = re.compile(r"^\s*UPDATE\b", re.IGNORECASE)
 
 # 字符串字面量（用于 WHERE 检测前遮蔽，避免 'where' 出现在字符串里造成漏判）
 _STRING_LITERAL_PATTERN = re.compile(r"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.)*\"")
@@ -106,7 +106,7 @@ def _has_top_level_where(stmt: str) -> bool:
             depth = max(0, depth - 1)
         elif depth == 0 and masked.startswith("where", index):
             before = masked[index - 1] if index > 0 else " "
-            after = masked[index + 5:index + 6] or " "
+            after = masked[index + 5 : index + 6] or " "
             if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
                 return True
     return False
@@ -144,11 +144,11 @@ def _strip_comments(sql: str) -> str:
     原实现无条件按注释切分会改写合法表达式。
     """
     # 块注释
-    s = re.sub(r'/\*[\s\S]*?\*/', ' ', sql)
+    s = re.sub(r"/\*[\s\S]*?\*/", " ", sql)
     # 行注释：MySQL 只把后随空白/控制符的 -- 当注释（a--1 是减法）；
     # 确认是注释后剥到行尾（不能只替换 -- 本身，否则注释内容残留）
-    s = re.sub(r'--[ \t][^\n]*|--$', ' ', s, flags=re.MULTILINE)
-    s = re.sub(r'#[^\n]*', ' ', s)
+    s = re.sub(r"--[ \t][^\n]*|--$", " ", s, flags=re.MULTILINE)
+    s = re.sub(r"#[^\n]*", " ", s)
     return s
 
 
@@ -266,17 +266,24 @@ def _is_infra_error(message: str) -> bool:
     这类失败不代表 SQL 语法有问题，不应像真实语法错误一样阻断整个脚本。
     """
     markers = (
-        "can't connect", "connection refused", "lost connection",
-        "access denied", "unknown mysql server host", "timed out",
-        "timeout", "command not found", "no such file",
-        "error 2003", "error 1045", "error 1049",
+        "can't connect",
+        "connection refused",
+        "lost connection",
+        "access denied",
+        "unknown mysql server host",
+        "timed out",
+        "timeout",
+        "command not found",
+        "no such file",
+        "error 2003",
+        "error 1045",
+        "error 1049",
     )
     text = str(message or "").lower()
     return any(marker in text for marker in markers)
 
 
-def validate_syntax(task: Dict[str, Any], sql_content: str,
-                    timeout: int = 30) -> Tuple[bool, str]:
+def validate_syntax(task: Dict[str, Any], sql_content: str, timeout: int = 30) -> Tuple[bool, str]:
     """通过 EXPLAIN 校验 SQL 语法（仅校验首条语句）。
 
     Args:
@@ -301,13 +308,14 @@ def validate_syntax(task: Dict[str, Any], sql_content: str,
     # (...) DELETE ...）取到 WITH、括号开头的语句取到 (，都被当成「非 DML」
     # 跳过 EXPLAIN 校验且不做任何语法检查。改用正则识别（允许前导括号），
     # 命中仍把整条语句送 EXPLAIN。
-    if not re.match(r"^\s*\(?\s*(WITH|SELECT|INSERT|UPDATE|DELETE|REPLACE)\b",
-                    first, re.IGNORECASE):
+    if not re.match(
+        r"^\s*\(?\s*(WITH|SELECT|INSERT|UPDATE|DELETE|REPLACE)\b", first, re.IGNORECASE
+    ):
         return True, "非 DML 语句跳过 EXPLAIN 校验"
 
     try:
         # 动态导入 dml_runner（避免循环依赖，评审 P2-8 样板收敛）
-        _dml_runner = import_sibling('dml_runner')
+        _dml_runner = import_sibling("dml_runner")
         executor, import_err = _dml_runner._import_executor()
         if executor is None:
             safe_print("[i] 未集成 execute_sql 模块（{}），跳过语法校验".format(import_err))
@@ -320,10 +328,12 @@ def validate_syntax(task: Dict[str, Any], sql_content: str,
             # 认证失败、超时等瞬时问题不再判定为「语法校验失败」硬阻断，
             # 改为「无法校验」放行并留下说明（fail-open 但有日志）。
             if _is_infra_error(stderr):
-                safe_print("[i] EXPLAIN 无法执行（基础设施异常，跳过校验）: {}".format(
-                    str(stderr or "")[:150]))
-                return True, "无法校验（连接/环境异常）: {}".format(
-                    str(stderr or "")[:120])
+                safe_print(
+                    "[i] EXPLAIN 无法执行（基础设施异常，跳过校验）: {}".format(
+                        str(stderr or "")[:150]
+                    )
+                )
+                return True, "无法校验（连接/环境异常）: {}".format(str(stderr or "")[:120])
             return False, stderr or "EXPLAIN 失败"
         return True, "OK"
     except ImportError:

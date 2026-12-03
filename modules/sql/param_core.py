@@ -16,6 +16,7 @@
 新增一条同类业务命令时，直接复用 :class:`ParamOps` 并只提供
 ``run_sql`` + ``render`` 两个可调用对象即可。
 """
+
 import re
 from typing import Callable, List, Optional, Sequence, Tuple
 
@@ -74,15 +75,15 @@ def validate_paramvalue(value: str, *, max_len: int = PARAMVALUE_MAX_LEN) -> Non
         ValidationError: 超长、含控制字符或含危险字符
     """
     if len(value) > max_len:
-        raise ValidationError(
-            "PARAMVALUE 超长（{} > {}）".format(len(value), max_len))
+        raise ValidationError("PARAMVALUE 超长（{} > {}）".format(len(value), max_len))
     for ch in value:
         if ord(ch) < 0x20 or ord(ch) == 0x7F:
             raise ValidationError("PARAMVALUE 含控制字符，已拒绝")
     for token in PARAMVALUE_FORBIDDEN:
         if token in value:
             raise ValidationError(
-                "PARAMVALUE 含非法字符 '{}'，已拒绝（如确需写入请联系 DBA）".format(token))
+                "PARAMVALUE 含非法字符 '{}'，已拒绝（如确需写入请联系 DBA）".format(token)
+            )
 
 
 def normalize_paramvalue(value: str, *, uppercase_codes: bool = False) -> Tuple[str, str]:
@@ -132,9 +133,7 @@ def _select_concat(sep_literal: str) -> str:
             :func:`sanitize_col` 里的 REPLACE 使用同一份转义结果，避免
             未转义的 sep 直接拼进 SQL 字面量。
     """
-    return (
-        "CONCAT({name_col}, {sep}, {desc_col}, {sep}, {value_col})"
-    ).format(
+    return ("CONCAT({name_col}, {sep}, {desc_col}, {sep}, {value_col})").format(
         name_col=sanitize_col("IFNULL(PARAMNAME, '')", sep_literal),
         desc_col=sanitize_col("IFNULL(PARAMDESC, '')", sep_literal),
         value_col=sanitize_col("IFNULL(PARAMVALUE, '')", sep_literal),
@@ -153,17 +152,16 @@ def build_query_sql(paramname: str, *, table: str, sep: str) -> str:
     Returns:
         单条 SELECT 语句
     """
-    return (
-        "SELECT {concat} FROM {table} WHERE PARAMNAME = {pn};".format(
-            concat=_select_concat(sql_quote(sep)),
-            table=table,
-            pn=sql_quote(paramname),
-        )
+    return "SELECT {concat} FROM {table} WHERE PARAMNAME = {pn};".format(
+        concat=_select_concat(sql_quote(sep)),
+        table=table,
+        pn=sql_quote(paramname),
     )
 
 
-def build_update_sql(paramname: str, value_raw: str, *, table: str, sep: str,
-                     uppercase_codes: bool = False) -> str:
+def build_update_sql(
+    paramname: str, value_raw: str, *, table: str, sep: str, uppercase_codes: bool = False
+) -> str:
     """构造更新语句（UPDATE + COMMIT + 回读 SELECT）。
 
     PARAMVALUE 是字符串列，纯数字也不发裸字面量——MySQL 隐式转换会把
@@ -224,11 +222,15 @@ def format_switch(rows: Sequence[Sequence[str]]) -> str:
     blocks = []
     for row in rows:
         cells = list(row) + [""] * (3 - len(row))
-        blocks.append("\n".join((
-            "开关名称：{}".format(cells[0]),
-            "开关内容：{}".format(cells[1]),
-            "当前值：{}".format(cells[2]),
-        )))
+        blocks.append(
+            "\n".join(
+                (
+                    "开关名称：{}".format(cells[0]),
+                    "开关内容：{}".format(cells[1]),
+                    "当前值：{}".format(cells[2]),
+                )
+            )
+        )
     return "\n\n".join(blocks)
 
 
@@ -251,11 +253,17 @@ class ParamOps:
         usage: 参数不足时打印用法的可调用对象
     """
 
-    def __init__(self, *, run_sql: Callable[[str], str],
-                 render: Callable[[List[List[str]], List[str]], None],
-                 table: str, sep: str, command: str = "query",
-                 uppercase_codes: bool = False,
-                 usage: Optional[Callable[[], None]] = None) -> None:
+    def __init__(
+        self,
+        *,
+        run_sql: Callable[[str], str],
+        render: Callable[[List[List[str]], List[str]], None],
+        table: str,
+        sep: str,
+        command: str = "query",
+        uppercase_codes: bool = False,
+        usage: Optional[Callable[[], None]] = None,
+    ) -> None:
         self._run_sql = run_sql
         self._render = render
         self._table = table
@@ -271,8 +279,13 @@ class ParamOps:
 
     def build_update_sql(self, paramname: str, value: str) -> str:
         """构造更新语句（使用本实例的表名/分隔符/大小写策略）。"""
-        return build_update_sql(paramname, value, table=self._table, sep=self._sep,
-                                uppercase_codes=self._uppercase_codes)
+        return build_update_sql(
+            paramname,
+            value,
+            table=self._table,
+            sep=self._sep,
+            uppercase_codes=self._uppercase_codes,
+        )
 
     def query(self, paramname: str) -> List[List[str]]:
         """查询单个参数并返回结果行。"""
@@ -287,7 +300,8 @@ class ParamOps:
             # UPDATE 用 -N -s 无输出，尾部 SELECT 空结果是「PARAMNAME 不存在」
             # 的唯一信号——空表仍报「更新完成」易被误读为写成功。
             raise ValidationError(
-                "更新失败: PARAMNAME [{}] 不存在（UPDATE 后回读无数据）".format(paramname))
+                "更新失败: PARAMNAME [{}] 不存在（UPDATE 后回读无数据）".format(paramname)
+            )
         return rows
 
     # ---------------------------------------------------------------- 编排

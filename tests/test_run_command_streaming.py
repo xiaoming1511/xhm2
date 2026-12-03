@@ -91,9 +91,9 @@ class StreamingTimeoutRaceTest(unittest.TestCase):
         self.stderr = io.StringIO()
 
     def _run(self, proc, timeout):
-        with patch.object(utils.subprocess, "Popen", return_value=proc), \
-                patch.object(utils.threading, "Timer", _FakeTimer), \
-                redirect_stdout(self.stdout), redirect_stderr(self.stderr):
+        with patch.object(utils.subprocess, "Popen", return_value=proc), patch.object(
+            utils.threading, "Timer", _FakeTimer
+        ), redirect_stdout(self.stdout), redirect_stderr(self.stderr):
             return utils.run_command_streaming(["zz-fake"], timeout=timeout)
 
     def test_natural_exit_at_timeout_boundary_returns_rc_not_124(self):
@@ -116,8 +116,7 @@ class StreamingTimeoutRaceTest(unittest.TestCase):
     def test_real_command_success_with_generous_timeout(self):
         """不 mock 的真实路径：快速成功的命令必须返回 0。"""
         with redirect_stdout(self.stdout), redirect_stderr(self.stderr):
-            rc = utils.run_command_streaming(
-                [sys.executable, "-c", "print('ok')"], timeout=30)
+            rc = utils.run_command_streaming([sys.executable, "-c", "print('ok')"], timeout=30)
         self.assertEqual(rc, 0)
         self.assertIn("ok", self.stdout.getvalue())
 

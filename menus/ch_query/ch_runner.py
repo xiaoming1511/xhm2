@@ -58,6 +58,7 @@ class QueryResult:
 # 配置
 # ============================================================
 
+
 def _int_config(key: str, default: int, minimum: int = 0) -> int:
     """读取整数配置项，非法值回退默认。"""
     try:
@@ -104,6 +105,7 @@ def target_host() -> str:
 # 只读校验
 # ============================================================
 
+
 def split_statements(sql: str) -> List[str]:
     """按顶层分号拆分语句（忽略单引号字符串内的分号）。"""
     statements: List[str] = []
@@ -136,18 +138,23 @@ def ensure_read_only(sql: str) -> None:
     if len(statements) != 1:
         raise TemplateError(
             "模板只允许单条只读语句，当前检测到 {} 条（请去掉多余的分号/语句）".format(
-                len(statements)))
+                len(statements)
+            )
+        )
 
     head = statements[0].split(None, 1)[0].upper().lstrip("(")
     if head not in READ_ONLY_KEYWORDS:
         raise TemplateError(
             "模板只允许 SELECT / WITH 开头的只读语句，当前起始关键字为：{}".format(
-                head[:20] or "(空)"))
+                head[:20] or "(空)"
+            )
+        )
 
 
 # ============================================================
 # 执行
 # ============================================================
+
 
 def render_sql(request: QueryRequest, limit: Optional[int] = None) -> str:
     """渲染该请求对应的 SQL（含只读校验）。"""
@@ -163,8 +170,7 @@ def _output_path(request: QueryRequest) -> str:
     directory = os.path.join(get_repo_root(), "temp")
     ensure_dir(directory)
     stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    return os.path.join(
-        directory, "ch_query_{}_{}_{}.tsv".format(request.vid, stamp, os.getpid()))
+    return os.path.join(directory, "ch_query_{}_{}_{}.tsv".format(request.vid, stamp, os.getpid()))
 
 
 def _parse_output(path: str, display_cap: int) -> Tuple[List[str], List[List[str]], int, bool]:
@@ -195,10 +201,14 @@ def _parse_output(path: str, display_cap: int) -> Tuple[List[str], List[List[str
     return headers, rows, len(rows) + extra, truncated
 
 
-def run_query(request: QueryRequest, *, limit: Optional[int] = None,
-              timeout: Optional[int] = None,
-              database: Optional[str] = None,
-              verbose: bool = False) -> QueryResult:
+def run_query(
+    request: QueryRequest,
+    *,
+    limit: Optional[int] = None,
+    timeout: Optional[int] = None,
+    database: Optional[str] = None,
+    verbose: bool = False,
+) -> QueryResult:
     """执行查询并返回结构化结果。
 
     Args:
@@ -221,13 +231,13 @@ def run_query(request: QueryRequest, *, limit: Optional[int] = None,
     started = time.time()
     try:
         ok, _streamed, stderr = run_ch_streaming(
-            task, sql, out_path, "\t", effective_timeout, request.describe(),
-            verbose=verbose)
+            task, sql, out_path, "\t", effective_timeout, request.describe(), verbose=verbose
+        )
         elapsed = time.time() - started
         if not ok:
             raise QueryError(
-                "ClickHouse 查询失败：{}".format(
-                    (stderr or "clickhouse-client 退出码非 0").strip()))
+                "ClickHouse 查询失败：{}".format((stderr or "clickhouse-client 退出码非 0").strip())
+            )
 
         headers, rows, total, truncated = _parse_output(out_path, max_display_rows())
     finally:
@@ -254,14 +264,18 @@ def run_query(request: QueryRequest, *, limit: Optional[int] = None,
 # 展示
 # ============================================================
 
+
 def _cell_width(text: str, width: int) -> str:
     """按显示宽度截断并右侧补空格（对齐逻辑复用 ``terminal_ui.pad_text``）。"""
     return tui.pad_text(tui.truncate_to_width(text, width), width)
 
 
-def format_table(headers: Sequence[str], rows: Sequence[Sequence[str]],
-                 cell_limit: Optional[int] = None,
-                 total_width: Optional[int] = None) -> List[str]:
+def format_table(
+    headers: Sequence[str],
+    rows: Sequence[Sequence[str]],
+    cell_limit: Optional[int] = None,
+    total_width: Optional[int] = None,
+) -> List[str]:
     """把结果渲染成对齐的文本表格（中文按两列宽计算）。
 
     Args:
@@ -281,8 +295,7 @@ def format_table(headers: Sequence[str], rows: Sequence[Sequence[str]],
     if column_count == 0:
         return ["(无数据)"]
 
-    names = list(headers) + ["col{}".format(i + 1)
-                             for i in range(column_count - len(headers))]
+    names = list(headers) + ["col{}".format(i + 1) for i in range(column_count - len(headers))]
     normalized = [list(row) + [""] * (column_count - len(row)) for row in rows]
 
     widths = []
@@ -299,12 +312,12 @@ def format_table(headers: Sequence[str], rows: Sequence[Sequence[str]],
             widest = widths.index(max(widths))
             widths[widest] -= 1
 
-    header_line = (" " * gap).join(
-        _cell_width(names[i], widths[i]) for i in range(column_count)).rstrip()
+    header_line = (
+        (" " * gap).join(_cell_width(names[i], widths[i]) for i in range(column_count)).rstrip()
+    )
     separator = "-" * (sum(widths) + gap * (column_count - 1))
     body = [
-        (" " * gap).join(
-            _cell_width(row[i], widths[i]) for i in range(column_count)).rstrip()
+        (" " * gap).join(_cell_width(row[i], widths[i]) for i in range(column_count)).rstrip()
         for row in normalized
     ]
     return [header_line, separator, *body]
@@ -321,8 +334,7 @@ def format_vertical(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> Li
     column_count = len(headers)
     for row in rows:
         column_count = max(column_count, len(row))
-    names = list(headers) + ["col{}".format(i + 1)
-                             for i in range(column_count - len(headers))]
+    names = list(headers) + ["col{}".format(i + 1) for i in range(column_count - len(headers))]
     name_width = max((tui.display_width(name) for name in names), default=0)
 
     lines: List[str] = []
@@ -335,21 +347,27 @@ def format_vertical(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> Li
     return lines or ["(无数据)"]
 
 
-def print_result(result: QueryResult, *, show_sql: bool = False,
-                 cell_limit: Optional[int] = None,
-                 vertical: bool = False) -> None:
+def print_result(
+    result: QueryResult,
+    *,
+    show_sql: bool = False,
+    cell_limit: Optional[int] = None,
+    vertical: bool = False,
+) -> None:
     """在终端输出查询结果（表头摘要 + 表格/竖排 + 截断提示）。
 
     Args:
         vertical: True 时按记录竖排输出（适合列多/字段长的场景）
     """
-    safe_print("{}{}查询：{}{}".format(tui.BOLD, tui.GREEN,
-                                       result.request.describe(), tui.RESET))
-    safe_print("库：{}    地址：{}".format(
-        result.database or "-", result.host or "-"))
-    safe_print("耗时：{:.2f}s    返回：{} 行{}".format(
-        result.elapsed_sec, result.total_rows,
-        "（仅展示前 {} 行）".format(len(result.rows)) if result.truncated else ""))
+    safe_print("{}{}查询：{}{}".format(tui.BOLD, tui.GREEN, result.request.describe(), tui.RESET))
+    safe_print("库：{}    地址：{}".format(result.database or "-", result.host or "-"))
+    safe_print(
+        "耗时：{:.2f}s    返回：{} 行{}".format(
+            result.elapsed_sec,
+            result.total_rows,
+            "（仅展示前 {} 行）".format(len(result.rows)) if result.truncated else "",
+        )
+    )
 
     for warning in result.request.warnings:
         safe_print("{}{}{}".format(tui.YELLOW, warning, tui.RESET))
@@ -371,12 +389,16 @@ def print_result(result: QueryResult, *, show_sql: bool = False,
             safe_print(line)
 
     if result.truncated:
-        safe_print("{}{}{}".format(
-            tui.YELLOW,
-            "[!] 结果共 {} 行，终端只展示前 {} 行（ch_query.max_display_rows）；"
-            "如需查看更多请调大该配置或收窄查询范围".format(
-                result.total_rows, len(result.rows)),
-            tui.RESET))
+        safe_print(
+            "{}{}{}".format(
+                tui.YELLOW,
+                "[!] 结果共 {} 行，终端只展示前 {} 行（ch_query.max_display_rows）；"
+                "如需查看更多请调大该配置或收窄查询范围".format(
+                    result.total_rows, len(result.rows)
+                ),
+                tui.RESET,
+            )
+        )
 
 
 def result_as_dict(result: QueryResult) -> Dict[str, Any]:

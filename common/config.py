@@ -6,7 +6,6 @@
 （评审 P2-8 配置收敛）：每次属性访问实时读取，支持配置热重载。
 """
 
-
 from common.framework_config import get_encodings, get_ssh_user
 from common.settings import lazy_get
 

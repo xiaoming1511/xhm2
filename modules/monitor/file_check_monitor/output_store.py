@@ -38,8 +38,7 @@ def write_results(rows: List[Dict[str, Any]], date_str: str) -> str:
     # 格式（含路径分隔符/通配符）会产生既不被回收也破坏 alert glob 约定的
     # 文件，还有路径遍历风险。写入前强制校验 8 位数字。
     if not (isinstance(date_str, str) and re.match(r"^\d{8}$", date_str)):
-        raise ValueError(
-            "date_str 必须是 8 位数字（%Y%m%d），当前: {!r}".format(date_str))
+        raise ValueError("date_str 必须是 8 位数字（%Y%m%d），当前: {!r}".format(date_str))
     from modules.monitor.file_check_monitor.config import OUTPUT_DIR
 
     ensure_dir(str(OUTPUT_DIR))

@@ -8,18 +8,23 @@ from typing import Any, Dict, List
 from common.utils import safe_print
 
 
-def print_header(total: int, file_dir: str, login_path: str, database: str,
-                 charset: str, transaction: bool) -> None:
+def print_header(
+    total: int, file_dir: str, login_path: str, database: str, charset: str, transaction: bool
+) -> None:
     """打印执行头信息。"""
     safe_print("=" * 60)
     safe_print("SQL DML 批量执行")
     safe_print("=" * 60)
     safe_print("[i] 文件目录: {}".format(file_dir))
     safe_print("[i] 文件数量: {}".format(total))
-    safe_print("[i] 数据库: login-path={}, database={}, charset={}".format(
-        login_path, database, charset))
-    safe_print("[i] 事务模式: {}".format("DML 包裹事务 (遇错自动 ROLLBACK)" if transaction
-                                          else "禁用事务（逐条 autocommit）"))
+    safe_print(
+        "[i] 数据库: login-path={}, database={}, charset={}".format(login_path, database, charset)
+    )
+    safe_print(
+        "[i] 事务模式: {}".format(
+            "DML 包裹事务 (遇错自动 ROLLBACK)" if transaction else "禁用事务（逐条 autocommit）"
+        )
+    )
 
 
 def print_file_start(idx: int, total: int, file_name: str) -> None:
@@ -46,8 +51,9 @@ def print_verbose(content: str, verbose: bool) -> None:
 
 # [EXTENSION]: 新增确认策略（如飞书审批、钉钉审批）时扩展此函数
 # 使用方式: 添加新的确认渠道，返回 bool 表示是否继续执行
-def confirm_high_risk(file_name: str, risk_hits: List[str],
-                      sql_preview: str, json_mode: bool) -> bool:
+def confirm_high_risk(
+    file_name: str, risk_hits: List[str], sql_preview: str, json_mode: bool
+) -> bool:
     """高风险操作交互式确认。
 
     Args:
@@ -88,18 +94,25 @@ def confirm_high_risk(file_name: str, risk_hits: List[str],
     return True
 
 
-def print_result(idx: int, total: int, file_name: str, ok: bool,
-                 stmt_count: int, affected_rows: int, elapsed: float,
-                 error: str = "", skipped: bool = False,
-                 rolled_back: bool = False) -> None:
+def print_result(
+    idx: int,
+    total: int,
+    file_name: str,
+    ok: bool,
+    stmt_count: int,
+    affected_rows: int,
+    elapsed: float,
+    error: str = "",
+    skipped: bool = False,
+    rolled_back: bool = False,
+) -> None:
     """打印单文件执行结果。"""
     if skipped:
         status = "SKIPPED"
         detail = error or "跳过"
     elif ok:
         status = "OK"
-        detail = "{} stmts | {} rows | {:.2f}s".format(
-            stmt_count, affected_rows, elapsed)
+        detail = "{} stmts | {} rows | {:.2f}s".format(stmt_count, affected_rows, elapsed)
     else:
         status = "FAILED"
         detail = "{} stmts | {:.2f}s".format(stmt_count, elapsed)
@@ -110,13 +123,19 @@ def print_result(idx: int, total: int, file_name: str, ok: bool,
     # OCR 批次二十七：结果行带上序号与文件名——批量执行（尤其交错输出/
     # --stop-on-error 场景）下原先的 `[结果] OK/FAILED ...` 无法区分归属
     # 文件，idx/total/file_name 三个死参数也一并生效。
-    safe_print("[结果] [{}/{}] {} | {} | {}".format(
-        idx, total, file_name, status, detail))
+    safe_print("[结果] [{}/{}] {} | {} | {}".format(idx, total, file_name, status, detail))
 
 
-def print_summary(total: int, success: int, failed: int, skipped: int,
-                  elapsed: float, failed_list: List[Dict[str, Any]],
-                  skipped_list: List[Dict[str, Any]], log_path: str) -> None:
+def print_summary(
+    total: int,
+    success: int,
+    failed: int,
+    skipped: int,
+    elapsed: float,
+    failed_list: List[Dict[str, Any]],
+    skipped_list: List[Dict[str, Any]],
+    log_path: str,
+) -> None:
     """打印总结报告。"""
     safe_print("")
     safe_print("=" * 60)
@@ -133,15 +152,19 @@ def print_summary(total: int, success: int, failed: int, skipped: int,
         safe_print("失败清单:")
         for item in failed_list:
             rolled = " | 已回滚" if item.get("rolled_back") else ""
-            safe_print("  [{}/{}] {}: {}{}".format(
-                item["idx"], item["total"], item["file"], item["error"], rolled))
+            safe_print(
+                "  [{}/{}] {}: {}{}".format(
+                    item["idx"], item["total"], item["file"], item["error"], rolled
+                )
+            )
 
     if skipped_list:
         safe_print("")
         safe_print("跳过清单:")
         for item in skipped_list:
-            safe_print("  [{}/{}] {}: {}".format(
-                item["idx"], item["total"], item["file"], item["reason"]))
+            safe_print(
+                "  [{}/{}] {}: {}".format(item["idx"], item["total"], item["file"], item["reason"])
+            )
 
     safe_print("")
     safe_print("审计日志: {}".format(log_path))

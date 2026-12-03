@@ -58,20 +58,24 @@ class ValidateSqlSafetyTest(unittest.TestCase):
     def test_comment_split_bypass_blocked(self):
         """注释分割绕过 must 被拦住（INTO/**/OUTFILE）。"""
         self.assertFalse(
-            sql_safety.validate_sql_safety("SELECT * FROM t INTO/**/OUTFILE '/tmp/x'", "t"))
+            sql_safety.validate_sql_safety("SELECT * FROM t INTO/**/OUTFILE '/tmp/x'", "t")
+        )
 
     def test_literal_containing_comment_marker_allowed(self):
         """字符串字面量里的 -- / # / /*! 是数据，不应误判成注释。"""
-        for sql in ("SELECT * FROM t WHERE a = '--x'",
-                    "SELECT * FROM t WHERE a = '#x'",
-                    "SELECT * FROM t WHERE a = '/*! x */'"):
+        for sql in (
+            "SELECT * FROM t WHERE a = '--x'",
+            "SELECT * FROM t WHERE a = '#x'",
+            "SELECT * FROM t WHERE a = '/*! x */'",
+        ):
             with self.subTest(sql=sql):
                 self.assertTrue(sql_safety.validate_sql_safety(sql, "t"))
 
     def test_hint_still_allowed(self):
         """优化 hint /*+ ... */ 不是可执行注释，仍应放行。"""
-        self.assertTrue(sql_safety.validate_sql_safety(
-            "SELECT /*+ leading(b) use_nl(a) */ * FROM t", "t"))
+        self.assertTrue(
+            sql_safety.validate_sql_safety("SELECT /*+ leading(b) use_nl(a) */ * FROM t", "t")
+        )
 
 
 class NoBackslashEscapesBypassTest(unittest.TestCase):
@@ -109,8 +113,9 @@ class NoBackslashEscapesBypassTest(unittest.TestCase):
 
     def test_legit_escaped_quote_still_allowed(self):
         """默认 sql_mode 下 O\\'Brien 是普通字符串，不应一刀切误伤。"""
-        self.assertTrue(sql_safety.validate_sql_safety(
-            "SELECT * FROM t WHERE name = 'O\\'Brien'", "test"))
+        self.assertTrue(
+            sql_safety.validate_sql_safety("SELECT * FROM t WHERE name = 'O\\'Brien'", "test")
+        )
 
 
 class AnsiQuotesBypassTest(unittest.TestCase):
@@ -130,8 +135,8 @@ class AnsiQuotesBypassTest(unittest.TestCase):
         'SELECT * FROM "mysql".user',
         'SELECT * FROM "information_schema"/*x*/.tables',
         # 带引号的禁用函数名
-        'SELECT "load_file"(\'/etc/passwd\')',
-        'SELECT "load_file" (\'/etc/passwd\')',
+        "SELECT \"load_file\"('/etc/passwd')",
+        "SELECT \"load_file\" ('/etc/passwd')",
         'SELECT "sleep"(10)',
         # 双引号标识符内含单引号：不能被单引号字面量解析吞掉后面的函数调用
         'SELECT "x\'", "load_file"(\'/etc/passwd\')',
@@ -155,8 +160,9 @@ class AnsiQuotesBypassTest(unittest.TestCase):
     @staticmethod
     def _full_validate(sql):
         """生产链路 task_preparer 同时调用两个校验器，任一拒绝即不执行。"""
-        return (sql_safety.validate_sql_safety(sql, "test")
-                and sql_safety.validate_sql_functions(sql, "test"))
+        return sql_safety.validate_sql_safety(sql, "test") and sql_safety.validate_sql_functions(
+            sql, "test"
+        )
 
     def test_function_blacklist_bypass_blocked(self):
         """禁用库名/函数名在 ANSI_QUOTES 语义下必须命中黑名单。"""
@@ -173,10 +179,8 @@ class AnsiQuotesBypassTest(unittest.TestCase):
         """不能误伤默认 sql_mode 下合法的双引号字符串与普通标识符引用。"""
         for sql in self.KNOWN_GOOD:
             with self.subTest(sql=sql):
-                self.assertTrue(
-                    sql_safety.validate_sql_safety(sql, "test"))
-                self.assertTrue(
-                    sql_safety.validate_sql_functions(sql, "test"))
+                self.assertTrue(sql_safety.validate_sql_safety(sql, "test"))
+                self.assertTrue(sql_safety.validate_sql_functions(sql, "test"))
 
 
 class NameValidationTest(unittest.TestCase):

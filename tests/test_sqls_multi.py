@@ -24,12 +24,17 @@ class SqlsPrepareTest(unittest.TestCase):
 
     def setUp(self):
         import modules.sql.execute_sql.task_preparer as preparer
+
         self.preparer = preparer
         self._orig_whitelist = preparer.validate_path_whitelist
         # 测试不写仓库目录：白名单直接放行
         preparer.validate_path_whitelist = lambda *a, **k: True
-        self.params = {"today": "2026-11-12", "tomorrow": "2026-11-13",
-                       "month_first_day": "2026-11-01", "now": "2026-11-12_1650"}
+        self.params = {
+            "today": "2026-11-12",
+            "tomorrow": "2026-11-13",
+            "month_first_day": "2026-11-01",
+            "now": "2026-11-12_1650",
+        }
         workdir = tempfile.mkdtemp(prefix="xhm_test_prepare_")
         self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
         self.out = os.path.join(workdir, "merged_{today}.txt")
@@ -48,18 +53,17 @@ class SqlsPrepareTest(unittest.TestCase):
     def test_placeholder_rendered_per_statement(self):
         task = {"sqls": ["SELECT '{today}'", "SELECT '{today}'"], "output_path": self.out}
         prepared = self.preparer._prepare_task(0, task, self.params, False)
-        self.assertEqual(prepared["statements"],
-                         ["SELECT '2026-11-12'", "SELECT '2026-11-12'"])
+        self.assertEqual(prepared["statements"], ["SELECT '2026-11-12'", "SELECT '2026-11-12'"])
 
     def test_one_invalid_statement_rejects_all(self):
         task = {"sqls": ["SELECT 1", "DELETE FROM t"], "output_path": self.out}
         self.assertIsNone(self.preparer._prepare_task(0, task, self.params, False))
 
     def test_sqls_type_checked(self):
-        self.assertFalse(self.preparer._validate_task(
-            0, {"sqls": 123, "output_path": self.out}))
-        self.assertFalse(self.preparer._validate_task(
-            0, {"sqls": {"a": 1}, "output_path": self.out}))
+        self.assertFalse(self.preparer._validate_task(0, {"sqls": 123, "output_path": self.out}))
+        self.assertFalse(
+            self.preparer._validate_task(0, {"sqls": {"a": 1}, "output_path": self.out})
+        )
 
 
 class MultiStatementExecTest(unittest.TestCase):
@@ -67,6 +71,7 @@ class MultiStatementExecTest(unittest.TestCase):
 
     def setUp(self):
         import common.mysql_client as client
+
         self.client = client
         self._orig_start = client._start_proc
         self._orig_final = client._finalize_mysql_proc
@@ -119,7 +124,8 @@ class MultiStatementExecTest(unittest.TestCase):
         out = self._tmp_out()
         self._install([b"a\tb\nc\td\n", b"e\tf\n"])
         ok, rows, err = self.client.run_mysql_streaming_multi(
-            {"charset": "utf8mb4"}, ["SELECT 1", "SELECT 2"], out, "|", 10, "T")
+            {"charset": "utf8mb4"}, ["SELECT 1", "SELECT 2"], out, "|", 10, "T"
+        )
         self.assertTrue(ok, err)
         self.assertEqual(rows, 3)
         with open(out, encoding="utf-8") as handle:
@@ -132,7 +138,8 @@ class MultiStatementExecTest(unittest.TestCase):
             handle.write("ORIGINAL\n")
         self._install([b"x\ty\n", b""], codes={1: 1}, errs={1: "boom"})
         ok, rows, err = self.client.run_mysql_streaming_multi(
-            {"charset": "utf8mb4"}, ["SELECT 1", "SELECT 2"], out, "|", 10, "T")
+            {"charset": "utf8mb4"}, ["SELECT 1", "SELECT 2"], out, "|", 10, "T"
+        )
         self.assertFalse(ok)
         self.assertEqual(rows, 1)
         self.assertIn("语句#2", err)
@@ -143,7 +150,8 @@ class MultiStatementExecTest(unittest.TestCase):
         out = self._tmp_out()
         self._install([b"z\n"])
         ok, rows, _ = self.client.run_mysql_streaming_multi(
-            {"charset": "utf8mb4"}, ["SELECT 1"], out, "|", 10, "T")
+            {"charset": "utf8mb4"}, ["SELECT 1"], out, "|", 10, "T"
+        )
         self.assertTrue(ok)
         self.assertEqual(rows, 1)
 
@@ -174,15 +182,18 @@ class RepoRootBootstrapTest(unittest.TestCase):
                 continue
             if re.search(r"/xhm\d*(?:/|$)", path_entry):
                 self.assertLess(
-                    root_index, index,
-                    "仓库根应排在其它 xhm 副本之前，实际排在 {} 之后".format(entry))
+                    root_index,
+                    index,
+                    "仓库根应排在其它 xhm 副本之前，实际排在 {} 之后".format(entry),
+                )
 
     def test_config_resolves_to_this_repo(self):
         import modules.sql.execute_sql.config as config
 
         expected = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        actual = os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(config.__file__)))))
+        actual = os.path.dirname(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(config.__file__))))
+        )
         self.assertEqual(os.path.normcase(actual), os.path.normcase(expected))
         self.assertTrue(hasattr(config, "MAX_TASKS"))
 

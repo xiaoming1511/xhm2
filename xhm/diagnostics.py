@@ -30,8 +30,7 @@ def _describe_ansible_bin(kind: str) -> str:
     # 解析出绝对路径后再取 realpath（isfile 也不校验可执行权限）。
     if not is_executable(name):
         return "{} (未找到)".format(name)
-    resolved = name if os.path.isabs(name) or os.sep in name \
-        else (shutil.which(name) or name)
+    resolved = name if os.path.isabs(name) or os.sep in name else (shutil.which(name) or name)
     real = os.path.realpath(resolved)
     return "{} -> {}".format(name, real) if real != resolved else name
 

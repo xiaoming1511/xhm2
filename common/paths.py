@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """统一路径解析工具。"""
+
 from __future__ import annotations
 
 import os
@@ -51,6 +52,7 @@ def _config_get(section: str, key: str, default: str) -> str:
     """
     try:
         from common.framework_config import get
+
         value = str(get(section, key, default) or "").strip()
     except ImportError:
         # OCR 批次二十六：配置层尚未就绪属正常场景，静默回退默认值。
@@ -60,6 +62,7 @@ def _config_get(section: str, key: str, default: str) -> str:
         # ConfigParseError 与配置加载器的内部 bug），framework.yaml 损坏时
         # 所有路径消费方毫无痕迹地落到默认值。收窄预期异常，其余必须留痕。
         import logging
+
         logging.getLogger(__name__).warning(
             "读取配置 %s.%s 失败，回退默认值 %s: %s", section, key, default, exc
         )
@@ -83,7 +86,8 @@ def get_inventory_base() -> str:
     if env_path:
         return env_path
     configured = _config_get(
-        "inventory", "base_path",
+        "inventory",
+        "base_path",
         os.path.join(get_repo_root(), "ansible", "inventory"),
     )
     local_path = os.path.join(get_repo_root(), "ansible", "inventory")
@@ -96,7 +100,8 @@ def get_playbook_dir() -> str:
     if env_path:
         return env_path
     configured = _config_get(
-        "ansible", "playbook_dir",
+        "ansible",
+        "playbook_dir",
         os.path.join(get_repo_root(), "ansible", "playbook"),
     )
     local_path = os.path.join(get_repo_root(), "ansible", "playbook")

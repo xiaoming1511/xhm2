@@ -8,7 +8,7 @@
 # 常用命令：
 #   ruff check .              静态检查（CI 门禁用这条）
 #   ruff check --fix .        自动修复安全项
-#   ruff format .             统一格式化（本仓暂未全量执行，见 docs/CODE_STYLE.md）
+#   ruff format .             全仓统一格式化（已全量执行，见 docs/CODE_STYLE.md）
 #
 # 说明：本文件只承载工具配置，不声明 [project] 打包元数据 —— 本项目以
 # `python -m xhm` 方式运行，不发布到 PyPI，加元数据反而会引入误安装。
@@ -46,7 +46,8 @@ ignore = [
     "RUF003",
     # 行长交给 formatter：ruff 官方明确 E501 与 `ruff format` 重复，格式化后
     # 代码行由工具负责；剩下的超长行基本都是不可拆分的中文字符串与注释。
-    # 现状 83 行超 100 字符，随后续 `ruff format` 分批收敛，不用 noqa 堆砌。
+    # 全量格式化后按 ruff 口径仍余 12 行，无法由格式化消除，继续忽略，
+    # 不用 noqa 堆砌。
     "E501",
 ]
 

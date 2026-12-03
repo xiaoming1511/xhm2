@@ -30,8 +30,9 @@ def load_config(config_path: str) -> configparser.ConfigParser:
     interpolation=None 保持一致。
     """
     config = configparser.ConfigParser(interpolation=None)
-    config.read_string(read_text_auto(
-        config_path, encodings=("gbk", "utf-8", "gb18030", "latin-1")))
+    config.read_string(
+        read_text_auto(config_path, encodings=("gbk", "utf-8", "gb18030", "latin-1"))
+    )
     return config
 
 
@@ -48,6 +49,7 @@ def get_host_info():
     """
     hostname = socket.gethostname()
     from modules.report.dpzs_data.config import LOCAL_IP
+
     configured = os.environ.get("XHM_DPZS_LOCAL_IP") or LOCAL_IP or None
     if configured:
         return hostname, str(configured)
@@ -56,7 +58,7 @@ def get_host_info():
         # 无法路由到 8.8.8.8，正是本回退针对的场景）时原实现不关闭 socket，
         # 每次调用泄漏一个文件描述符。
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect(('8.8.8.8', 80))
+            sock.connect(("8.8.8.8", 80))
             ip_addr = sock.getsockname()[0]
     except OSError:
         ip_addr = "127.0.0.1"
@@ -65,8 +67,9 @@ def get_host_info():
 
 def strip_quotes(text: str) -> str:
     """去除字符串两端的引号（单引号或双引号）。"""
-    if (text.startswith('"') and text.endswith('"')) or \
-            (text.startswith("'") and text.endswith("'")):
+    if (text.startswith('"') and text.endswith('"')) or (
+        text.startswith("'") and text.endswith("'")
+    ):
         return text[1:-1]
     return text
 
@@ -74,13 +77,12 @@ def strip_quotes(text: str) -> str:
 def format_datetime(dt_str: str) -> str:
     """将日期时间字符串格式化为 YYYYMMDDHHMMSS（解析失败则去符号返回）。"""
     dt_str = strip_quotes(dt_str.strip())
-    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M',
-                '%Y/%m/%d %H:%M:%S', '%Y/%m/%d %H:%M'):
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"):
         try:
-            return datetime.datetime.strptime(dt_str, fmt).strftime('%Y%m%d%H%M%S')
+            return datetime.datetime.strptime(dt_str, fmt).strftime("%Y%m%d%H%M%S")
         except ValueError:
             continue
-    return dt_str.replace('-', '').replace(':', '').replace(' ', '').replace('/', '')
+    return dt_str.replace("-", "").replace(":", "").replace(" ", "").replace("/", "")
 
 
 def locate_config(path: str) -> str:
@@ -108,6 +110,7 @@ def resolve_path(path: str) -> str:
     if os.path.isabs(path):
         return path
     from common.paths import get_repo_root
+
     return os.path.join(get_repo_root(), path)
 
 
@@ -119,12 +122,14 @@ def _framework_push_cfg() -> dict:
     """
     try:
         from common.framework_config import get as fc_get
+
         push = fc_get("dpzs", "push")
         if isinstance(push, dict):
-            return {k: str(v).strip() if v is not None else ""
-                    for k, v in push.items()}
+            return {k: str(v).strip() if v is not None else "" for k, v in push.items()}
     except Exception as exc:
-        safe_print("[!] 警告: 读取 framework.yaml dpzs.push 失败（{}），回退 config.ini [PUSH]".format(exc))
+        safe_print(
+            "[!] 警告: 读取 framework.yaml dpzs.push 失败（{}），回退 config.ini [PUSH]".format(exc)
+        )
     return {}
 
 
@@ -140,12 +145,12 @@ def build_push_manager(config) -> PushManager:
     """
     push_cfg = _framework_push_cfg()
     if not push_cfg:
-        push_cfg = dict(config.items('PUSH')) if config.has_section('PUSH') else {}
-    local_dir = push_cfg.get('local_dir', '').strip()
-    remote_host = push_cfg.get('remote_host', '').strip()
-    remote_user = push_cfg.get('remote_user', '').strip()
-    remote_dir = push_cfg.get('remote_dir', '').strip()
-    mode_str = push_cfg.get('file_mode', '755').strip()
+        push_cfg = dict(config.items("PUSH")) if config.has_section("PUSH") else {}
+    local_dir = push_cfg.get("local_dir", "").strip()
+    remote_host = push_cfg.get("remote_host", "").strip()
+    remote_user = push_cfg.get("remote_user", "").strip()
+    remote_dir = push_cfg.get("remote_dir", "").strip()
+    mode_str = push_cfg.get("file_mode", "755").strip()
     try:
         file_mode = int(mode_str, 8) if mode_str else None
     except ValueError:
@@ -156,8 +161,9 @@ def build_push_manager(config) -> PushManager:
     if local_dir:
         channels.append(LocalCopyChannel(local_dir, file_mode=file_mode))
     if remote_host and remote_dir:
-        channels.append(ScpChannel(remote_host, remote_dir,
-                                  file_mode=file_mode, user=remote_user or None))
+        channels.append(
+            ScpChannel(remote_host, remote_dir, file_mode=file_mode, user=remote_user or None)
+        )
     if not channels:
         safe_print("[!] 警告: [PUSH] 配置为空，跳过推送")
     return PushManager(channels)
@@ -192,8 +198,7 @@ def _route_single_channel(channel: str, label: str) -> PushRoute:
         if mgr.get_channel(channel):
             mgr.push_to(channel, path)
         else:
-            safe_print("[!] 警告: 未配置 {} 渠道，跳过 {} 推送: {}".format(
-                channel, label, path))
+            safe_print("[!] 警告: 未配置 {} 渠道，跳过 {} 推送: {}".format(channel, label, path))
 
     return route
 
@@ -227,8 +232,7 @@ def register_push_route(ext: str, route: PushRoute, *, replace: bool = False) ->
 def get_push_route(ext: str) -> PushRoute:
     """取扩展名对应的路由；未登记则回退兜底路由（未登记兜底则为「推所有渠道」）。"""
     key = _normalize_ext(ext)
-    return _PUSH_ROUTES.get(key) or _PUSH_ROUTES.get(
-        DEFAULT_PUSH_ROUTE_KEY, _route_all_channels)
+    return _PUSH_ROUTES.get(key) or _PUSH_ROUTES.get(DEFAULT_PUSH_ROUTE_KEY, _route_all_channels)
 
 
 def available_push_routes() -> List[str]:

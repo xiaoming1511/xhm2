@@ -17,17 +17,20 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 _SPEC = {
     "OUTPUT_DIR": (
-        "check_files", "output_dir",
+        "check_files",
+        "output_dir",
         lambda: os.path.join(_HERE, "output"),
     ),
     "CONFIG_JSON": (
-        "check_files", "config_json",
+        "check_files",
+        "config_json",
         lambda: os.path.join(_HERE, "config.json"),
     ),
     # 历史结果文件保留天数：alert 会 glob output/file_check_*.txt 全部历史文件，
     # 不清理会日积月累越扫越慢。<=0 表示不清理。
     "OUTPUT_RETENTION_DAYS": (
-        "check_files", "output_retention_days",
+        "check_files",
+        "output_retention_days",
         7,
     ),
 }

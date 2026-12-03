@@ -79,11 +79,15 @@ def check_decrypt_tool(tool: str) -> Any:
     return None
 
 
-def invoke_decrypt_tool(cipher: str, tool: str,
-                        run: Callable[..., Any],
-                        *, use_stdin: bool = False,
-                        timeout: Any = DEFAULT_SECRET_TOOL_TIMEOUT,
-                        stdin_kwarg: str = "stdin_data") -> DecryptOutcome:
+def invoke_decrypt_tool(
+    cipher: str,
+    tool: str,
+    run: Callable[..., Any],
+    *,
+    use_stdin: bool = False,
+    timeout: Any = DEFAULT_SECRET_TOOL_TIMEOUT,
+    stdin_kwarg: str = "stdin_data",
+) -> DecryptOutcome:
     """调用外部解密工具，返回结构化结果（fail-closed，不返回空明文）。
 
     Args:

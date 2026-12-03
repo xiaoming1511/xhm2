@@ -30,6 +30,7 @@ def _resolve_path(path: str) -> str:
     if not path or os.path.isabs(path) or path.startswith(("/", "\\")):
         return path
     from common.paths import get_repo_root
+
     return os.path.join(get_repo_root(), path)
 
 
@@ -88,8 +89,8 @@ def _open_state() -> Dict[str, Any]:
     global _state_cache, _state_path_cache
     if _state_cache is None:
         from modules.alert.sendsms.config import STATE_FILE
-        _state_path_cache = os.path.expanduser(str(
-            STATE_FILE or "~/.xhm/alert_state.json"))
+
+        _state_path_cache = os.path.expanduser(str(STATE_FILE or "~/.xhm/alert_state.json"))
         _state_cache = _ds().load_state(_state_path_cache)
     return _state_cache
 
@@ -99,8 +100,9 @@ def _flush_state() -> None:
     global _state_cache, _state_path_cache
     if _state_cache is None or not _state_path_cache:
         return
-    if not _ds().save_state(_state_path_cache, _state_cache,
-                            touched=_dirty_keys, dropped=_dropped_keys):
+    if not _ds().save_state(
+        _state_path_cache, _state_cache, touched=_dirty_keys, dropped=_dropped_keys
+    ):
         # OCR：保存失败只打警告会让监控侧看到「一切正常」——状态丢失后
         # 同周期重复下发。计入 _send_failures 使退出码非零，末端静默
         # 失效必须暴露（本模块既定原则）。
@@ -118,11 +120,11 @@ def _edge_decision(key: str, now_ts: float) -> Tuple[bool, str]:
 def _get_sendsms_command() -> str:
     """读取 sendsms 命令路径：配置绝对路径 → PATH → 常见路径回退。"""
     from modules.alert.sendsms.config import SENDSMS_COMMAND
+
     configured = SENDSMS_COMMAND
 
     # 如果配置的是绝对路径且存在，直接使用
-    if (os.path.isabs(configured) and os.path.isfile(configured)
-            and os.access(configured, os.X_OK)):
+    if os.path.isabs(configured) and os.path.isfile(configured) and os.access(configured, os.X_OK):
         return str(configured)
 
     # 在 PATH 中查找
@@ -155,6 +157,7 @@ def find_config(custom_path: Optional[str] = None) -> Optional[str]:
     if custom_path:
         return custom_path
     from modules.alert.sendsms.config import CONFIG_JSON
+
     configured = CONFIG_JSON or None
     if configured and os.path.isfile(str(configured)):
         return str(configured)
@@ -163,7 +166,9 @@ def find_config(custom_path: Optional[str] = None) -> Optional[str]:
         if not os.path.exists(candidate):
             continue
         try:
-            data = json.loads(read_text_auto(candidate, encodings=("utf-8", "gbk", "gb18030", "latin-1")))
+            data = json.loads(
+                read_text_auto(candidate, encodings=("utf-8", "gbk", "gb18030", "latin-1"))
+            )
         except Exception:
             continue
         if isinstance(data, dict) and "alert_rules" in data:
@@ -196,8 +201,7 @@ def load_config(config_path: Optional[str]) -> Dict[str, Any]:
 _IDENTITY_FIELDS = ("app_name", "name", "ip", "api")
 
 
-def _alert_identity(data_context: Dict[str, Any],
-                    rule: Optional[Dict[str, Any]] = None) -> str:
+def _alert_identity(data_context: Dict[str, Any], rule: Optional[Dict[str, Any]] = None) -> str:
     """提取「谁出问题了」的身份标识，作为去重键的一部分。
 
     Args:
@@ -226,9 +230,7 @@ def _alert_identity(data_context: Dict[str, Any],
     # OCR 批次二十七：身份字段全缺失时以日志行（去除前导时间戳）兜底，
     # 使不同日志对象得到不同去重键，而不是全部共用 "-"。
     raw = str(data_context.get("raw_line") or "").strip()
-    stripped = re.sub(
-        r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\s*|^\d{12,14}\s*",
-        "", raw).strip()
+    stripped = re.sub(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\s*|^\d{12,14}\s*", "", raw).strip()
     return stripped[:80] or "-"
 
 
@@ -254,7 +256,9 @@ def check_condition(actual_value: Any, operator: str, threshold: Any) -> bool:
     # 会让规则永远不触发且无人知晓，至少打一条告警便于发现配置错误。
     op = _OPS.get(operator)
     if op is None:
-        safe_print("[!] 未识别的比较运算符: {!r}，该条件恒为 False，请检查规则配置".format(operator))
+        safe_print(
+            "[!] 未识别的比较运算符: {!r}，该条件恒为 False，请检查规则配置".format(operator)
+        )
         return False
     return bool(op(val, thresh))
 
@@ -277,8 +281,11 @@ def call_send_sms(message: str, channel: str, code: str) -> Tuple[bool, str]:
     import subprocess
 
     cmd = _get_sendsms_command()
-    _log_alert("[SEND] 执行命令: {} channel={} code={} message_len={}".format(
-        cmd, channel, code, len(message)))
+    _log_alert(
+        "[SEND] 执行命令: {} channel={} code={} message_len={}".format(
+            cmd, channel, code, len(message)
+        )
+    )
 
     # 字节参数；.py 目标（含符号链接）改用当前解释器执行，
     # 不依赖 shebang 的 env python3（生产 python3 可能是 alias，env 找不到）
@@ -333,8 +340,11 @@ def _parse_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> Dict
     parser = _LINE_FORMATS.get(fmt) if fmt not in (None, "auto") else None
     if parser is None:
         if fmt not in (None, "auto"):
-            safe_print("[!] 未知的行格式 '{}'（可用: {}），按 auto 解析".format(
-                fmt, ", ".join(available_line_formats())))
+            safe_print(
+                "[!] 未知的行格式 '{}'（可用: {}），按 auto 解析".format(
+                    fmt, ", ".join(available_line_formats())
+                )
+            )
         parsed = _parse_json_or_delim(line, config, rule)
     else:
         parsed = parser(line, config, rule)
@@ -418,7 +428,8 @@ def _parse_tok_line(line: str, config: Dict[str, Any], rule: Dict[str, Any]) -> 
 _LINE_FORMATS: Dict[str, LineFormatParser] = {
     "json": _parse_json_or_delim,
     "delim": lambda line, config, rule: dict(
-        zip(config.get("fields", []), line.split(rule.get("separator", "|")))),
+        zip(config.get("fields", []), line.split(rule.get("separator", "|")))
+    ),
     "tok": _parse_tok_line,
 }
 
@@ -426,7 +437,9 @@ _LINE_FORMATS: Dict[str, LineFormatParser] = {
 _TIMESTAMP_FORMATS = ["%Y-%m-%d %H:%M:%S", "%Y%m%d%H%M%S", "%Y%m%d%H%M"]
 
 
-def _probe_dt_format(evt_time_str: str, cached_dt_fmt: Optional[str]) -> Tuple[Optional[datetime], Optional[str]]:
+def _probe_dt_format(
+    evt_time_str: str, cached_dt_fmt: Optional[str]
+) -> Tuple[Optional[datetime], Optional[str]]:
     """探测事件时间格式（_validate_timestamp 辅助，评审 P2-16）。"""
     if cached_dt_fmt:
         try:
@@ -481,14 +494,15 @@ def _process_line(
         try:
             num_key, den_key = pair
             data_context[out_key] = round(
-                float(data_context[num_key]) / float(data_context[den_key]) * 100, 2)
+                float(data_context[num_key]) / float(data_context[den_key]) * 100, 2
+            )
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             pass
 
     # [EXTENSION] 数值字段转换：config.float_fields 列表中的字段强制转 float。
     # CSV/TSV 按位置解析出的均为字符串，模板里 '{字段:.2f}' 的 'f' 格式码
     # 只接受数值，转换失败（缺失/非数值）时跳过原值。
-    for fk in (config.get("float_fields") or []):
+    for fk in config.get("float_fields") or []:
         with contextlib.suppress(KeyError, TypeError, ValueError):
             data_context[fk] = float(data_context[fk])
 
@@ -501,7 +515,9 @@ def _process_line(
             if isinstance(cond, dict) and cond.get("check_field"):
                 data_context["{}_threshold".format(cond["check_field"])] = cond.get("threshold", "")
 
-    is_too_old, cached_dt_fmt = _validate_timestamp(data_context, cached_dt_fmt, content_valid_sec, now_ts)
+    is_too_old, cached_dt_fmt = _validate_timestamp(
+        data_context, cached_dt_fmt, content_valid_sec, now_ts
+    )
 
     if is_too_old:
         return cached_dt_fmt
@@ -516,13 +532,17 @@ def _process_line(
                 continue
             f = str(cond.get("check_field") or "")
             v = data_context.get(f)
-            if v is not None and check_condition(v, cond.get("operator", "=="), cond.get("threshold", "0")):
+            if v is not None and check_condition(
+                v, cond.get("operator", "=="), cond.get("threshold", "0")
+            ):
                 triggered = (f, v)
                 break
     else:
         check_field = str(rule.get("check_field") or "")
         v = data_context.get(check_field)
-        if v is not None and check_condition(v, rule.get("operator", "=="), rule.get("threshold", "0")):
+        if v is not None and check_condition(
+            v, rule.get("operator", "=="), rule.get("threshold", "0")
+        ):
             triggered = (check_field, v)
 
     if triggered is not None:
@@ -534,13 +554,19 @@ def _process_line(
         dedup_key = "{}:{}:{}".format(rule_name, identity, str(actual_value))
         allowed, reason = _edge_decision(dedup_key, now_ts)
         if not allowed:
-            safe_print(" -> [已抑制] 规则: {} | 对象: {} | 关键值: {} ({})".format(
-                rule_name, identity, actual_value, reason))
+            safe_print(
+                " -> [已抑制] 规则: {} | 对象: {} | 关键值: {} ({})".format(
+                    rule_name, identity, actual_value, reason
+                )
+            )
             return cached_dt_fmt
         try:
             alert_msg = template.format(**data_context)
-            safe_print(" -> [告警触发] 规则: {} | 对象: {} | 关键值: {}".format(
-                rule_name, identity, actual_value))
+            safe_print(
+                " -> [告警触发] 规则: {} | 对象: {} | 关键值: {}".format(
+                    rule_name, identity, actual_value
+                )
+            )
             ok, out = call_send_sms(alert_msg, config.get("channel", ""), config.get("code", ""))
             if not ok:
                 safe_print("    [-] 发送失败: {}".format(out))
@@ -559,11 +585,17 @@ def _process_line(
 # 主要模式函数
 # ============================================================
 
-def _parse_data_file(data_file: str, config: Dict[str, Any], rule: Dict[str, Any],
-                     template: str, rule_name: str,
-                     cached_dt_fmt: Optional[str],
-                     content_valid_sec: float,
-                     now_ts: float) -> Optional[str]:
+
+def _parse_data_file(
+    data_file: str,
+    config: Dict[str, Any],
+    rule: Dict[str, Any],
+    template: str,
+    rule_name: str,
+    cached_dt_fmt: Optional[str],
+    content_valid_sec: float,
+    now_ts: float,
+) -> Optional[str]:
     """解析单个数据文件并返回最新 cached_dt_fmt（mode_file_parsing 辅助）。"""
     if not os.path.isfile(data_file):
         return cached_dt_fmt
@@ -578,8 +610,7 @@ def _parse_data_file(data_file: str, config: Dict[str, Any], rule: Dict[str, Any
             if not line:
                 continue
             cached_dt_fmt = _process_line(
-                line, config, rule, template, rule_name,
-                cached_dt_fmt, content_valid_sec, now_ts
+                line, config, rule, template, rule_name, cached_dt_fmt, content_valid_sec, now_ts
             )
     finally:
         fp.close()
@@ -617,29 +648,31 @@ def mode_file_parsing(args: argparse.Namespace, config: Dict[str, Any]) -> None:
         # cron 无法区分「本周期无告警」和「这条规则根本没跑」。与缺模板
         # 处理一致抛业务异常。
         raise ConfigParseError(
-            "规则 '{}' 在 config.json 中未定义，本次不会发送任何告警。".format(rule_name))
+            "规则 '{}' 在 config.json 中未定义，本次不会发送任何告警。".format(rule_name)
+        )
 
     data_path = _resolve_path(args.file or rule.get("log_path"))
     if not data_path:
         raise ConfigParseError(
-            "规则 '{}' 未指定数据路径（--file 与 log_path 均为空）。".format(rule_name))
+            "规则 '{}' 未指定数据路径（--file 与 log_path 均为空）。".format(rule_name)
+        )
 
     data_files = glob.glob(data_path)
     # 规则级节奏覆盖 [EXTENSION]：规则键 > config 顶层 > framework 默认。
     # 低频数据源（如 file_check 每天两次）放宽窗口，高频源保持严格新鲜度。
     from modules.alert.sendsms.config import ACTIVE_INTERVAL, CONTENT_VALID_SEC
-    active_interval = rule.get("active_interval",
-                               config.get("active_interval", ACTIVE_INTERVAL))
-    content_valid_sec = rule.get("content_valid_sec",
-                                 config.get("content_valid_sec", CONTENT_VALID_SEC))
+
+    active_interval = rule.get("active_interval", config.get("active_interval", ACTIVE_INTERVAL))
+    content_valid_sec = rule.get(
+        "content_valid_sec", config.get("content_valid_sec", CONTENT_VALID_SEC)
+    )
     now_ts = time.time()
 
     # 每个文件只 stat 一次，后续判定与读取都复用它
     file_stats = _stat_files(data_files)
 
     # 监控周期号 = 有效监控文件中最新的 mtime（监控进程每重写一次即推进一轮）
-    fresh_mtimes = [mtime for _path, mtime in file_stats
-                    if (now_ts - mtime) <= active_interval]
+    fresh_mtimes = [mtime for _path, mtime in file_stats if (now_ts - mtime) <= active_interval]
     _cycle_token = max(fresh_mtimes) if fresh_mtimes else now_ts
 
     templates = config.get("templates", {})
@@ -649,7 +682,8 @@ def mode_file_parsing(args: argparse.Namespace, config: Dict[str, Any]) -> None:
         # 而实际上整条告警链没发出任何东西。配置缺模板属于配置错误。
         raise ConfigParseError(
             "未找到规则 '{}' 对应的告警模板（config.json 的 templates 节）。"
-            "该规则不会发送任何告警，请补齐模板后重试。".format(rule_name))
+            "该规则不会发送任何告警，请补齐模板后重试。".format(rule_name)
+        )
 
     cached_dt_fmt = None
 
@@ -659,8 +693,8 @@ def mode_file_parsing(args: argparse.Namespace, config: Dict[str, Any]) -> None:
         if (now_ts - mtime) > active_interval:
             continue
         cached_dt_fmt = _parse_data_file(
-            data_file, config, rule, template, rule_name,
-            cached_dt_fmt, content_valid_sec, now_ts)
+            data_file, config, rule, template, rule_name, cached_dt_fmt, content_valid_sec, now_ts
+        )
 
     _finalize_run(now_ts)
 
@@ -689,8 +723,8 @@ def mode_direct_trigger(args: argparse.Namespace, config: Dict[str, Any]) -> Non
     template = templates.get(args.rule)
     if not template:
         raise ConfigParseError(
-            "模板 '{}' 未定义（config.json 的 templates 节），无法生成告警内容。".format(
-                args.rule))
+            "模板 '{}' 未定义（config.json 的 templates 节），无法生成告警内容。".format(args.rule)
+        )
 
     data_context: Dict[str, str] = {}
     if args.params:
@@ -728,26 +762,34 @@ def main() -> None:
     parser.add_argument("-params", "--params", nargs="*", help="手动触发模式参数")
     parser.add_argument("-config", "--config", help="手动指定 JSON 配置文件路径")
     parser.add_argument("-sep", "--sep", default="|", help="日志字段分隔符")
-    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
     args = parser.parse_args()
     fmt = create_formatter(json_mode=args.json_mode, command="alert")
 
     # 启动调试日志
     cmd_path = _get_sendsms_command()
-    _log_alert("[START] rule={} params={} sendsms_cmd={} cwd={} PATH={}".format(
-        args.rule, args.params, cmd_path, os.getcwd(),
-        os.environ.get("PATH", "")[:500]))
+    _log_alert(
+        "[START] rule={} params={} sendsms_cmd={} cwd={} PATH={}".format(
+            args.rule, args.params, cmd_path, os.getcwd(), os.environ.get("PATH", "")[:500]
+        )
+    )
 
     # -config 显式给出时统一按 common.config_path 解析（当前目录优先，
     # 裸文件名回退模块目录/仓库根，路径写错立刻报错而不是回落到默认配置）；
     # 未给出时沿用 framework.yaml → 脚本目录 → CWD 的默认查找。
-    config_data = load_config(find_config(resolve_config_path(
-        args.config,
-        module_file=__file__,
-        label="告警配置文件",
-        usage="xhm alert -rule <规则> [-config 配置文件路径]",
-        required=False,
-    )))
+    config_data = load_config(
+        find_config(
+            resolve_config_path(
+                args.config,
+                module_file=__file__,
+                label="告警配置文件",
+                usage="xhm alert -rule <规则> [-config 配置文件路径]",
+                required=False,
+            )
+        )
+    )
 
     if args.params:
         mode_direct_trigger(args, config_data)
@@ -781,4 +823,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("alert")

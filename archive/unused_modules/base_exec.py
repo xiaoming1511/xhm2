@@ -17,10 +17,7 @@ _GLOB_CHARS = ("*", "?", "[", "]", "{", "}", ",")
 # 评审 S2：**不允许空格**——空格会让未加引号的路径被 shell 按词拆分，
 # 例如 "/tmp/x /etc" 会被拼成 `rm -rf /tmp/x /etc`，等于多删一个目录。
 _REMOTE_GLOB_ALLOWED = frozenset(
-    "abcdefghijklmnopqrstuvwxyz"
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    "0123456789"
-    "_-.,/*?[]{}"
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.,/*?[]{}"
 )
 
 
@@ -49,6 +46,7 @@ def expand_inventory_hosts(target: str, raw_inventory: Dict[str, Any]) -> List[s
     - 否则就当成一个主机名原样返回
     """
     from common.inventory_utils import expand_target_hosts
+
     return cast(List[str], expand_target_hosts(target, raw_inventory))
 
 
@@ -80,6 +78,7 @@ def run_local_rm(
     """
     if glob:
         import glob as globmod
+
         matches = sorted(globmod.glob(path, recursive=recursive))
         if not matches:
             return False, "未匹配到文件: {}".format(path)

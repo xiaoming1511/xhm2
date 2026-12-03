@@ -21,17 +21,18 @@ class PathWhitelistTest(unittest.TestCase):
         self.allowed = os.path.join(tempfile.gettempdir(), "xhm_allowed")
 
     def test_inside_allowed(self):
-        self.assertTrue(validate_path_whitelist(
-            os.path.join(self.allowed, "a.txt"), [self.allowed], "t"))
+        self.assertTrue(
+            validate_path_whitelist(os.path.join(self.allowed, "a.txt"), [self.allowed], "t")
+        )
 
     def test_sibling_prefix_not_allowed(self):
-        """ /a/b 不能匹配到 /a/bbb """
-        self.assertFalse(validate_path_whitelist(
-            self.allowed + "xxx/a.txt", [self.allowed], "t"))
+        """/a/b 不能匹配到 /a/bbb"""
+        self.assertFalse(validate_path_whitelist(self.allowed + "xxx/a.txt", [self.allowed], "t"))
 
     def test_traversal_blocked(self):
-        self.assertFalse(validate_path_whitelist(
-            os.path.join(self.allowed, "..", "passwd"), [self.allowed], "t"))
+        self.assertFalse(
+            validate_path_whitelist(os.path.join(self.allowed, "..", "passwd"), [self.allowed], "t")
+        )
 
     def test_empty_whitelist_fails_closed(self):
         self.assertFalse(validate_path_whitelist("/tmp/a.txt", [], "t"))
@@ -43,7 +44,7 @@ class ParamValueGuardTest(unittest.TestCase):
     ALLOWED = ["2", "1|2", "PHOTO_ON", "v1.2.3,beta", "a b c"]
 
     BLOCKED = [
-        "x\\",                  # 反斜杠转义越界
+        "x\\",  # 反斜杠转义越界
         "a\\' OR 1=1 -- ",
         "a'; DROP TABLE t; -- ",
         "a;b",
@@ -52,7 +53,7 @@ class ParamValueGuardTest(unittest.TestCase):
         "a/*b",
         'a"b',
         "a\x00b",
-        "x" * 201,              # 超长
+        "x" * 201,  # 超长
     ]
 
     def test_allowed(self):

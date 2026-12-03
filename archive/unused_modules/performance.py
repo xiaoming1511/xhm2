@@ -96,7 +96,9 @@ class LRUCache:
             "maxsize": self._maxsize,
             "hits": self._hits,
             "misses": self._misses,
-            "hit_rate": self._hits / (self._hits + self._misses) if (self._hits + self._misses) > 0 else 0.0,
+            "hit_rate": self._hits / (self._hits + self._misses)
+            if (self._hits + self._misses) > 0
+            else 0.0,
         }
 
 
@@ -111,6 +113,7 @@ def cache_result(maxsize: int = 128, ttl: Optional[int] = None) -> Callable:
         maxsize: 最大缓存容量
         ttl: 缓存过期时间（秒），None 表示不过期
     """
+
     def decorator(func: Callable) -> Callable:
         """decorator"""
         cache = LRUCache(maxsize=maxsize)
@@ -156,6 +159,7 @@ def cache_result(maxsize: int = 128, ttl: Optional[int] = None) -> Callable:
 
 def timer(func: Callable) -> Callable:
     """计时装饰器"""
+
     @functools.wraps(func)
     def wrapper(*args, **kwargs) -> Any:
         """wrapper"""
@@ -164,11 +168,13 @@ def timer(func: Callable) -> Callable:
         end = time.time()
         print(f"[PERF] {func.__name__} 执行时间: {end - start:.4f}s")
         return result
+
     return wrapper
 
 
 def profile(func: Callable) -> Callable:
     """性能分析装饰器"""
+
     @functools.wraps(func)
     def wrapper(*args, **kwargs) -> Any:
         """wrapper"""
@@ -183,11 +189,12 @@ def profile(func: Callable) -> Callable:
 
         # 输出性能报告
         s = io.StringIO()
-        ps = pstats.Stats(pr, stream=s).sort_stats('cumulative')
+        ps = pstats.Stats(pr, stream=s).sort_stats("cumulative")
         ps.print_stats(10)
         print(f"[PROFILE] {func.__name__} 性能报告:\n{s.getvalue()}")
 
         return result
+
     return wrapper
 
 
@@ -254,8 +261,7 @@ class BatchProcessor:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         results = []
-        batches = [items[i:i + self._batch_size]
-                   for i in range(0, len(items), self._batch_size)]
+        batches = [items[i : i + self._batch_size] for i in range(0, len(items), self._batch_size)]
 
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             futures = {executor.submit(processor, batch): batch for batch in batches}
@@ -286,7 +292,7 @@ class StreamingFileReader:
 
     def __enter__(self) -> "StreamingFileReader":
         """enter"""
-        self._file = open(self._file_path, 'r', encoding='utf-8')
+        self._file = open(self._file_path, "r", encoding="utf-8")
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
@@ -297,7 +303,7 @@ class StreamingFileReader:
     def read_lines(self) -> list:
         """逐行读取文件"""
         assert self._file is not None
-        return [line.rstrip('\n') for line in self._file]
+        return [line.rstrip("\n") for line in self._file]
 
     def read_chunks(self) -> Iterator[str]:
         """分块读取文件"""

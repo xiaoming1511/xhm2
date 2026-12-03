@@ -32,8 +32,7 @@ _Result = Tuple[Optional[bool], str, str]
 
 def _pad(text: str, width: int) -> str:
     """按终端显示宽度右补空格（中文/全角记 2 列）。"""
-    shown = sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-                for ch in text)
+    shown = sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
     return text + " " * max(0, width - shown)
 
 
@@ -72,19 +71,27 @@ def _check_locale() -> _Result:
     """
     probe = "import locale;print(locale.getpreferredencoding(False))"
     env = get_ansible_env()
-    effective = (env.get("LC_ALL") or env.get("LC_CTYPE")
-                 or env.get("LANG") or "(未设置)")
+    effective = env.get("LC_ALL") or env.get("LC_CTYPE") or env.get("LANG") or "(未设置)"
     try:
-        proc = subprocess.run([sys.executable, "-c", probe], env=env,
-                              capture_output=True, timeout=15, check=False)
+        proc = subprocess.run(
+            [sys.executable, "-c", probe], env=env, capture_output=True, timeout=15, check=False
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, "UTF-8 locale", "探测失败: {}".format(exc)
     text = (proc.stdout or b"").decode("utf-8", "replace").strip()
     if "UTF-8" in text.upper():
-        return True, "UTF-8 locale", "生效 locale {} -> {}（与 ansible 子进程一致）".format(
-            effective, text.strip() or "UTF-8")
-    return False, "UTF-8 locale", "生效 locale {} 的编码为 {}（非 UTF-8）".format(
-        effective, text or "(空)")
+        return (
+            True,
+            "UTF-8 locale",
+            "生效 locale {} -> {}（与 ansible 子进程一致）".format(
+                effective, text.strip() or "UTF-8"
+            ),
+        )
+    return (
+        False,
+        "UTF-8 locale",
+        "生效 locale {} 的编码为 {}（非 UTF-8）".format(effective, text or "(空)"),
+    )
 
 
 def _ansible_version(binary: str) -> Tuple[bool, str]:
@@ -97,13 +104,19 @@ def _ansible_version(binary: str) -> Tuple[bool, str]:
         "2.21" 当有效版本，把不可执行的二进制报成 OK。
     """
     try:
-        proc = subprocess.run([binary, "--version"], env=get_ansible_env(),
-                              capture_output=True, timeout=30, check=False)
+        proc = subprocess.run(
+            [binary, "--version"],
+            env=get_ansible_env(),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, "调用失败: {}".format(exc)
     if proc.returncode != 0:
-        err_first = ((proc.stderr or b"").decode("utf-8", "replace").strip()
-                     .splitlines() or ["(无 stderr)"])[0]
+        err_first = (
+            (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines() or ["(无 stderr)"]
+        )[0]
         return False, "退出码 {}，{}".format(proc.returncode, err_first)
     out = (proc.stdout or b"").decode("utf-8", "replace").strip()
     return True, (out.splitlines()[0] if out else "(无输出)")
@@ -133,8 +146,7 @@ def _check_ansible(kind: str) -> _Result:
     if parsed is None:
         return False, name, "{}（无法识别版本：{}）".format(binary, headline)
     if parsed < (2, 9):
-        return False, name, "{}（{}，低于 2.9，不认 ansible.builtin.*）".format(
-            binary, headline)
+        return False, name, "{}（{}，低于 2.9，不认 ansible.builtin.*）".format(binary, headline)
 
     # OCR 批次三十：binary 可能是 get_ansible_bin 的 PATH 回退裸名——
     # 直接 realpath 会按 cwd 解析出 /cwd/<name> 的假路径。先用 shutil.which
@@ -160,8 +172,7 @@ def _check_inventory() -> _Result:
         return False, "清单", "{}（解析失败: {}）".format(path, exc)
     if hosts == 0:
         return False, "清单", "{}（解析出 0 台主机）".format(path)
-    return True, "清单", "{}（{} 组 / {} 主机）".format(
-        os.path.basename(path), groups, hosts)
+    return True, "清单", "{}（{} 组 / {} 主机）".format(os.path.basename(path), groups, hosts)
 
 
 def collect() -> List[_Result]:

@@ -40,10 +40,9 @@ def fetch_remote_logs(host: str, start_ts: str, end_ts: str) -> str:
 
     start_int, end_int = int(start_ts), int(end_ts)
     # 第 12 列为毫秒时间戳；$12+0 让非数字行自然落选
-    awk_prog = (
-        "awk -F'|' -v s={s} -v e={e} "
-        "'$12+0 > s && $12+0 <= e' {path} 2>/dev/null"
-    ).format(s=start_int, e=end_int, path=shlex.quote(REMOTE_LOG_PATH))
+    awk_prog = ("awk -F'|' -v s={s} -v e={e} '$12+0 > s && $12+0 <= e' {path} 2>/dev/null").format(
+        s=start_int, e=end_int, path=shlex.quote(REMOTE_LOG_PATH)
+    )
     ok, raw_output = run_remote_command(
         host, awk_prog, user=DEFAULT_REMOTE_USER, timeout=COMMAND_TIMEOUT
     )
@@ -234,8 +233,9 @@ def save_anomaly_logs(all_log: str, target_gonghao: str, output_path: str) -> in
     return written
 
 
-def save_anomaly_logs_multi(all_log: str, targets: List[str], base_dir: str,
-                            period: str) -> Dict[str, int]:
+def save_anomaly_logs_multi(
+    all_log: str, targets: List[str], base_dir: str, period: str
+) -> Dict[str, int]:
     """把日志按工号分发到各自文件（分块单遍扫描，评审 P2-10 / P3-10）。
 
     旧实现每个异常工号都完整重扫一遍日志（O(工号数 × 日志量)）；上一版改成
@@ -249,15 +249,15 @@ def save_anomaly_logs_multi(all_log: str, targets: List[str], base_dir: str,
     counts: Dict[str, int] = dict.fromkeys(targets, 0)
     unique_targets = list(dict.fromkeys(targets))
     for start in range(0, len(unique_targets), _MAX_OPEN_TARGETS):
-        chunk = unique_targets[start:start + _MAX_OPEN_TARGETS]
-        for target, written in _scan_chunk_to_files(
-                all_log, chunk, base_dir, period).items():
+        chunk = unique_targets[start : start + _MAX_OPEN_TARGETS]
+        for target, written in _scan_chunk_to_files(all_log, chunk, base_dir, period).items():
             counts[target] = written
     return counts
 
 
-def _scan_chunk_to_files(all_log: str, targets: List[str], base_dir: str,
-                         period: str) -> Dict[str, int]:
+def _scan_chunk_to_files(
+    all_log: str, targets: List[str], base_dir: str, period: str
+) -> Dict[str, int]:
     """单遍扫描日志，把这一批工号的匹配行分别写入各自 item.txt。
 
     Args:
@@ -274,11 +274,11 @@ def _scan_chunk_to_files(all_log: str, targets: List[str], base_dir: str,
     with contextlib.ExitStack() as stack:
         handles: Dict[str, Any] = {}
         for target in targets:
-            path = os.path.join(base_dir, "logs", period,
-                                _safe_component(target), "item.txt")
+            path = os.path.join(base_dir, "logs", period, _safe_component(target), "item.txt")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             handles[target] = stack.enter_context(
-                open(path, "w", encoding=get_output_encoding(), newline="\n"))
+                open(path, "w", encoding=get_output_encoding(), newline="\n")
+            )
         for line in _iter_lines(all_log):
             fields = line.split("|")
             if len(fields) < 10:
@@ -295,15 +295,20 @@ def _scan_chunk_to_files(all_log: str, targets: List[str], base_dir: str,
 def check_special_rules(jiekou: str, count: int) -> bool:
     """检查特殊接口规则，返回是否应跳过该记录。"""
     from modules.monitor.gonghao.config import SPECIAL_RULES
-    return any(rule["pattern"] in jiekou and count < rule["min_count"] for rule in SPECIAL_RULES)  # 不跳过
+
+    return any(
+        rule["pattern"] in jiekou and count < rule["min_count"] for rule in SPECIAL_RULES
+    )  # 不跳过
 
 
 # ==================== 历史高频功能 ====================
+
 
 def get_log_backup_hosts() -> list:
     """获取日志备份主机列表（Ansible inventory 中的 log 组）。"""
     from common.inventory_utils import expand_target_hosts, get_raw_inventory
     from modules.monitor.gonghao.config import LOG_BACKUP_GROUP
+
     raw = get_raw_inventory()
     hosts = expand_target_hosts(LOG_BACKUP_GROUP, raw)
     if not hosts:
@@ -324,6 +329,7 @@ def build_mpaasend_file_patterns(start_date: str, end_date: str) -> list:
     """
     patterns = []
     from modules.monitor.gonghao.config import LOG_BACKUP_MPAASEND_PATTERN
+
     start = datetime.strptime(start_date, "%Y%m%d")
     end = datetime.strptime(end_date, "%Y%m%d")
     current = start
@@ -332,14 +338,18 @@ def build_mpaasend_file_patterns(start_date: str, end_date: str) -> list:
         for hour in range(24):  # 每小时一个文件
             patterns.append(LOG_BACKUP_MPAASEND_PATTERN.format(date=date_str, hour=hour))
         current += timedelta(days=1)
-    safe_print("[INFO] 构造 {} 个文件模式 ({} ~ {}, 每小时一个)".format(len(patterns), start_date, end_date))
+    safe_print(
+        "[INFO] 构造 {} 个文件模式 ({} ~ {}, 每小时一个)".format(
+            len(patterns), start_date, end_date
+        )
+    )
     return patterns
 
 
-def _read_file_batch(host: str, batch: List[str],
-                     timeout_per_batch: Optional[int] = None) -> str:
+def _read_file_batch(host: str, batch: List[str], timeout_per_batch: Optional[int] = None) -> str:
     """分批读取远程文件（支持 .gz 解压）。"""
     from modules.monitor.gonghao.config import LOG_BACKUP_USER, READ_BATCH_TIMEOUT
+
     if timeout_per_batch is None:
         timeout_per_batch = READ_BATCH_TIMEOUT
     files_str = "\n".join(batch)
@@ -347,8 +357,10 @@ def _read_file_batch(host: str, batch: List[str],
     # shell**，dash/busybox 环境下 ``[[`` 直接语法错误，而输出又被
     # 2>/dev/null 吞掉 —— 表现为「命令成功、日志为空」，工号监控静默失效。
     # 改用 POSIX case，sh/bash 都能跑。
-    cmd = ("""while read f; do case "$f" in *.gz) zcat "$f" ;; *) cat "$f" ;; """
-           """esac; done 2>/dev/null << 'EOF'\n{}\nEOF""").format(files_str)
+    cmd = (
+        """while read f; do case "$f" in *.gz) zcat "$f" ;; *) cat "$f" ;; """
+        """esac; done 2>/dev/null << 'EOF'\n{}\nEOF"""
+    ).format(files_str)
     ok, result = run_remote_command(host, cmd, user=LOG_BACKUP_USER, timeout=timeout_per_batch)
     return result if ok else ""
 
@@ -366,24 +378,25 @@ def _extract_date_patterns(file_patterns: list) -> List[str]:
 def _build_historical_find_command(date_patterns: List[str]) -> str:
     """Build a bounded remote find command for historical log files."""
     from modules.monitor.gonghao.config import LOG_BACKUP_BASE_DIR, LOG_BACKUP_FILE_PREFIX
+
     if not date_patterns:
         return 'find {} -name "{}*" -type f 2>/dev/null'.format(
-            LOG_BACKUP_BASE_DIR, LOG_BACKUP_FILE_PREFIX)
+            LOG_BACKUP_BASE_DIR, LOG_BACKUP_FILE_PREFIX
+        )
     conditions = " -o ".join(
-        '-name "{}*{}*"'.format(LOG_BACKUP_FILE_PREFIX, date_value)
-        for date_value in date_patterns
+        '-name "{}*{}*"'.format(LOG_BACKUP_FILE_PREFIX, date_value) for date_value in date_patterns
     )
-    return r"find {} \( {} \) -type f 2>/dev/null".format(
-        LOG_BACKUP_BASE_DIR, conditions)
+    return r"find {} \( {} \) -type f 2>/dev/null".format(LOG_BACKUP_BASE_DIR, conditions)
 
 
 def _read_historical_batches(host: str, file_list: List[str]) -> Tuple[List[str], int]:
     """Read historical files in bounded batches and count output lines."""
     from modules.monitor.gonghao.config import BATCH_SIZE
+
     results: List[str] = []
     total_lines = 0
     for start in range(0, len(file_list), BATCH_SIZE):
-        batch_result = _read_file_batch(host, file_list[start:start + BATCH_SIZE])
+        batch_result = _read_file_batch(host, file_list[start : start + BATCH_SIZE])
         if batch_result:
             total_lines += len(batch_result.splitlines())
             results.append(batch_result)
@@ -402,6 +415,7 @@ def fetch_historical_logs(host: str, file_patterns: list) -> str:
     """
     date_patterns = _extract_date_patterns(file_patterns)
     from modules.monitor.gonghao.config import FIND_TIMEOUT, LOG_BACKUP_USER
+
     find_cmd = _build_historical_find_command(date_patterns)
     ok, result = run_remote_command(host, find_cmd, user=LOG_BACKUP_USER, timeout=FIND_TIMEOUT)
     if not ok:
@@ -412,8 +426,7 @@ def fetch_historical_logs(host: str, file_patterns: list) -> str:
     if not file_list:
         safe_print("[WARN] [{}] 未找到任何匹配的日志文件".format(host))
         return ""
-    safe_print("[INFO] [{}] 发现 {} 个日志文件，开始分批读取...".format(
-        host, len(file_list)))
+    safe_print("[INFO] [{}] 发现 {} 个日志文件，开始分批读取...".format(host, len(file_list)))
     all_results, total_lines = _read_historical_batches(host, file_list)
 
     if not all_results:
@@ -433,7 +446,9 @@ def _step_get_hosts():
     safe_print("[STEP 1/5] 获取日志备份主机列表...")
     try:
         hosts = get_log_backup_hosts()
-        safe_print("[OK] [STEP 1/5] 成功获取 {} 台备份主机: {}".format(len(hosts), ", ".join(hosts)))
+        safe_print(
+            "[OK] [STEP 1/5] 成功获取 {} 台备份主机: {}".format(len(hosts), ", ".join(hosts))
+        )
         return hosts
     except Exception as e:
         safe_print("[ERROR] [STEP 1/5] 获取备份主机列表失败: {}".format(e))
@@ -478,6 +493,7 @@ def _step_fetch_logs(hosts, file_patterns):
 def _step_analyze(all_log: str):
     """STEP 4: 日志分析与统计。"""
     from modules.monitor.gonghao.config import THRESHOLD
+
     safe_print("[STEP 4/5] 开始分析日志...")
     safe_print("[INFO] 阈值: {} 次/10分钟".format(THRESHOLD))
     try:
@@ -492,6 +508,7 @@ def _step_analyze(all_log: str):
 def _step_write_results(results, start_date: str, end_date: str):
     """STEP 5: 写入历史汇总文件。"""
     from modules.monitor.gonghao.config import BASE_DIR
+
     safe_print("[STEP 5/5] 写入汇总文件...")
     try:
         output_file = os.path.join(BASE_DIR, "gaopin_{}_{}.txt".format(start_date, end_date))
@@ -510,6 +527,7 @@ def _step_write_results(results, start_date: str, end_date: str):
 def run_historical(start_date: str, end_date: str):
     """历史高频分析：5 步流程。"""
     from modules.monitor.gonghao.config import THRESHOLD
+
     safe_print("[INFO] 历史高频分析: {} ~ {}".format(start_date, end_date))
 
     hosts = _step_get_hosts()
@@ -538,9 +556,9 @@ def run_historical(start_date: str, end_date: str):
 
 @safe_main
 def main():
-    """main
-    """
+    """main"""
     from modules.monitor.gonghao.config import BASE_DIR, THRESHOLD
+
     now = datetime.now()
     ten_minutes_ago = now - timedelta(minutes=10)
     start_ts = ten_minutes_ago.strftime("%Y%m%d%H%M") + "00000"
@@ -577,6 +595,7 @@ def main():
 def _build_summary(tongji_dir: str, day_dir: str, today: str) -> None:
     """汇总当日所有 tongji 文件到 gaopin 文件。"""
     from glob import glob
+
     tongji_files = sorted(glob(os.path.join(tongji_dir, "*.txt")))
     summary_lines = []
     for tf in tongji_files:
@@ -589,8 +608,9 @@ def _build_summary(tongji_dir: str, day_dir: str, today: str) -> None:
                 except ValueError:
                     # OCR 批次八：单行截断/半截写入（如上次进程被杀的残留）
                     # 不能让整个当日汇总崩溃；跳过并提示。
-                    safe_print("[!] 跳过非法统计行 {}: {!r}".format(
-                        os.path.basename(tf), line[:80]))
+                    safe_print(
+                        "[!] 跳过非法统计行 {}: {!r}".format(os.path.basename(tf), line[:80])
+                    )
                     continue
                 jiekou = parts[1]
                 if not check_special_rules(jiekou, count):
@@ -614,6 +634,7 @@ def _save_anomaly_details(day_dir: str, period: str, results, all_log: str) -> N
 
 if __name__ == "__main__":
     import sys
+
     if len(sys.argv) >= 2 and sys.argv[1] == "--history":
         # 历史高频: python gonghao.py --history 20260721 20260723
         if len(sys.argv) < 4:

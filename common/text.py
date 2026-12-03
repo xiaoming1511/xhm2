@@ -53,7 +53,6 @@ def align_stdio_encoding(encoding: Optional[str] = None) -> None:
             stream.reconfigure(encoding=target, errors="replace")
 
 
-
 def decode_bytes(data: bytes, encodings: Optional[Sequence[str]] = None) -> str:
     """
     尝试使用多种编码解析字节流，若均失败则使用 utf-8 强制替换解析
@@ -113,8 +112,9 @@ def read_text_auto(
             raise
 
     if last_error is not None:
-        raise IOError("无法识别文件编码（已尝试 {}）: {}".format(
-            ", ".join(encs), path)) from last_error
+        raise IOError(
+            "无法识别文件编码（已尝试 {}）: {}".format(", ".join(encs), path)
+        ) from last_error
     raise IOError("failed to read file: {}".format(path))
 
 

@@ -79,7 +79,9 @@ def _mysql_charset_to_codec(charset: str) -> str:
     if codec is None:
         # OCR 批次二十五：未知字符集静默回退 utf-8 会用错误 codec 解码，
         # 输出乱码且无任何信号（typo 如 sjis/big5/utf16 都会走到这）
-        safe_print("[!] 未知 MySQL 字符集 {!r}，回退为 utf-8（如需支持请扩充映射表）".format(charset))
+        safe_print(
+            "[!] 未知 MySQL 字符集 {!r}，回退为 utf-8（如需支持请扩充映射表）".format(charset)
+        )
         return "utf-8"
     return codec
 
@@ -92,6 +94,7 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
     这里按进程组 terminate → kill 升级，并保证收割完成。
     """
     import signal
+
     with contextlib.suppress(Exception):
         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
     try:
@@ -103,7 +106,9 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
             proc.wait(timeout=3)
 
 
-def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_charset: str) -> Tuple[str, bool]:
+def _execute_charset_probe(
+    probe_cmd: List[str], sql_bytes: bytes, default_charset: str
+) -> Tuple[str, bool]:
     """执行字符集探测命令，返回 (探测到的字符集名称, 是否成功)。
 
     OCR 批次七：超时必须终止**整棵**进程树并完成收割，而不是只杀直接
@@ -114,11 +119,12 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
     try:
         proc = subprocess.Popen(
             probe_cmd,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=False,
             start_new_session=True,
-            env={"PATH": os.environ.get("PATH", ""),
-                 "HOME": os.environ.get("HOME", "")},
+            env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")},
         )
     except (OSError, ValueError) as exc:
         # OCR 批次二十八：Popen 失败不再静默吞掉——留下探测失败痕迹便于排查
@@ -130,9 +136,11 @@ def _execute_charset_probe(probe_cmd: List[str], sql_bytes: bytes, default_chars
             # OCR 批次二十八：非零退出码附带 stderr 摘要，永久性探测失败
             # （如鉴权失败）不再与瞬时失败不可区分
             stderr_hint = (_stderr_bytes or b"")[:200].decode("utf-8", "replace").strip()
-            safe_print("[!] 字符集探测退出码 {}，回退默认值 {}{}{}".format(
-                proc.returncode, default_charset,
-                ": " if stderr_hint else "", stderr_hint))
+            safe_print(
+                "[!] 字符集探测退出码 {}，回退默认值 {}{}{}".format(
+                    proc.returncode, default_charset, ": " if stderr_hint else "", stderr_hint
+                )
+            )
             return default_charset, False
         charset_name = stdout_bytes.decode("ascii", errors="ignore").strip().lower()
         # 白名单复用映射表的键（新增字符集只改 _MYSQL_CHARSET_CODECS 一处）
@@ -170,8 +178,11 @@ def _probe_db_charset(task: Dict[str, Any], default_charset: str) -> Tuple[str, 
     # 与 _safe_positional 口径一致用 fullmatch：`$` 会放过结尾换行，
     # database 为 "db\n" 时换行会被拼进探测 SQL。
     if not _DB_IDENT_PATTERN.fullmatch(database):
-        safe_print("[!] 数据库名含非法字符，已跳过字符集探测（使用默认值 {}）: {!r}".format(
-            default_charset, database))
+        safe_print(
+            "[!] 数据库名含非法字符，已跳过字符集探测（使用默认值 {}）: {!r}".format(
+                default_charset, database
+            )
+        )
         return default_charset, False
 
     probe_sql = (

@@ -59,23 +59,22 @@ class InvokeDecryptToolTest(unittest.TestCase):
     """invoke_decrypt_tool：成功 / 执行失败 / 空输出，失败时不带出明文。"""
 
     def test_ok_trims_stdout(self):
-        outcome = invoke_decrypt_tool(
-            "cipher", "/tool", lambda cmd, **kw: (True, " secret \n", ""))
+        outcome = invoke_decrypt_tool("cipher", "/tool", lambda cmd, **kw: (True, " secret \n", ""))
         self.assertEqual(outcome.stage, STAGE_OK)
         self.assertTrue(outcome.ok)
         self.assertEqual(outcome.plain, "secret")
 
     def test_run_failure_is_fail_closed(self):
         outcome = invoke_decrypt_tool(
-            "cipher", "/tool", lambda cmd, **kw: (False, "partial", "bad cipher"))
+            "cipher", "/tool", lambda cmd, **kw: (False, "partial", "bad cipher")
+        )
         self.assertEqual(outcome.stage, STAGE_RUN_FAILED)
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.plain, "")
         self.assertEqual(outcome.detail, "bad cipher")
 
     def test_empty_output_is_fail_closed(self):
-        outcome = invoke_decrypt_tool(
-            "cipher", "/tool", lambda cmd, **kw: (True, "  \n", ""))
+        outcome = invoke_decrypt_tool("cipher", "/tool", lambda cmd, **kw: (True, "  \n", ""))
         self.assertEqual(outcome.stage, STAGE_EMPTY)
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.plain, "")

@@ -92,7 +92,9 @@ def _run_playbook(op, extra_vars: Dict[str, object]) -> int:
         sys.stderr.write(
             "[!] 找不到 ansible-playbook：framework.yaml ansible.playbook_bin={} "
             "不可执行（检查 /projects/venvs/ansible-current 软链）\n".format(
-                get_ansible_bin("playbook")))
+                get_ansible_bin("playbook")
+            )
+        )
         return 1
 
     cmd: List[str] = [binary, playbook]
@@ -104,8 +106,8 @@ def _run_playbook(op, extra_vars: Dict[str, object]) -> int:
     # 缺清单属于配置错误，显式报错退出而不是降级。
     if not os.path.isfile(inventory):
         sys.stderr.write(
-            "[!] 清单文件不存在: {}（检查 framework.yaml inventory.base_path）\n".format(
-                inventory))
+            "[!] 清单文件不存在: {}（检查 framework.yaml inventory.base_path）\n".format(inventory)
+        )
         return 1
     cmd.extend(["-i", inventory])
 
@@ -115,11 +117,11 @@ def _run_playbook(op, extra_vars: Dict[str, object]) -> int:
     # password=xxx`、token=... 这类 k=v 会明文进终端与流水线日志。打印前
     # 统一走 redact_config 脱敏（config_line/config_block 等值整体打码）。
     from common.framework_config import redact_config
+
     _display_cmd = list(cmd)
     for _idx, _tok in enumerate(_display_cmd[:-1]):
         if _tok == "-e":
-            _display_cmd[_idx + 1] = json.dumps(
-                redact_config(extra_vars), ensure_ascii=False)
+            _display_cmd[_idx + 1] = json.dumps(redact_config(extra_vars), ensure_ascii=False)
             break
     print("[*] {}".format(" ".join(_display_cmd)))
 
@@ -200,10 +202,8 @@ def run(argv: Sequence[str]) -> int:
     guarded = op.guard is not None
     payload = _split_own_flags(argv[1:], guarded)
     if op.allow_kv_extras:
-        positional = [arg for arg in payload
-                      if "=" not in arg or arg.startswith("-")]
-        extras = [arg for arg in payload
-                  if "=" in arg and not arg.startswith("-")]
+        positional = [arg for arg in payload if "=" not in arg or arg.startswith("-")]
+        extras = [arg for arg in payload if "=" in arg and not arg.startswith("-")]
         if guarded:
             # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
             # 把 --yes 写在末尾），但不能当成路径/目标。
@@ -235,8 +235,7 @@ def run(argv: Sequence[str]) -> int:
     for key in _TARGET_KEYS:
         if key in extra_vars and not str(extra_vars[key]).strip():
             sys.stderr.write("[!] {} 不能为空\n".format(key))
-            _audit_remote(sub, extra_vars, 2,
-                          detail="非法 target: {} 为空 (rc=2)".format(key))
+            _audit_remote(sub, extra_vars, 2, detail="非法 target: {} 为空 (rc=2)".format(key))
             return 2
 
     # 安全校验钩子由登记表挂载（clean / archive 各自一份，新增操作自带即可）
@@ -247,9 +246,11 @@ def run(argv: Sequence[str]) -> int:
         reason = extra_vars.pop(REJECT_REASON_KEY, None)
         if rc is not None:
             _audit_remote(
-                sub, extra_vars, rc,
-                detail="guard 拒绝 (rc={}): {}".format(
-                    rc, reason or "未说明原因"))
+                sub,
+                extra_vars,
+                rc,
+                detail="guard 拒绝 (rc={}): {}".format(rc, reason or "未说明原因"),
+            )
             return rc
 
     resolved = _normalize_targets(extra_vars)
@@ -258,8 +259,9 @@ def run(argv: Sequence[str]) -> int:
     return rc
 
 
-def _audit_remote(sub: str, extra_vars: Dict[str, object], rc: int,
-                  detail: Optional[str] = None) -> None:
+def _audit_remote(
+    sub: str, extra_vars: Dict[str, object], rc: int, detail: Optional[str] = None
+) -> None:
     """记录一次远程操作审计（评审 H5 / 后续遗留项）。
 
     旧实现整条 ``xhm remote`` 链路（cmd/clean/cfg/copy/fetch/archive）
@@ -288,4 +290,3 @@ def _audit_remote(sub: str, extra_vars: Dict[str, object], rc: int,
         )
     except Exception as exc:  # 审计失败不阻塞主流程
         sys.stderr.write("[!] 审计写入失败（不影响主流程）: {}\n".format(exc))
-

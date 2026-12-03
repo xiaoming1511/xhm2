@@ -16,6 +16,7 @@ import yaml
 @dataclass
 class ValidationError:
     """验证错误"""
+
     path: str
     message: str
     expected_type: Optional[str] = None
@@ -57,38 +58,46 @@ class ConfigSchema:
         # OCR 批次七：根必须是 mapping——YAML 根为标量/列表时，
         # 后面的 `in` 成员检查与下标访问会抛 TypeError 或产出误导性错误。
         if not isinstance(config, dict):
-            return [ValidationError(
-                path=path,
-                message="配置根节点必须是 mapping（dict）",
-                expected_type="dict",
-                actual_value=type(config).__name__,
-            )]
+            return [
+                ValidationError(
+                    path=path,
+                    message="配置根节点必须是 mapping（dict）",
+                    expected_type="dict",
+                    actual_value=type(config).__name__,
+                )
+            ]
 
         # 验证必填字段
         for field_name, expected_type in self.required_fields.items():
             if field_name not in config:
-                errors.append(ValidationError(
-                    path=f"{path}.{field_name}" if path else field_name,
-                    message=f"缺少必填字段: {field_name}",
-                    expected_type=expected_type.__name__,
-                ))
+                errors.append(
+                    ValidationError(
+                        path=f"{path}.{field_name}" if path else field_name,
+                        message=f"缺少必填字段: {field_name}",
+                        expected_type=expected_type.__name__,
+                    )
+                )
             elif not self._type_matches(config[field_name], expected_type):
-                errors.append(ValidationError(
-                    path=f"{path}.{field_name}" if path else field_name,
-                    message=f"字段类型错误: {field_name}",
-                    expected_type=expected_type.__name__,
-                    actual_value=type(config[field_name]).__name__,
-                ))
+                errors.append(
+                    ValidationError(
+                        path=f"{path}.{field_name}" if path else field_name,
+                        message=f"字段类型错误: {field_name}",
+                        expected_type=expected_type.__name__,
+                        actual_value=type(config[field_name]).__name__,
+                    )
+                )
 
         # 验证可选字段
         for field_name, expected_type in self.optional_fields.items():
             if field_name in config and not self._type_matches(config[field_name], expected_type):
-                errors.append(ValidationError(
-                    path=f"{path}.{field_name}" if path else field_name,
-                    message=f"字段类型错误: {field_name}",
-                    expected_type=expected_type.__name__,
-                    actual_value=type(config[field_name]).__name__,
-                ))
+                errors.append(
+                    ValidationError(
+                        path=f"{path}.{field_name}" if path else field_name,
+                        message=f"字段类型错误: {field_name}",
+                        expected_type=expected_type.__name__,
+                        actual_value=type(config[field_name]).__name__,
+                    )
+                )
 
         # 验证嵌套 Schema
         # OCR 批次七：先确认值确实是 mapping——标量/列表传下去会在
@@ -98,12 +107,14 @@ class ConfigSchema:
                 nested_path = f"{path}.{field_name}" if path else field_name
                 nested_value = config[field_name]
                 if not isinstance(nested_value, dict):
-                    errors.append(ValidationError(
-                        path=nested_path,
-                        message=f"字段类型错误: {field_name} 应为 mapping",
-                        expected_type="dict",
-                        actual_value=type(nested_value).__name__,
-                    ))
+                    errors.append(
+                        ValidationError(
+                            path=nested_path,
+                            message=f"字段类型错误: {field_name} 应为 mapping",
+                            expected_type="dict",
+                            actual_value=type(nested_value).__name__,
+                        )
+                    )
                     continue
                 errors.extend(schema.validate(nested_value, nested_path))
 
@@ -133,10 +144,27 @@ _REQUIRED_SECTIONS: Dict[str, type] = {
 
 #: 兜底：默认值表不可导入时使用的业务节名单（历史全量）
 _FALLBACK_SECTIONS: Tuple[str, ...] = (
-    "inventory", "ansible", "logging", "temp", "monitor", "deploy", "alert",
-    "sql", "clickhouse", "redis", "gonghao", "hint_analyzer", "ansible_playbook",
-    "query_and_update", "beifen", "dispatch_monitor", "dpzs", "check_files",
-    "check_nacos", "sendsms", "ch_query",
+    "inventory",
+    "ansible",
+    "logging",
+    "temp",
+    "monitor",
+    "deploy",
+    "alert",
+    "sql",
+    "clickhouse",
+    "redis",
+    "gonghao",
+    "hint_analyzer",
+    "ansible_playbook",
+    "query_and_update",
+    "beifen",
+    "dispatch_monitor",
+    "dpzs",
+    "check_files",
+    "check_nacos",
+    "sendsms",
+    "ch_query",
 )
 
 
@@ -145,8 +173,7 @@ def optional_section_names() -> List[str]:
     try:
         from common.framework_config import default_section_names
 
-        names = [name for name in default_section_names()
-                 if name not in _REQUIRED_SECTIONS]
+        names = [name for name in default_section_names() if name not in _REQUIRED_SECTIONS]
     except Exception:  # pragma: no cover - 仅在默认值表不可导入时走到
         names = list(_FALLBACK_SECTIONS)
     return names
@@ -346,19 +373,23 @@ def validate_config_file(
         (是否验证通过, 错误列表)
     """
     if not os.path.exists(config_path):
-        return False, [ValidationError(
-            path=config_path,
-            message=f"配置文件不存在: {config_path}",
-        )]
+        return False, [
+            ValidationError(
+                path=config_path,
+                message=f"配置文件不存在: {config_path}",
+            )
+        ]
 
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f) or {}
     except Exception as e:
-        return False, [ValidationError(
-            path=config_path,
-            message=f"配置文件解析失败: {e!s}",
-        )]
+        return False, [
+            ValidationError(
+                path=config_path,
+                message=f"配置文件解析失败: {e!s}",
+            )
+        ]
 
     if schema is None:
         schema = FRAMEWORK_SCHEMA

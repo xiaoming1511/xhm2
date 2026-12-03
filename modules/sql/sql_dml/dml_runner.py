@@ -34,13 +34,16 @@ def _get_dml_safety():
     """懒加载 dml_safety 模块（兼容脚本模式）。"""
     return _dml_safety_mod.load()
 
+
 def contains_ddl(sql_content: str) -> bool:
     """检测 SQL 是否包含 DDL 语句。"""
     return bool(_get_dml_safety().contains_ddl(sql_content))
 
+
 def has_implicit_commit(sql_content: str) -> bool:
     """检测是否含会让事务提前提交的语句（决定还能不能承诺回滚）。"""
     return bool(_get_dml_safety().has_implicit_commit(sql_content))
+
 
 def split_statements(sql_content: str):
     """切分 SQL 语句。"""
@@ -55,6 +58,7 @@ def split_statements(sql_content: str):
 _executor_mod = None
 _executor_err = None
 
+
 def _import_executor():
     """懒加载 mysql_client 模块（兼容包模式和脚本模式）。"""
     global _executor_mod, _executor_err
@@ -63,7 +67,7 @@ def _import_executor():
 
     # 从项目根导入 common.mysql_client（脚本模式经 import_from_root 自举路径）
     try:
-        _executor_mod = import_from_root('common.mysql_client')
+        _executor_mod = import_from_root("common.mysql_client")
         return _executor_mod, None
     except ImportError as e:
         _executor_err = str(e)
@@ -75,8 +79,8 @@ def _import_executor():
 # ============================================================
 # mysql 客户端输出格式: "Query OK, 3 rows affected"
 #                    或: "Records: 3  Duplicates: 0  Warnings: 0"
-_AFFECTED_PATTERN_1 = re.compile(r'(\d+)\s+rows?\s+affected', re.IGNORECASE)
-_AFFECTED_PATTERN_2 = re.compile(r'Records:\s+(\d+)', re.IGNORECASE)
+_AFFECTED_PATTERN_1 = re.compile(r"(\d+)\s+rows?\s+affected", re.IGNORECASE)
+_AFFECTED_PATTERN_2 = re.compile(r"Records:\s+(\d+)", re.IGNORECASE)
 
 
 # [EXTENSION]: 新增数据库客户端输出格式时，添加新的 _AFFECTED_PATTERN 正则
@@ -108,6 +112,7 @@ def parse_affected_rows(stdout: str, stderr: str) -> int:
 # ============================================================
 # SQL 准备与子进程执行（内部函数）
 # ============================================================
+
 
 def _prepare_sql_and_cmd(task, sql_content, use_transaction, verbose):
     """准备 SQL 和命令：字符集检测 + 事务包裹 + 命令构建。
@@ -148,7 +153,8 @@ def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
     """
     try:
         proc, timer, stderr_thread, stderr_buffer = executor._start_proc(
-            cmd, timeout, stdin_data=sql_bytes)
+            cmd, timeout, stdin_data=sql_bytes
+        )
     except Exception as exc:
         return False, "", str(exc), 0.0
 
@@ -156,7 +162,8 @@ def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
     try:
         stdout_bytes = proc.stdout.read()
         returncode, stderr_text = executor._finalize_mysql_proc(
-            proc, timer, stderr_thread, stderr_buffer)
+            proc, timer, stderr_thread, stderr_buffer
+        )
     except Exception as exc:
         executor._cleanup_on_exception(proc, "")
         return False, "", str(exc), 0.0
@@ -169,10 +176,14 @@ def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
 # ============================================================
 # [EXTENSION]: 新增执行策略（如非事务模式、批量模式）时扩展此函数
 # 使用方式: 新增参数控制执行行为，保持返回签名 (bool, int, int, str, bool)
-def execute_sql_file(task: Dict[str, Any], sql_content: str,
-                     file_name: str, timeout: int,
-                     use_transaction: bool, verbose: bool = False
-                     ) -> Tuple[bool, int, int, str, bool]:
+def execute_sql_file(
+    task: Dict[str, Any],
+    sql_content: str,
+    file_name: str,
+    timeout: int,
+    use_transaction: bool,
+    verbose: bool = False,
+) -> Tuple[bool, int, int, str, bool]:
     """执行单个 SQL 文件的内容。
 
     处理流程: DDL 检测 → 事务决策 → 字符集适配 → 子进程执行 → 结果解析
@@ -186,9 +197,13 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str,
     # DDL / 锁表 / 改 autocommit 等语句在 MySQL 中都是隐式提交：
     # 事务包裹对它们无效，继续包着只会在失败时谎报「已回滚」。
     if use_transaction and has_implicit_commit(sql_content):
-        kind = "DDL 语句" if has_ddl else "隐式提交语句（LOCK TABLES / SET autocommit / ANALYZE 等）"
-        safe_print("[i] 检测到{}，MySQL 会隐式提交该语句之前的事务，"
-                   "故禁用事务包裹；本次失败**无法**整体回滚，请核对影响行数".format(kind))
+        kind = (
+            "DDL 语句" if has_ddl else "隐式提交语句（LOCK TABLES / SET autocommit / ANALYZE 等）"
+        )
+        safe_print(
+            "[i] 检测到{}，MySQL 会隐式提交该语句之前的事务，"
+            "故禁用事务包裹；本次失败**无法**整体回滚，请核对影响行数".format(kind)
+        )
         use_transaction = False
 
     # 准备 SQL 和命令
@@ -204,10 +219,16 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str,
     try:
         sql_bytes = final_sql.encode(codec)
     except UnicodeEncodeError as exc:
-        return False, stmt_count, 0, "SQL 含无法用 {} 编码的字符: {}".format(
-            codec, exc), use_transaction
+        return (
+            False,
+            stmt_count,
+            0,
+            "SQL 含无法用 {} 编码的字符: {}".format(codec, exc),
+            use_transaction,
+        )
     ok, stdout_text, stderr_text, _elapsed = _run_mysql_subprocess(
-        executor, cmd, sql_bytes, timeout)
+        executor, cmd, sql_bytes, timeout
+    )
 
     if not ok:
         error = stderr_text or "mysql 退出码"
@@ -220,11 +241,22 @@ def execute_sql_file(task: Dict[str, Any], sql_content: str,
     return True, stmt_count, affected, "", False
 
 
-def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
-                    file_name: str, risk_level: str, ok: bool,
-                    stmt_count: int, affected_rows: int, elapsed: float,
-                    error: str, skipped: bool, rolled_back: bool,
-                    sql_preview: str) -> bool:
+def write_audit_log(
+    log_path: str,
+    batch_id: str,
+    idx: int,
+    total: int,
+    file_name: str,
+    risk_level: str,
+    ok: bool,
+    stmt_count: int,
+    affected_rows: int,
+    elapsed: float,
+    error: str,
+    skipped: bool,
+    rolled_back: bool,
+    sql_preview: str,
+) -> bool:
     """追加写入审计日志（按天分段，文件权限 0600）。
 
     Returns:
@@ -238,6 +270,7 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
     audit-*.jsonl 保持同一口径；原来走 umask 默认 0644，同机其他用户可读。
     """
     from datetime import datetime
+
     today = datetime.now().strftime("%Y-%m-%d")
     header = "==== {} SQL DML 审计日志 ====".format(today)
 
@@ -258,18 +291,27 @@ def write_audit_log(log_path: str, batch_id: str, idx: int, total: int,
 
     status = "SKIPPED" if skipped else ("SUCCESS" if ok else "FAILED")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    lines.append("[{}] batch={} [{}/{}] {} | {} | {} | stmts={} rows={} | {:.2f}s".format(
-        timestamp, batch_id, idx, total, file_name, risk_level, status,
-        stmt_count, affected_rows, elapsed))
+    lines.append(
+        "[{}] batch={} [{}/{}] {} | {} | {} | stmts={} rows={} | {:.2f}s".format(
+            timestamp,
+            batch_id,
+            idx,
+            total,
+            file_name,
+            risk_level,
+            status,
+            stmt_count,
+            affected_rows,
+            elapsed,
+        )
+    )
     if error:
         # OCR 批次二十七：压平换行——error/sql 预览里多行 INSERT/UPDATE 是
         # 常态，直接内插会破坏一行一条记录的审计格式，后续无法 grep/解析。
-        lines.append("  error: {}".format(
-            error[:300].replace("\r", " ").replace("\n", " ")))
+        lines.append("  error: {}".format(error[:300].replace("\r", " ").replace("\n", " ")))
     if rolled_back:
         lines.append("  事务已回滚，数据库状态 = 执行前")
-    lines.append("  sql: {}".format(
-        sql_preview[:200].replace("\r", " ").replace("\n", " ")))
+    lines.append("  sql: {}".format(sql_preview[:200].replace("\r", " ").replace("\n", " ")))
     lines.append("-" * 40)
 
     try:
@@ -304,8 +346,9 @@ def ensure_audit_writable(log_path: str) -> Tuple[bool, str]:
     # 其他非普通文件 os.access(W_OK) 同样可能通过（目录可写），而试写探针
     # 探的是 log_path+'.probe' 这个不同路径，预检会放行、真正的失败拖到
     # write_audit_log 才暴露（此时 DML 已执行并提交，fail-closed 失效）。
-    if os.path.exists(log_path) and (not os.path.isfile(log_path)
-                                     or not os.access(log_path, os.W_OK)):
+    if os.path.exists(log_path) and (
+        not os.path.isfile(log_path) or not os.access(log_path, os.W_OK)
+    ):
         return False, "审计日志不是可写普通文件: {}".format(log_path)
     if not os.path.exists(log_path) and not os.access(parent, os.W_OK):
         return False, "审计目录不可写: {}".format(parent)

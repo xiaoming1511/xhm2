@@ -51,9 +51,10 @@ confirm_yes = tui.confirm_yes
 # 数据模型
 # ============================================================
 
+
 @dataclass
 class Prompt:
-    ptype: str = "str"          # str / int / choice / line
+    ptype: str = "str"  # str / int / choice / line
     label: str = "请输入参数"
     required: bool = False
     default: Optional[str] = None
@@ -63,9 +64,9 @@ class Prompt:
 
 @dataclass
 class Task:
-    ttype: str = "python"               # python / cmd
-    script: Optional[str] = None        # when python
-    cmd: Optional[List[str]] = None     # when cmd
+    ttype: str = "python"  # python / cmd
+    script: Optional[str] = None  # when python
+    cmd: Optional[List[str]] = None  # when cmd
     fixed_args: List[str] = field(default_factory=list)
     prompts: List[Prompt] = field(default_factory=list)
     confirm: Optional[str] = None
@@ -87,6 +88,7 @@ class MenuItem:
 # ============================================================
 # 配置解析
 # ============================================================
+
 
 def parse_prompt(d: Dict[str, Any]) -> Prompt:
     """parse prompt"""
@@ -152,6 +154,7 @@ def build_menu(defs: Sequence[Dict[str, Any]]) -> List[MenuItem]:
 # ============================================================
 # 命令执行（Task 模式）
 # ============================================================
+
 
 def cmd_to_str(cmd: Sequence[str]) -> str:
     """cmd to str"""
@@ -273,6 +276,7 @@ def execute_task(task: Task) -> None:
 # Handler 执行（Callable 模式）
 # ============================================================
 
+
 def run_handler_item(item: MenuItem) -> None:
     """执行 Handler 模式菜单项（本地 Python 函数）。"""
     if item.handler is None:
@@ -289,6 +293,7 @@ def run_handler_item(item: MenuItem) -> None:
 # ============================================================
 # UI 渲染
 # ============================================================
+
 
 def compute_widths(items: List[MenuItem], back_right: str, total_w: int) -> Tuple[int, int]:
     """compute widths"""
@@ -317,11 +322,17 @@ def print_row(left: str, right: str, left_w: int, right_w: int) -> None:
     lp = left_w - display_width(ltxt)
     rp = right_w - display_width(rtxt)
     safe_print(
-        GREEN + "==" + RESET +
-        ltxt + (" " * max(0, lp)) +
-        (" " * COLUMN_GAP) +
-        rtxt + (" " * max(0, rp)) +
-        GREEN + "==" + RESET
+        GREEN
+        + "=="
+        + RESET
+        + ltxt
+        + (" " * max(0, lp))
+        + (" " * COLUMN_GAP)
+        + rtxt
+        + (" " * max(0, rp))
+        + GREEN
+        + "=="
+        + RESET
     )
 
 
@@ -347,6 +358,7 @@ def print_menu(title: str, items: List[MenuItem], is_root: bool) -> None:
 # ============================================================
 # 主循环
 # ============================================================
+
 
 def _pick_item(choice: str, menu: List[MenuItem]) -> Optional[MenuItem]:
     """按按键匹配菜单项（不区分大小写）。"""

@@ -17,6 +17,7 @@ from common.inventory_parser import resolve_inventory_file
 def _lazy_import_utils():
     """Import ``common.utils`` lazily to avoid circular imports."""
     from common import utils
+
     return utils
 
 
@@ -31,6 +32,7 @@ try:
         get_ssh_user as _fc_ssh,
     )
 except ImportError:
+
     def _fc_get(section, key=None, default=None):
         """Fallback config getter used before the config layer is ready."""
         return default
@@ -52,6 +54,7 @@ def _resolve_inventory_base() -> str:
     层级推导——此前本函数自行 ``dirname`` 两次，扁平布局下会多跳一层。
     """
     from common.paths import get_inventory_base
+
     return get_inventory_base()
 
 
@@ -128,7 +131,8 @@ def refresh_runtime_config() -> None:
         _set_inventory_paths(_resolve_inventory_base())
         DEFAULT_USER = _fc_ssh()
         DEFAULT_SUBNET = os.getenv(
-            "DEFAULT_SUBNET", _fc_get("network", "default_subnet", "10.108.232."))
+            "DEFAULT_SUBNET", _fc_get("network", "default_subnet", "10.108.232.")
+        )
         DEFAULT_TEXT_ENCODINGS = _fc_enc()
         clear_config_cache()
         _sync_utils_module()
@@ -144,6 +148,7 @@ def _resolve_user(user: Optional[str]) -> str:
     """Return the effective SSH user for inventory-driven checks."""
     return user or DEFAULT_USER
 
+
 def _yaml_load(path: str) -> dict:
     """Read YAML safely and return an empty dict on error."""
     utils = _lazy_import_utils()
@@ -158,6 +163,7 @@ def _yaml_load(path: str) -> dict:
     except Exception as exc:
         utils.safe_print("[!] YAML 解析失败 ({}): {}".format(path, exc))
         return {}
+
 
 def load_ansible_aliases(file_path: Optional[str] = None) -> Dict[str, List[str]]:
     """Parse inventory groups into host alias lists."""
@@ -183,6 +189,7 @@ def load_ansible_aliases(file_path: Optional[str] = None) -> Dict[str, List[str]
             _aliases_cache = aliases
     return aliases
 
+
 def _parse_group_header(line: str) -> Optional[str]:
     """Parse an inventory section header like ``[jar_a]``."""
     if line.startswith("[") and line.endswith("]"):
@@ -202,8 +209,10 @@ def _parse_host_entry(parts: List[str]) -> Tuple[str, str, bool]:
             enabled = item.split("=", 1)[1].lower() != "false"
     return name, ip, enabled
 
-def _load_inventory() -> Tuple[Dict[str, List[Dict[str, str]]],
-                               List[str], Dict[str, str], Dict[str, bool]]:
+
+def _load_inventory() -> Tuple[
+    Dict[str, List[Dict[str, str]]], List[str], Dict[str, str], Dict[str, bool]
+]:
     """读取清单文件（hosts.yml），保留主机 enabled 标记。"""
     from common.inventory_parser import load_inventory_file, read_enabled_flags
 
@@ -211,17 +220,15 @@ def _load_inventory() -> Tuple[Dict[str, List[Dict[str, str]]],
     if not os.path.exists(ANSIBLE_INVENTORY_FILE):
         utils.safe_print(
             "[!] 未找到 Ansible 清单: {}（清单目录需存在 hosts.yml；"
-            "清单缺失会让监控/部署/远程操作解析出 0 台主机）".format(
-                ANSIBLE_INVENTORY_FILE))
+            "清单缺失会让监控/部署/远程操作解析出 0 台主机）".format(ANSIBLE_INVENTORY_FILE)
+        )
         return {}, [], {}, {}
 
     try:
         hosts_enabled = read_enabled_flags(ANSIBLE_INVENTORY_FILE)
     except Exception as exc:
         utils.safe_print(
-            "[!] Ansible enabled flags read failed ({}): {}".format(
-                ANSIBLE_INVENTORY_FILE, exc
-            )
+            "[!] Ansible enabled flags read failed ({}): {}".format(ANSIBLE_INVENTORY_FILE, exc)
         )
         hosts_enabled = {}
 
@@ -231,9 +238,10 @@ def _load_inventory() -> Tuple[Dict[str, List[Dict[str, str]]],
     )
     if not hosts_by_group:
         utils.safe_print(
-            "[!] Ansible 清单解析出 0 个分组: {}（请检查文件格式）".format(
-                ANSIBLE_INVENTORY_FILE))
+            "[!] Ansible 清单解析出 0 个分组: {}（请检查文件格式）".format(ANSIBLE_INVENTORY_FILE)
+        )
     return hosts_by_group, all_hosts, hosts_addr_map, hosts_enabled
+
 
 def get_raw_inventory() -> Dict[str, Any]:
     """Return cached raw inventory data in a thread-safe way."""
@@ -247,9 +255,7 @@ def get_raw_inventory() -> Dict[str, Any]:
 
         hosts_by_group, all_hosts, hosts_addr_map, hosts_enabled = _load_inventory()
         host_var_files = (
-            os.listdir(ANSIBLE_HOST_VARS_DIR)
-            if os.path.isdir(ANSIBLE_HOST_VARS_DIR)
-            else []
+            os.listdir(ANSIBLE_HOST_VARS_DIR) if os.path.isdir(ANSIBLE_HOST_VARS_DIR) else []
         )
         _raw_inventory_cache = {
             "hosts_by_group": hosts_by_group,
@@ -313,11 +319,9 @@ def _load_role_apps(role_group_names: Sequence[str]) -> Dict[str, Dict[str, Any]
     """
     role_apps: Dict[str, Dict[str, Any]] = {}
     for role_group in role_group_names:
-        group_vars = _yaml_load(
-            os.path.join(ANSIBLE_GROUP_VARS_DIR, "{}.yml".format(role_group))
-        )
+        group_vars = _yaml_load(os.path.join(ANSIBLE_GROUP_VARS_DIR, "{}.yml".format(role_group)))
         apps: Dict[str, Any] = {}
-        for app in (group_vars.get("apps_base") or []):
+        for app in group_vars.get("apps_base") or []:
             name = app.get("name")
             if not name:
                 continue
@@ -387,13 +391,13 @@ def _build_legacy_from_raw(raw: Dict[str, Any]) -> Dict[str, Any]:
     role_apps = _load_role_apps(role_group_names)
     host_roles = _build_host_roles(role_group_names)
     app_host_names = inventory_helpers.collect_app_host_names(
-        hosts_by_group, inventory_helpers.app_service_prefixes())
+        hosts_by_group, inventory_helpers.app_service_prefixes()
+    )
 
     legacy = _build_legacy_header(jar_group_vars)
 
     for inventory_name in hosts:
-        if not inventory_helpers.is_app_host(inventory_name, hosts_enabled,
-                                              app_host_names):
+        if not inventory_helpers.is_app_host(inventory_name, hosts_enabled, app_host_names):
             continue
         ip = hosts_addr_map.get(inventory_name, inventory_name)
         legacy["jar_clusters"][ip] = {
@@ -461,15 +465,19 @@ def is_valid_ip(ip: str) -> bool:
         return False
 
 
-def _find_host_in_groups(host: str,
-                         hosts_by_group: Dict[str, List[Dict[str, str]]]) -> Optional[str]:
+def _find_host_in_groups(
+    host: str, hosts_by_group: Dict[str, List[Dict[str, str]]]
+) -> Optional[str]:
     """在所有主机组中按名字查找并返回其 ansible_host。"""
     return inventory_helpers.find_host_in_groups(host, hosts_by_group)
 
 
-def _lookup_host_ip(host: str, hosts_addr_map: Dict[str, str],
-                    hosts_by_group: Dict[str, List[Dict[str, str]]],
-                    host_vars: Dict[str, Any]) -> Optional[str]:
+def _lookup_host_ip(
+    host: str,
+    hosts_addr_map: Dict[str, str],
+    hosts_by_group: Dict[str, List[Dict[str, str]]],
+    host_vars: Dict[str, Any],
+) -> Optional[str]:
     """Look up one inventory host and return its concrete IP when known."""
     direct_ip = hosts_addr_map.get(host)
     if direct_ip:
@@ -480,9 +488,12 @@ def _lookup_host_ip(host: str, hosts_addr_map: Dict[str, str],
     return _find_host_in_groups(host, hosts_by_group)
 
 
-def _resolve_host_ip(host: str, hosts_addr_map: Dict[str, str],
-                     hosts_by_group: Dict[str, List[Dict[str, str]]],
-                     host_vars: Dict[str, Any]) -> str:
+def _resolve_host_ip(
+    host: str,
+    hosts_addr_map: Dict[str, str],
+    hosts_by_group: Dict[str, List[Dict[str, str]]],
+    host_vars: Dict[str, Any],
+) -> str:
     """Resolve a host alias to its IP, checking addr_map → hosts_by_group → host_vars.
 
     Also handles zero-padded pattern mismatches (e.g. jara09 → jara9) so that
@@ -495,9 +506,7 @@ def _resolve_host_ip(host: str, hosts_addr_map: Dict[str, str],
     match = re.match(r"^(.+?)0(\d)$", host)
     if match:
         candidate = match.group(1) + match.group(2)
-        resolved = _lookup_host_ip(
-            candidate, hosts_addr_map, hosts_by_group, host_vars
-        )
+        resolved = _lookup_host_ip(candidate, hosts_addr_map, hosts_by_group, host_vars)
         if resolved:
             return resolved
     return host
@@ -528,8 +537,9 @@ def _resolve_ip_part(
 
     if part in ansible_aliases:
         values: List[str] = []
-        _append_alias_hosts(values, ansible_aliases[part], hosts_addr_map,
-                            hosts_by_group, host_vars)
+        _append_alias_hosts(
+            values, ansible_aliases[part], hosts_addr_map, hosts_by_group, host_vars
+        )
         return values
     if part in hosts_addr_map:
         return [hosts_addr_map[part]]
@@ -540,8 +550,10 @@ def _resolve_ip_part(
             raise ValueError("主机范围展开数量过大: {}".format(part))
         return ["{}{}".format(base, number) for number in range(start, end + 1)]
     if re.match(r"^[^\[]+\[\d+:\d+\].*$", part):
-        return [_resolve_host_ip(host, hosts_addr_map, hosts_by_group, host_vars)
-                for host in expand_host_pattern(part)]
+        return [
+            _resolve_host_ip(host, hosts_addr_map, hosts_by_group, host_vars)
+            for host in expand_host_pattern(part)
+        ]
     # OCR 批次二十六：part.isdigit() 会接受非 ASCII 数字（全角 "１２３"、
     # 阿拉伯-印度数字等），被直接拼到 base 上生成畸形目标（如
     # 10.108.232.１２３），绕过 is_valid_ip 刻意设置的 ASCII/前导零防线。
@@ -569,8 +581,9 @@ def parse_ips(ip_input: str) -> List[str]:
     base = DEFAULT_SUBNET.rstrip(".") + "."
     output: List[str] = []
     for part in [item.strip() for item in ip_input.split(",") if item.strip()]:
-        output.extend(_resolve_ip_part(part, ansible_aliases, hosts_addr_map,
-                                       hosts_by_group, host_vars, base))
+        output.extend(
+            _resolve_ip_part(part, ansible_aliases, hosts_addr_map, hosts_by_group, host_vars, base)
+        )
     seen = set()
     deduped: List[str] = []
     for item in output:

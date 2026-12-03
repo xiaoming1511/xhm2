@@ -19,7 +19,8 @@ _SPEC = {
         "dispatch_monitor",
         "monitor_script",
         lambda: os.path.join(
-            get_repo_root(), "modules", "monitor", "process_monitor", "monitor.py"),
+            get_repo_root(), "modules", "monitor", "process_monitor", "monitor.py"
+        ),
     ),
     "PYTHON_BIN": ("dispatch_monitor", "python_bin", "python3"),
     # 服务组件清单：配置为空时由 dispatch_monitor.get_components() 兜底默认项

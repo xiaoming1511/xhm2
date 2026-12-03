@@ -34,7 +34,7 @@ from modules.sql.execute_sql.task_types import get_task_type  # noqa: E402  (sys
 
 # 导入 sql_safety 模块
 try:
-    sql_safety = import_sibling('sql_safety')
+    sql_safety = import_sibling("sql_safety")
     mask_sql = sql_safety.mask_sql
     validate_sql_safety = sql_safety.validate_sql_safety
     validate_sql_functions = sql_safety.validate_sql_functions
@@ -70,8 +70,11 @@ def to_int_setting(value: Any, default: int, field: str, label: str) -> int:
     try:
         return int(value)
     except (TypeError, ValueError):
-        safe_print("[!] {} 配置项 '{}' 不是合法整数: {!r}，按默认值 {} 处理".format(
-            label, field, value, default))
+        safe_print(
+            "[!] {} 配置项 '{}' 不是合法整数: {!r}，按默认值 {} 处理".format(
+                label, field, value, default
+            )
+        )
         return default
 
 
@@ -96,8 +99,11 @@ def _validate_task(index: int, task: Dict[str, Any]) -> bool:
     if "output_path" in task and not (isinstance(output_path, str) and output_path.strip()):
         # 评审 P3-16：原实现只查 key 是否存在，值写成 list/dict/空串时
         # 会在后面的 .format / realpath 处抛 TypeError，报错完全指不到字段。
-        safe_print("解析失败: 任务 #{} 的 output_path 必须是非空字符串（当前: {!r}）".format(
-            index + 1, output_path))
+        safe_print(
+            "解析失败: 任务 #{} 的 output_path 必须是非空字符串（当前: {!r}）".format(
+                index + 1, output_path
+            )
+        )
         return False
     sqls = task.get("sqls")
     if sqls is not None and not isinstance(sqls, (list, tuple, str)):
@@ -113,8 +119,7 @@ def _validate_task(index: int, task: Dict[str, Any]) -> bool:
 _PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 
 
-def _apply_placeholders(text: str, time_params: Dict[str, str],
-                        index: int, field: str) -> str:
+def _apply_placeholders(text: str, time_params: Dict[str, str], index: int, field: str) -> str:
     """只替换**已知**占位符，其余花括号原样保留（评审 P2-2）。
 
     为什么不直接用 ``str.format``：它会把 SQL 里任何 ``{}`` 当格式说明符，
@@ -150,13 +155,17 @@ def _apply_placeholders(text: str, time_params: Dict[str, str],
 
     rendered = _PLACEHOLDER_RE.sub(_sub, text)
     if unknown:
-        safe_print("警告: 任务 #{} 的 {} 含未定义占位符 {}，已按原样执行".format(
-            index + 1, field, sorted(unknown)))
+        safe_print(
+            "警告: 任务 #{} 的 {} 含未定义占位符 {}，已按原样执行".format(
+                index + 1, field, sorted(unknown)
+            )
+        )
     return rendered
 
 
-def _render_sql_statements(index: int, task: Dict[str, Any],
-                           time_params: Dict[str, str]) -> List[str]:
+def _render_sql_statements(
+    index: int, task: Dict[str, Any], time_params: Dict[str, str]
+) -> List[str]:
     """渲染任务 SQL 为「语句列表」。
 
     支持两种写法（两者同时存在时以 sqls 为准）：
@@ -171,11 +180,9 @@ def _render_sql_statements(index: int, task: Dict[str, Any],
         raw_list = task["sqls"]
         if isinstance(raw_list, str):
             raw_list = [raw_list]
-        rendered = [_apply_placeholders(str(stmt), time_params, index, "sqls")
-                    for stmt in raw_list]
+        rendered = [_apply_placeholders(str(stmt), time_params, index, "sqls") for stmt in raw_list]
     else:
-        rendered = [_apply_placeholders(str(task.get("sql", "")),
-                                        time_params, index, "sql")]
+        rendered = [_apply_placeholders(str(task.get("sql", "")), time_params, index, "sql")]
     return [stmt for stmt in rendered if stmt.strip()]
 
 
@@ -188,23 +195,23 @@ def _join_statements(statements: List[str]) -> str:
     return ";\n".join(stmt.strip().rstrip(";").strip() for stmt in statements)
 
 
-def _render_output_path(index: int, task: Dict[str, Any],
-                        time_params: Dict[str, str]) -> str:
+def _render_output_path(index: int, task: Dict[str, Any], time_params: Dict[str, str]) -> str:
     """渲染输出路径中的动态占位符，并把相对路径按仓库根展开。
 
     任务配置里的 output_path 不再写死 /projects/xhm 这类部署名：相对路径
     由这里统一展开到当前仓库根，两套并行部署各写各的目录。
     """
-    rendered = _apply_placeholders(str(task["output_path"]), time_params,
-                                   index, "output_path")
+    rendered = _apply_placeholders(str(task["output_path"]), time_params, index, "output_path")
     if not os.path.isabs(rendered) and not rendered.startswith(("/", "\\")):
         from common.paths import get_repo_root
+
         rendered = os.path.join(get_repo_root(), rendered)
     return rendered
 
 
-def _render_task_values(index: int, task: Dict[str, Any],
-                        time_params: Dict[str, str]) -> Tuple[str, str]:
+def _render_task_values(
+    index: int, task: Dict[str, Any], time_params: Dict[str, str]
+) -> Tuple[str, str]:
     """Render dynamic placeholders in SQL and output path.
 
     SQL 侧：sql 单条 / sqls 多条；多条按 ';\\n' 拼接为 multiquery 串。
@@ -222,9 +229,17 @@ def _build_task_label(index: int, task: Dict[str, Any]) -> str:
     return label
 
 
-def _log_task_to_file(label: str, start_str: str, end_str: str, elapsed: float,
-                      ok: bool, rows: int, sql_masked: str,
-                      output_path: str, stderr: str) -> None:
+def _log_task_to_file(
+    label: str,
+    start_str: str,
+    end_str: str,
+    elapsed: float,
+    ok: bool,
+    rows: int,
+    sql_masked: str,
+    output_path: str,
+    stderr: str,
+) -> None:
     """将任务执行记录追加写入 running.txt，按天分段。"""
     log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "running.txt")
     today = datetime.now().strftime("%Y-%m-%d")
@@ -242,10 +257,17 @@ def _log_task_to_file(label: str, start_str: str, end_str: str, elapsed: float,
 
     lines = []
     if need_header:
-        lines.append("\n========================================\n{}\n========================================\n".format(header_tag))
+        lines.append(
+            "\n========================================\n{}\n========================================\n".format(
+                header_tag
+            )
+        )
     status = "成功" if ok else "失败"
-    lines.append("[{}] 开始: {} | 结束: {} | 耗时: {:.2f}s | 状态: {} | 行数: {}\n".format(
-        label, start_str, end_str, elapsed, status, rows))
+    lines.append(
+        "[{}] 开始: {} | 结束: {} | 耗时: {:.2f}s | 状态: {} | 行数: {}\n".format(
+            label, start_str, end_str, elapsed, status, rows
+        )
+    )
     lines.append("  SQL(脱敏): {}\n  输出: {}\n".format(sql_masked, output_path))
     if stderr:
         lines.append("  错误: {}\n".format(stderr))
@@ -264,11 +286,12 @@ def _check_task_enabled(index: int, task: Dict[str, Any]) -> bool:
 
 def _sql_has_optimizer_hint(sql: str) -> bool:
     """SQL 的 SELECT 附近是否已带 optimizer hint（/*+ ... */）。"""
-    return re.search(r'/\*\+', sql[:120]) is not None
+    return re.search(r"/\*\+", sql[:120]) is not None
 
 
-def _inject_hint(final_sql: str, task: Dict[str, Any], auto_hint: bool,
-                 hint: str, label: str) -> str:
+def _inject_hint(
+    final_sql: str, task: Dict[str, Any], auto_hint: bool, hint: str, label: str
+) -> str:
     """注入优化 hint 到 SQL（auto_hint 优先，未注入时回退到配置 hint）。
 
     OCR 批次五：注入是否发生以「文本真的变了」为准，并以「SQL 是否已含
@@ -297,23 +320,33 @@ def _inject_hint(final_sql: str, task: Dict[str, Any], auto_hint: bool,
     return final_sql
 
 
-def _report_task_result(ok: bool, rows: int, stderr: str, label: str,
-                        start_str: str, end_str: str, elapsed: float,
-                        output_path: str) -> None:
+def _report_task_result(
+    ok: bool,
+    rows: int,
+    stderr: str,
+    label: str,
+    start_str: str,
+    end_str: str,
+    elapsed: float,
+    output_path: str,
+) -> None:
     """报告任务执行结果到控制台，显示开始/结束时间和耗时。"""
     if not ok:
         safe_print("[!] 执行错误 ({}): {}".format(label, stderr))
         return
     if rows == 0:
         safe_print("[!] 警告: {} 查询返回 0 行，已覆盖原文件 {}".format(label, output_path))
-    safe_print("[i] {} 开始: {} 结束: {} 耗时: {:.2f}s 写入: {} 行".format(
-        label, start_str, end_str, elapsed, rows))
+    safe_print(
+        "[i] {} 开始: {} 结束: {} 耗时: {:.2f}s 写入: {} 行".format(
+            label, start_str, end_str, elapsed, rows
+        )
+    )
     safe_print("[+] {} 结果保存至 {}".format(label, output_path))
 
 
-def _finish_select_prepare(final_sql: str, final_output_path: str,
-                           separator: str, timeout: int, label: str
-                           ) -> Optional[Dict[str, Any]]:
+def _finish_select_prepare(
+    final_sql: str, final_output_path: str, separator: str, timeout: int, label: str
+) -> Optional[Dict[str, Any]]:
     """SELECT 任务准备的公共尾部处理：路径白名单、LIMIT 提示、返回结果。
 
     Notes:
@@ -333,6 +366,7 @@ def _finish_select_prepare(final_sql: str, final_output_path: str,
         准备好的任务信息 dict，或 None（路径校验失败）
     """
     from modules.sql.execute_sql.config import ALLOWED_OUTPUT_DIRS
+
     allowed_dirs = list(ALLOWED_OUTPUT_DIRS or [])
     if not validate_path_whitelist(final_output_path, allowed_dirs, label):
         return None
@@ -348,14 +382,22 @@ def _finish_select_prepare(final_sql: str, final_output_path: str,
         ensure_dir(output_dir)
 
     return {
-        "final_sql": final_sql, "output_path": resolved_path,
-        "separator": separator, "timeout": timeout, "label": label,
+        "final_sql": final_sql,
+        "output_path": resolved_path,
+        "separator": separator,
+        "timeout": timeout,
+        "label": label,
         "sql_masked": sql_masked,
     }
 
 
-def _prepare_dump(index: int, task: Dict[str, Any], time_params: Dict[str, str],
-                  label: str, auto_hint: bool = False) -> Optional[Dict[str, Any]]:
+def _prepare_dump(
+    index: int,
+    task: Dict[str, Any],
+    time_params: Dict[str, str],
+    label: str,
+    auto_hint: bool = False,
+) -> Optional[Dict[str, Any]]:
     """准备 dump 任务：校验表名、输出路径。"""
     _, final_output_path = _render_task_values(index, task, time_params)
     # OCR 批次二十七：tables 先规范化并强制校验为字符串数组——裸字符串
@@ -365,10 +407,12 @@ def _prepare_dump(index: int, task: Dict[str, Any], time_params: Dict[str, str],
     tables = task.get("tables") or []
     if isinstance(tables, str):
         tables = [tables]
-    if not isinstance(tables, (list, tuple)) or not all(
-            isinstance(t, str) for t in tables):
-        safe_print("[!] {} 配置错误: tables 必须是字符串数组（当前: {!r}）".format(
-            label, task.get("tables")))
+    if not isinstance(tables, (list, tuple)) or not all(isinstance(t, str) for t in tables):
+        safe_print(
+            "[!] {} 配置错误: tables 必须是字符串数组（当前: {!r}）".format(
+                label, task.get("tables")
+            )
+        )
         return None
     if not validate_table_names(tables, label):
         return None
@@ -376,24 +420,36 @@ def _prepare_dump(index: int, task: Dict[str, Any], time_params: Dict[str, str],
     if not validate_database_name(task.get("database") or "", label):
         return None
     from modules.sql.execute_sql.config import ALLOWED_OUTPUT_DIRS
+
     allowed_dirs = list(ALLOWED_OUTPUT_DIRS or [])
     if not validate_path_whitelist(final_output_path, allowed_dirs, label):
         return None
     final_output_path = os.path.realpath(final_output_path)
     from modules.sql.execute_sql.config import DEFAULT_DATABASE, DEFAULT_TIMEOUT
+
     timeout = to_int_setting(task.get("timeout"), DEFAULT_TIMEOUT, "timeout", label)
     dump_desc = "mysqldump {}: {}".format(
-        task.get("database") or DEFAULT_DATABASE,
-        ", ".join(tables) if tables else "ALL TABLES")
+        task.get("database") or DEFAULT_DATABASE, ", ".join(tables) if tables else "ALL TABLES"
+    )
     output_dir = os.path.dirname(final_output_path)
     if output_dir:
         ensure_dir(output_dir)
-    return {"type": "dump", "output_path": final_output_path, "timeout": timeout,
-            "label": label, "sql_masked": dump_desc}
+    return {
+        "type": "dump",
+        "output_path": final_output_path,
+        "timeout": timeout,
+        "label": label,
+        "sql_masked": dump_desc,
+    }
 
 
-def _prepare_clickhouse(index: int, task: Dict[str, Any], time_params: Dict[str, str],
-                        label: str, auto_hint: bool = False) -> Optional[Dict[str, Any]]:
+def _prepare_clickhouse(
+    index: int,
+    task: Dict[str, Any],
+    time_params: Dict[str, str],
+    label: str,
+    auto_hint: bool = False,
+) -> Optional[Dict[str, Any]]:
     """准备 ClickHouse 任务：校验、渲染、安全检查。
 
     ClickHouse 使用 UTF-8 编码，无需 charset 探测；不注入 MySQL hint。
@@ -411,6 +467,7 @@ def _prepare_clickhouse(index: int, task: Dict[str, Any], time_params: Dict[str,
     final_output_path = _render_output_path(index, task, time_params)
     separator = task.get("separator", "|")
     from modules.sql.execute_sql.config import CLICKHOUSE_DEFAULT_TIMEOUT
+
     timeout = to_int_setting(task.get("timeout"), CLICKHOUSE_DEFAULT_TIMEOUT, "timeout", label)
     safe_print("正在处理{}...".format(label))
     safe_print("[i] 数据源: ClickHouse")
@@ -437,8 +494,9 @@ def _prepare_clickhouse(index: int, task: Dict[str, Any], time_params: Dict[str,
     return _finish_select_prepare(final_sql, final_output_path, separator, timeout, label)
 
 
-def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
-                  auto_hint: bool) -> Optional[Dict[str, Any]]:
+def _prepare_task(
+    index: int, task: Dict[str, Any], time_params: Dict[str, str], auto_hint: bool
+) -> Optional[Dict[str, Any]]:
     """准备任务：校验后按任务类型分派（类型表见 task_types 注册表）。
 
     Returns:
@@ -455,8 +513,13 @@ def _prepare_task(index: int, task: Dict[str, Any], time_params: Dict[str, str],
     return spec.prepare(index, task, time_params, label, auto_hint)
 
 
-def _prepare_select(index: int, task: Dict[str, Any], time_params: Dict[str, str],
-                    label: str, auto_hint: bool = False) -> Optional[Dict[str, Any]]:
+def _prepare_select(
+    index: int,
+    task: Dict[str, Any],
+    time_params: Dict[str, str],
+    label: str,
+    auto_hint: bool = False,
+) -> Optional[Dict[str, Any]]:
     """默认类型（MySQL 查询导出，sql/sqls）的准备逻辑。"""
     statements = _render_sql_statements(index, task, time_params)
     final_output_path = _render_output_path(index, task, time_params)
@@ -465,6 +528,7 @@ def _prepare_select(index: int, task: Dict[str, Any], time_params: Dict[str, str
         DEFAULT_CHARACTER_SET,
         DEFAULT_TIMEOUT,
     )
+
     timeout = to_int_setting(task.get("timeout"), DEFAULT_TIMEOUT, "timeout", label)
     hint = task.get("hint", "")
     charset = task.get("charset") or DEFAULT_CHARACTER_SET
@@ -502,8 +566,7 @@ def _prepare_select(index: int, task: Dict[str, Any], time_params: Dict[str, str
         validated.append(hinted)
 
     final_sql = _join_statements(validated)
-    prepared = _finish_select_prepare(final_sql, final_output_path, separator,
-                                      timeout, label)
+    prepared = _finish_select_prepare(final_sql, final_output_path, separator, timeout, label)
     if prepared is None:
         return None
     # 多条语句由执行阶段逐条跑（各自一个 mysql 进程），这里保留原始语句列表

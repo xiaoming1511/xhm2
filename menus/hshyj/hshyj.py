@@ -33,6 +33,7 @@ CONFIG_FILE = os.path.join(_REPO_ROOT, "menus", "hshyj", "menu_config.json")
 def _redis_node_labels() -> Dict[str, str]:
     """Redis 节点标签（评审 P2-9：配置化，缺省回退原值，IP 不再写死在代码）。"""
     from common.framework_config import get as get_config
+
     configured = get_config("menus", "hshyj_redis_labels", None)
     if isinstance(configured, dict) and configured:
         return {str(k): str(v) for k, v in configured.items()}
@@ -49,6 +50,7 @@ REDIS_NODE_LABELS = _redis_node_labels()
 
 # ================== 辅助函数 ==================
 
+
 def _load_config() -> List[dict]:
     """从 JSON 文件加载菜单配置。"""
     if not os.path.exists(CONFIG_FILE):
@@ -64,8 +66,7 @@ def _load_config() -> List[dict]:
     # （dict）或元素缺字段时抛 TypeError/KeyError 直接打到菜单主循环。
     # 此处校验为 list 且每项含 key/code/title，非法项告警并丢弃。
     if not isinstance(data, list):
-        safe_print(
-            f"\033[33m配置格式错误：期望数组，实际为 {type(data).__name__}，已忽略。\033[0m")
+        safe_print(f"\033[33m配置格式错误：期望数组，实际为 {type(data).__name__}，已忽略。\033[0m")
         return []
     required = ("key", "code", "title")
     valid: List[dict] = []
@@ -93,15 +94,17 @@ def _run_python_file(py_path: str, *args) -> None:
 
 def _make_py_runner(py_path: str, *prefix_args) -> Callable:
     """闭包：固定前缀参数，生成 handler callable。"""
+
     def _runner(*args, **kwargs) -> None:
         """runner"""
         _run_python_file(py_path, *prefix_args + tuple(str(x) for x in args))
+
     return _runner
 
 
-def _ask_str(label: str, default: Optional[str] = None,
-             example: Optional[str] = None,
-             required: bool = False) -> str:
+def _ask_str(
+    label: str, default: Optional[str] = None, example: Optional[str] = None, required: bool = False
+) -> str:
     """兼容的字符串输入（复用 terminal_ui）。"""
     return tui.ask_str(label, default, example=example, required=required)
 
@@ -148,6 +151,7 @@ def _ask_redis_node() -> Optional[Tuple[str]]:
 
 # ================== 菜单构建 ==================
 
+
 def _make_menu_item(it: dict, script: str, action: str = "") -> MenuItem:
     """根据配置项创建菜单项。"""
     label = f"[{it['code']}] {it['title']}"
@@ -170,9 +174,9 @@ def build_menus() -> List[MenuItem]:
     for it in switch_items:
         query_menu.append(_make_menu_item(it, HSHYJ_SCRIPT, "q"))
 
-        def _make_update_provider(
-                example_val: Optional[str] = it.get("example")) -> Callable:
+        def _make_update_provider(example_val: Optional[str] = it.get("example")) -> Callable:
             """make update provider"""
+
             def _provider() -> Optional[Tuple[str]]:
                 """provider"""
                 val = _ask_str("请输入新值", example=example_val, required=True)
@@ -180,6 +184,7 @@ def build_menus() -> List[MenuItem]:
                     return None
                 safe_print(f"\n\033[36m目标值：\033[0m{val}")
                 return (val,) if _confirm() else None
+
             return _provider
 
         item = _make_menu_item(it, HSHYJ_SCRIPT, "u")
@@ -204,6 +209,7 @@ def build_menus() -> List[MenuItem]:
 
 
 # ================== 入口 ==================
+
 
 @safe_main
 def main() -> None:
@@ -237,4 +243,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("menu-hshyj")

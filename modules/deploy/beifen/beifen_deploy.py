@@ -25,13 +25,16 @@ from common.utils import (
 def _get_default_deploy_base() -> str:
     """惰性读取默认部署基目录（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import DEFAULT_DEPLOY_BASE
+
     return DEFAULT_DEPLOY_BASE
 
 
 def _get_parallel_max_workers() -> int:
     """惰性读取并行部署最大工作数（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import PARALLEL_MAX_WORKERS
+
     return PARALLEL_MAX_WORKERS
+
 
 # ---------------------------------------------------------------------------
 # 动态导入 beifen_checksum（兼容包模式和脚本模式，评审 P2-8 样板收敛）
@@ -43,9 +46,10 @@ def _get_checksum() -> Any:
     """get checksum"""
     return _checksum_mod.load()
 
-def deploy_jar_to_remote(host_ip: str, remote_dir: str, local_jar_path: str,
-                         jar_filename: str,
-                         remote_user: str) -> Tuple[bool, str]:
+
+def deploy_jar_to_remote(
+    host_ip: str, remote_dir: str, local_jar_path: str, jar_filename: str, remote_user: str
+) -> Tuple[bool, str]:
     """deploy jar to remote
 
     Args:
@@ -55,11 +59,19 @@ def deploy_jar_to_remote(host_ip: str, remote_dir: str, local_jar_path: str,
         jar_filename (Any): jar_filename 参数
         remote_user (Any): remote_user 参数
     """
-    return _get_checksum().deploy_jar_to_remote(host_ip, remote_dir, local_jar_path, jar_filename, remote_user)
+    return _get_checksum().deploy_jar_to_remote(
+        host_ip, remote_dir, local_jar_path, jar_filename, remote_user
+    )
 
-def process_backup_and_md5_check(host_ip: str, remote_dir: str,
-                                 jar_filename: str, local_path: str,
-                                 remote_user: str, timestamp: str) -> str:
+
+def process_backup_and_md5_check(
+    host_ip: str,
+    remote_dir: str,
+    jar_filename: str,
+    local_path: str,
+    remote_user: str,
+    timestamp: str,
+) -> str:
     """process backup and md5 check
 
     Args:
@@ -70,12 +82,15 @@ def process_backup_and_md5_check(host_ip: str, remote_dir: str,
         remote_user (Any): remote_user 参数
         timestamp (Any): timestamp 参数
     """
-    return _get_checksum().process_backup_and_md5_check(host_ip, remote_dir, jar_filename, local_path, remote_user, timestamp)
+    return _get_checksum().process_backup_and_md5_check(
+        host_ip, remote_dir, jar_filename, local_path, remote_user, timestamp
+    )
 
 
 # ---------------------------------------------------------------------------
 # JAR 路由分发
 # ---------------------------------------------------------------------------
+
 
 def _apps_to_jars(apps: Any) -> List[str]:
     """从配置项中提取 JAR 名称列表。"""
@@ -114,17 +129,16 @@ def _build_role_jars_map() -> Dict[str, List[str]]:
     """
     role_jars: Dict[str, List[str]] = {}
     for role_group in discover_role_group_names():
-        group_vars = _yaml_load(
-            os.path.join(ANSIBLE_GROUP_VARS_DIR, "{}.yml".format(role_group))
-        )
+        group_vars = _yaml_load(os.path.join(ANSIBLE_GROUP_VARS_DIR, "{}.yml".format(role_group)))
         jars = _apps_to_jars(group_vars.get("apps_base", []) or [])
         if jars:
             role_jars[role_group] = jars
     return role_jars
 
 
-def _get_scope_hostnames(target_ips: List[str], raw_inventory: Dict[str, Any]
-                         ) -> Tuple[Set[str], Dict[str, str]]:
+def _get_scope_hostnames(
+    target_ips: List[str], raw_inventory: Dict[str, Any]
+) -> Tuple[Set[str], Dict[str, str]]:
     """获取范围内的主机名和 IP→主机名映射。"""
     hosts_addr_map = raw_inventory.get("hosts_addr_map", {}) or {}
     ip_to_hostname = {v: k for k, v in hosts_addr_map.items()}
@@ -146,16 +160,19 @@ def _get_emergency_jars(raw_inventory: Dict[str, Any]) -> Set[str]:
     return set(_apps_to_jars(apps))
 
 
-def _build_role_host_map(role_jars: Dict[str, List[str]],
-                         aliases_lookup: Dict[str, List[str]],
-                         hosts_addr_map: Dict[str, str],
-                         scope_hostnames: Set[str],
-                         target_set: Set[str]) -> Dict[str, List[str]]:
+def _build_role_host_map(
+    role_jars: Dict[str, List[str]],
+    aliases_lookup: Dict[str, List[str]],
+    hosts_addr_map: Dict[str, str],
+    scope_hostnames: Set[str],
+    target_set: Set[str],
+) -> Dict[str, List[str]]:
     """构建角色组 → 范围内主机 IP 映射。"""
     role_hosts: Dict[str, List[str]] = {}
     for role_group in role_jars:
         role_hosts[role_group] = [
-            hosts_addr_map[h] for h in aliases_lookup.get(role_group, [])
+            hosts_addr_map[h]
+            for h in aliases_lookup.get(role_group, [])
             if h in scope_hostnames and hosts_addr_map.get(h) in target_set
         ]
     return role_hosts
@@ -171,11 +188,14 @@ def _build_host_extra_jars(host_vars: Dict[str, Any]) -> Dict[str, List[str]]:
     return host_extra_jars
 
 
-def _match_jar_hosts(jar_name: str, role_jars: Dict[str, List[str]],
-                     role_hosts: Dict[str, List[str]],
-                     host_extra_jars: Dict[str, List[str]],
-                     hosts_addr_map: Dict[str, str],
-                     target_set: Set[str]) -> List[str]:
+def _match_jar_hosts(
+    jar_name: str,
+    role_jars: Dict[str, List[str]],
+    role_hosts: Dict[str, List[str]],
+    host_extra_jars: Dict[str, List[str]],
+    hosts_addr_map: Dict[str, str],
+    target_set: Set[str],
+) -> List[str]:
     """Resolve hosts assigned to one JAR through roles and host overrides."""
     matched: List[str] = []
     for role_group, jars in role_jars.items():
@@ -205,8 +225,9 @@ def build_jar_hosts_map(
     scope_hostnames, hosts_addr_map = _get_scope_hostnames(target_ips, raw_inventory)
     role_jars = _build_role_jars_map()
     aliases_lookup = load_ansible_aliases()
-    role_hosts = _build_role_host_map(role_jars, aliases_lookup, hosts_addr_map,
-                                       scope_hostnames, target_set)
+    role_hosts = _build_role_host_map(
+        role_jars, aliases_lookup, hosts_addr_map, scope_hostnames, target_set
+    )
 
     host_extra_jars = _build_host_extra_jars(host_vars)
 
@@ -216,8 +237,12 @@ def build_jar_hosts_map(
             jar_hosts[jar_name] = list(target_ips)
             continue
         matched = _match_jar_hosts(
-            jar_name, role_jars, role_hosts, host_extra_jars,
-            hosts_addr_map, target_set,
+            jar_name,
+            role_jars,
+            role_hosts,
+            host_extra_jars,
+            hosts_addr_map,
+            target_set,
         )
         if matched:
             jar_hosts[jar_name] = matched
@@ -229,6 +254,7 @@ def build_jar_hosts_map(
 # ---------------------------------------------------------------------------
 # SSH 预检与并行部署
 # ---------------------------------------------------------------------------
+
 
 def _check_single_ssh(host_ip: str, remote_user: str) -> Tuple[str, bool]:
     """检查单台主机的 SSH 连通性。"""
@@ -244,26 +270,24 @@ def _check_ssh_batch(host_ips: List[str], remote_user: str) -> Dict[str, bool]:
         # OCR 批次二十六：future 异常时原先只记日志，失败的 host 身份丢失，
         # reachable 表里没有这台主机。把 future 映射到 IP，异常路径同样
         # 记 reachable[host_ip] = False，保证该主机仍被统计。
-        futures = {
-            executor.submit(_check_single_ssh, ip, remote_user): ip
-            for ip in host_ips
-        }
+        futures = {executor.submit(_check_single_ssh, ip, remote_user): ip for ip in host_ips}
         for future in as_completed(futures):
             host_ip = futures[future]
             try:
                 _host_ip, ok = future.result()
                 reachable[host_ip] = ok
-                safe_print("  [{}] {} SSH 连接{}".format(
-                    "OK" if ok else "!!", host_ip, "成功" if ok else "失败，跳过"
-                ))
+                safe_print(
+                    "  [{}] {} SSH 连接{}".format(
+                        "OK" if ok else "!!", host_ip, "成功" if ok else "失败，跳过"
+                    )
+                )
             except Exception as exc:
                 reachable[host_ip] = False
                 safe_print("[!] {} SSH 检查异常: {}".format(host_ip, exc))
     return reachable
 
 
-def _restore_from_backup(host_ip: str, backup_file: str, target_file: str,
-                         remote_user: str) -> str:
+def _restore_from_backup(host_ip: str, backup_file: str, target_file: str, remote_user: str) -> str:
     """上传失败后从备份恢复目标文件（评审 P1-10 / 本轮 P2-7）。
 
     上一版用 ``[ -f B ] && cp -f B T && echo OK || echo NO_BACKUP``，把
@@ -312,7 +336,8 @@ def _deploy_single_to_host(
     backup_state: Optional[str] = None
     try:
         result = process_backup_and_md5_check(
-            host_ip, remote_dir, jar_name, local_path, remote_user, timestamp)
+            host_ip, remote_dir, jar_name, local_path, remote_user, timestamp
+        )
         if result == "ERROR":
             return ("FAIL", jar_name, "处理失败")
         if result == "SKIP":
@@ -326,7 +351,8 @@ def _deploy_single_to_host(
         note = ""
         if backup_state == "BACKUP_DONE":
             note = _restore_after_failed_upload(
-                host_ip, remote_dir, jar_name, timestamp, remote_user)
+                host_ip, remote_dir, jar_name, timestamp, remote_user
+            )
         return ("FAIL", jar_name, (err or "") + note)
     except Exception as exc:
         # OCR 批次二十六：异常路径同样尝试回滚，避免留下损坏的远端 JAR
@@ -334,29 +360,32 @@ def _deploy_single_to_host(
         note = ""
         if backup_state == "BACKUP_DONE":
             note = _restore_after_failed_upload(
-                host_ip, remote_dir, jar_name, timestamp, remote_user)
+                host_ip, remote_dir, jar_name, timestamp, remote_user
+            )
         return ("FAIL", jar_name, str(exc) + note)
 
 
 def _restore_after_failed_upload(
-    host_ip: str, remote_dir: str, jar_name: str,
-    timestamp: str, remote_user: str,
+    host_ip: str,
+    remote_dir: str,
+    jar_name: str,
+    timestamp: str,
+    remote_user: str,
 ) -> str:
     """上传失败/异常后尝试从备份恢复，返回附加到错误信息的提示。"""
     remote_file_path = remote_dir.rstrip("/") + "/" + jar_name
     backup_file = remote_file_path + "_" + timestamp
-    restored = _restore_from_backup(
-        host_ip, backup_file, remote_file_path, remote_user)
+    restored = _restore_from_backup(host_ip, backup_file, remote_file_path, remote_user)
     if restored == "OK":
         return "；已回滚到备份版本"
     if restored == "NO_BACKUP":
         return "；备份文件不存在，目标文件可能已被写坏，需人工核对"
-    return ("；备份存在但回滚失败（磁盘满/权限/只读挂载），"
-            "jar 可能处于损坏状态，需立即人工处理")
+    return "；备份存在但回滚失败（磁盘满/权限/只读挂载），jar 可能处于损坏状态，需立即人工处理"
 
 
-def _count_result(status: str, msg: str, jar_name: str, host_ip: str,
-                  success: int, skip: int, fail: int) -> Tuple[int, int, int]:
+def _count_result(
+    status: str, msg: str, jar_name: str, host_ip: str, success: int, skip: int, fail: int
+) -> Tuple[int, int, int]:
     """按部署结果统计 success/skip/fail 并输出（_deploy_single_jar_distribution 辅助）。"""
     if status == "OK":
         safe_print("  [OK] {} -> {} 上传成功".format(jar_name, host_ip))
@@ -369,9 +398,14 @@ def _count_result(status: str, msg: str, jar_name: str, host_ip: str,
 
 
 def _deploy_single_jar_distribution(
-    jar_name: str, host_ips: List[str], update_dir: str,
-    remote_target_dir: str, reachable: Dict[str, bool],
-    dry_run: bool, remote_user: str, timestamp: str,
+    jar_name: str,
+    host_ips: List[str],
+    update_dir: str,
+    remote_target_dir: str,
+    reachable: Dict[str, bool],
+    dry_run: bool,
+    remote_user: str,
+    timestamp: str,
 ) -> Tuple[int, int, int]:
     """分发单个 JAR 到所有匹配主机。返回 (success, skip, fail)。"""
     local_path = os.path.join(update_dir, jar_name)
@@ -388,8 +422,7 @@ def _deploy_single_jar_distribution(
     # 「全部不可达」才计数）。不可达目标一律计入 fail 并如实打印。
     unreachable_ips = [ip for ip in host_ips if not reachable.get(ip, False)]
     for ip in unreachable_ips:
-        safe_print("  [!!] {} -> {} 主机不可达（SSH 预检失败），计入失败".format(
-            jar_name, ip))
+        safe_print("  [!!] {} -> {} 主机不可达（SSH 预检失败），计入失败".format(jar_name, ip))
     fail = len(unreachable_ips)
     reachable_ips = [ip for ip in host_ips if reachable.get(ip, False)]
     if not reachable_ips:
@@ -410,8 +443,15 @@ def _deploy_single_jar_distribution(
     # 真正的上传仍按 4 跑，配置项只在预检阶段生效 —— 属于"配置不生效"而非性能问题。
     with ThreadPoolExecutor(max_workers=_get_parallel_max_workers()) as executor:
         futures = {
-            executor.submit(_deploy_single_to_host, ip, remote_target_dir,
-                            jar_name, local_path, remote_user, timestamp): ip
+            executor.submit(
+                _deploy_single_to_host,
+                ip,
+                remote_target_dir,
+                jar_name,
+                local_path,
+                remote_user,
+                timestamp,
+            ): ip
             for ip in reachable_ips
         }
         for future in as_completed(futures):
@@ -420,8 +460,7 @@ def _deploy_single_jar_distribution(
                 status, _, msg = future.result()
             except Exception as exc:
                 status, msg = "FAIL", str(exc)
-            success, skip, fail = _count_result(
-                status, msg, jar_name, host_ip, success, skip, fail)
+            success, skip, fail = _count_result(status, msg, jar_name, host_ip, success, skip, fail)
     return success, skip, fail
 
 
@@ -440,8 +479,11 @@ def deploy_by_jar(
     # OCR 批次二十八：dict.get 的默认值是急切求值的——配置了 deploy_base 时
     # _get_default_deploy_base()（内含 modules.deploy.config 惰性导入）也会
     # 每次调用执行，违背其脚本模式/循环导入安全的惰性意图。改为按键存在性分支。
-    remote_target_dir = (jar_group_vars["deploy_base"] if "deploy_base" in jar_group_vars
-                         else _get_default_deploy_base())
+    remote_target_dir = (
+        jar_group_vars["deploy_base"]
+        if "deploy_base" in jar_group_vars
+        else _get_default_deploy_base()
+    )
 
     all_hosts = sorted({ip for ips in jar_hosts_map.values() for ip in ips})
     if dry_run:
@@ -451,8 +493,15 @@ def deploy_by_jar(
 
     for jar_name, host_ips in jar_hosts_map.items():
         s, sk, f = _deploy_single_jar_distribution(
-            jar_name, host_ips, update_dir, remote_target_dir,
-            reachable, dry_run, remote_user, timestamp)
+            jar_name,
+            host_ips,
+            update_dir,
+            remote_target_dir,
+            reachable,
+            dry_run,
+            remote_user,
+            timestamp,
+        )
         success_count += s
         skip_count += sk
         fail_count += f

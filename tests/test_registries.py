@@ -166,8 +166,14 @@ class TaskTypeRegistryContractTest(unittest.TestCase):
         old = get_task_type("zz-task-type")
         self.assertIs(old.prepare, _prepare_a)
 
-        register_task_type("zz-task-type", _prepare_b, _execute_b,
-                           requires_sql=False, description="替换后", replace=True)
+        register_task_type(
+            "zz-task-type",
+            _prepare_b,
+            _execute_b,
+            requires_sql=False,
+            description="替换后",
+            replace=True,
+        )
         new = get_task_type("zz-task-type")
         self.assertIs(new.prepare, _prepare_b)
         self.assertIs(new.execute, _execute_b)

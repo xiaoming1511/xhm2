@@ -39,15 +39,12 @@ class MissingInventoryFailClosedTest(unittest.TestCase):
 
     def _build(self, inventory, allow_missing=False):
         """在受控环境里拼装命令行，返回 (cmd, error)。"""
-        with mock.patch.object(ansible_ops, "get_ansible_bin",
-                               return_value="ansible-playbook"), \
-                mock.patch.object(ansible_ops, "is_executable", return_value=True), \
-                mock.patch.object(ansible_ops, "get_inventory_file",
-                                  return_value=inventory), \
-                mock.patch.object(ansible_ops, "_allow_missing_inventory",
-                                  return_value=allow_missing):
-            return ansible_ops._build_playbook_cmd(
-                self.playbook, {}, False, False, None, True)
+        with mock.patch.object(
+            ansible_ops, "get_ansible_bin", return_value="ansible-playbook"
+        ), mock.patch.object(ansible_ops, "is_executable", return_value=True), mock.patch.object(
+            ansible_ops, "get_inventory_file", return_value=inventory
+        ), mock.patch.object(ansible_ops, "_allow_missing_inventory", return_value=allow_missing):
+            return ansible_ops._build_playbook_cmd(self.playbook, {}, False, False, None, True)
 
     def test_missing_inventory_refuses(self):
         cmd, error = self._build("/nonexistent/xhm2-hosts.yml")
@@ -64,8 +61,7 @@ class MissingInventoryFailClosedTest(unittest.TestCase):
         self.assertEqual(cmd[2:4], ["-i", inventory])
 
     def test_explicit_override_allows_missing_inventory(self):
-        cmd, error = self._build("/nonexistent/xhm2-hosts.yml",
-                                 allow_missing=True)
+        cmd, error = self._build("/nonexistent/xhm2-hosts.yml", allow_missing=True)
         self.assertEqual(error, "")
         self.assertNotIn("-i", cmd)
 
@@ -77,16 +73,15 @@ class MissingInventoryFailClosedTest(unittest.TestCase):
 
     def test_run_playbook_does_not_execute_without_inventory(self):
         """端到端确认：清单缺失时不会真正调用 ansible-playbook。"""
-        with mock.patch.object(ansible_ops, "get_playbook_op_path",
-                               return_value=self.playbook), \
-                mock.patch.object(ansible_ops, "get_ansible_bin",
-                                  return_value="ansible-playbook"), \
-                mock.patch.object(ansible_ops, "is_executable", return_value=True), \
-                mock.patch.object(ansible_ops, "get_inventory_file",
-                                  return_value="/nonexistent/xhm2-hosts.yml"), \
-                mock.patch.object(ansible_ops, "_allow_missing_inventory",
-                                  return_value=False), \
-                mock.patch.object(ansible_ops, "run_command_rc") as run:
+        with mock.patch.object(
+            ansible_ops, "get_playbook_op_path", return_value=self.playbook
+        ), mock.patch.object(
+            ansible_ops, "get_ansible_bin", return_value="ansible-playbook"
+        ), mock.patch.object(ansible_ops, "is_executable", return_value=True), mock.patch.object(
+            ansible_ops, "get_inventory_file", return_value="/nonexistent/xhm2-hosts.yml"
+        ), mock.patch.object(
+            ansible_ops, "_allow_missing_inventory", return_value=False
+        ), mock.patch.object(ansible_ops, "run_command_rc") as run:
             rc, _out, err = ansible_ops._run_playbook("command", {}, quiet=True)
         self.assertEqual(rc, -1)
         self.assertIn("清单", err)
@@ -101,8 +96,7 @@ class CleanConfirmNonInteractiveTest(unittest.TestCase):
         # test_remote_guard_followup.BroadcastTargetTest。
         extra = {"target": "jar_a", "clean_path": "/tmp/*.tmp"}
         stderr = io.StringIO()
-        with mock.patch("sys.stdin.isatty", return_value=isatty), \
-                redirect_stderr(stderr):
+        with mock.patch("sys.stdin.isatty", return_value=isatty), redirect_stderr(stderr):
             rc = apply_clean_guard(extra, argv)
         return rc, extra, stderr.getvalue()
 
@@ -113,8 +107,7 @@ class CleanConfirmNonInteractiveTest(unittest.TestCase):
         self.assertIn("--yes", stderr)
 
     def test_non_interactive_with_yes_runs(self):
-        rc, extra, _stderr = self._guard(
-            ["clean", "all", "/tmp/*.tmp", "--yes"], False)
+        rc, extra, _stderr = self._guard(["clean", "all", "/tmp/*.tmp", "--yes"], False)
         self.assertIsNone(rc)
         self.assertEqual(extra["confirm"], "true")
 

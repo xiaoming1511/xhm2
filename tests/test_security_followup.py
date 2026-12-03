@@ -43,8 +43,7 @@ class TempShOutputGuardTest(unittest.TestCase):
         # 复制到临时「仓库」布局：脚本按 SCRIPT_DIR/../../.. 推导 XHM_ROOT，
         # bak 备份因此落在临时目录，不会污染工作树。
         self.repo = os.path.join(self.tmp, "repo")
-        self.script = os.path.join(
-            self.repo, "modules", "sql", "execute_sql", "temp.sh")
+        self.script = os.path.join(self.repo, "modules", "sql", "execute_sql", "temp.sh")
         os.makedirs(os.path.dirname(self.script))
         shutil.copy2(os.path.join(_ROOT, self.SCRIPT_REL), self.script)
         self.fake_client = self._write_fake_client()
@@ -56,25 +55,33 @@ class TempShOutputGuardTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(
                 "#!/bin/bash\n"
-                "query=\"\"\n"
-                "for arg in \"$@\"; do query=\"$arg\"; done\n"
+                'query=""\n'
+                'for arg in "$@"; do query="$arg"; done\n'
                 "target=$(printf '%s\\n' \"$query\" | "
                 "sed -n \"s/.*INTO OUTFILE '\\([^']*\\)'.*/\\1/p\")\n"
-                "[ -n \"$target\" ] && printf 'x\\n' >> \"$target\"\n"
-                "exit 0\n")
+                '[ -n "$target" ] && printf \'x\\n\' >> "$target"\n'
+                "exit 0\n"
+            )
         os.chmod(path, 0o755)
         return path
 
     def _run(self, output):
         env = dict(os.environ)
-        env.update({
-            "XHM_CLICKHOUSE_PASSWORD": "test-password",
-            "XHM_CH_OUTPUT": output,
-            "XHM_CLICKHOUSE_CLIENT": self.fake_client,
-        })
+        env.update(
+            {
+                "XHM_CLICKHOUSE_PASSWORD": "test-password",
+                "XHM_CH_OUTPUT": output,
+                "XHM_CLICKHOUSE_CLIENT": self.fake_client,
+            }
+        )
         return subprocess.run(
-            ["bash", self.script], env=env, capture_output=True,
-            text=True, encoding="utf-8", timeout=60)
+            ["bash", self.script],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
 
     def test_rejects_backslash_output_path(self):
         """反斜杠在 ClickHouse 字符串里是转义符，能吃掉收尾引号。"""
@@ -121,18 +128,20 @@ class QueryUpdateStdinTest(unittest.TestCase):
     def test_sql_passed_via_stdin_not_argv(self):
         from modules.sql import queryAndUpdate_sql as entry
 
-        sql = ("UPDATE MCI_SA_SYSTEMPARAM SET PARAMVALUE = 'secret-value' "
-               "WHERE PARAMNAME = 'SWITCH'; COMMIT; "
-               "SELECT PARAMNAME FROM MCI_SA_SYSTEMPARAM;")
-        with mock.patch.object(
-                entry, "run_command", return_value=(True, "ok\n", "")) as run:
+        sql = (
+            "UPDATE MCI_SA_SYSTEMPARAM SET PARAMVALUE = 'secret-value' "
+            "WHERE PARAMNAME = 'SWITCH'; COMMIT; "
+            "SELECT PARAMNAME FROM MCI_SA_SYSTEMPARAM;"
+        )
+        with mock.patch.object(entry, "run_command", return_value=(True, "ok\n", "")) as run:
             output = entry.run_mysql(sql)
 
         self.assertEqual(output, "ok\n")
         cmd = run.call_args[0][0]
         self.assertNotIn("-e", cmd)
-        self.assertFalse(any("secret-value" in str(arg) for arg in cmd),
-                         "SQL 不得出现在 argv: {}".format(cmd))
+        self.assertFalse(
+            any("secret-value" in str(arg) for arg in cmd), "SQL 不得出现在 argv: {}".format(cmd)
+        )
         self.assertFalse(any("UPDATE" in str(arg) for arg in cmd))
         self.assertEqual(run.call_args.kwargs.get("stdin_data"), sql)
         self.assertEqual(run.call_args.kwargs.get("timeout"), 60)
@@ -140,9 +149,7 @@ class QueryUpdateStdinTest(unittest.TestCase):
     def test_failure_still_raises(self):
         from modules.sql import queryAndUpdate_sql as entry
 
-        with mock.patch.object(
-                entry, "run_command",
-                return_value=(False, "", "ERROR 1146")):
+        with mock.patch.object(entry, "run_command", return_value=(False, "", "ERROR 1146")):
             with self.assertRaises(MySQLQueryError):
                 entry.run_mysql("SELECT 1;")
 
@@ -175,11 +182,10 @@ class CharsetProbeDatabaseGuardTest(unittest.TestCase):
     def test_trailing_newline_database_never_reaches_probe(self):
         from common import mysql_charset
 
-        with mock.patch("common.mysql_client.get_mysql_cmd") as get_cmd, \
-                mock.patch.object(mysql_charset, "_execute_charset_probe",
-                                  return_value=("utf8mb4", True)):
-            result, ok = mysql_charset._probe_db_charset(
-                {"database": "hsh\n"}, "utf8mb4")
+        with mock.patch("common.mysql_client.get_mysql_cmd") as get_cmd, mock.patch.object(
+            mysql_charset, "_execute_charset_probe", return_value=("utf8mb4", True)
+        ):
+            result, ok = mysql_charset._probe_db_charset({"database": "hsh\n"}, "utf8mb4")
         self.assertFalse(ok)
         self.assertEqual(result, "utf8mb4")
         get_cmd.assert_not_called()
@@ -188,13 +194,11 @@ class CharsetProbeDatabaseGuardTest(unittest.TestCase):
         from common import mysql_charset
 
         with mock.patch(
-                "common.mysql_client.get_mysql_cmd",
-                return_value="/bin/true"), \
-                mock.patch.object(
-                    mysql_charset, "_execute_charset_probe",
-                    return_value=("utf8mb4", True)) as probe:
-            result, ok = mysql_charset._probe_db_charset(
-                {"database": "hsh"}, "utf8mb4")
+            "common.mysql_client.get_mysql_cmd", return_value="/bin/true"
+        ), mock.patch.object(
+            mysql_charset, "_execute_charset_probe", return_value=("utf8mb4", True)
+        ) as probe:
+            result, ok = mysql_charset._probe_db_charset({"database": "hsh"}, "utf8mb4")
         self.assertTrue(ok)
         self.assertEqual(result, "utf8mb4")
         probe.assert_called_once()

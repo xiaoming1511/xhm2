@@ -69,8 +69,10 @@ def _match_definition(path: str, tree: ast.AST, name: str) -> List[Tuple[int, st
     """找出文件内对 ``name`` 的顶层定义（函数/类/赋值常量）。"""
     hits: List[Tuple[int, str]] = []
     for node in getattr(tree, "body", []):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) \
-                and node.name == name:
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name == name
+        ):
             hits.append((node.lineno, node.name))
         elif isinstance(node, ast.Assign):
             for target in node.targets:
@@ -132,8 +134,9 @@ def _scan_file(path: str, rel: str, prefix: str, name: str) -> Dict[str, List[st
         elif isinstance(node, ast.Attribute) and node.attr == name:
             result["attrs"].append(_where(node.lineno))
         # 直接调用：name(...)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
-                and node.func.id == name:
+        elif (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+        ):
             snippet = lines[node.lineno - 1].strip() if node.lineno - 1 < len(lines) else ""
             if len(snippet) > 100:
                 snippet = snippet[:97] + "..."
@@ -154,8 +157,12 @@ def find_references(symbol: str, include_archive: bool = False) -> Dict[str, obj
     root = _repo_root()
     prefix, name = _split_symbol(symbol)
     report: Dict[str, object] = {
-        "symbol": symbol, "root": root, "definitions": [],
-        "imports": [], "calls": [], "attrs": [],
+        "symbol": symbol,
+        "root": root,
+        "definitions": [],
+        "imports": [],
+        "calls": [],
+        "attrs": [],
     }
     for path in _iter_py_files(root, include_archive):
         rel = os.path.relpath(path, root).replace("\\", "/")
@@ -211,7 +218,8 @@ def run(argv: List[str]) -> int:
     if not symbols:
         sys.stderr.write(
             "用法: xhm impact <符号> [--json] [--all]\n"
-            "示例: xhm impact common.ssh_utils.run_remote_command\n")
+            "示例: xhm impact common.ssh_utils.run_remote_command\n"
+        )
         return 2
 
     report = find_references(symbols[0], include_archive="--all" in argv)

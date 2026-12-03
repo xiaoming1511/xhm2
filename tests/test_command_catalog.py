@@ -40,17 +40,21 @@ class CommandCatalogTest(unittest.TestCase):
         seen = {}
         for spec in specs:
             for alias in spec.aliases:
-                self.assertNotIn(alias, names,
-                                 "别名 {} 与命令名冲突".format(alias))
-                self.assertNotIn(alias, seen,
-                                 "别名 {} 被 {} 和 {} 同时占用".format(
-                                     alias, seen.get(alias), spec.name))
+                self.assertNotIn(alias, names, "别名 {} 与命令名冲突".format(alias))
+                self.assertNotIn(
+                    alias,
+                    seen,
+                    "别名 {} 被 {} 和 {} 同时占用".format(alias, seen.get(alias), spec.name),
+                )
                 seen[alias] = spec.name
 
     def test_every_group_is_declared(self):
         for spec in command_catalog.iter_commands():
-            self.assertIn(spec.group, command_catalog.group_order(),
-                          "{} 用了未登记的分组 {}".format(spec.name, spec.group))
+            self.assertIn(
+                spec.group,
+                command_catalog.group_order(),
+                "{} 用了未登记的分组 {}".format(spec.name, spec.group),
+            )
 
     def test_get_command_spec_resolves_alias_and_unknown(self):
         self.assertIsNotNone(command_catalog.get_command_spec("help"))
@@ -67,8 +71,7 @@ class CommandCatalogTest(unittest.TestCase):
             try:
                 __import__(spec.module)
             except Exception as exc:
-                self.fail("命令 {} 指向的模块 {} 导入失败: {}".format(
-                    spec.name, spec.module, exc))
+                self.fail("命令 {} 指向的模块 {} 导入失败: {}".format(spec.name, spec.module, exc))
 
     def test_modules_self_register_same_command(self):
         """模块 import 期自注册的命令必须与目录中的命令名一致。"""
@@ -78,12 +81,12 @@ class CommandCatalogTest(unittest.TestCase):
             if spec.module is None:
                 continue
             handler = cli.get_command(spec.name)
-            self.assertIsNotNone(handler,
-                                 "命令 {} 没有模块自注册".format(spec.name))
+            self.assertIsNotNone(handler, "命令 {} 没有模块自注册".format(spec.name))
 
     def test_duplicate_registration_rejected(self):
         spec = command_catalog.CommandSpec(
-            name="zz-dup", group=command_catalog.group_order()[0], help_text="dup")
+            name="zz-dup", group=command_catalog.group_order()[0], help_text="dup"
+        )
         command_catalog.register_command_spec(spec)
         with self.assertRaises(ValueError):
             command_catalog.register_command_spec(spec)
@@ -92,8 +95,8 @@ class CommandCatalogTest(unittest.TestCase):
     def test_unknown_group_rejected(self):
         with self.assertRaises(ValueError):
             command_catalog.register_command_spec(
-                command_catalog.CommandSpec(name="zz-bad-group", group="不存在的组",
-                                            help_text="x"))
+                command_catalog.CommandSpec(name="zz-bad-group", group="不存在的组", help_text="x")
+            )
 
 
 class RuntimeRefreshHooksTest(unittest.TestCase):
@@ -211,8 +214,9 @@ class AlertLineFormatTest(unittest.TestCase):
         parsed = _parse_line("a=b", {"fields": ["k"]}, {"format": "no-such"})
         self.assertIn("raw_line", parsed)
         self.assertEqual(parsed.get("k"), "a=b", "未知格式应回退 auto（按 fields 切分）")
-        self.assertEqual(_parse_line("42", {}, {"format": "no-such"}),
-                         {"value": 42, "raw_line": "42"})
+        self.assertEqual(
+            _parse_line("42", {}, {"format": "no-such"}), {"value": 42, "raw_line": "42"}
+        )
 
     def test_register_and_replace(self):
         from modules.alert.sendsms.alert import register_line_format
@@ -303,8 +307,7 @@ class PushRouteTest(unittest.TestCase):
         from modules.report.dpzs_data import dpzs_common
 
         seen = []
-        dpzs_common.register_push_route(".zzjson", lambda m, p: seen.append(p),
-                                        replace=True)
+        dpzs_common.register_push_route(".zzjson", lambda m, p: seen.append(p), replace=True)
         mgr = self._Mgr()
         dpzs_common.push_report_files(mgr, ["r.zzjson"])
         self.assertEqual(seen, ["r.zzjson"])
@@ -335,18 +338,15 @@ class ChCommandParserTest(unittest.TestCase):
     def test_recent_minutes_is_data_driven(self):
         from menus.ch_query import ch_commands as cc
 
-        self.assertEqual(cc.VARIANTS_BY_ID["nycx_5min"].recent_minutes,
-                         cc.RECENT_MINUTES)
+        self.assertEqual(cc.VARIANTS_BY_ID["nycx_5min"].recent_minutes, cc.RECENT_MINUTES)
         self.assertIsNone(cc.VARIANTS_BY_ID["nycx_range"].recent_minutes)
-        request = cc.parse_command(["nycx", "5min"],
-                                   now=datetime(2026, 11, 23, 15, 0, 0))
+        request = cc.parse_command(["nycx", "5min"], now=datetime(2026, 11, 23, 15, 0, 0))
         self.assertIn("最近 {} 分钟".format(cc.RECENT_MINUTES), request.describe())
 
     def test_custom_command_needs_no_code_change(self):
         from menus.ch_query import ch_commands as cc
 
-        cc.register_command_parser(
-            "zzcmd", lambda rest, now: cc._build_recent(now), replace=True)
+        cc.register_command_parser("zzcmd", lambda rest, now: cc._build_recent(now), replace=True)
         self.assertEqual(cc.parse_command(["ZZCMD"]).vid, "nycx_5min")
 
     def test_register_validation(self):

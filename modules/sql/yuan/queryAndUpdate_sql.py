@@ -73,11 +73,16 @@ def build_mysql_cmd(sql: str) -> List[str]:
         cmd.append("--login-path={}".format(_config.LOGIN_PATH))
     cmd.append("--default-character-set={}".format(_MYSQL_CHARSET))
     if _config.MYSQL_PASSWORD:
-        cmd.extend([
-            "-u", str(_config.MYSQL_USER),
-            "-h", str(_config.MYSQL_HOST),
-            "-P", str(_config.MYSQL_PORT),
-        ])
+        cmd.extend(
+            [
+                "-u",
+                str(_config.MYSQL_USER),
+                "-h",
+                str(_config.MYSQL_HOST),
+                "-P",
+                str(_config.MYSQL_PORT),
+            ]
+        )
     cmd.extend(["-N", "-s", "-e", sql])
     return cmd
 
@@ -113,8 +118,8 @@ def build_query_sql(paramname: str) -> str:
 def build_update_sql(paramname: str, value_raw: str) -> str:
     """构造更新语句（副本口径：CODE 类型大写）。"""
     return param_core.build_update_sql(
-        paramname, value_raw, table=_config.TABLE, sep=_config.SEP,
-        uppercase_codes=True)
+        paramname, value_raw, table=_config.TABLE, sep=_config.SEP, uppercase_codes=True
+    )
 
 
 def parse_rows(out: str) -> List[List[str]]:

@@ -41,8 +41,7 @@ class OutputFormatter:
     prefix_warning = "[!]"
     prefix_info = "[*]"
 
-    def __init__(self, json_mode: bool = False, command: str = "",
-                 *, json_indent: int = 2) -> None:
+    def __init__(self, json_mode: bool = False, command: str = "", *, json_indent: int = 2) -> None:
         """
         初始化输出格式化器
 
@@ -171,8 +170,9 @@ class JsonOutputFormatter(OutputFormatter):
     name = "json"
 
 
-def register_formatter(name: str, factory: Callable[..., OutputFormatter],
-                       *, replace: bool = False) -> None:
+def register_formatter(
+    name: str, factory: Callable[..., OutputFormatter], *, replace: bool = False
+) -> None:
     """注册一种输出格式。
 
     Args:
@@ -199,8 +199,9 @@ def available_formats() -> List[str]:
     return sorted(_FORMATTER_FACTORIES)
 
 
-def create_formatter(json_mode: bool = False, command: str = "",
-                     *, fmt: Optional[str] = None, json_indent: int = 2) -> OutputFormatter:
+def create_formatter(
+    json_mode: bool = False, command: str = "", *, fmt: Optional[str] = None, json_indent: int = 2
+) -> OutputFormatter:
     """
     创建输出格式化器
 
@@ -219,11 +220,13 @@ def create_formatter(json_mode: bool = False, command: str = "",
     name = (fmt or ("json" if json_mode else "text")).strip().lower()
     factory = _FORMATTER_FACTORIES.get(name)
     if factory is None:
-        raise ValueError("未知输出格式: {}（可用: {}）".format(
-            name, ", ".join(available_formats()) or "无"))
+        raise ValueError(
+            "未知输出格式: {}（可用: {}）".format(name, ", ".join(available_formats()) or "无")
+        )
     # 非文本格式一律按结构化处理：success/error 走 _data 收集，输出才完整
-    return factory(json_mode=bool(json_mode or name != "text"),
-                   command=command, json_indent=json_indent)
+    return factory(
+        json_mode=bool(json_mode or name != "text"), command=command, json_indent=json_indent
+    )
 
 
 register_formatter(OutputFormatter.name, OutputFormatter)

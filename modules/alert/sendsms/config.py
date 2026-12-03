@@ -18,11 +18,13 @@ def _as_int(default):
     config_validator 只校验类型、不转换，调用方拿到 str 做算术/比较会抛
     TypeError。这里对读取结果强转 int，非法/缺失时回退默认值。
     """
+
     def _transform(value):
         try:
             return int(value)
         except (TypeError, ValueError):
             return default
+
     return _transform
 
 

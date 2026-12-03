@@ -63,8 +63,8 @@ _OPS = {
     "==": lambda a, b: a == b,
     ">=": lambda a, b: a >= b,
     "<=": lambda a, b: a <= b,
-    ">":  lambda a, b: a > b,
-    "<":  lambda a, b: a < b,
+    ">": lambda a, b: a > b,
+    "<": lambda a, b: a < b,
     "!=": lambda a, b: a != b,
 }
 
@@ -93,6 +93,7 @@ def _load_rules(config_path: Optional[str]) -> List[Dict[str, Any]]:
     """
     from common.exceptions import ValidationError
     from modules.monitor.file_check_monitor.config import CONFIG_JSON
+
     path = config_path or str(CONFIG_JSON)
     if not os.path.exists(path):
         raise FileNotFoundError("配置文件不存在: {}".format(path))
@@ -104,7 +105,8 @@ def _load_rules(config_path: Optional[str]) -> List[Dict[str, Any]]:
     if not enabled:
         raise ValidationError(
             "配置 {} 未启用任何规则（数组为空或全部 enabled=false）。"
-            "已中止，未覆盖已有巡检结果；请检查配置。".format(path))
+            "已中止，未覆盖已有巡检结果；请检查配置。".format(path)
+        )
     _warn_rule_fields(enabled)
     return enabled
 
@@ -118,15 +120,17 @@ def _warn_rule_fields(rules: List[Dict[str, Any]]) -> None:
     for rule in rules:
         error = _rule_config_error(rule)
         if error:
-            safe_print("[!] 规则 {} 配置有误: {}".format(
-                rule.get("name", "<未命名>"), error))
+            safe_print("[!] 规则 {} 配置有误: {}".format(rule.get("name", "<未命名>"), error))
             continue
         # not_before 写错只告警并按「不设门槛」处理（模块文档约定），
         # 不能升级成 status=2 把一条提示性写法变成环境异常告警。
         raw = str(rule.get("not_before", "") or "").strip()
         if raw and _defer_threshold(rule) is None:
-            safe_print("[!] 规则 {} 的 not_before 格式非法: {}（应为 HH:MM），"
-                       "已按不设门槛处理".format(rule.get("name", "<未命名>"), raw))
+            safe_print(
+                "[!] 规则 {} 的 not_before 格式非法: {}（应为 HH:MM），已按不设门槛处理".format(
+                    rule.get("name", "<未命名>"), raw
+                )
+            )
 
 
 def _rule_config_error(rule: Dict[str, Any]) -> Optional[str]:
@@ -339,9 +343,11 @@ def _collect_local(context: Dict[str, Any]) -> Tuple[List[str], Optional[str], s
     return files, err, context["label"], context["check_date"]
 
 
-def _collect_remote(remote_groups: Dict[str, List[Tuple[int, Dict[str, Any]]]],
-                    collected: Dict[int, Tuple[List[str], Optional[str], str, str]],
-                    json_mode: bool) -> None:
+def _collect_remote(
+    remote_groups: Dict[str, List[Tuple[int, Dict[str, Any]]]],
+    collected: Dict[int, Tuple[List[str], Optional[str], str, str]],
+    json_mode: bool,
+) -> None:
     """远程规则：同一 target 的多条规则合并成一次 Ansible 调用。
 
     性能（评审 P2-6）：同主机的规则已合并，但不同主机之间原先串行执行，
@@ -350,9 +356,9 @@ def _collect_remote(remote_groups: Dict[str, List[Tuple[int, Dict[str, Any]]]],
     """
     from modules.monitor.file_check_monitor.remote_batch import check_remote_batch
 
-    def _run_one(target: str,
-                 items: List[Tuple[int, Dict[str, Any]]]
-                 ) -> List[Tuple[int, Tuple[List[str], Optional[str]]]]:
+    def _run_one(
+        target: str, items: List[Tuple[int, Dict[str, Any]]]
+    ) -> List[Tuple[int, Tuple[List[str], Optional[str]]]]:
         """跑一台主机，返回 [(规则下标, (文件列表, 错误))]。"""
         try:
             batch = check_remote_batch(target, items, quiet=json_mode)
@@ -360,8 +366,7 @@ def _collect_remote(remote_groups: Dict[str, List[Tuple[int, Dict[str, Any]]]],
             return [(index, ([], "执行异常: {}".format(exc))) for index, _ in items]
         return [(index, batch.get(index, ([], "未获取到远程输出"))) for index, _ in items]
 
-    def _store(index: int, files: List[str], err: Optional[str],
-               context: Dict[str, Any]) -> None:
+    def _store(index: int, files: List[str], err: Optional[str], context: Dict[str, Any]) -> None:
         """归位单条结果（目录不可达时补上可读目录名）。"""
         if err and "目录不可达" in err:
             err = "目录不可达: {}".format(context["check_dir"])
@@ -398,8 +403,9 @@ def _collect_remote(remote_groups: Dict[str, List[Tuple[int, Dict[str, Any]]]],
                 _store(index, files, err, context)
 
 
-def _collect_results(rules: List[Dict[str, Any]], now: datetime,
-                     json_mode: bool) -> Dict[int, Tuple[List[str], Optional[str], str, str]]:
+def _collect_results(
+    rules: List[Dict[str, Any]], now: datetime, json_mode: bool
+) -> Dict[int, Tuple[List[str], Optional[str], str, str]]:
     """执行全部规则的采集阶段，返回 {下标: (文件, 错误, 标签, 检查日期)}。"""
     collected: Dict[int, Tuple[List[str], Optional[str], str, str]] = {}
     remote_groups: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
@@ -409,8 +415,12 @@ def _collect_results(rules: List[Dict[str, Any]], now: datetime,
         try:
             target, host_label = _resolve_target(rule.get("target", ""))
         except ValueError as exc:
-            collected[index] = ([], "target 解析失败: {}".format(exc),
-                                rule.get("target", ""), context["check_date"])
+            collected[index] = (
+                [],
+                "target 解析失败: {}".format(exc),
+                rule.get("target", ""),
+                context["check_date"],
+            )
             continue
         context["label"] = host_label
 
@@ -424,33 +434,47 @@ def _collect_results(rules: List[Dict[str, Any]], now: datetime,
     return collected
 
 
-def _build_row(rule: Dict[str, Any], now: datetime, now_str: str,
-               files: List[str], check_date: str, host_label: str) -> Dict[str, Any]:
+def _build_row(
+    rule: Dict[str, Any],
+    now: datetime,
+    now_str: str,
+    files: List[str],
+    check_date: str,
+    host_label: str,
+) -> Dict[str, Any]:
     """按文件数量判定，并处理「未到判定时刻」的降级。"""
     error = _rule_config_error(rule)
     if error:
-        return _build_result_row(rule, now_str, host_label, files, STATUS_ENV_FAIL,
-                                 "规则配置错误: {}".format(error), check_date)
+        return _build_result_row(
+            rule,
+            now_str,
+            host_label,
+            files,
+            STATUS_ENV_FAIL,
+            "规则配置错误: {}".format(error),
+            check_date,
+        )
 
     status, message = _evaluate(rule, len(files))
     # OCR 批次二十七：延后判定只对「文件数不足」生效（文档承诺的语义）。
     # 原实现把所有比较失败都吞掉延后——重复分片（22+）、`!=`/`<=` 规则失败
     # 也会被静默降级；且 `!=` 语义上永远不该延后。补充方向判断：
     # 仅实际数量少于期望（`>`/`>=` 语义下即「尚未生成」）才延后。
-    deferred = (status != STATUS_OK and _is_deferred(rule, now)
-                and len(files) < _norm_expected(rule))
+    deferred = status != STATUS_OK and _is_deferred(rule, now) and len(files) < _norm_expected(rule)
     if deferred:
         # 未到判定时刻：不告警，但把当前数量写进 message，便于回溯
         message = "未到判定时刻（{} 前不判定）；当前文件数 {}，期望 {} {}".format(
-            rule.get("not_before"), len(files),
-            _norm_operator(rule), _norm_expected(rule))
+            rule.get("not_before"), len(files), _norm_operator(rule), _norm_expected(rule)
+        )
         status = STATUS_OK
-    return _build_result_row(rule, now_str, host_label, files, status, message,
-                             check_date, deferred)
+    return _build_result_row(
+        rule, now_str, host_label, files, status, message, check_date, deferred
+    )
 
 
-def _run_rules(rules: List[Dict[str, Any]], now: datetime,
-               now_str: str, json_mode: bool) -> List[Dict[str, Any]]:
+def _run_rules(
+    rules: List[Dict[str, Any]], now: datetime, now_str: str, json_mode: bool
+) -> List[Dict[str, Any]]:
     """执行全部规则并返回结果行（保持 config.json 中的规则顺序）。"""
     collected = _collect_results(rules, now, json_mode)
 
@@ -458,8 +482,7 @@ def _run_rules(rules: List[Dict[str, Any]], now: datetime,
     for index, rule in enumerate(rules):
         files, err, host_label, check_date = collected[index]
         if err:
-            row = _build_result_row(rule, now_str, host_label, [], STATUS_ENV_FAIL,
-                                    err, check_date)
+            row = _build_result_row(rule, now_str, host_label, [], STATUS_ENV_FAIL, err, check_date)
         else:
             row = _build_row(rule, now, now_str, files, check_date, host_label)
         rows.append(row)
@@ -477,18 +500,24 @@ def _print_row(row: Dict[str, Any], json_mode: bool) -> None:
     if json_mode:
         return
     tag = "待生成" if row.get("deferred") else label(row["status"])
-    safe_print("  [{}] {}: 文件数={} 期望={} {}".format(
-        tag, row["name"], row["file_count"], row["expected_count"], row["message"]))
+    safe_print(
+        "  [{}] {}: 文件数={} 期望={} {}".format(
+            tag, row["name"], row["file_count"], row["expected_count"], row["message"]
+        )
+    )
 
 
-def _finalize_results(fmt, rows: List[Dict[str, Any]],
-                      out_path: str, json_mode: bool) -> None:
+def _finalize_results(fmt, rows: List[Dict[str, Any]], out_path: str, json_mode: bool) -> None:
     """Publish file-check summary and exit with the matching status code."""
     abnormal = sum(1 for row in rows if row["status"] != STATUS_OK)
-    fmt.set_data({
-        "total": len(rows), "abnormal": abnormal,
-        "output_file": out_path, "checks": rows,
-    })
+    fmt.set_data(
+        {
+            "total": len(rows),
+            "abnormal": abnormal,
+            "output_file": out_path,
+            "checks": rows,
+        }
+    )
     if not json_mode:
         suffix = "" if abnormal == 0 else " (存在 {} 项异常)".format(abnormal)
         safe_print("[+] 监控完成" + suffix)
@@ -509,12 +538,14 @@ def main() -> None:
     """主入口：解析参数、加载规则、执行检查、输出结果。"""
     parser = argparse.ArgumentParser(description="文件存在性监控")
     parser.add_argument("config", nargs="?", help="自定义配置文件路径（默认 config.json）")
-    parser.add_argument("--json", action="store_true", dest="json_mode",
-                        help="以 JSON 格式输出结果")
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
     args = parser.parse_args()
 
     from common.output import create_formatter
     from modules.monitor.file_check_monitor.config import OUTPUT_RETENTION_DAYS
+
     fmt = create_formatter(json_mode=args.json_mode, command="check-files")
 
     # 入口取一次时间，全程复用（避免跨午夜不一致）
@@ -524,23 +555,29 @@ def main() -> None:
     # 每条规则实际匹配的日期由 date_days_ago 决定，写在结果的 check_date 字段
     date_str = (now - timedelta(days=1)).strftime("%Y%m%d")
 
-    rules = _load_rules(resolve_config_path(
-        args.config,
-        module_file=__file__,
-        label="规则配置文件",
-        usage="xhm check-files <配置文件路径> [--json]",
-        # 未指定时保留框架默认值（check_files.config_json → 模块目录 config.json），
-        # 现有 cron 全都这么调，强制必填会直接打断监控
-        required=False,
-    ))
-    fmt.info("文件存在性监控开始: {} | 启用规则数: {} | 输出归档日期: {}".format(
-        now_str, len(rules), date_str))
+    rules = _load_rules(
+        resolve_config_path(
+            args.config,
+            module_file=__file__,
+            label="规则配置文件",
+            usage="xhm check-files <配置文件路径> [--json]",
+            # 未指定时保留框架默认值（check_files.config_json → 模块目录 config.json），
+            # 现有 cron 全都这么调，强制必填会直接打断监控
+            required=False,
+        )
+    )
+    fmt.info(
+        "文件存在性监控开始: {} | 启用规则数: {} | 输出归档日期: {}".format(
+            now_str, len(rules), date_str
+        )
+    )
 
     rows = _run_rules(rules, now, now_str, args.json_mode)
     from modules.monitor.file_check_monitor.output_store import (
         prune_outputs,
         write_results,
     )
+
     out_path = write_results(rows, date_str)
     prune_outputs(OUTPUT_RETENTION_DAYS)
     fmt.info("结果已写入: {}".format(out_path))
@@ -557,4 +594,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("check-files")

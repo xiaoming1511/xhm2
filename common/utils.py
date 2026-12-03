@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """核心工具函数库：命令执行、编码回退、并行与异常辅助。"""
+
 from __future__ import annotations
 
 import atexit
@@ -77,6 +78,7 @@ def safe_main(func: Callable) -> Callable:
             sys.exit(EXIT_RUNTIME)
 
     return wrapper
+
 
 # --- 常量与配置：从 inventory_utils 导入（门面再导出，同上不得删除）---
 from common.inventory_utils import (  # noqa: E402,F401  门面再导出，勿删
@@ -170,7 +172,8 @@ def _append_log_line(text: str, log_file: str) -> None:
                 # 0o600 仅在创建时生效，与旧实现权限口径一致
                 fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
                 _log_file_handle = os.fdopen(
-                    fd, "a", encoding="utf-8", errors="replace", newline="\n")
+                    fd, "a", encoding="utf-8", errors="replace", newline="\n"
+                )
                 _log_file_path = log_file
                 stat = os.fstat(fd)
                 _log_file_ident = (stat.st_dev, stat.st_ino)
@@ -261,6 +264,7 @@ def install_signal_handlers() -> None:
 
         install_signal_handlers()
     """
+
     def _handler(signum, frame):
         """handler
 
@@ -273,6 +277,7 @@ def install_signal_handlers() -> None:
         sys.exit(130)
 
     import signal
+
     # 非主线程无法注册信号：吞掉即可，不阻断主流程
     with contextlib.suppress(ValueError, OSError):
         signal.signal(signal.SIGINT, _handler)
@@ -287,13 +292,15 @@ def _output_encoding() -> str:
     """
     try:
         from common.settings import get_output_encoding
+
         return get_output_encoding()
     except Exception:  # 配置层未就绪时退回 GBK，避免写文件直接失败
         return "gbk"
 
 
-def write_text(path: str, content: str, encoding: Optional[str] = None,
-               append: bool = False) -> None:
+def write_text(
+    path: str, content: str, encoding: Optional[str] = None, append: bool = False
+) -> None:
     """将字符串写入文件，支持追加模式
 
     ``encoding`` 缺省取业务输出编码（framework.yaml 的 logging.output_encoding，
@@ -309,14 +316,14 @@ def write_text(path: str, content: str, encoding: Optional[str] = None,
         f.write(content)
 
 
-def write_lines(path: str, lines: Sequence[str], encoding: Optional[str] = None,
-                append: bool = False) -> None:
+def write_lines(
+    path: str, lines: Sequence[str], encoding: Optional[str] = None, append: bool = False
+) -> None:
     """将字符串列表拼接后写入文件（编码规则同 write_text）"""
     write_text(path, "".join(lines), encoding=encoding, append=append)
 
 
-def atomic_write_lines(path: str, lines: Sequence[str],
-                       encoding: Optional[str] = None) -> None:
+def atomic_write_lines(path: str, lines: Sequence[str], encoding: Optional[str] = None) -> None:
     """原子写文件（临时文件 + ``os.replace``），编码规则同 write_text。
 
     覆盖式写入时，读者可能读到「已截断但未写完」的半截文件（评审 P3-⑨：
@@ -343,8 +350,7 @@ def atomic_write_lines(path: str, lines: Sequence[str],
             os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644,
         )
     try:
-        with os.fdopen(fd, "w", encoding=encoding or _output_encoding(),
-                       newline="\n") as handle:
+        with os.fdopen(fd, "w", encoding=encoding or _output_encoding(), newline="\n") as handle:
             handle.write("".join(lines))
             handle.flush()
             os.fsync(handle.fileno())

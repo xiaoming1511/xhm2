@@ -28,13 +28,15 @@ def _warn_no_psutil() -> None:
     global _PSUTIL_WARNED
     if not _PSUTIL_WARNED:
         _PSUTIL_WARNED = True
-        safe_print("[!] psutil 未安装（pip install psutil），性能/系统指标不可用，"
-                   "输出为占位数据而非真实值")
+        safe_print(
+            "[!] psutil 未安装（pip install psutil），性能/系统指标不可用，输出为占位数据而非真实值"
+        )
 
 
 @dataclass
 class SystemMetrics:
     """系统指标"""
+
     cpu_percent: float = 0.0
     memory_percent: float = 0.0
     memory_used: int = 0
@@ -49,6 +51,7 @@ class SystemMetrics:
 @dataclass
 class ProcessMetrics:
     """进程指标"""
+
     pid: int
     name: str
     cpu_percent: float = 0.0
@@ -61,6 +64,7 @@ class ProcessMetrics:
 @dataclass
 class NetworkMetrics:
     """网络指标"""
+
     connections: int = 0
     bytes_sent: int = 0
     bytes_recv: int = 0
@@ -170,7 +174,7 @@ class ProcessProfiler:
                     memory_percent=process.memory_percent(),
                     memory_used=process.memory_info().rss,
                     num_threads=process.num_threads(),
-                    num_fds=process.num_fds() if hasattr(process, 'num_fds') else 0,
+                    num_fds=process.num_fds() if hasattr(process, "num_fds") else 0,
                 )
 
             self._processes[pid] = metrics
@@ -188,9 +192,9 @@ class ProcessProfiler:
             _warn_no_psutil()
             return []
         processes = []
-        for proc in psutil.process_iter(['pid', 'name']):
+        for proc in psutil.process_iter(["pid", "name"]):
             try:
-                metrics = self.get_process_metrics(proc.info['pid'])
+                metrics = self.get_process_metrics(proc.info["pid"])
                 if metrics:
                     processes.append(metrics)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -318,23 +322,27 @@ class PerformanceProfiler:
         if not system.available:
             lines.append("  ⚠️ psutil 未安装，系统指标不可用")
         else:
-            lines.extend([
-                f"  CPU 使用率: {system.cpu_percent:.1f}%",
-                f"  内存使用率: {system.memory_percent:.1f}%",
-                f"  内存使用: {system.memory_used / 1024 / 1024:.1f} MB / {system.memory_total / 1024 / 1024:.1f} MB",
-                f"  磁盘使用率: {system.disk_percent:.1f}%",
-                f"  磁盘使用: {system.disk_used / 1024 / 1024 / 1024:.1f} GB / {system.disk_total / 1024 / 1024 / 1024:.1f} GB",
-            ])
+            lines.extend(
+                [
+                    f"  CPU 使用率: {system.cpu_percent:.1f}%",
+                    f"  内存使用率: {system.memory_percent:.1f}%",
+                    f"  内存使用: {system.memory_used / 1024 / 1024:.1f} MB / {system.memory_total / 1024 / 1024:.1f} MB",
+                    f"  磁盘使用率: {system.disk_percent:.1f}%",
+                    f"  磁盘使用: {system.disk_used / 1024 / 1024 / 1024:.1f} GB / {system.disk_total / 1024 / 1024 / 1024:.1f} GB",
+                ]
+            )
 
         lines.append("网络指标:")
         if not network.available:
             lines.append("  ⚠️ psutil 未安装，网络指标不可用")
         else:
-            lines.extend([
-                f"  活跃连接数: {network.connections}",
-                f"  发送字节: {network.bytes_sent / 1024 / 1024:.1f} MB",
-                f"  接收字节: {network.bytes_recv / 1024 / 1024:.1f} MB",
-            ])
+            lines.extend(
+                [
+                    f"  活跃连接数: {network.connections}",
+                    f"  发送字节: {network.bytes_sent / 1024 / 1024:.1f} MB",
+                    f"  接收字节: {network.bytes_recv / 1024 / 1024:.1f} MB",
+                ]
+            )
 
         lines.append("")
         if system.available and network.available:
@@ -344,8 +352,7 @@ class PerformanceProfiler:
         return "\n".join(lines)
 
 
-def _append_report_advice(lines: List[str], system: SystemMetrics,
-                          network: NetworkMetrics) -> None:
+def _append_report_advice(lines: List[str], system: SystemMetrics, network: NetworkMetrics) -> None:
     """追加性能建议段（generate_report 辅助）。"""
     lines.append("性能建议:")
     if system.cpu_percent > 80:
@@ -357,9 +364,7 @@ def _append_report_advice(lines: List[str], system: SystemMetrics,
     if network.connections > 1000:
         lines.append("  ⚠️ 活跃连接数过多，建议检查连接池配置")
 
-    if (system.cpu_percent <= 80 and
-            system.memory_percent <= 80 and
-            system.disk_percent <= 80):
+    if system.cpu_percent <= 80 and system.memory_percent <= 80 and system.disk_percent <= 80:
         lines.append("  ✅ 系统运行正常")
 
 

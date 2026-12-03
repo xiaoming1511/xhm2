@@ -66,8 +66,9 @@ def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> Optional
     return compute_remote_md5(host_ip, remote_path, remote_user)
 
 
-def get_remote_md5_status(host_ip: str, remote_path: str,
-                          remote_user: str) -> Tuple[str, Optional[str]]:
+def get_remote_md5_status(
+    host_ip: str, remote_path: str, remote_user: str
+) -> Tuple[str, Optional[str]]:
     """探测远端文件状态（OK / MISSING / ERROR）并返回 MD5。"""
     return compute_remote_md5_status(host_ip, remote_path, remote_user)
 
@@ -97,7 +98,9 @@ def process_backup_and_md5_check(
 
     status, remote_md5 = get_remote_md5_status(host_ip, remote_file_path, remote_user)
     if status == MD5_ERROR:
-        safe_print("    -> {}: 探测远端文件失败（SSH/命令异常），中止该主机部署".format(jar_filename))
+        safe_print(
+            "    -> {}: 探测远端文件失败（SSH/命令异常），中止该主机部署".format(jar_filename)
+        )
         return "ERROR"
     if status == MD5_MISSING:
         safe_print("    -> {}: 远端文件不存在，按新文件部署".format(jar_filename))
@@ -109,7 +112,8 @@ def process_backup_and_md5_check(
     safe_print("    -> {}: 远端文件存在，先执行备份...".format(jar_filename))
     safe_print("       本地 MD5: {} | 远端 MD5: {}".format(local_md5[:12], remote_md5[:12]))
     ssh_command = "cp -f {} {} && echo 'OK'".format(
-        shlex.quote(remote_file_path), shlex.quote(backup_file),
+        shlex.quote(remote_file_path),
+        shlex.quote(backup_file),
     )
     success, output = run_remote_command(host_ip, ssh_command, user=remote_user, timeout=60)
     # OCR 批次二十六：备份 cp 超时从 30s 对齐到 60s——SCP 上传与回滚恢复
@@ -133,6 +137,10 @@ def deploy_jar_to_remote(
     # 显式带上 jar_filename，保证三处指向同一文件。
     remote_target = remote_dir.rstrip("/") + "/" + jar_filename
     success, _, error = run_scp_command(
-        local_jar_path, remote_target, host=host_ip, user=remote_user, timeout=60,
+        local_jar_path,
+        remote_target,
+        host=host_ip,
+        user=remote_user,
+        timeout=60,
     )
     return success, error

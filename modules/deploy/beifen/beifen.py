@@ -39,6 +39,7 @@ from common.utils import (
 def _default_update_dir() -> str:
     """默认更新目录（framework.yaml deploy.update_base，缺省 /app/update）。"""
     from modules.deploy.config import UPDATE_BASE
+
     return "{}/V{}".format(UPDATE_BASE, format_timestamp("%Y%m%d"))
 
 
@@ -74,6 +75,7 @@ def get_local_md5(file_path: str) -> Optional[str]:
     """计算本地文件 MD5。"""
     return cast(Optional[str], _get_checksum().get_local_md5(file_path))
 
+
 def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> Optional[str]:
     """通过 SSH 计算远端文件 MD5。"""
     return cast(Optional[str], _get_checksum().get_remote_md5(host_ip, remote_path, remote_user))
@@ -85,7 +87,9 @@ def get_remote_md5(host_ip: str, remote_path: str, remote_user: str) -> Optional
 def _remote_user() -> str:
     """获取部署操作用户。"""
     from common.config import DEFAULT_REMOTE_USER
+
     return str(DEFAULT_REMOTE_USER)
+
 
 def _filter_enabled_hosts(host_ips: List[str], raw_inventory: Dict[str, Any]) -> List[str]:
     """过滤掉 inventory 中禁用的主机。"""
@@ -142,7 +146,9 @@ def _parse_args() -> Tuple[Optional[str], str, bool, bool, bool, bool, Optional[
 
     if rollback_mode:
         if not args:
-            safe_print("用法: python -m xhm beifen --rollback [--list] [--timestamp TS] <IP|分组> [--json]")
+            safe_print(
+                "用法: python -m xhm beifen --rollback [--list] [--timestamp TS] <IP|分组> [--json]"
+            )
             sys.exit(EXIT_CONFIG)
         return (None, args[0], json_mode, False, True, list_only, timestamp_val)
 
@@ -161,8 +167,10 @@ def _beifen_lock_key(target_ips: List[str]) -> str:
     ``"rollback:{target}"`` 是两个互不相干的键，同一批主机可以同时跑
     部署和回滚，备份/恢复写入互相穿插——正是锁要防的竞态。
     """
-    return "beifen:hosts:" + hashlib.sha1(
-        ",".join(sorted(target_ips)).encode("utf-8")).hexdigest()[:12]
+    return (
+        "beifen:hosts:"
+        + hashlib.sha1(",".join(sorted(target_ips)).encode("utf-8")).hexdigest()[:12]
+    )
 
 
 def _validate_update_dir(update_dir: str) -> List[str]:
@@ -195,21 +203,24 @@ def _resolve_target_ips(ip_input: str, raw_inventory: Dict[str, Any]) -> List[st
 # ---------------------------------------------------------------------------
 # 部署流程
 # ---------------------------------------------------------------------------
-def _log_distribution_plan(formatter: Any, jar_hosts_map: Dict[str, List[str]],
-                           raw_inventory: Dict[str, Any]) -> None:
+def _log_distribution_plan(
+    formatter: Any, jar_hosts_map: Dict[str, List[str]], raw_inventory: Dict[str, Any]
+) -> None:
     """Write the resolved JAR-to-host distribution plan."""
     hosts_addr_map = raw_inventory.get("hosts_addr_map", {}) or {}
     ip_to_name = {value: key for key, value in hosts_addr_map.items()}
     formatter.info("分发计划:")
     for jar_name, host_ips in jar_hosts_map.items():
         hostnames = ", ".join(ip_to_name.get(ip, ip) for ip in host_ips)
-        formatter.info("  {} -> {} [{}台]".format(
-            jar_name, hostnames, len(host_ips)))
+        formatter.info("  {} -> {} [{}台]".format(jar_name, hostnames, len(host_ips)))
 
 
-def _output_deploy_result(formatter: Any, counts: Tuple[int, int, int],
-                          start_time: datetime.datetime,
-                          jar_hosts_map: Dict[str, List[str]]) -> None:
+def _output_deploy_result(
+    formatter: Any,
+    counts: Tuple[int, int, int],
+    start_time: datetime.datetime,
+    jar_hosts_map: Dict[str, List[str]],
+) -> None:
     """Write the final deployment counters and affected hosts.
 
     有失败项时退出码必须非 0：原实现 ``success()`` 之后直接 ``output_result()``
@@ -219,13 +230,16 @@ def _output_deploy_result(formatter: Any, counts: Tuple[int, int, int],
     success_count, skip_count, fail_count = counts
     duration = (datetime.datetime.now() - start_time).total_seconds()
     all_hosts = sorted({ip for ips in jar_hosts_map.values() for ip in ips})
-    formatter.success("部署完成", data={
-        "success": success_count,
-        "skip": skip_count,
-        "fail": fail_count,
-        "duration": round(duration, 2),
-        "hosts": all_hosts,
-    })
+    formatter.success(
+        "部署完成",
+        data={
+            "success": success_count,
+            "skip": skip_count,
+            "fail": fail_count,
+            "duration": round(duration, 2),
+            "hosts": all_hosts,
+        },
+    )
     if fail_count:
         message = "部署存在 {} 项失败，请核对".format(fail_count)
         formatter.add_error(message)
@@ -237,11 +251,16 @@ def _output_deploy_result(formatter: Any, counts: Tuple[int, int, int],
         sys.exit(exit_code)
 
 
-def _run_deploy_phase(deploy_mod: Any, jar_hosts_map: Dict[str, List[str]],
-                      update_dir: str, raw_inventory: Dict[str, Any],
-                      remote_user: str, formatter: Any,
-                      start_time: datetime.datetime,
-                      target_ips: List[str]) -> None:
+def _run_deploy_phase(
+    deploy_mod: Any,
+    jar_hosts_map: Dict[str, List[str]],
+    update_dir: str,
+    raw_inventory: Dict[str, Any],
+    remote_user: str,
+    formatter: Any,
+    start_time: datetime.datetime,
+    target_ips: List[str],
+) -> None:
     """锁定并执行部署，输出统计（评审 P1-10：入口文件锁 + 失败可回滚）。
 
     OCR 批次六：锁键改用部署/回滚共用的主机集合键，抢锁失败也走
@@ -250,14 +269,20 @@ def _run_deploy_phase(deploy_mod: Any, jar_hosts_map: Dict[str, List[str]],
     formatter.info("开始部署...")
     lock_file = acquire_lock(_beifen_lock_key(target_ips), lock_prefix="beifen_")
     if lock_file is None:
-        formatter.error("无法获取进程锁，另一部署/回滚正在进行（目标主机: {}）".format(
-            ", ".join(sorted(target_ips))))
+        formatter.error(
+            "无法获取进程锁，另一部署/回滚正在进行（目标主机: {}）".format(
+                ", ".join(sorted(target_ips))
+            )
+        )
         return
     try:
         # OCR 批次二十六：时间戳在实际部署开始时生成（见模块头注释）
         deploy_timestamp = format_timestamp("%Y%m%d%H%M%S")
         counts = deploy_mod.deploy_by_jar(
-            jar_hosts_map, update_dir, raw_inventory, remote_user,
+            jar_hosts_map,
+            update_dir,
+            raw_inventory,
+            remote_user,
             deploy_timestamp,
         )
     finally:
@@ -317,8 +342,15 @@ def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -
             return
 
         _run_deploy_phase(
-            deploy_mod, jar_hosts_map, update_dir, raw_inventory,
-            remote_user, formatter, start_time, target_ips)
+            deploy_mod,
+            jar_hosts_map,
+            update_dir,
+            raw_inventory,
+            remote_user,
+            formatter,
+            start_time,
+            target_ips,
+        )
 
     # OCR 批次二十六：sys.exit 不能放在 finally 里——finally 中的
     # SystemExit 会替换正在向上传播的异常，_run() 内失败路径已
@@ -339,7 +371,9 @@ def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -
 # ---------------------------------------------------------------------------
 # 回滚流程
 # ---------------------------------------------------------------------------
-def _main_rollback(target: str, json_mode: bool, list_only: bool, timestamp_val: Optional[str]) -> None:
+def _main_rollback(
+    target: str, json_mode: bool, list_only: bool, timestamp_val: Optional[str]
+) -> None:
     """回滚流程。
 
     统一收尾：**任何**分支（配置缺失 / 目标解析失败 / 无主机 / 抢锁失败 /
@@ -370,13 +404,20 @@ def _main_rollback(target: str, json_mode: bool, list_only: bool, timestamp_val:
         # 可以同时跑部署和回滚。
         lock_file = acquire_lock(_beifen_lock_key(target_ips), lock_prefix="beifen_")
         if lock_file is None:
-            formatter.error("无法获取进程锁，另一部署/回滚正在进行（目标主机: {}）".format(
-                ", ".join(sorted(target_ips))))
+            formatter.error(
+                "无法获取进程锁，另一部署/回滚正在进行（目标主机: {}）".format(
+                    ", ".join(sorted(target_ips))
+                )
+            )
             return
         try:
             restored, fail = _get_rollback().rollback_execute(
-                target_ips, raw_inventory, remote_user,
-                list_only=list_only, timestamp_val=timestamp_val)
+                target_ips,
+                raw_inventory,
+                remote_user,
+                list_only=list_only,
+                timestamp_val=timestamp_val,
+            )
         finally:
             release_lock(lock_file)
             formatter.info("回滚锁已释放")
@@ -388,7 +429,8 @@ def _main_rollback(target: str, json_mode: bool, list_only: bool, timestamp_val:
             formatter.add_error("回滚未全部成功: {} 项失败，请人工核对".format(fail))
         elif restored == 0:
             formatter.add_error(
-                "未恢复任何 JAR（目标主机不可达 / 无可用备份 / target 与实际主机不匹配）")
+                "未恢复任何 JAR（目标主机不可达 / 无可用备份 / target 与实际主机不匹配）"
+            )
 
     # OCR 批次二十六：同 _main_deploy——sys.exit 移出 finally，避免吞掉
     # 正在传播的原始异常。
@@ -407,8 +449,7 @@ def _main_rollback(target: str, json_mode: bool, list_only: bool, timestamp_val:
 @safe_main
 def main() -> None:
     """CLI entry point. 支持部署、dry-run、回滚三种模式。"""
-    update_dir, target, json_mode, dry_run, \
-        rollback_mode, list_only, timestamp_val = _parse_args()
+    update_dir, target, json_mode, dry_run, rollback_mode, list_only, timestamp_val = _parse_args()
 
     if rollback_mode:
         _main_rollback(target, json_mode, list_only, timestamp_val)
@@ -426,4 +467,5 @@ if __name__ == "__main__":
 # ============================================================
 if __name__ != "__main__":
     from common.entrypoint import register_module_entry
+
     register_module_entry("deploy-beifen")

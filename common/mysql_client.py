@@ -45,14 +45,12 @@ def _safe_positional(value: Any, kind: str) -> str:
     """
     text = str(value)
     if text.startswith("-"):
-        raise ValidationError(
-            "{} 不允许以 '-' 开头（会被当作命令行选项）: {}".format(kind, text))
+        raise ValidationError("{} 不允许以 '-' 开头（会被当作命令行选项）: {}".format(kind, text))
     if not _DB_IDENT_PATTERN.fullmatch(text):
         # OCR 批次二十六：原来用 match，Python 正则的 $ 也匹配末尾换行之前，
         # "db\n" 能通过校验。改用 fullmatch 后仅允许字母/数字/下划线/$，
         # 不再把带换行的值传给 mysql 客户端。
-        raise ValidationError(
-            "{} 含非法字符（仅允许字母/数字/下划线/$）: {}".format(kind, text))
+        raise ValidationError("{} 含非法字符（仅允许字母/数字/下划线/$）: {}".format(kind, text))
     return text
 
 
@@ -94,8 +92,9 @@ def get_mysql_cmd() -> str:
     """获取缓存的 mysql 命令路径，首次调用时从配置路径中查找可用客户端。"""
     global _mysql_cmd_cache
     if _mysql_cmd_cache is None:
-        mysql_paths = get_config("sql", "mysql_paths",
-                                 ["/usr/local/mysql/bin/mysql", "/usr/bin/mysql", "mysql"])
+        mysql_paths = get_config(
+            "sql", "mysql_paths", ["/usr/local/mysql/bin/mysql", "/usr/bin/mysql", "mysql"]
+        )
         for path in mysql_paths:
             if os.path.isabs(path) and os.path.exists(path):
                 _mysql_cmd_cache = path
@@ -113,8 +112,11 @@ def get_mysqldump_cmd() -> str:
     """获取缓存的 mysqldump 命令路径，首次调用时从配置路径中查找可用客户端。"""
     global _mysqldump_cmd_cache
     if _mysqldump_cmd_cache is None:
-        dump_paths = get_config("sql", "mysqldump_paths",
-                                ["/usr/local/mysql/bin/mysqldump", "/usr/bin/mysqldump", "mysqldump"])
+        dump_paths = get_config(
+            "sql",
+            "mysqldump_paths",
+            ["/usr/local/mysql/bin/mysqldump", "/usr/bin/mysqldump", "mysqldump"],
+        )
         for path in dump_paths:
             if os.path.isabs(path) and os.path.exists(path):
                 _mysqldump_cmd_cache = path
@@ -131,8 +133,14 @@ def get_mysqldump_cmd() -> str:
 # 硬拒绝选项（即使加入白名单配置也拒绝）：--result-file/--where 越界写文件；
 # --execute/--tab 任意导出/执行；--user/--password/--defaults-file 凭据泄露/劫持
 _DUMP_OPTION_DENYLIST = {
-    "--result-file", "--where", "--execute", "--tab",
-    "--defaults-file", "--plugin-dir", "--user", "--password",
+    "--result-file",
+    "--where",
+    "--execute",
+    "--tab",
+    "--defaults-file",
+    "--plugin-dir",
+    "--user",
+    "--password",
 }
 
 
@@ -149,11 +157,23 @@ def _validate_dump_options(task: Dict[str, Any]) -> List[str]:
     Returns:
         通过校验的选项列表
     """
-    allowed = get_config("sql", "mysqldump_allowed_options", [
-        "--single-transaction", "--no-tablespaces", "--routines",
-        "--triggers", "--events", "--set-gtid-purged=OFF",
-        "--skip-add-locks", "--skip-lock-tables",
-    ]) or []
+    allowed = (
+        get_config(
+            "sql",
+            "mysqldump_allowed_options",
+            [
+                "--single-transaction",
+                "--no-tablespaces",
+                "--routines",
+                "--triggers",
+                "--events",
+                "--set-gtid-purged=OFF",
+                "--skip-add-locks",
+                "--skip-lock-tables",
+            ],
+        )
+        or []
+    )
     allowed_set = set(allowed)
     raw = task.get("dump_options", "--single-transaction --no-tablespaces")
     validated: List[str] = []
@@ -205,10 +225,13 @@ def build_mysql_cmd(task: Dict[str, Any], sql: Optional[str] = None) -> List[str
     cmd = [get_mysql_cmd()]
     if login_path:
         cmd.append("--login-path={}".format(login_path))
-    cmd.extend([
-        "--default-character-set={}".format(charset),
-        "-N", "-B",
-    ])
+    cmd.extend(
+        [
+            "--default-character-set={}".format(charset),
+            "-N",
+            "-B",
+        ]
+    )
     if sql is not None:
         cmd.extend(["-e", sql])
     if database:
@@ -253,23 +276,25 @@ def _make_timeout_handler(proc: subprocess.Popen, timeout: int) -> Optional[thre
     """创建子进程超时终止处理器。"""
     if not timeout or timeout <= 0:
         return None
+
     def _terminate_on_timeout() -> None:
-        """terminate on timeout
-        """
+        """terminate on timeout"""
         if proc and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
     return threading.Timer(timeout, _terminate_on_timeout)
 
 
-def _start_proc(cmd: List[str], timeout: int,
-                stdin_data: Optional[bytes] = None,
-                extra_env: Optional[Dict[str, str]] = None
-                ) -> Tuple[subprocess.Popen, Optional[threading.Timer],
-                           threading.Thread, dict]:
+def _start_proc(
+    cmd: List[str],
+    timeout: int,
+    stdin_data: Optional[bytes] = None,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> Tuple[subprocess.Popen, Optional[threading.Timer], threading.Thread, dict]:
     """启动子进程，返回 (proc, timer, stderr_thread, stderr_buffer)。
 
     严格控制子进程环境变量，仅保留 PATH 和 HOME（mysql --login-path 依赖 ~/.mylogin.cnf）。
@@ -278,15 +303,18 @@ def _start_proc(cmd: List[str], timeout: int,
     stdin_data 不为 None 时，将其写入子进程 stdin 后关闭（用于管道传 SQL，避免命令行编码问题）。
     """
     child_env = {
-        'PATH': os.environ.get('PATH', ''),
-        'HOME': os.environ.get('HOME', ''),
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": os.environ.get("HOME", ""),
     }
     if extra_env:
         child_env.update(extra_env)
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         stdin=subprocess.PIPE if stdin_data is not None else None,
-        text=False, env=child_env,
+        text=False,
+        env=child_env,
     )
     register_proc(proc)
 
@@ -328,7 +356,7 @@ def _detect_stream_codec(data: bytes) -> str:
     Returns:
         可解码的编码名，全部失败时回退 latin-1（永不抛错）
     """
-    sample = data[:64 * 1024]
+    sample = data[: 64 * 1024]
     # OCR 批次四：用增量解码器（final=False）容忍尾部半个多字节字符。
     # 直接 decode 时 64KB 截断若正好切在 UTF-8 中文字符中间会失败，回退到
     # gbk；而 UTF-8 中文字节序列又常能被 GBK 成功解码，于是被误判成 gbk，
@@ -342,8 +370,9 @@ def _detect_stream_codec(data: bytes) -> str:
     return "latin-1"
 
 
-def _stream_output_to_file(proc: subprocess.Popen, out_f: BinaryIO, separator: str,
-                           label: str) -> int:
+def _stream_output_to_file(
+    proc: subprocess.Popen, out_f: BinaryIO, separator: str, label: str
+) -> int:
     """流式读取 proc.stdout 并写入 out_f，返回写入行数。
 
     按块读取字节流，按行分隔后做分隔符替换，长查询时定期打印进度日志。
@@ -364,8 +393,9 @@ def _stream_output_to_file(proc: subprocess.Popen, out_f: BinaryIO, separator: s
         """把超长行的前半段落盘（增量解码，保留不完整字符）。"""
         nonlocal overflow_decoder, pending
         if overflow_decoder is None:
-            overflow_decoder = codecs.getincrementaldecoder(
-                _detect_stream_codec(pending))(errors="replace")
+            overflow_decoder = codecs.getincrementaldecoder(_detect_stream_codec(pending))(
+                errors="replace"
+            )
         text = overflow_decoder.decode(pending, final=False)
         pending = b""
         if text:
@@ -383,8 +413,11 @@ def _stream_output_to_file(proc: subprocess.Popen, out_f: BinaryIO, separator: s
                 _flush_overflow()
             now_ts = time.time()
             if now_ts - last_progress_time >= progress_interval:
-                safe_print("[i] {} 进行中: 已处理 {} 行，耗时 {:.0f}s".format(
-                    label, rows, now_ts - start_time))
+                safe_print(
+                    "[i] {} 进行中: 已处理 {} 行，耗时 {:.0f}s".format(
+                        label, rows, now_ts - start_time
+                    )
+                )
                 last_progress_time = now_ts
             continue
         # 按换行切分，最后一块可能不完整，留到下次
@@ -402,8 +435,7 @@ def _stream_output_to_file(proc: subprocess.Popen, out_f: BinaryIO, separator: s
             except Exception:
                 held = b""
             first_text = overflow_decoder.decode(held + lines[0], final=True)
-            out_f.write(
-                (first_text.replace("\t", separator) + "\n").encode("utf-8"))
+            out_f.write((first_text.replace("\t", separator) + "\n").encode("utf-8"))
             rows += 1
             overflow_decoder = None
             lines = lines[1:]
@@ -457,9 +489,12 @@ def _stream_raw_to_file(proc: subprocess.Popen, out_f: BinaryIO, label: str) -> 
 _FINALIZE_WAIT_SECONDS = 30
 
 
-def _finalize_mysql_proc(proc: subprocess.Popen, timer: Optional[threading.Timer],
-                         stderr_thread: threading.Thread, stderr_buffer: dict
-                         ) -> Tuple[int, str]:
+def _finalize_mysql_proc(
+    proc: subprocess.Popen,
+    timer: Optional[threading.Timer],
+    stderr_thread: threading.Thread,
+    stderr_buffer: dict,
+) -> Tuple[int, str]:
     """收尾：取消计时器、关闭 stdout、等待 stderr 线程、注销子进程。
 
     Returns:
@@ -511,8 +546,9 @@ def _cleanup_on_exception(proc: Optional[subprocess.Popen], tmp_path: str) -> No
             os.remove(tmp_path)
 
 
-def run_mysql_streaming(task: Dict[str, Any], sql: str, output_path: str,
-                        separator: str, timeout: int, label: str) -> Tuple[bool, int, str]:
+def run_mysql_streaming(
+    task: Dict[str, Any], sql: str, output_path: str, separator: str, timeout: int, label: str
+) -> Tuple[bool, int, str]:
     """流式执行 mysql 并写入输出文件，避免大结果集 OOM。
 
     使用双线程并发读取 stdout/stderr，防止 stderr 缓冲写满导致死锁：
@@ -534,7 +570,8 @@ def run_mysql_streaming(task: Dict[str, Any], sql: str, output_path: str,
         sql_encoding = _mysql_charset_to_codec(mysql_charset)
         sql_bytes = (sql + "\n").encode(sql_encoding)
         proc, timer, stderr_thread, stderr_buffer = _start_proc(
-            build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes)
+            build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes
+        )
         try:
             # 评审 M6：随机命名临时文件（防可预测路径劫持）
             fd, tmp_path = create_secure_tmp(output_path)
@@ -542,7 +579,8 @@ def run_mysql_streaming(task: Dict[str, Any], sql: str, output_path: str,
                 rows = _stream_output_to_file(proc, out_f, separator, label)
         finally:
             returncode, stderr_text = _finalize_mysql_proc(
-                proc, timer, stderr_thread, stderr_buffer)
+                proc, timer, stderr_thread, stderr_buffer
+            )
 
         if returncode != 0:
             _remove_tmp_file(tmp_path)
@@ -555,9 +593,14 @@ def run_mysql_streaming(task: Dict[str, Any], sql: str, output_path: str,
         return False, rows, str(exc)
 
 
-def run_mysql_streaming_multi(task: Dict[str, Any], statements: List[str],
-                              output_path: str, separator: str, timeout: int,
-                              label: str) -> Tuple[bool, int, str]:
+def run_mysql_streaming_multi(
+    task: Dict[str, Any],
+    statements: List[str],
+    output_path: str,
+    separator: str,
+    timeout: int,
+    label: str,
+) -> Tuple[bool, int, str]:
     """顺序执行多条 SELECT，结果连续写入同一输出文件（sqls 支持）。
 
     每条语句单独起一个 mysql 进程（各自超时），但共用同一个临时输出文件：
@@ -597,12 +640,14 @@ def run_mysql_streaming_multi(task: Dict[str, Any], statements: List[str],
                     safe_print("[i] {} 开始执行".format(stmt_label))
                 sql_bytes = (sql + "\n").encode(sql_encoding)
                 proc, timer, stderr_thread, stderr_buffer = _start_proc(
-                    build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes)
+                    build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes
+                )
                 try:
                     rows += _stream_output_to_file(proc, out_f, separator, stmt_label)
                 finally:
                     returncode, stderr_text = _finalize_mysql_proc(
-                        proc, timer, stderr_thread, stderr_buffer)
+                        proc, timer, stderr_thread, stderr_buffer
+                    )
                     proc = None
 
                 if returncode != 0:
@@ -619,8 +664,9 @@ def run_mysql_streaming_multi(task: Dict[str, Any], statements: List[str],
         return False, rows, str(exc)
 
 
-def run_mysqldump(task: Dict[str, Any], output_path: str,
-                  timeout: int, label: str) -> Tuple[bool, int, str]:
+def run_mysqldump(
+    task: Dict[str, Any], output_path: str, timeout: int, label: str
+) -> Tuple[bool, int, str]:
     """执行 mysqldump 导出表数据和结构到文件。
 
     流式写入输出文件，避免大表导出 OOM。
@@ -634,8 +680,7 @@ def run_mysqldump(task: Dict[str, Any], output_path: str,
     rows = 0
     tmp_path = ""
     try:
-        proc, timer, stderr_thread, stderr_buffer = _start_proc(
-            build_mysqldump_cmd(task), timeout)
+        proc, timer, stderr_thread, stderr_buffer = _start_proc(build_mysqldump_cmd(task), timeout)
         try:
             # 评审 M6：随机命名临时文件（防可预测路径劫持）
             fd, tmp_path = create_secure_tmp(output_path)
@@ -643,7 +688,8 @@ def run_mysqldump(task: Dict[str, Any], output_path: str,
                 rows = _stream_raw_to_file(proc, out_f, label)
         finally:
             returncode, stderr_text = _finalize_mysql_proc(
-                proc, timer, stderr_thread, stderr_buffer)
+                proc, timer, stderr_thread, stderr_buffer
+            )
 
         if returncode != 0:
             _remove_tmp_file(tmp_path)
@@ -656,8 +702,7 @@ def run_mysqldump(task: Dict[str, Any], output_path: str,
         return False, rows, str(exc)
 
 
-def run_mysql_query(task: Dict[str, Any], sql: str, timeout: int = 60
-                    ) -> Tuple[bool, str, str]:
+def run_mysql_query(task: Dict[str, Any], sql: str, timeout: int = 60) -> Tuple[bool, str, str]:
     """轻量 SQL 查询（用于 EXPLAIN、元数据查询等），SQL 通过 stdin 传入避免编码问题。
 
     Returns:
@@ -669,11 +714,11 @@ def run_mysql_query(task: Dict[str, Any], sql: str, timeout: int = 60
     proc = None
     try:
         proc, timer, stderr_thread, stderr_buffer = _start_proc(
-            build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes)
+            build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes
+        )
         assert proc.stdout is not None
         stdout_bytes = proc.stdout.read()
-        returncode, stderr_text = _finalize_mysql_proc(
-            proc, timer, stderr_thread, stderr_buffer)
+        returncode, stderr_text = _finalize_mysql_proc(proc, timer, stderr_thread, stderr_buffer)
         stdout_text = decode_bytes(stdout_bytes).strip()
         if returncode != 0:
             return False, stdout_text, stderr_text or "mysql 退出码 {}".format(returncode)

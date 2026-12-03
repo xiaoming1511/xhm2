@@ -80,27 +80,34 @@ def template_status(name: str) -> TemplateStatus:
     """
     path = template_path(name)
     if not os.path.isfile(path):
-        return TemplateStatus(name=name, path=path, ready=False,
-                              reason="模板文件不存在")
+        return TemplateStatus(name=name, path=path, ready=False, reason="模板文件不存在")
 
     try:
         text = read_text_auto(path)
     except (OSError, UnicodeError) as exc:
-        return TemplateStatus(name=name, path=path, ready=False,
-                              reason="模板读取失败：{}".format(exc))
+        return TemplateStatus(
+            name=name, path=path, ready=False, reason="模板读取失败：{}".format(exc)
+        )
 
     sql = strip_comments(text)
     placeholders = _placeholders(sql)
     if PENDING_MARK in text:
-        return TemplateStatus(name=name, path=path, ready=False,
-                              reason="模板待接入（文件含 {} 标记）".format(PENDING_MARK),
-                              placeholders=placeholders)
+        return TemplateStatus(
+            name=name,
+            path=path,
+            ready=False,
+            reason="模板待接入（文件含 {} 标记）".format(PENDING_MARK),
+            placeholders=placeholders,
+        )
     if not sql.strip():
-        return TemplateStatus(name=name, path=path, ready=False,
-                              reason="模板中没有可执行的 SQL",
-                              placeholders=placeholders)
-    return TemplateStatus(name=name, path=path, ready=True,
-                          placeholders=placeholders)
+        return TemplateStatus(
+            name=name,
+            path=path,
+            ready=False,
+            reason="模板中没有可执行的 SQL",
+            placeholders=placeholders,
+        )
+    return TemplateStatus(name=name, path=path, ready=True, placeholders=placeholders)
 
 
 def load_template(name: str) -> str:
@@ -134,7 +141,9 @@ def render_text(text: str, params: Dict[str, str]) -> str:
     if missing:
         raise TemplateError(
             "SQL 模板缺少参数：{}（已有：{}）".format(
-                ", ".join(missing), ", ".join(sorted(params)) or "无"))
+                ", ".join(missing), ", ".join(sorted(params)) or "无"
+            )
+        )
 
     def _substitute(match: "re.Match[str]") -> str:
         """替换单个占位符。
@@ -159,7 +168,9 @@ def render_template(name: str, params: Dict[str, str]) -> str:
         raise TemplateError(
             "SQL 模板尚未就绪：{}\n原因：{}\n"
             "请在该文件中写入 SQL（保留 {{{{start_time}}}} 等占位符）后重试。".format(
-                status.path, status.reason))
+                status.path, status.reason
+            )
+        )
     return render_text(load_template(name), params)
 
 

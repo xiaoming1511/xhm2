@@ -21,6 +21,7 @@ try:
         TimeElapsedColumn,
         TimeRemainingColumn,
     )
+
     _RICH_AVAILABLE = True
 except ImportError:  # pragma: no cover - rich 为可选依赖
     _RICH_AVAILABLE = False
@@ -73,8 +74,7 @@ class ProgressReporter:
             TimeElapsedColumn(),
             TimeRemainingColumn(),
         )
-        self._rich_task = self._rich_progress.add_task(
-            self.description or "进度", total=self.total)
+        self._rich_task = self._rich_progress.add_task(self.description or "进度", total=self.total)
         self._rich_progress.start()
 
     def _stop_rich(self) -> None:
@@ -93,8 +93,8 @@ class ProgressReporter:
         try:
             self._start_rich()
             self._rich_progress.update(  # type: ignore[union-attr]
-                self._rich_task, advance=increment,
-                description=message or self.description)
+                self._rich_task, advance=increment, description=message or self.description
+            )
             return True
         except Exception:
             self._use_rich = False
@@ -167,9 +167,7 @@ class ProgressReporter:
             sys.stdout.write(json.dumps(result_data, ensure_ascii=False) + "\n")
         else:
             sys.stdout.write(
-                "\n[完成] {} - 共 {} 项，耗时 {:.2f} 秒\n".format(
-                    message, self.total, elapsed
-                )
+                "\n[完成] {} - 共 {} 项，耗时 {:.2f} 秒\n".format(message, self.total, elapsed)
             )
 
     def error(self, message: str) -> None:

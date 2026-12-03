@@ -40,8 +40,9 @@ def _get_rsync_timeout(default: int = 600) -> int:
 def _make_sync_tmp_base() -> str:
     """构造同步临时目录（配置前缀 + 时间戳 + PID，避免并发冲突）。"""
     prefix = str(get_config("temp", "sync_prefix", "/app/sync_tmp_") or "/app/sync_tmp_")
-    return os.path.join(prefix.rstrip("/"), "sync_{}_{}".format(
-        format_timestamp("%H%M%S"), os.getpid()))
+    return os.path.join(
+        prefix.rstrip("/"), "sync_{}_{}".format(format_timestamp("%H%M%S"), os.getpid())
+    )
 
 
 # 全局取消事件
@@ -66,7 +67,7 @@ def _create_batches(items: List[Any], batch_size: int) -> List[List[Any]]:
     """
     if batch_size <= 0:
         raise ValueError("batch_size 必须为正整数，当前为: {}".format(batch_size))
-    return [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
+    return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
 
 def _process_future(future: Future, results: List[Any], errors: List[Exception]) -> None:
@@ -115,10 +116,7 @@ def parallel_batch_execute(
     event = cancel_event or _cancel_event
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_map = {
-            executor.submit(worker_fn, batch): idx
-            for idx, batch in enumerate(batches)
-        }
+        future_map = {executor.submit(worker_fn, batch): idx for idx, batch in enumerate(batches)}
         for future in as_completed(future_map):
             if event.is_set():
                 for f in future_map:
@@ -159,8 +157,7 @@ def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> boo
     Returns:
         是否拉取成功
     """
-    pull_cmd = _rsync_cmd(
-        "{}:{}".format(remote_src_host, shlex.quote(src_path)), tmp_base)
+    pull_cmd = _rsync_cmd("{}:{}".format(remote_src_host, shlex.quote(src_path)), tmp_base)
     ok, _, err = run_command(pull_cmd, timeout=_get_rsync_timeout())
     if not ok:
         _debug("  [-] 拉取失败: {}".format(err))
@@ -168,8 +165,9 @@ def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> boo
     return True
 
 
-def _report_sync_result(success_count: int, failed: List[Tuple[str, str]],
-                        total: int, start_time: float) -> int:
+def _report_sync_result(
+    success_count: int, failed: List[Tuple[str, str]], total: int, start_time: float
+) -> int:
     """输出同步汇总并返回退出码。
 
     Args:
@@ -186,10 +184,14 @@ def _report_sync_result(success_count: int, failed: List[Tuple[str, str]],
         # OCR：failed 是 (文件, 主机) 粒度的任务列表——单台主机失败 N 个
         # 文件会在汇总里重复出现（"3/2 台同步失败"）。按 IP 去重后计数。
         failed_hosts = sorted({ip for ip, _ in failed})
-        _debug("\n [!] {}/{} 台同步失败: {}".format(
-            len(failed_hosts), total, ", ".join(failed_hosts)))
-        _debug("\n [√] 分发结束，总耗时: {:.2f}秒（成功 {} 台，失败 {} 台）".format(
-            duration, success_count, len(failed_hosts)))
+        _debug(
+            "\n [!] {}/{} 台同步失败: {}".format(len(failed_hosts), total, ", ".join(failed_hosts))
+        )
+        _debug(
+            "\n [√] 分发结束，总耗时: {:.2f}秒（成功 {} 台，失败 {} 台）".format(
+                duration, success_count, len(failed_hosts)
+            )
+        )
         return 1
     _debug("\n [√] 全部 {} 台同步成功，总耗时: {:.2f}秒".format(success_count, duration))
     return 0
@@ -271,8 +273,9 @@ def _run_with_cleanup(cmd: List[str], timeout: int) -> Tuple[bool, str, str]:
         unregister_proc(proc)
 
 
-def _sync_one(ip: str, local_src: str, dest_path: str, bak_suffix: str,
-              timeout: int) -> Optional[Tuple[str, str]]:
+def _sync_one(
+    ip: str, local_src: str, dest_path: str, bak_suffix: str, timeout: int
+) -> Optional[Tuple[str, str]]:
     """对单台主机执行 备份 + rsync 同步。
 
     Args:
@@ -304,9 +307,7 @@ def _sync_one(ip: str, local_src: str, dest_path: str, bak_suffix: str,
     if not ok:
         return ip, "备份失败: {}".format(err or "未知错误")
 
-    rsync_cmd = _rsync_cmd(
-        local_src,
-        "{}@{}:{}".format(DEFAULT_USER, ip, shlex.quote(dest_path)))
+    rsync_cmd = _rsync_cmd(local_src, "{}@{}:{}".format(DEFAULT_USER, ip, shlex.quote(dest_path)))
     ok, _, err = _run_with_cleanup(rsync_cmd, timeout)
     if not ok:
         return ip, "rsync 失败: {}".format(err or "未知错误")
@@ -323,16 +324,23 @@ def _collect_dispatch_results(futures: dict, failed: List[Tuple[str, str]]) -> N
         except Exception as exc:
             result = (ip, "执行异常: {}".format(exc))
         if result is None:
-            _debug("  [OK] {:<15} {} (进度: {}/{})".format(
-                ip, os.path.basename(local_src), done, total))
+            _debug(
+                "  [OK] {:<15} {} (进度: {}/{})".format(
+                    ip, os.path.basename(local_src), done, total
+                )
+            )
         else:
             failed.append(result)
-            _debug("  [??] {:<15} {} 同步失败: {}".format(
-                ip, os.path.basename(local_src), result[1][:50]))
+            _debug(
+                "  [??] {:<15} {} 同步失败: {}".format(
+                    ip, os.path.basename(local_src), result[1][:50]
+                )
+            )
 
 
-def dispatch_files(local_files: List[str], ips: List[str], dest_path: str,
-                   timeout: Optional[int] = None) -> Tuple[int, List[Tuple[str, str]]]:
+def dispatch_files(
+    local_files: List[str], ips: List[str], dest_path: str, timeout: Optional[int] = None
+) -> Tuple[int, List[Tuple[str, str]]]:
     """带进度与失败明细的并行分发（单线程池跨「文件×主机」，rsync 连接复用）。
 
     性能优化：原实现按「文件」逐个建线程池、文件之间串行；现改为**一个线程池**
@@ -362,13 +370,18 @@ def dispatch_files(local_files: List[str], ips: List[str], dest_path: str,
         _debug("  [-] 无待分发文件（local_files 为空），不执行任何传输")
         return 0, [("all", "源文件列表为空，未分发任何文件")]
 
-    _debug("\n>>> 并行同步 {} 个文件到 {} 台主机（共 {} 个任务，并发 {}）".format(
-        len(local_files), len(ips), len(tasks), max_procs))
+    _debug(
+        "\n>>> 并行同步 {} 个文件到 {} 台主机（共 {} 个任务，并发 {}）".format(
+            len(local_files), len(ips), len(tasks), max_procs
+        )
+    )
 
     with ThreadPoolExecutor(max_workers=max_procs) as executor:
         futures = {
-            executor.submit(_sync_one, ip, local_src, dest_path,
-                            full_timestamp, step_timeout): (local_src, ip)
+            executor.submit(_sync_one, ip, local_src, dest_path, full_timestamp, step_timeout): (
+                local_src,
+                ip,
+            )
             for (local_src, ip) in tasks
         }
         _collect_dispatch_results(futures, failed)

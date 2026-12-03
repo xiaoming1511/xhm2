@@ -22,15 +22,25 @@ _CONFIG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CONFIG_FILE = os.path.join(_CONFIG_DIR, "framework.yaml")
 
 # 环境变量占位符模式：${VAR_NAME}
-_ENV_PLACEHOLDER_PATTERN = re.compile(r'\$\{(\w+)\}')
+_ENV_PLACEHOLDER_PATTERN = re.compile(r"\$\{(\w+)\}")
 
 # 敏感字段名（日志输出时自动遮蔽）
 # 评审 P3-12：原来的子串匹配既会误判（``tokenizer`` 命中了 ``token``），
 # 也会漏判（``pwd`` / ``pass`` / ``credential`` 根本不在集合里）。
 _SENSITIVE_KEYS = {
-    "password", "passwd", "pwd", "pass", "secret", "token",
-    "api_key", "apikey", "private_key", "access_key", "secret_key",
-    "credential", "credentials",
+    "password",
+    "passwd",
+    "pwd",
+    "pass",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "access_key",
+    "secret_key",
+    "credential",
+    "credentials",
 }
 
 # 复合词（无分隔符，如 mysqlpassword / apikey）按后缀识别；
@@ -42,8 +52,21 @@ _SENSITIVE_SUFFIX_KEYS = tuple(k for k in _SENSITIVE_KEYS if len(k) >= 5)
 # 用「已知服务前缀 + pwd/pass 后缀」的组合判定，附小黑名单避免
 # bypass / compass / surpass 误报。
 _SENSITIVE_COMPOUND_PREFIXES = (
-    "db", "mysql", "redis", "sys", "app", "root", "admin", "user",
-    "ora", "pg", "clickhouse", "ch", "kafka", "es", "mongo",
+    "db",
+    "mysql",
+    "redis",
+    "sys",
+    "app",
+    "root",
+    "admin",
+    "user",
+    "ora",
+    "pg",
+    "clickhouse",
+    "ch",
+    "kafka",
+    "es",
+    "mongo",
 )
 _SENSITIVE_COMPOUND_DENYLIST = {"bypass", "compass", "surpass", "passenger"}
 
@@ -83,7 +106,11 @@ _DEFAULTS: Dict[str, Any] = {
     "monitor": {
         "services": {
             "jar": {"prefix": "jar", "strategy": "service_port_map", "description": "JAR 应用"},
-            "public": {"prefix": "public", "strategy": "service_port_map", "description": "独立应用主机（非 A/B 集群）"},
+            "public": {
+                "prefix": "public",
+                "strategy": "service_port_map",
+                "description": "独立应用主机（非 A/B 集群）",
+            },
             "nginx": {"prefix": "nginx", "strategy": "layered_config", "description": "Nginx 服务"},
             "redis": {"prefix": "redis", "strategy": "layered_config", "description": "Redis 服务"},
             "nacos": {"prefix": "nacos", "strategy": "layered_config", "description": "Nacos 服务"},
@@ -109,9 +136,17 @@ _DEFAULTS: Dict[str, Any] = {
         "max_db_connections": 8,
         "max_tasks": 100,
         "disallow_functions": [
-            "load_file", "sleep", "benchmark", "get_lock", "release_lock",
-            "is_free_lock", "is_used_lock", "master_pos_wait", "source_pos_wait",
-            "information_schema", "mysql.user"
+            "load_file",
+            "sleep",
+            "benchmark",
+            "get_lock",
+            "release_lock",
+            "is_free_lock",
+            "is_used_lock",
+            "master_pos_wait",
+            "source_pos_wait",
+            "information_schema",
+            "mysql.user",
         ],
     },
     "clickhouse": {
@@ -128,7 +163,12 @@ _DEFAULTS: Dict[str, Any] = {
         "encrypted_password": "",
         "decrypt_stdin": False,
         "disallow_functions": [
-            "url", "file", "remote", "remoteSecure", "cluster", "clusterAllReplicas"
+            "url",
+            "file",
+            "remote",
+            "remoteSecure",
+            "cluster",
+            "clusterAllReplicas",
         ],
     },
     "redis": {
@@ -150,8 +190,7 @@ _DEFAULTS: Dict[str, Any] = {
         "threshold": 300,
         "log_backup_group": "log",
         "log_backup_mpaasend_pattern": (
-            "/hsh/mpass/common/10.108.232.*/hsh-mini-common-service-mpaasEnd"
-            "*{date}_{hour:02d}*"
+            "/hsh/mpass/common/10.108.232.*/hsh-mini-common-service-mpaasEnd*{date}_{hour:02d}*"
         ),
         "log_backup_user": "wasadmin",
         "special_rules": [
@@ -230,7 +269,6 @@ _DEFAULTS: Dict[str, Any] = {
         "sql_time_format": "%Y-%m-%d %H:%M:%S",
         "default_database": "",
     },
-
 }
 
 
@@ -346,6 +384,7 @@ def _env_override(config: Dict[str, Any]) -> Dict[str, Any]:
 def _load_yaml_config(filepath: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """从 YAML 文件加载配置，返回 (config_dict, error_msg)。"""
     import yaml
+
     try:
         with open(filepath, "r", encoding="utf-8") as f:
             file_config = yaml.safe_load(f) or {}
@@ -388,14 +427,9 @@ def _resolve_config_placeholders_inner(config: Dict[str, Any], path: str) -> Non
         elif isinstance(value, list):
             # OCR：list 里的 "${MYSQL_BIN}/mysql" 此前保持字面量——
             # docstring 承诺"递归解析所有字符串值"，补列表（含嵌套列表）
-            config[key] = [
-                _resolve_config_placeholders_value(item, key_path)
-                for item in value
-            ]
+            config[key] = [_resolve_config_placeholders_value(item, key_path) for item in value]
         elif isinstance(value, str):
-            config[key] = _resolve_env_placeholder(
-                value, key_path, strict=False)
-
+            config[key] = _resolve_env_placeholder(value, key_path, strict=False)
 
 
 def _resolve_config_placeholders_value(value: Any, key_path: str) -> Any:
@@ -405,12 +439,11 @@ def _resolve_config_placeholders_value(value: Any, key_path: str) -> Any:
     if isinstance(value, list):
         return [_resolve_config_placeholders_value(v, key_path) for v in value]
     if isinstance(value, dict):
-        return {k: _resolve_config_placeholders_value(v, key_path)
-                for k, v in value.items()}
+        return {k: _resolve_config_placeholders_value(v, key_path) for k, v in value.items()}
     return value
 
-def _resolve_env_placeholder(value: str, key_path: str = "config",
-                             strict: bool = True) -> str:
+
+def _resolve_env_placeholder(value: str, key_path: str = "config", strict: bool = True) -> str:
     """解析 ${VAR_NAME} 占位符为环境变量值。
 
     敏感键（strict=True，默认）在环境变量未定义时抛出 ConfigParseError，
@@ -446,7 +479,9 @@ def _resolve_env_placeholder(value: str, key_path: str = "config",
     if strict and unresolved:
         raise ConfigParseError(
             "配置 {} 含未定义环境变量 {}，请先设置后重试（如 export {}）。".format(
-                key_path, ", ".join(sorted(seen)), seen[0]))
+                key_path, ", ".join(sorted(seen)), seen[0]
+            )
+        )
     return resolved
 
 
@@ -498,8 +533,7 @@ def is_sensitive_key(key: str) -> bool:
         return False
     if lower.endswith(("pwd", "pass")):
         stem = lower[:-3] if lower.endswith("pwd") else lower[:-4]
-        if stem and any(stem.startswith(p) or stem == p
-                        for p in _SENSITIVE_COMPOUND_PREFIXES):
+        if stem and any(stem.startswith(p) or stem == p for p in _SENSITIVE_COMPOUND_PREFIXES):
             return True
     return False
 
@@ -562,8 +596,7 @@ def _resolve_sensitive_subtree(data: Any, path: str) -> Any:
     占位符字面量当成真凭证用。整棵子树按敏感键严格解析。
     """
     if isinstance(data, dict):
-        return {k: _resolve_sensitive_subtree(v, "{}.{}".format(path, k))
-                for k, v in data.items()}
+        return {k: _resolve_sensitive_subtree(v, "{}.{}".format(path, k)) for k, v in data.items()}
     if isinstance(data, list):
         return [_resolve_sensitive_subtree(v, path) for v in data]
     if isinstance(data, str) and is_sensitive_key(path.rsplit(".", 1)[-1]):
@@ -593,8 +626,7 @@ def get(section: str, key: Optional[str] = None, default: Any = None) -> Any:
         return _resolve_sensitive_subtree(section_data, str(section))
     value = section_data.get(key, default)
     if isinstance(value, str) and is_sensitive_key(str(key)):
-        return _resolve_env_placeholder(value, "{}.{}".format(section, key),
-                                         strict=True)
+        return _resolve_env_placeholder(value, "{}.{}".format(section, key), strict=True)
     return value
 
 

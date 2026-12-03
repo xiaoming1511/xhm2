@@ -15,9 +15,7 @@ from common.utils import safe_print
 # MySQL 默认 sql_mode 下双引号同样是字符串字面量，只掩码单引号会留下绕过口：
 # `SELECT "/*", load_file('/etc/passwd'), "*/"` 里的 "/*" "*/" 会被当成注释
 # 边界，把中间的调用整段吃掉，规范化结果只剩 `SELECT`，校验通过但实际会执行。
-_SQL_LITERAL_PATTERN = re.compile(
-    r"'(?:[^'\\]|\\.|'')*'" r'|"(?:[^"\\]|\\.|"")*"'
-)
+_SQL_LITERAL_PATTERN = re.compile(r"'(?:[^'\\]|\\.|'')*'" r'|"(?:[^"\\]|\\.|"")*"')
 
 # 同一段 SQL 在 NO_BACKSLASH_ESCAPES 模式下反斜杠不再转义引号，字面量边界
 # 与默认模式不同。客户端无法预知服务端 sql_mode，因此两种解释必须同时校验：
@@ -25,9 +23,7 @@ _SQL_LITERAL_PATTERN = re.compile(
 # 掩进字面量（`\'` 被当成转义引号、直到 'y' 前的引号才闭合），校验放行；
 # 但在 NO_BACKSLASH_ESCAPES 服务端 `'x\'` 已在反斜杠后的引号处闭合，
 # UNION 逃出字面量并真正执行——这正是此前 `\\'` 检查失效的绕过口。
-_SQL_LITERAL_PATTERN_NO_BACKSLASH_ESCAPES = re.compile(
-    r"'(?:[^']|'')*'" r'|"(?:[^"]|"")*"'
-)
+_SQL_LITERAL_PATTERN_NO_BACKSLASH_ESCAPES = re.compile(r"'(?:[^']|'')*'" r'|"(?:[^"]|"")*"')
 
 #: 字符串字面量边界的两种解释（默认 / NO_BACKSLASH_ESCAPES）
 _SQL_LITERAL_PATTERNS = (
@@ -36,10 +32,10 @@ _SQL_LITERAL_PATTERNS = (
 )
 
 # 表名合法字符校验：字母/数字/下划线，首字符必须为字母或下划线
-_TABLE_NAME_PATTERN = re.compile(r'\A[a-zA-Z_][a-zA-Z0-9_]*\Z')
+_TABLE_NAME_PATTERN = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z")
 
 # 库名合法字符校验：MySQL 允许字母/数字/下划线/$（与 mysql_client._safe_positional 口径一致）
-_DATABASE_NAME_PATTERN = re.compile(r'\A[a-zA-Z0-9_$]+\Z')
+_DATABASE_NAME_PATTERN = re.compile(r"\A[a-zA-Z0-9_$]+\Z")
 
 
 def mask_sql(sql: str) -> str:
@@ -75,12 +71,12 @@ def _normalize_sql(sql: str, literal_pattern: "re.Pattern[str]") -> str:
     # 1. 替换字符串字面量，避免字符串内容干扰注释剥离
     masked = literal_pattern.sub("?", sql)
     # 2. 剥离块注释 /* ... */（含 optimizer hint /*+ ... */）
-    masked = re.sub(r'/\*[\s\S]*?\*/', ' ', masked)
+    masked = re.sub(r"/\*[\s\S]*?\*/", " ", masked)
     # 3. 剥离行注释 -- ... 和 # ...（到行尾）
-    masked = re.sub(r'--[^\n]*', ' ', masked)
-    masked = re.sub(r'#[^\n]*', ' ', masked)
+    masked = re.sub(r"--[^\n]*", " ", masked)
+    masked = re.sub(r"#[^\n]*", " ", masked)
     # 4. 折叠多余空白便于 \b 边界匹配
-    masked = re.sub(r'\s+', ' ', masked)
+    masked = re.sub(r"\s+", " ", masked)
     return masked
 
 
@@ -195,8 +191,7 @@ def _ansi_tokens(sql: str, backslash_escapes: bool) -> List[Tuple[str, str, bool
         elif sql.startswith("/*", index):
             end = sql.find("*/", index + 2)
             index = length if end < 0 else end + 2
-        elif (sql.startswith("--", index)
-              and (index + 2 >= length or sql[index + 2] in " \t\r\n")):
+        elif sql.startswith("--", index) and (index + 2 >= length or sql[index + 2] in " \t\r\n"):
             # MySQL 的 -- 注释要求后跟空白；`1--1` 是减法，不能当注释吞掉
             end = sql.find("\n", index)
             index = length if end < 0 else end + 1
@@ -233,23 +228,19 @@ def _ansi_references_for_mode(sql: str, backslash_escapes: bool) -> List[str]:
         if index + 1 < len(tokens) and tokens[index + 1][0] == "lparen":
             references.append(value + "(")
         # 限定名组件：与 '.' 相邻，向前后各自扩展成 a.b(.c) 链
-        has_dot = (
-            (index + 1 < len(tokens) and tokens[index + 1][0] == "dot")
-            or (index - 1 >= 0 and tokens[index - 1][0] == "dot")
+        has_dot = (index + 1 < len(tokens) and tokens[index + 1][0] == "dot") or (
+            index - 1 >= 0 and tokens[index - 1][0] == "dot"
         )
         if not has_dot:
             continue
         start, end = index, index
-        while (end + 2 < len(tokens)
-               and tokens[end + 1][0] == "dot"
-               and tokens[end + 2][0] == "ident"):
+        while (
+            end + 2 < len(tokens) and tokens[end + 1][0] == "dot" and tokens[end + 2][0] == "ident"
+        ):
             end += 2
-        while (start - 2 >= 0
-               and tokens[start - 1][0] == "dot"
-               and tokens[start - 2][0] == "ident"):
+        while start - 2 >= 0 and tokens[start - 1][0] == "dot" and tokens[start - 2][0] == "ident":
             start -= 2
-        references.append(".".join(
-            tokens[pos][1] for pos in range(start, end + 1, 2)))
+        references.append(".".join(tokens[pos][1] for pos in range(start, end + 1, 2)))
     return references
 
 
@@ -270,10 +261,10 @@ def _find_disallowed(sql_lower: str, disallowed: List[str]) -> Optional[Tuple[st
     for func in disallowed:
         func_lower = func.lower()
         # 匹配 func_name( 函数调用形式
-        if re.search(r'\b' + re.escape(func_lower) + r'\s*\(', sql_lower):
+        if re.search(r"\b" + re.escape(func_lower) + r"\s*\(", sql_lower):
             return func, True
         # 匹配标识符（含带点号的，如 information_schema、mysql.user）
-        if re.search(r'\b' + re.escape(func_lower) + r'\b', sql_lower):
+        if re.search(r"\b" + re.escape(func_lower) + r"\b", sql_lower):
             return func, False
     return None
 
@@ -297,6 +288,7 @@ def _validate_functions_by_config(sql: str, label: str, config_section: str) -> 
         True 表示通过校验，False 表示拒绝执行。
     """
     from modules.sql.execute_sql.config import disallow_functions
+
     disallowed = disallow_functions(config_section)
     if not disallowed:
         return True
@@ -317,8 +309,11 @@ def _validate_functions_by_config(sql: str, label: str, config_section: str) -> 
         hit = _find_disallowed(normalized.lower(), disallowed)
         if hit:
             func, is_function = hit
-            safe_print("[!] {} 安全拒绝: SQL 包含禁止{} '{}'".format(
-                label, "函数" if is_function else "关键字", func))
+            safe_print(
+                "[!] {} 安全拒绝: SQL 包含禁止{} '{}'".format(
+                    label, "函数" if is_function else "关键字", func
+                )
+            )
             return False
 
     # ANSI_QUOTES：上面的规范化把 "..." 当字符串字面量整段掩掉，但该模式下
@@ -331,7 +326,9 @@ def _validate_functions_by_config(sql: str, label: str, config_section: str) -> 
             func, is_function = hit
             safe_print(
                 "[!] {} 安全拒绝: ANSI_QUOTES 下双引号标识符包含禁止{} '{}'".format(
-                    label, "函数" if is_function else "关键字", func))
+                    label, "函数" if is_function else "关键字", func
+                )
+            )
             return False
 
     return True
@@ -361,12 +358,12 @@ def validate_ch_functions(sql: str, label: str) -> bool:
 
 # SQL 安全检查：仅允许单条 SELECT 语句，禁止多语句、UNION 和写文件子句
 _SQL_DANGEROUS_PATTERNS = [
-    re.compile(r";\s*\S", re.IGNORECASE),                         # 多语句注入：分号后仍有非空白字符
-    re.compile(r"\bunion\b", re.IGNORECASE),                     # UNION 查询（防止 hint 注入绕过）
-    re.compile(r"\binto\s+outfile\b", re.IGNORECASE),            # 写文件漏洞
-    re.compile(r"\binto\s+dumpfile\b", re.IGNORECASE),          # 写文件漏洞
-    re.compile(r"\bload_file\s*\(", re.IGNORECASE),             # 读文件函数
-    re.compile(r"\bload\s+data\b", re.IGNORECASE),              # 批量导入
+    re.compile(r";\s*\S", re.IGNORECASE),  # 多语句注入：分号后仍有非空白字符
+    re.compile(r"\bunion\b", re.IGNORECASE),  # UNION 查询（防止 hint 注入绕过）
+    re.compile(r"\binto\s+outfile\b", re.IGNORECASE),  # 写文件漏洞
+    re.compile(r"\binto\s+dumpfile\b", re.IGNORECASE),  # 写文件漏洞
+    re.compile(r"\bload_file\s*\(", re.IGNORECASE),  # 读文件函数
+    re.compile(r"\bload\s+data\b", re.IGNORECASE),  # 批量导入
     re.compile(r"\bcreate\s+(table|database|index|view)\b", re.IGNORECASE),
     re.compile(r"\bdrop\s+(table|database|index|view)\b", re.IGNORECASE),
     re.compile(r"\binsert\s+into\b", re.IGNORECASE),
@@ -376,7 +373,7 @@ _SQL_DANGEROUS_PATTERNS = [
     re.compile(r"\btruncate\b", re.IGNORECASE),
     re.compile(r"\bgrant\b", re.IGNORECASE),
     re.compile(r"\brevoke\b", re.IGNORECASE),
-    re.compile(r"\bset\b\s+@", re.IGNORECASE),                  # 变量赋值
+    re.compile(r"\bset\b\s+@", re.IGNORECASE),  # 变量赋值
 ]
 
 # 注释类绕过（在"遮蔽字符串字面量后"的 SQL 上检查，早于注释剥离）：
@@ -485,8 +482,9 @@ def validate_database_name(database: str, label: str) -> bool:
     if not database:
         return True
     if str(database).startswith("-") or not _DATABASE_NAME_PATTERN.match(str(database)):
-        safe_print("[!] {} 安全拒绝: 库名 '{}' 非法（不允许 '-' 开头或特殊字符）".format(
-            label, database))
+        safe_print(
+            "[!] {} 安全拒绝: 库名 '{}' 非法（不允许 '-' 开头或特殊字符）".format(label, database)
+        )
         return False
     return True
 
@@ -495,10 +493,7 @@ def apply_hint(sql: str, hint: str) -> str:
     """将优化 hint 注入到 SQL 中（紧跟 SELECT 关键字后）。"""
     if not hint:
         return sql
-    pattern = re.compile(r'^(\s*select\s+)', re.IGNORECASE)
+    pattern = re.compile(r"^(\s*select\s+)", re.IGNORECASE)
     if pattern.match(sql):
-        return pattern.sub(r'\1' + hint + ' ', sql, count=1)
+        return pattern.sub(r"\1" + hint + " ", sql, count=1)
     return sql
-
-
-

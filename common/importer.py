@@ -74,8 +74,7 @@ def import_from_root(module_name: str) -> Any:
     Raises:
         ImportError: 模块不存在或导入失败
     """
-    project_root = os.path.abspath(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    project_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     # OCR：sys.path 全局变更必须持 _IMPORT_LOCK（与 _import_with_dir 的
     # P3-13 规则一致）——并发线程会交错 insert/remove；remove 未守护时
     # ValueError 会顶替原始 ImportError。
@@ -111,8 +110,7 @@ def _import_with_dir(module_name: str, base_dir: str) -> Any:
     expected_file = os.path.normcase(os.path.abspath(module_file))
     cached = sys.modules.get(module_name)
     if cached is not None:
-        cached_file = os.path.normcase(
-            os.path.abspath(getattr(cached, "__file__", "") or ""))
+        cached_file = os.path.normcase(os.path.abspath(getattr(cached, "__file__", "") or ""))
         if cached_file == expected_file:
             return cached
 
@@ -121,7 +119,8 @@ def _import_with_dir(module_name: str, base_dir: str) -> Any:
             cached = sys.modules.get(module_name)
             if cached is not None:
                 cached_file = os.path.normcase(
-                    os.path.abspath(getattr(cached, "__file__", "") or ""))
+                    os.path.abspath(getattr(cached, "__file__", "") or "")
+                )
                 if cached_file == expected_file:
                     return cached
             spec = importlib.util.spec_from_file_location(module_name, module_file)

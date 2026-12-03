@@ -77,7 +77,8 @@ REJECT_REASON_KEY = "__xhm_guard_reject_reason__"
 #: 删除/删源时禁止命中的用户级敏感路径，与 remote_config.yml 的黑名单保持一致。
 #: clean 的白名单允许 /home，但 /home/*/.ssh/authorized_keys 这类路径仍必须拒绝。
 SENSITIVE_PATH_RE = re.compile(
-    r"(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)")
+    r"(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)"
+)
 
 #: 单次 clean/archive 允许的目标主机数上限（清单可解析时校验）。
 DEFAULT_MAX_TARGETS = 100
@@ -86,13 +87,29 @@ DEFAULT_MAX_TARGETS = 100
 class RemoteOp(object):
     """一种远程操作的描述。"""
 
-    __slots__ = ("allow_kv_extras", "build_extra_vars", "description", "guard",
-                 "min_args", "name", "playbook", "usage_args")
+    __slots__ = (
+        "allow_kv_extras",
+        "build_extra_vars",
+        "description",
+        "guard",
+        "min_args",
+        "name",
+        "playbook",
+        "usage_args",
+    )
 
-    def __init__(self, name: str, playbook: str, min_args: int,
-                 build_extra_vars: RemoteExtraVarsBuilder, *,
-                 usage_args: str = "", allow_kv_extras: bool = False,
-                 description: str = "", guard: Optional[RemoteGuard] = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        playbook: str,
+        min_args: int,
+        build_extra_vars: RemoteExtraVarsBuilder,
+        *,
+        usage_args: str = "",
+        allow_kv_extras: bool = False,
+        description: str = "",
+        guard: Optional[RemoteGuard] = None,
+    ) -> None:
         self.name = name
         self.playbook = playbook
         self.min_args = min_args
@@ -109,11 +126,18 @@ class RemoteOp(object):
 _REMOTE_OPS: Dict[str, RemoteOp] = {}
 
 
-def register_remote_op(name: str, playbook: str, min_args: int,
-                       build_extra_vars: RemoteExtraVarsBuilder, *,
-                       usage_args: str = "", allow_kv_extras: bool = False,
-                       description: str = "", guard: Optional[RemoteGuard] = None,
-                       replace: bool = False) -> RemoteOp:
+def register_remote_op(
+    name: str,
+    playbook: str,
+    min_args: int,
+    build_extra_vars: RemoteExtraVarsBuilder,
+    *,
+    usage_args: str = "",
+    allow_kv_extras: bool = False,
+    description: str = "",
+    guard: Optional[RemoteGuard] = None,
+    replace: bool = False,
+) -> RemoteOp:
     """登记一种远程操作。
 
     Args:
@@ -147,9 +171,16 @@ def register_remote_op(name: str, playbook: str, min_args: int,
         raise TypeError("远程操作 {} 的 guard 必须可调用".format(key))
     if key in _REMOTE_OPS and not replace:
         raise ValueError("远程操作 {} 已登记（如需覆盖请传 replace=True）".format(key))
-    op = RemoteOp(key, playbook.strip(), min_args, build_extra_vars,
-                  usage_args=str(usage_args or ""), allow_kv_extras=bool(allow_kv_extras),
-                  description=str(description or ""), guard=guard)
+    op = RemoteOp(
+        key,
+        playbook.strip(),
+        min_args,
+        build_extra_vars,
+        usage_args=str(usage_args or ""),
+        allow_kv_extras=bool(allow_kv_extras),
+        description=str(description or ""),
+        guard=guard,
+    )
     _REMOTE_OPS[key] = op
     return op
 
@@ -182,24 +213,27 @@ def remote_usage() -> str:
     """生成 ``xhm remote`` 用法文本（从登记表派生，新增操作无需改文案）。"""
     lines = ["远程操作（经 ansible-playbook 执行）", ""]
     lines.extend(_format_usage_line(op) for op in _REMOTE_OPS.values())
-    lines.extend([
-        "",
-        "  clean/archive 支持 --yes / -y 跳过确认；非交互环境（cron/CI）必须显式传 --yes。",
-        "  target 为 all 或 *（含通配符）时，clean/archive 必须显式传 --yes，交互环境也一样。",
-        "  clean 两种写法二选一，不能混用：",
-        "    xhm remote clean <target> <clean_path>        # 支持通配符与逗号分隔多路径",
-        "    xhm remote clean <target> clean_dir=<目录> clean_pattern=<模式> [clean_age_days=N]",
-        "  target 用清单里的主机组（jar_a）、主机别名（jara1）或 IP；",
-        "  IP 会自动反查清单别名，解析不出或多台主机时直接报错退出。",
-        "  ansible 版本、清单路径、UTF-8 locale 由框架自动处理，无需手工指定。",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            "  clean/archive 支持 --yes / -y 跳过确认；非交互环境（cron/CI）必须显式传 --yes。",
+            "  target 为 all 或 *（含通配符）时，clean/archive 必须显式传 --yes，交互环境也一样。",
+            "  clean 两种写法二选一，不能混用：",
+            "    xhm remote clean <target> <clean_path>        # 支持通配符与逗号分隔多路径",
+            "    xhm remote clean <target> clean_dir=<目录> clean_pattern=<模式> [clean_age_days=N]",
+            "  target 用清单里的主机组（jar_a）、主机别名（jara1）或 IP；",
+            "  IP 会自动反查清单别名，解析不出或多台主机时直接报错退出。",
+            "  ansible 版本、清单路径、UTF-8 locale 由框架自动处理，无需手工指定。",
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
 # 内置操作
 # ---------------------------------------------------------------------------
+
 
 def _build_cmd(positional: Sequence[str]) -> Dict[str, object]:
     return {"target": positional[0], "cmd": " ".join(positional[1:])}
@@ -211,15 +245,19 @@ def _build_cfg(positional: Sequence[str]) -> Dict[str, object]:
 
 def _build_copy(positional: Sequence[str]) -> Dict[str, object]:
     return {
-        "src_host": positional[0], "src_path": positional[1],
-        "dest_host": positional[2], "dest_path": positional[3],
+        "src_host": positional[0],
+        "src_path": positional[1],
+        "dest_host": positional[2],
+        "dest_path": positional[3],
     }
 
 
 def _build_fetch(positional: Sequence[str]) -> Dict[str, object]:
     return {
-        "src_host": positional[0], "src_path": positional[1],
-        "dest": "local", "dest_path": positional[2],
+        "src_host": positional[0],
+        "src_path": positional[1],
+        "dest": "local",
+        "dest_path": positional[2],
     }
 
 
@@ -236,7 +274,8 @@ def _build_clean(positional: Sequence[str]) -> Dict[str, object]:
     if len(positional) > 2:
         raise ValueError(
             "clean 位置参数过多: {}（clean_path 只能给一个；目录模式请用 "
-            "clean_dir=... clean_pattern=...）".format(" ".join(positional[2:])))
+            "clean_dir=... clean_pattern=...）".format(" ".join(positional[2:]))
+        )
     return extra_vars
 
 
@@ -245,11 +284,29 @@ def _build_archive(positional: Sequence[str]) -> Dict[str, object]:
 
 
 #: 删除源/清理时必须拒绝的系统与顶层目录（与 playbook 侧黑名单保持一致）
-DENY_EXACT_PATHS = frozenset({
-    "/", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev",
-    "/proc", "/sys", "/root", "/var", "/home", "/tmp", "/projects", "/app",
-    "/data", "/opt",
-})
+DENY_EXACT_PATHS = frozenset(
+    {
+        "/",
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/boot",
+        "/dev",
+        "/proc",
+        "/sys",
+        "/root",
+        "/var",
+        "/home",
+        "/tmp",
+        "/projects",
+        "/app",
+        "/data",
+        "/opt",
+    }
+)
 
 
 def _has_yes(argv: Sequence[str]) -> bool:
@@ -294,6 +351,7 @@ def _configured_max_targets() -> int:
     if raw is None:
         try:
             from common.framework_config import get as get_config
+
             raw = get_config("remote", "max_targets", DEFAULT_MAX_TARGETS)
         except Exception:  # 配置层异常不能把 guard 变成 traceback
             raw = DEFAULT_MAX_TARGETS
@@ -315,6 +373,7 @@ def _target_host_count(target: object) -> Tuple[Optional[int], str]:
         return 0, ""
     try:
         from common.inventory_utils import get_raw_inventory
+
         inventory = get_raw_inventory()
     except Exception as exc:
         return None, "清单解析失败，跳过目标数量校验: {}".format(exc)
@@ -324,8 +383,7 @@ def _target_host_count(target: object) -> Tuple[Optional[int], str]:
     addr_map = inventory.get("hosts_addr_map") or {}
 
     def group_hosts(group: str) -> set:
-        return {str(item.get("name")) for item in hosts_by_group.get(group, [])
-                if item.get("name")}
+        return {str(item.get("name")) for item in hosts_by_group.get(group, []) if item.get("name")}
 
     selected = set()
     unknown = []
@@ -354,13 +412,13 @@ def _target_host_count(target: object) -> Tuple[Optional[int], str]:
         else:
             unknown.append(token)
     if unknown:
-        return None, "目标无法在清单中解析（{}），跳过目标数量校验".format(
-            ", ".join(unknown))
+        return None, "目标无法在清单中解析（{}），跳过目标数量校验".format(", ".join(unknown))
     return len(selected), ""
 
 
-def _check_target_guard(extra_vars: Dict[str, object], argv: Sequence[str],
-                        *, destructive: bool) -> Optional[int]:
+def _check_target_guard(
+    extra_vars: Dict[str, object], argv: Sequence[str], *, destructive: bool
+) -> Optional[int]:
     """目标层面的安全校验（clean/archive 共用）。
 
     - target 必填；
@@ -374,14 +432,15 @@ def _check_target_guard(extra_vars: Dict[str, object], argv: Sequence[str],
     if not destructive:
         if is_broadcast_target(target) and not _has_yes(argv):
             return _reject(
-                extra_vars,
-                "target={!r} 会作用于全部/大量主机，必须显式传 --yes".format(target))
+                extra_vars, "target={!r} 会作用于全部/大量主机，必须显式传 --yes".format(target)
+            )
         return None
     if is_broadcast_target(target) and not _has_yes(argv):
         return _reject(
             extra_vars,
             "target={!r} 会作用于全部/大量主机，破坏性操作必须显式传 --yes"
-            "（交互环境也不例外）".format(target))
+            "（交互环境也不例外）".format(target),
+        )
     count, warning = _target_host_count(target)
     if warning:
         sys.stderr.write("[!] {}\n".format(warning))
@@ -391,8 +450,8 @@ def _check_target_guard(extra_vars: Dict[str, object], argv: Sequence[str],
         return _reject(
             extra_vars,
             "目标解析出 {} 台主机，超过单次操作上限 {}（remote.max_targets / "
-            "XHM_REMOTE_MAX_TARGETS）；请缩小 target 或显式调高上限".format(
-                count, limit))
+            "XHM_REMOTE_MAX_TARGETS）；请缩小 target 或显式调高上限".format(count, limit),
+        )
     return None
 
 
@@ -409,8 +468,7 @@ def _is_sensitive_path(value: str) -> bool:
     return bool(SENSITIVE_PATH_RE.search(normalized))
 
 
-def apply_archive_guard(extra_vars: Dict[str, object],
-                        argv: Sequence[str]) -> Optional[int]:
+def apply_archive_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> Optional[int]:
     """archive 子命令的安全校验（评审 H4 / 后续遗留项）。
 
     ``remote_archive.yml`` 支持 ``remove_source=true``：打包成功后**递归删除源**。
@@ -458,8 +516,8 @@ def apply_archive_guard(extra_vars: Dict[str, object],
     # /home 在 clean 白名单里，但 /home/*/.ssh/authorized_keys 不能被删源。
     if _is_sensitive_path(src):
         return _reject(
-            extra_vars,
-            "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(src))
+            extra_vars, "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(src)
+        )
 
     if _has_yes(argv):
         extra_vars["confirm"] = "true"
@@ -467,11 +525,12 @@ def apply_archive_guard(extra_vars: Dict[str, object],
     # 非交互环境与 clean 同口径：必须显式 --yes，绝不自动 confirm。
     if not sys.stdin.isatty():
         return _reject(
-            extra_vars,
-            "非交互环境下删除源必须显式 --yes（remove_source=true 会递归删除源）")
+            extra_vars, "非交互环境下删除源必须显式 --yes（remove_source=true 会递归删除源）"
+        )
     answer = input(
         "remove_source=true 将在打包后递归删除 {}；输入 YES 继续"
-        "（playbook 会对每台主机再次确认）: ".format(src))
+        "（playbook 会对每台主机再次确认）: ".format(src)
+    )
     if answer.strip() != "YES":
         return _reject(extra_vars, "用户取消删除源（未输入 YES）")
     # 前置确认通过后不写 confirm=true：保留 playbook 内逐台 pause，
@@ -480,8 +539,7 @@ def apply_archive_guard(extra_vars: Dict[str, object],
     return None
 
 
-def apply_clean_guard(extra_vars: Dict[str, object],
-                      argv: Sequence[str]) -> Optional[int]:
+def apply_clean_guard(extra_vars: Dict[str, object], argv: Sequence[str]) -> Optional[int]:
     """clean 子命令的安全校验与确认策略（评审 P1-③ / P2-④ / 后续遗留项）。
 
     - 参数含 shell 元字符或指向 log：直接拒绝（playbook 侧已是 argv 传参，
@@ -509,22 +567,18 @@ def apply_clean_guard(extra_vars: Dict[str, object],
         return _reject(
             extra_vars,
             "clean_path 与 clean_dir 只能二选一，不能混用（否则目录模式会被静默忽略）；"
-            "目录模式请只写 clean_dir=... clean_pattern=...")
+            "目录模式请只写 clean_dir=... clean_pattern=...",
+        )
     if not clean_path and not clean_dir:
-        return _reject(
-            extra_vars,
-            "必须提供 clean_path 或 clean_dir（用法见 xhm remote --help）")
+        return _reject(extra_vars, "必须提供 clean_path 或 clean_dir（用法见 xhm remote --help）")
     if clean_pattern and not clean_dir:
         return _reject(
-            extra_vars,
-            "clean_pattern 只能配合 clean_dir 使用；按路径清理请把通配符写进 clean_path")
+            extra_vars, "clean_pattern 只能配合 clean_dir 使用；按路径清理请把通配符写进 clean_path"
+        )
     if extra_vars.get("clean_age_days") and not clean_dir:
-        return _reject(
-            extra_vars,
-            "clean_age_days 只能配合 clean_dir 使用")
+        return _reject(extra_vars, "clean_age_days 只能配合 clean_dir 使用")
 
-    rejection = validate_clean_args(
-        clean_path or None, clean_dir or None, clean_pattern or None)
+    rejection = validate_clean_args(clean_path or None, clean_dir or None, clean_pattern or None)
     if rejection:
         return _reject(extra_vars, rejection)
 
@@ -532,7 +586,8 @@ def apply_clean_guard(extra_vars: Dict[str, object],
         if _is_sensitive_path(path):
             return _reject(
                 extra_vars,
-                "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(path))
+                "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(path),
+            )
 
     rc = _check_target_guard(extra_vars, argv, destructive=True)
     if rc is not None:
@@ -544,31 +599,62 @@ def apply_clean_guard(extra_vars: Dict[str, object],
         # 静默执行破坏性清理（`clean all` 可能误删）；必须显式传 --yes。
         return _reject(
             extra_vars,
-            "非交互环境禁止自动确认清理（破坏性操作）；"
-            "如确需执行，请在命令中显式添加 --yes")
+            "非交互环境禁止自动确认清理（破坏性操作）；如确需执行，请在命令中显式添加 --yes",
+        )
     extra_vars["confirm"] = "true" if skip_confirm else "false"
     return None
 
 
 register_remote_op(
-    "cmd", "command", min_args=2, build_extra_vars=_build_cmd,
-    usage_args="<target> <shell 命令...>", description="执行任意命令")
+    "cmd",
+    "command",
+    min_args=2,
+    build_extra_vars=_build_cmd,
+    usage_args="<target> <shell 命令...>",
+    description="执行任意命令",
+)
 register_remote_op(
-    "cfg", "config", min_args=2, build_extra_vars=_build_cfg,
-    usage_args="<target> <config_path> <k=v...>", allow_kv_extras=True,
-    description="改配置行/块")
+    "cfg",
+    "config",
+    min_args=2,
+    build_extra_vars=_build_cfg,
+    usage_args="<target> <config_path> <k=v...>",
+    allow_kv_extras=True,
+    description="改配置行/块",
+)
 register_remote_op(
-    "copy", "copy", min_args=4, build_extra_vars=_build_copy,
+    "copy",
+    "copy",
+    min_args=4,
+    build_extra_vars=_build_copy,
     usage_args="<src_host> <src_path> <dest_host> <dest_path>",
-    description="控制机/主机间复制")
+    description="控制机/主机间复制",
+)
 register_remote_op(
-    "fetch", "fetch", min_args=3, build_extra_vars=_build_fetch,
-    usage_args="<src_host> <src_path> <dest_path>", description="远端→控制机")
+    "fetch",
+    "fetch",
+    min_args=3,
+    build_extra_vars=_build_fetch,
+    usage_args="<src_host> <src_path> <dest_path>",
+    description="远端→控制机",
+)
 register_remote_op(
-    "clean", "clean", min_args=1, build_extra_vars=_build_clean,
-    usage_args="<target> [clean_path] [k=v...]", allow_kv_extras=True,
-    description="清理路径（clean_dir=... 目录模式）", guard=apply_clean_guard)
+    "clean",
+    "clean",
+    min_args=1,
+    build_extra_vars=_build_clean,
+    usage_args="<target> [clean_path] [k=v...]",
+    allow_kv_extras=True,
+    description="清理路径（clean_dir=... 目录模式）",
+    guard=apply_clean_guard,
+)
 register_remote_op(
-    "archive", "archive", min_args=3, build_extra_vars=_build_archive,
-    usage_args="<target> <src> <dest> [k=v...] [--yes]", allow_kv_extras=True,
-    description="打包归档", guard=apply_archive_guard)
+    "archive",
+    "archive",
+    min_args=3,
+    build_extra_vars=_build_archive,
+    usage_args="<target> <src> <dest> [k=v...] [--yes]",
+    allow_kv_extras=True,
+    description="打包归档",
+    guard=apply_archive_guard,
+)

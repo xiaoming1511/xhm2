@@ -35,7 +35,8 @@ if not os.path.isfile(_sibling):
     # 难以判断是代码问题还是部署漏传。
     raise ImportError(
         "dpzs 共享层缺失: {}（dpzs.py / dpzs_collect.py / dpzs_common.py "
-        "三个文件需同目录一起部署）".format(_sibling))
+        "三个文件需同目录一起部署）".format(_sibling)
+    )
 
 try:
     _common = import_sibling("dpzs_common")
@@ -93,7 +94,7 @@ def _parse_line(line: str, cat_map: Dict, stats_city: Dict, stats_category: Dict
 
     避免重复计算：大类汇总只从无地市文件（3列）统计，地市明细只从有地市文件（4/5列）统计。
     """
-    parts = line.strip().split('|')
+    parts = line.strip().split("|")
     n = len(parts)
     if n == 3:
         _parse_3col(parts, cat_map, stats_category)
@@ -103,7 +104,14 @@ def _parse_line(line: str, cat_map: Dict, stats_city: Dict, stats_category: Dict
         _parse_4col(parts, stats_city, val_idx=4)
 
 
-def _write_format_v1(stats_city: Dict, city_map: Dict, cat_map: Dict, biz_name_map: Dict, ts_min: str, output_dir: str = "") -> List[str]:
+def _write_format_v1(
+    stats_city: Dict,
+    city_map: Dict,
+    cat_map: Dict,
+    biz_name_map: Dict,
+    ts_min: str,
+    output_dir: str = "",
+) -> List[str]:
     """写入格式一（地市明细）。
 
     家庭群组数据单独输出为 bsm_dashboard_yx_jtqz_ds_{ts_min}.txt，
@@ -115,16 +123,19 @@ def _write_format_v1(stats_city: Dict, city_map: Dict, cat_map: Dict, biz_name_m
 
     v1_rows = []
     for (c_code, b_code), (t, s) in stats_city.items():
-        v1_rows.append({
-            "city": city_map.get(c_code, c_code),
-            "cat": cat_map.get(b_code.lower(), "其他"),
-            "biz": biz_name_map.get(b_code.lower(), b_code),
-            "total": t,
-            "rate": round((s / t * 100), 2) if t > 0 else 0.0
-        })
-    v1_rows.sort(key=lambda x: (x['city'], x['cat']))
+        v1_rows.append(
+            {
+                "city": city_map.get(c_code, c_code),
+                "cat": cat_map.get(b_code.lower(), "其他"),
+                "biz": biz_name_map.get(b_code.lower(), b_code),
+                "total": t,
+                "rate": round((s / t * 100), 2) if t > 0 else 0.0,
+            }
+        )
+    v1_rows.sort(key=lambda x: (x["city"], x["cat"]))
 
     generated = []
+
     def _write_group(rows, filename):
         """write group
 
@@ -135,20 +146,37 @@ def _write_format_v1(stats_city: Dict, city_map: Dict, cat_map: Dict, biz_name_m
         if not rows:
             return
         path = os.path.join(output_dir, filename) if output_dir else filename
-        content = "".join("{}|{}|{}|{}|{}|{}\n".format(
-            r['city'], r['cat'], r['biz'], r['total'], r['rate'], ts_min) for r in rows)
+        content = "".join(
+            "{}|{}|{}|{}|{}|{}\n".format(
+                r["city"], r["cat"], r["biz"], r["total"], r["rate"], ts_min
+            )
+            for r in rows
+        )
         write_text(path, content, encoding="gbk")
         safe_print("已生成文件: " + path)
         generated.append(path)
 
-    _write_group([r for r in v1_rows if r['cat'] == "家庭群组"],
-                 "bsm_dashboard_yx_jtqz_ds_" + ts_min + ".txt")
-    _write_group([r for r in v1_rows if r['cat'] != "家庭群组"],
-                 "bsm_dashboard_yx_dstj_" + ts_min + ".txt")
+    _write_group(
+        [r for r in v1_rows if r["cat"] == "家庭群组"],
+        "bsm_dashboard_yx_jtqz_ds_" + ts_min + ".txt",
+    )
+    _write_group(
+        [r for r in v1_rows if r["cat"] != "家庭群组"], "bsm_dashboard_yx_dstj_" + ts_min + ".txt"
+    )
     return generated
 
 
-def _write_format_v2(stats_category: Dict, cat_map: Dict, suffix_map: Dict, prefix_map: Dict, ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = "") -> str:
+def _write_format_v2(
+    stats_category: Dict,
+    cat_map: Dict,
+    suffix_map: Dict,
+    prefix_map: Dict,
+    ts_min: str,
+    ts_long: str,
+    h_name: str,
+    h_ip: str,
+    output_dir: str = "",
+) -> str:
     """写入格式二（指标文件），按 (prefix, suffix) 去重，避免同一大类重复输出"""
     file_name = "{}_{}_{}.tok".format(h_name, h_ip, ts_min)
     file_v2 = os.path.join(output_dir, file_name) if output_dir else file_name
@@ -167,12 +195,14 @@ def _write_format_v2(stats_category: Dict, cat_map: Dict, suffix_map: Dict, pref
         seen.add(key)
         t_cat, s_cat = stats_category[category]
         rate_cat = (s_cat / t_cat * 100) if t_cat > 0 else 0.0
-        v2_content.append("YX*HSH*{}*{}|success_rate_table|{:.2f}|{}\n".format(
-            prefix, sfx.upper(), rate_cat, ts_long
-        ))
-        v2_content.append("YX*HSH*{}*{}|process_volume_table|{}|{}\n".format(
-            prefix, sfx.upper(), t_cat, ts_long
-        ))
+        v2_content.append(
+            "YX*HSH*{}*{}|success_rate_table|{:.2f}|{}\n".format(
+                prefix, sfx.upper(), rate_cat, ts_long
+            )
+        )
+        v2_content.append(
+            "YX*HSH*{}*{}|process_volume_table|{}|{}\n".format(prefix, sfx.upper(), t_cat, ts_long)
+        )
     write_text(file_v2, "".join(v2_content), encoding="gbk")
     safe_print("已生成指标文件: " + file_v2)
     return file_v2
@@ -205,13 +235,13 @@ _CSV_SKIP_COUNT = 0  # OCR 批次二十七：CSV 解析失败被跳过的行数�
 
 def _parse_csv_line(line: str) -> Optional[dict]:
     """解析CSV单行数据，提取 capability_code, success_count, chenggonglv, time_bucket_end"""
-    parts = line.strip().split(',')
+    parts = line.strip().split(",")
     if len(parts) < 6:
         return None
 
     # 检测是否为表头
     first = _strip_quotes(parts[0].strip())
-    if first.lower() == 'time_bucket_end':
+    if first.lower() == "time_bucket_end":
         return None
 
     try:
@@ -219,17 +249,18 @@ def _parse_csv_line(line: str) -> Optional[dict]:
         # 转换为百分比。评审：原上限 10.0 会把合法的 5.00%（即 5）误乘成
         # 500，与下方注释「0.01~0.99 是小数形式」自相矛盾。
         raw_chenggonglv = float(_strip_quotes(parts[4].strip())) if parts[4].strip() else 0.0
-        chenggonglv = (raw_chenggonglv * 100
-                       if 0.0 < raw_chenggonglv <= 1.0 else raw_chenggonglv)
+        chenggonglv = raw_chenggonglv * 100 if 0.0 < raw_chenggonglv <= 1.0 else raw_chenggonglv
 
         return {
-            'time_bucket_end': _format_datetime(parts[0]),
-            'capability_code': _strip_quotes(parts[1].strip()),
-            'total_count': int(_strip_quotes(parts[2].strip())) if parts[2].strip() else 0,
-            'success_count': int(_strip_quotes(parts[3].strip())) if parts[3].strip() else 0,
-            'chenggonglv': chenggonglv,
-            'fail_count': int(_strip_quotes(parts[5].strip())) if parts[5].strip() else 0,
-            'sysfail_count': int(_strip_quotes(parts[6].strip())) if len(parts) > 6 and parts[6].strip() else 0
+            "time_bucket_end": _format_datetime(parts[0]),
+            "capability_code": _strip_quotes(parts[1].strip()),
+            "total_count": int(_strip_quotes(parts[2].strip())) if parts[2].strip() else 0,
+            "success_count": int(_strip_quotes(parts[3].strip())) if parts[3].strip() else 0,
+            "chenggonglv": chenggonglv,
+            "fail_count": int(_strip_quotes(parts[5].strip())) if parts[5].strip() else 0,
+            "sysfail_count": int(_strip_quotes(parts[6].strip()))
+            if len(parts) > 6 and parts[6].strip()
+            else 0,
         }
     except (ValueError, IndexError):
         # OCR 批次二十七：畸形数字字段（杂引号/千分位/截断列）整行被静默丢弃，
@@ -241,7 +272,9 @@ def _parse_csv_line(line: str) -> Optional[dict]:
         return None
 
 
-def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = "") -> str:
+def _write_format_v3(
+    csv_data: List[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = ""
+) -> str:
     """写入格式三（CSV输入模式）：YX*HSH*{capability_code}|table|value|time"""
     file_name = "{}_nk_{}_{}.tok".format(h_name, h_ip, ts_min)
     file_v3 = os.path.join(output_dir, file_name) if output_dir else file_name
@@ -251,27 +284,31 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
     # 能力编码归一化：上游存在带 _echannel / _pre 后缀的变体编码，
     # 报表口径要求并入主编码（此处按旧版 dpzs_temp.py 行为保留映射）。
     capability_map = {
-        'odchkorderinfo_echannel': 'odchkorderinfo',
-        'mixproductorder_pre': 'mixorderchkinfo',
+        "odchkorderinfo_echannel": "odchkorderinfo",
+        "mixproductorder_pre": "mixorderchkinfo",
     }
 
     v3_content = []
     for row in csv_data:
-        raw_code = row['capability_code']
-        normalized_code = raw_code.strip().lower() if raw_code else ''
+        raw_code = row["capability_code"]
+        normalized_code = raw_code.strip().lower() if raw_code else ""
         capability_code = capability_map.get(normalized_code, raw_code)
-        chenggonglv = row['chenggonglv']
-        success_count = row['success_count']
-        time_val = row['time_bucket_end']
+        chenggonglv = row["chenggonglv"]
+        success_count = row["success_count"]
+        time_val = row["time_bucket_end"]
 
         # 成功率行 - 格式化为两位小数（如 99.00）
-        v3_content.append("YX*HSH*{}|success_rate_table|{:.2f}|{}\n".format(
-            capability_code, chenggonglv, time_val
-        ))
+        v3_content.append(
+            "YX*HSH*{}|success_rate_table|{:.2f}|{}\n".format(
+                capability_code, chenggonglv, time_val
+            )
+        )
         # 成功量行
-        v3_content.append("YX*HSH*{}|process_volume_table|{}|{}\n".format(
-            capability_code, success_count, time_val
-        ))
+        v3_content.append(
+            "YX*HSH*{}|process_volume_table|{}|{}\n".format(
+                capability_code, success_count, time_val
+            )
+        )
 
     write_text(file_v3, "".join(v3_content), encoding="gbk")
     safe_print("已生成CSV模式指标文件: " + file_v3)
@@ -296,11 +333,11 @@ _REPORT_MODES: Dict[str, ReportModeHandler] = {}
 def _handler_collect(args: Any, config_path: str) -> None:
     """collect 模式适配器：延迟导入，常规报表路径不加载采集子系统。"""
     from modules.report.dpzs_data.dpzs_collect import process_data_by_collect
+
     process_data_by_collect(args, config_path)
 
 
-def register_report_mode(name: str, handler: ReportModeHandler,
-                         *, replace: bool = False) -> None:
+def register_report_mode(name: str, handler: ReportModeHandler, *, replace: bool = False) -> None:
     """注册一种报表处理模式。
 
     Args:
@@ -330,15 +367,18 @@ def run_report_mode(name: str, args: Any, config_path: str) -> None:
     """按模式名分派到对应处理函数；未知模式抛 XhmError。"""
     handler = _REPORT_MODES.get(str(name or "").strip().lower())
     if handler is None:
-        raise XhmError("未知报表模式 {!r}（可用: {}）".format(
-            name, ", ".join(available_report_modes())))
+        raise XhmError(
+            "未知报表模式 {!r}（可用: {}）".format(name, ", ".join(available_report_modes()))
+        )
     handler(args, config_path)
 
 
 # 内置三个模式：collect / csv / category（category 是缺省模式）
 register_report_mode("collect", _handler_collect)
 register_report_mode("csv", lambda args, cfg: process_data_by_csv(args.src_dir, cfg))
-register_report_mode("category", lambda args, cfg: process_data_by_category_summary(args.src_dir, cfg))
+register_report_mode(
+    "category", lambda args, cfg: process_data_by_category_summary(args.src_dir, cfg)
+)
 
 
 def process_data_by_csv(src_dir: str, config_path: str) -> None:
@@ -354,9 +394,8 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
 
     # 读取输出目录配置
     output_dir = ""
-    if config.has_section('OUTPUT'):
-        output_dir = resolve_path(
-            dict(config.items('OUTPUT')).get('output_dir', '').strip())
+    if config.has_section("OUTPUT"):
+        output_dir = resolve_path(dict(config.items("OUTPUT")).get("output_dir", "").strip())
 
     csv_data = []
     global _CSV_SKIP_COUNT
@@ -369,14 +408,18 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
             if parsed:
                 csv_data.append(parsed)
 
-    safe_print("共解析 {} 个CSV文件，提取 {} 条记录，跳过畸形行 {} 行".format(
-        len(csv_files), len(csv_data), _CSV_SKIP_COUNT))
+    safe_print(
+        "共解析 {} 个CSV文件，提取 {} 条记录，跳过畸形行 {} 行".format(
+            len(csv_files), len(csv_data), _CSV_SKIP_COUNT
+        )
+    )
 
     # OCR 批次二十七：所有行都是表头/非法行导致 csv_data 为空时，不再照常
     # 生成并推送一个零指标 .tok 文件（下游会当成合法空报表），明确失败。
     if not csv_data:
         raise XhmError(
-            "CSV 中未解析出任何有效记录（跳过畸形行 {}），中止生成与推送".format(_CSV_SKIP_COUNT))
+            "CSV 中未解析出任何有效记录（跳过畸形行 {}），中止生成与推送".format(_CSV_SKIP_COUNT)
+        )
 
     now = datetime.datetime.now()
     ts_min = now.strftime("%Y%m%d%H%M")
@@ -398,17 +441,16 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
         raise XhmError("未找到可处理的输入：目录 {} 下没有 *_result.txt".format(src_dir))
 
     config = load_config(config_path)
-    city_map = dict(config.items('CITY_MAP'))
-    cat_map = dict(config.items('CAT_MAP'))
-    prefix_map = dict(config.items('PREFIX_MAP'))
-    biz_name_map = dict(config.items('BIZ_NAME_MAP'))
-    suffix_map = dict(config.items('SUFFIX_MAP'))
+    city_map = dict(config.items("CITY_MAP"))
+    cat_map = dict(config.items("CAT_MAP"))
+    prefix_map = dict(config.items("PREFIX_MAP"))
+    biz_name_map = dict(config.items("BIZ_NAME_MAP"))
+    suffix_map = dict(config.items("SUFFIX_MAP"))
 
     # 读取输出目录配置（[OUTPUT] output_dir），为空则在当前目录生成
     output_dir = ""
-    if config.has_section('OUTPUT'):
-        output_dir = resolve_path(
-            dict(config.items('OUTPUT')).get('output_dir', '').strip())
+    if config.has_section("OUTPUT"):
+        output_dir = resolve_path(dict(config.items("OUTPUT")).get("output_dir", "").strip())
 
     stats_city: Dict[str, Any] = {}
     stats_category: Dict[str, Any] = {}
@@ -419,23 +461,40 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
         for line in content.splitlines():
             _parse_line(line, cat_map, stats_city, stats_category)
 
-    safe_print("共解析 {} 个文件，地市明细 {} 条，大类汇总 {} 条".format(
-        len(result_files), len(stats_city), len(stats_category)))
+    safe_print(
+        "共解析 {} 个文件，地市明细 {} 条，大类汇总 {} 条".format(
+            len(result_files), len(stats_city), len(stats_category)
+        )
+    )
 
     now = datetime.datetime.now()
     ts_min = now.strftime("%Y%m%d%H%M")
     ts_long = now.strftime("%Y%m%d%H%M%S")
     h_name, h_ip = get_host_info()
 
-    files_v1 = _write_format_v1(stats_city, city_map, cat_map, biz_name_map, ts_min, output_dir=output_dir)
+    files_v1 = _write_format_v1(
+        stats_city, city_map, cat_map, biz_name_map, ts_min, output_dir=output_dir
+    )
     # OCR 批次二十七：大类汇总为空（源目录只有 4/5 列地市明细、没有任何
     # 3 列行）时不再 write_text 一个空的 .tok 指标文件——下游会当成合法的
     # 零指标报表。跳过并记录错误；若连地市明细文件也没有则明确失败。
     file_v2 = None
     if stats_category:
-        file_v2 = _write_format_v2(stats_category, cat_map, suffix_map, prefix_map, ts_min, ts_long, h_name, h_ip, output_dir=output_dir)
+        file_v2 = _write_format_v2(
+            stats_category,
+            cat_map,
+            suffix_map,
+            prefix_map,
+            ts_min,
+            ts_long,
+            h_name,
+            h_ip,
+            output_dir=output_dir,
+        )
     else:
-        safe_print("错误：大类汇总为空（源目录可能只有 4/5 列地市明细、没有 3 列行），跳过指标文件生成")
+        safe_print(
+            "错误：大类汇总为空（源目录可能只有 4/5 列地市明细、没有 3 列行），跳过指标文件生成"
+        )
 
     # OCR 批次二十七：只推送真实生成的文件，不把 _write_format_v1 可能的
     # 空列表/未生成路径交给 PushManager。
@@ -446,6 +505,7 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     push_mgr = _build_push_manager(config)
     _push_report_files(push_mgr, pushable)
 
+
 @safe_main
 def main():
     """main"""
@@ -455,42 +515,84 @@ def main():
     from modules.report.dpzs_data.config import DEFAULT_SRC_DIR
 
     parser = argparse.ArgumentParser(description="报表数据处理")
-    parser.add_argument("--src-dir", default=DEFAULT_SRC_DIR, help="源数据目录（扫描 *_result.txt 或 *.csv）")
+    parser.add_argument(
+        "--src-dir", default=DEFAULT_SRC_DIR, help="源数据目录（扫描 *_result.txt 或 *.csv）"
+    )
     parser.add_argument("--config", default=None, help="配置文件（缺省取 dpzs.config_ini 配置）")
-    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
-    parser.add_argument("--csv", action="store_true", dest="csv_mode", help="CSV输入模式：直接提取 chenggonglv 和 success_count 字段")
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
+    parser.add_argument(
+        "--csv",
+        action="store_true",
+        dest="csv_mode",
+        help="CSV输入模式：直接提取 chenggonglv 和 success_count 字段",
+    )
     # --- 采集模式（collect）：逻辑在 dpzs_collect.py，与 v1/v2/v3 完全隔离 ---
-    parser.add_argument("--collect", action="store_true", dest="collect_mode",
-                        help="通用字段采集模式：执行采集配置文件里的任务")
-    parser.add_argument("--mode", default=None,
-                        help="报表模式名（可用: {}）；缺省按 --collect/--csv 自动选择，否则为 category".format(
-                            ", ".join(available_report_modes())))
-    parser.add_argument("--collect-config", default=None,
-                        help="采集任务配置文件（键=值；缺省取 framework.yaml dpzs.collect.config_ini，默认 collect.ini）")
-    parser.add_argument("--profile", default=None,
-                        help="只执行指定任务（默认执行 [COLLECT] enabled 列出的任务；未配置则执行全部）")
-    parser.add_argument("--list-profiles", action="store_true", dest="list_profiles",
-                        help="列出采集配置文件中的所有任务")
+    parser.add_argument(
+        "--collect",
+        action="store_true",
+        dest="collect_mode",
+        help="通用字段采集模式：执行采集配置文件里的任务",
+    )
+    parser.add_argument(
+        "--mode",
+        default=None,
+        help="报表模式名（可用: {}）；缺省按 --collect/--csv 自动选择，否则为 category".format(
+            ", ".join(available_report_modes())
+        ),
+    )
+    parser.add_argument(
+        "--collect-config",
+        default=None,
+        help="采集任务配置文件（键=值；缺省取 framework.yaml dpzs.collect.config_ini，默认 collect.ini）",
+    )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="只执行指定任务（默认执行 [COLLECT] enabled 列出的任务；未配置则执行全部）",
+    )
+    parser.add_argument(
+        "--list-profiles",
+        action="store_true",
+        dest="list_profiles",
+        help="列出采集配置文件中的所有任务",
+    )
     parser.add_argument("--src-file", default=None, help="[临时覆盖] 采集源文件路径")
-    parser.add_argument("--fields", default=None,
-                        help='[临时覆盖] 采集字段规格，逗号分隔 "<列序号1基>:<指标名>[:int|float2|raw]"，数量不限')
-    parser.add_argument("--key-field", type=int, default=None, help="[临时覆盖] 拼前缀所用列序号（1 基）")
-    parser.add_argument("--time-field", type=int, default=None, help="[临时覆盖] 生成时间戳所用列序号（1 基）")
+    parser.add_argument(
+        "--fields",
+        default=None,
+        help='[临时覆盖] 采集字段规格，逗号分隔 "<列序号1基>:<指标名>[:int|float2|raw]"，数量不限',
+    )
+    parser.add_argument(
+        "--key-field", type=int, default=None, help="[临时覆盖] 拼前缀所用列序号（1 基）"
+    )
+    parser.add_argument(
+        "--time-field", type=int, default=None, help="[临时覆盖] 生成时间戳所用列序号（1 基）"
+    )
     parser.add_argument("--prefix", default=None, help="[临时覆盖] 行首固定前缀")
     parser.add_argument("--sep", default=None, help="[临时覆盖] 字段分隔符")
-    parser.add_argument("--no-push", action="store_true", dest="no_push",
-                        help="仅生成本地文件，不执行推送（验收用）")
+    parser.add_argument(
+        "--no-push",
+        action="store_true",
+        dest="no_push",
+        help="仅生成本地文件，不执行推送（验收用）",
+    )
     args = parser.parse_args()
     if not args.config:
         # 评审 P2-17：config.ini 路径收敛到配置源（缺省 config.ini 保持兼容）
         from modules.report.dpzs_data.config import CONFIG_INI
+
         args.config = str(CONFIG_INI or "config.ini")
     # cwd 不可控（crontab）时回退到模块目录查找 config.ini
     args.config = locate_config(args.config)
     fmt = create_formatter(json_mode=args.json_mode, command="dpzs")
 
-    fmt.info("处理数据目录: {} -> 配置: {} [CSV模式: {}] [采集模式: {}]".format(
-        args.src_dir, args.config, args.csv_mode, args.collect_mode))
+    fmt.info(
+        "处理数据目录: {} -> 配置: {} [CSV模式: {}] [采集模式: {}]".format(
+            args.src_dir, args.config, args.csv_mode, args.collect_mode
+        )
+    )
 
     if args.mode:
         run_report_mode(args.mode, args, args.config)
@@ -501,8 +603,15 @@ def main():
     else:
         run_report_mode("category", args, args.config)
 
-    fmt.success("报表生成完成", data={"src_dir": args.src_dir, "config": args.config,
-                                      "csv_mode": args.csv_mode, "collect_mode": args.collect_mode})
+    fmt.success(
+        "报表生成完成",
+        data={
+            "src_dir": args.src_dir,
+            "config": args.config,
+            "csv_mode": args.csv_mode,
+            "collect_mode": args.collect_mode,
+        },
+    )
     # 生成过程中若已 fmt.error，退出码要体现出来（cron 靠它判断是否要重跑）
     sys.exit(fmt.output_result())
 
@@ -510,6 +619,7 @@ def main():
 if __name__ != "__main__":
     # 包模式（python -m xhm dpzs）：导入时自注册到 cli 路由
     from common.entrypoint import register_module_entry
+
     register_module_entry("dpzs")
 else:
     # 脚本模式（crontab：python3 dpzs.py [args]）保持不变

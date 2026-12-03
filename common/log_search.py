@@ -45,9 +45,7 @@ def _build_search_cmd(
     if recent_minutes > 0:
         filters = " -mmin -{}".format(int(recent_minutes))
 
-    find_cmd = (
-        "find {path} -name {pattern}{filters} -type f -print0 2>/dev/null"
-    ).format(
+    find_cmd = ("find {path} -name {pattern}{filters} -type f -print0 2>/dev/null").format(
         path=safe_path,
         pattern=safe_pattern,
         filters=filters,
@@ -105,8 +103,9 @@ def _process_search_result(host: str, ok: bool, out: str) -> Tuple[bool, str]:
     """
     if not ok:
         detail = (out or "").strip()
-        safe_print("  [!] {} 搜索失败{}".format(
-            host, ": {}".format(detail[:200]) if detail else ""))
+        safe_print(
+            "  [!] {} 搜索失败{}".format(host, ": {}".format(detail[:200]) if detail else "")
+        )
         return ok, out
     if out.strip() and out.strip() != "(无匹配)":
         count = len(out.strip().splitlines())
@@ -157,6 +156,7 @@ def search_logs_parallel(
                 safe_print("  [!] {} 搜索异常: {}".format(host, exc))
 
     return results
+
 
 # 配置热更新钩子登记（见 common/runtime_refresh.py）：reload_config() 只遍历
 # 登记表，不再由 framework_config 写死模块名——新增带快照的模块在自己的文件

@@ -38,7 +38,10 @@ _SPEC = {
     # 配成 0/负数会让 ThreadPoolExecutor 直接抛 ValueError 使部署中途失败。
     # 用规范表第 4 个元素钳制到 >=1。
     "PARALLEL_MAX_WORKERS": (
-        "beifen", "parallel_max_workers", 8, lambda v: max(1, int(v)),
+        "beifen",
+        "parallel_max_workers",
+        8,
+        lambda v: max(1, int(v)),
     ),
 }
 

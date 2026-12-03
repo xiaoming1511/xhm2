@@ -26,19 +26,24 @@ from common.utils import (
 4. 推送分发：生成报表后通过 PushManager 推送到本地目录和远程主机（配置见 config.ini [PUSH]）。
 """
 
+
 def load_config(config_path):
     """
     加载 GBK 编码的配置文件。
     """
     config = configparser.ConfigParser()
-    config.read_string(read_text_auto(config_path, encodings=("gbk", "utf-8", "gb18030", "latin-1")))
+    config.read_string(
+        read_text_auto(config_path, encodings=("gbk", "utf-8", "gb18030", "latin-1"))
+    )
     return config
+
 
 def get_prefix(category, prefix_map):
     """
     根据业务大类映射前缀。
     """
     return prefix_map.get(category, "UNKNOWN")
+
 
 def get_host_info():
     """
@@ -49,17 +54,19 @@ def get_host_info():
     """
     hostname = socket.gethostname()
     from common.framework_config import get as get_config
+
     configured = os.environ.get("XHM_DPZS_LOCAL_IP") or get_config("dpzs", "local_ip", None)
     if configured:
         return hostname, str(configured)
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(('8.8.8.8', 80))
+        s.connect(("8.8.8.8", 80))
         ip_addr = s.getsockname()[0]
         s.close()
     except OSError:
         ip_addr = "127.0.0.1"
     return hostname, ip_addr
+
 
 def _parse_3col(parts: List[str], cat_map: Dict, stats_category: Dict) -> None:
     """解析 3 列格式：BUSINESS_TYPE|STATE|cnt，计入大类汇总。"""
@@ -99,7 +106,7 @@ def _parse_line(line: str, cat_map: Dict, stats_city: Dict, stats_category: Dict
 
     避免重复计算：大类汇总只从无地市文件（3列）统计，地市明细只从有地市文件（4/5列）统计。
     """
-    parts = line.strip().split('|')
+    parts = line.strip().split("|")
     n = len(parts)
     if n == 3:
         _parse_3col(parts, cat_map, stats_category)
@@ -109,7 +116,14 @@ def _parse_line(line: str, cat_map: Dict, stats_city: Dict, stats_category: Dict
         _parse_4col(parts, stats_city, val_idx=4)
 
 
-def _write_format_v1(stats_city: Dict, city_map: Dict, cat_map: Dict, biz_name_map: Dict, ts_min: str, output_dir: str = "") -> List[str]:
+def _write_format_v1(
+    stats_city: Dict,
+    city_map: Dict,
+    cat_map: Dict,
+    biz_name_map: Dict,
+    ts_min: str,
+    output_dir: str = "",
+) -> List[str]:
     """写入格式一（地市明细）。
 
     家庭群组数据单独输出为 bsm_dashboard_yx_jtqz_ds_{ts_min}.txt，
@@ -121,16 +135,19 @@ def _write_format_v1(stats_city: Dict, city_map: Dict, cat_map: Dict, biz_name_m
 
     v1_rows = []
     for (c_code, b_code), (t, s) in stats_city.items():
-        v1_rows.append({
-            "city": city_map.get(c_code, c_code),
-            "cat": cat_map.get(b_code.lower(), "其他"),
-            "biz": biz_name_map.get(b_code.lower(), b_code),
-            "total": t,
-            "rate": round((s / t * 100), 2) if t > 0 else 0.0
-        })
-    v1_rows.sort(key=lambda x: (x['city'], x['cat']))
+        v1_rows.append(
+            {
+                "city": city_map.get(c_code, c_code),
+                "cat": cat_map.get(b_code.lower(), "其他"),
+                "biz": biz_name_map.get(b_code.lower(), b_code),
+                "total": t,
+                "rate": round((s / t * 100), 2) if t > 0 else 0.0,
+            }
+        )
+    v1_rows.sort(key=lambda x: (x["city"], x["cat"]))
 
     generated = []
+
     def _write_group(rows, filename):
         """write group
 
@@ -141,20 +158,37 @@ def _write_format_v1(stats_city: Dict, city_map: Dict, cat_map: Dict, biz_name_m
         if not rows:
             return
         path = os.path.join(output_dir, filename) if output_dir else filename
-        content = "".join("{}|{}|{}|{}|{}|{}\n".format(
-            r['city'], r['cat'], r['biz'], r['total'], r['rate'], ts_min) for r in rows)
+        content = "".join(
+            "{}|{}|{}|{}|{}|{}\n".format(
+                r["city"], r["cat"], r["biz"], r["total"], r["rate"], ts_min
+            )
+            for r in rows
+        )
         write_text(path, content, encoding="gbk")
         safe_print("已生成文件: " + path)
         generated.append(path)
 
-    _write_group([r for r in v1_rows if r['cat'] == "家庭群组"],
-                 "bsm_dashboard_yx_jtqz_ds_" + ts_min + ".txt")
-    _write_group([r for r in v1_rows if r['cat'] != "家庭群组"],
-                 "bsm_dashboard_yx_dstj_" + ts_min + ".txt")
+    _write_group(
+        [r for r in v1_rows if r["cat"] == "家庭群组"],
+        "bsm_dashboard_yx_jtqz_ds_" + ts_min + ".txt",
+    )
+    _write_group(
+        [r for r in v1_rows if r["cat"] != "家庭群组"], "bsm_dashboard_yx_dstj_" + ts_min + ".txt"
+    )
     return generated
 
 
-def _write_format_v2(stats_category: Dict, cat_map: Dict, suffix_map: Dict, prefix_map: Dict, ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = "") -> str:
+def _write_format_v2(
+    stats_category: Dict,
+    cat_map: Dict,
+    suffix_map: Dict,
+    prefix_map: Dict,
+    ts_min: str,
+    ts_long: str,
+    h_name: str,
+    h_ip: str,
+    output_dir: str = "",
+) -> str:
     """写入格式二（指标文件），按 (prefix, suffix) 去重，避免同一大类重复输出"""
     file_name = "{}_{}_{}.tok".format(h_name, h_ip, ts_min)
     FILE_V2 = os.path.join(output_dir, file_name) if output_dir else file_name
@@ -173,12 +207,14 @@ def _write_format_v2(stats_category: Dict, cat_map: Dict, suffix_map: Dict, pref
         seen.add(key)
         t_cat, s_cat = stats_category[category]
         rate_cat = (s_cat / t_cat * 100) if t_cat > 0 else 0.0
-        v2_content.append("YX*HSH*{}*{}|success_rate_table|{:.2f}|{}\n".format(
-            prefix, sfx.upper(), rate_cat, ts_long
-        ))
-        v2_content.append("YX*HSH*{}*{}|process_volume_table|{}|{}\n".format(
-            prefix, sfx.upper(), t_cat, ts_long
-        ))
+        v2_content.append(
+            "YX*HSH*{}*{}|success_rate_table|{:.2f}|{}\n".format(
+                prefix, sfx.upper(), rate_cat, ts_long
+            )
+        )
+        v2_content.append(
+            "YX*HSH*{}*{}|process_volume_table|{}|{}\n".format(prefix, sfx.upper(), t_cat, ts_long)
+        )
     write_text(FILE_V2, "".join(v2_content), encoding="gbk")
     safe_print("已生成指标文件: " + FILE_V2)
     return FILE_V2
@@ -217,25 +253,25 @@ def _format_datetime(dt_str: str) -> str:
     """将日期时间字符串格式化为 YYYYMMDDHHMMSS 格式"""
     dt_str = _strip_quotes(dt_str.strip())
     # 支持多种输入格式
-    for fmt in ['%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y/%m/%d %H:%M:%S', '%Y/%m/%d %H:%M']:
+    for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"]:
         try:
             dt = datetime.datetime.strptime(dt_str, fmt)
-            return dt.strftime('%Y%m%d%H%M%S')
+            return dt.strftime("%Y%m%d%H%M%S")
         except ValueError:
             continue
     # 如果解析失败，返回原始字符串（去除引号）
-    return dt_str.replace('-', '').replace(':', '').replace(' ', '').replace('/', '')
+    return dt_str.replace("-", "").replace(":", "").replace(" ", "").replace("/", "")
 
 
 def _parse_csv_line(line: str) -> Optional[dict]:
     """解析CSV单行数据，提取 capability_code, success_count, chenggonglv, time_bucket_end"""
-    parts = line.strip().split(',')
+    parts = line.strip().split(",")
     if len(parts) < 6:
         return None
 
     # 检测是否为表头
     first = _strip_quotes(parts[0].strip())
-    if first.lower() == 'time_bucket_end':
+    if first.lower() == "time_bucket_end":
         return None
 
     try:
@@ -245,19 +281,23 @@ def _parse_csv_line(line: str) -> Optional[dict]:
         chenggonglv = raw_chenggonglv * 100 if 0.01 <= raw_chenggonglv < 10.0 else raw_chenggonglv
 
         return {
-            'time_bucket_end': _format_datetime(parts[0]),
-            'capability_code': _strip_quotes(parts[1].strip()),
-            'total_count': int(_strip_quotes(parts[2].strip())) if parts[2].strip() else 0,
-            'success_count': int(_strip_quotes(parts[3].strip())) if parts[3].strip() else 0,
-            'chenggonglv': chenggonglv,
-            'fail_count': int(_strip_quotes(parts[5].strip())) if parts[5].strip() else 0,
-            'sysfail_count': int(_strip_quotes(parts[6].strip())) if len(parts) > 6 and parts[6].strip() else 0
+            "time_bucket_end": _format_datetime(parts[0]),
+            "capability_code": _strip_quotes(parts[1].strip()),
+            "total_count": int(_strip_quotes(parts[2].strip())) if parts[2].strip() else 0,
+            "success_count": int(_strip_quotes(parts[3].strip())) if parts[3].strip() else 0,
+            "chenggonglv": chenggonglv,
+            "fail_count": int(_strip_quotes(parts[5].strip())) if parts[5].strip() else 0,
+            "sysfail_count": int(_strip_quotes(parts[6].strip()))
+            if len(parts) > 6 and parts[6].strip()
+            else 0,
         }
     except (ValueError, IndexError):
         return None
 
 
-def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = "") -> str:
+def _write_format_v3(
+    csv_data: List[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = ""
+) -> str:
     """写入格式三（CSV输入模式）：YX*HSH*{capability_code}|table|value|time"""
     file_name = "{}_nk_{}_{}.tok".format(h_name, h_ip, ts_min)
     FILE_V3 = os.path.join(output_dir, file_name) if output_dir else file_name
@@ -266,19 +306,23 @@ def _write_format_v3(csv_data: List[dict], ts_min: str, ts_long: str, h_name: st
 
     v3_content = []
     for row in csv_data:
-        capability_code = row['capability_code']
-        chenggonglv = row['chenggonglv']
-        success_count = row['success_count']
-        time_val = row['time_bucket_end']
+        capability_code = row["capability_code"]
+        chenggonglv = row["chenggonglv"]
+        success_count = row["success_count"]
+        time_val = row["time_bucket_end"]
 
         # 成功率行 - 格式化为两位小数（如 99.00）
-        v3_content.append("YX*HSH*{}|success_rate_table|{:.2f}|{}\n".format(
-            capability_code, chenggonglv, time_val
-        ))
+        v3_content.append(
+            "YX*HSH*{}|success_rate_table|{:.2f}|{}\n".format(
+                capability_code, chenggonglv, time_val
+            )
+        )
         # 成功量行
-        v3_content.append("YX*HSH*{}|process_volume_table|{}|{}\n".format(
-            capability_code, success_count, time_val
-        ))
+        v3_content.append(
+            "YX*HSH*{}|process_volume_table|{}|{}\n".format(
+                capability_code, success_count, time_val
+            )
+        )
 
     write_text(FILE_V3, "".join(v3_content), encoding="gbk")
     safe_print("已生成CSV模式指标文件: " + FILE_V3)
@@ -295,8 +339,8 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
 
     # 读取输出目录配置
     output_dir = ""
-    if config.has_section('OUTPUT'):
-        output_dir = dict(config.items('OUTPUT')).get('output_dir', '').strip()
+    if config.has_section("OUTPUT"):
+        output_dir = dict(config.items("OUTPUT")).get("output_dir", "").strip()
 
     csv_data = []
     for f in csv_files:
@@ -307,8 +351,7 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
             if parsed:
                 csv_data.append(parsed)
 
-    safe_print("共解析 {} 个CSV文件，提取 {} 条记录".format(
-        len(csv_files), len(csv_data)))
+    safe_print("共解析 {} 个CSV文件，提取 {} 条记录".format(len(csv_files), len(csv_data)))
 
     now = datetime.datetime.now()
     ts_min = now.strftime("%Y%m%d%H%M")
@@ -331,12 +374,12 @@ def _build_push_manager(config) -> PushManager:
       remote_dir  - 远程推送目录
       file_mode   - 文件权限（八进制字符串，如 "755"）
     """
-    push_cfg = dict(config.items('PUSH')) if config.has_section('PUSH') else {}
-    local_dir = push_cfg.get('local_dir', '').strip()
-    remote_host = push_cfg.get('remote_host', '').strip()
-    remote_user = push_cfg.get('remote_user', '').strip()
-    remote_dir = push_cfg.get('remote_dir', '').strip()
-    mode_str = push_cfg.get('file_mode', '755').strip()
+    push_cfg = dict(config.items("PUSH")) if config.has_section("PUSH") else {}
+    local_dir = push_cfg.get("local_dir", "").strip()
+    remote_host = push_cfg.get("remote_host", "").strip()
+    remote_user = push_cfg.get("remote_user", "").strip()
+    remote_dir = push_cfg.get("remote_dir", "").strip()
+    mode_str = push_cfg.get("file_mode", "755").strip()
     try:
         file_mode = int(mode_str, 8) if mode_str else None
     except ValueError:
@@ -347,7 +390,9 @@ def _build_push_manager(config) -> PushManager:
     if local_dir:
         channels.append(LocalCopyChannel(local_dir, file_mode=file_mode))
     if remote_host and remote_dir:
-        channels.append(ScpChannel(remote_host, remote_dir, file_mode=file_mode, user=remote_user or None))
+        channels.append(
+            ScpChannel(remote_host, remote_dir, file_mode=file_mode, user=remote_user or None)
+        )
     if not channels:
         safe_print("[!] 警告: [PUSH] 配置为空，跳过推送")
     return PushManager(channels)
@@ -390,16 +435,16 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
         return
 
     config = load_config(config_path)
-    city_map = dict(config.items('CITY_MAP'))
-    cat_map = dict(config.items('CAT_MAP'))
-    prefix_map = dict(config.items('PREFIX_MAP'))
-    biz_name_map = dict(config.items('BIZ_NAME_MAP'))
-    suffix_map = dict(config.items('SUFFIX_MAP'))
+    city_map = dict(config.items("CITY_MAP"))
+    cat_map = dict(config.items("CAT_MAP"))
+    prefix_map = dict(config.items("PREFIX_MAP"))
+    biz_name_map = dict(config.items("BIZ_NAME_MAP"))
+    suffix_map = dict(config.items("SUFFIX_MAP"))
 
     # 读取输出目录配置（[OUTPUT] output_dir），为空则在当前目录生成
     output_dir = ""
-    if config.has_section('OUTPUT'):
-        output_dir = dict(config.items('OUTPUT')).get('output_dir', '').strip()
+    if config.has_section("OUTPUT"):
+        output_dir = dict(config.items("OUTPUT")).get("output_dir", "").strip()
 
     stats_city: Dict[str, Any] = {}
     stats_category: Dict[str, Any] = {}
@@ -410,16 +455,31 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
         for line in content.splitlines():
             _parse_line(line, cat_map, stats_city, stats_category)
 
-    safe_print("共解析 {} 个文件，地市明细 {} 条，大类汇总 {} 条".format(
-        len(result_files), len(stats_city), len(stats_category)))
+    safe_print(
+        "共解析 {} 个文件，地市明细 {} 条，大类汇总 {} 条".format(
+            len(result_files), len(stats_city), len(stats_category)
+        )
+    )
 
     now = datetime.datetime.now()
     ts_min = now.strftime("%Y%m%d%H%M")
     ts_long = now.strftime("%Y%m%d%H%M%S")
     h_name, h_ip = get_host_info()
 
-    files_v1 = _write_format_v1(stats_city, city_map, cat_map, biz_name_map, ts_min, output_dir=output_dir)
-    file_v2 = _write_format_v2(stats_category, cat_map, suffix_map, prefix_map, ts_min, ts_long, h_name, h_ip, output_dir=output_dir)
+    files_v1 = _write_format_v1(
+        stats_city, city_map, cat_map, biz_name_map, ts_min, output_dir=output_dir
+    )
+    file_v2 = _write_format_v2(
+        stats_category,
+        cat_map,
+        suffix_map,
+        prefix_map,
+        ts_min,
+        ts_long,
+        h_name,
+        h_ip,
+        output_dir=output_dir,
+    )
 
     # 配置权限并推送到指定目录（通过 PushManager 多渠道分发）
     push_mgr = _build_push_manager(config)
@@ -521,10 +581,15 @@ def _parse_field_time(raw: str) -> Optional[str]:
     text = _strip_quotes(str(raw or "").strip())
     if not text:
         return None
-    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y/%m/%d %H:%M:%S',
-                '%Y/%m/%d %H:%M', '%Y-%m-%d'):
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%Y-%m-%d",
+    ):
         try:
-            return datetime.datetime.strptime(text, fmt).strftime('%Y%m%d%H%M%S')
+            return datetime.datetime.strptime(text, fmt).strftime("%Y%m%d%H%M%S")
         except ValueError:
             continue
     if len(text) == 14 and text.isdigit():
@@ -538,6 +603,7 @@ def _collect_config_path(args: Any) -> str:
     if cli_value:
         return str(cli_value)
     from common.framework_config import get as get_config
+
     section = get_config("dpzs", "collect", {})
     if isinstance(section, dict):
         configured = section.get("config_ini")
@@ -554,7 +620,9 @@ def _collect_locate_file(path: str) -> Optional[str]:
     return candidate if os.path.isfile(candidate) else None
 
 
-def _load_collect_profiles(path: str) -> Tuple[Dict[str, str], Dict[str, Dict[str, str]], Dict[str, Dict[str, str]]]:
+def _load_collect_profiles(
+    path: str,
+) -> Tuple[Dict[str, str], Dict[str, Dict[str, str]], Dict[str, Dict[str, str]]]:
     """读取采集任务配置文件（INI，键=值）。
 
     Args:
@@ -567,14 +635,16 @@ def _load_collect_profiles(path: str) -> Tuple[Dict[str, str], Dict[str, Dict[st
         - 形如 ``[任务名:rename]`` 的子段解析为「接口名重命名表」，
           与 [COLLECT] / [DEFAULT] 一样不参与任务列表。
     """
-    parser = configparser.ConfigParser(delimiters=("=",), interpolation=None,
-                                       inline_comment_prefixes=("#",))
+    parser = configparser.ConfigParser(
+        delimiters=("=",), interpolation=None, inline_comment_prefixes=("#",)
+    )
     parser.read_string(read_text_auto(path, encodings=("utf-8", "gbk", "gb18030", "latin-1")))
 
     collect_cfg: Dict[str, str] = {}
     if parser.has_section("COLLECT"):
-        collect_cfg = {k: (v or "").strip()
-                       for k, v in parser.items("COLLECT") if k not in parser.defaults()}
+        collect_cfg = {
+            k: (v or "").strip() for k, v in parser.items("COLLECT") if k not in parser.defaults()
+        }
 
     jobs: Dict[str, Dict[str, str]] = {}
     renames: Dict[str, Dict[str, str]] = {}
@@ -588,7 +658,8 @@ def _load_collect_profiles(path: str) -> Tuple[Dict[str, str], Dict[str, Dict[st
             if purpose.strip().lower() == "rename":
                 renames[job_name.strip()] = {
                     k.strip().lower(): v.strip()
-                    for k, v in parser.items(section) if k not in parser.defaults()
+                    for k, v in parser.items(section)
+                    if k not in parser.defaults()
                 }
             continue
         # items() 已把 [DEFAULT] 公共键并入，段内同名键覆盖公共键
@@ -611,6 +682,7 @@ def _collect_cli_overrides(args: Any) -> Dict[str, Any]:
 
 def _merged_job_settings(job: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
     """合并单个任务的最终取值，优先级：命令行覆盖 > 任务段 > 内置默认。"""
+
     def _get(key: str, builtin: Any) -> Any:
         """按优先级取单个键的值。"""
         value = overrides.get(key)
@@ -660,9 +732,13 @@ def _parse_specs(raw_specs: List[Any]) -> List[Tuple[int, str, str]]:
     return specs
 
 
-def _build_collect_rows(content: str, opts: Dict[str, Any], specs: List[Tuple[int, str, str]],
-                        renames: Optional[Dict[str, str]] = None,
-                        source: str = "") -> Tuple[List[str], List[str]]:
+def _build_collect_rows(
+    content: str,
+    opts: Dict[str, Any],
+    specs: List[Tuple[int, str, str]],
+    renames: Optional[Dict[str, str]] = None,
+    source: str = "",
+) -> Tuple[List[str], List[str]]:
     """把源文件文本展开为 tok 行列表。
 
     列位置与列数**完全由配置决定**（``key_field`` / ``time_field`` / ``fields`` 的列序号），
@@ -700,20 +776,27 @@ def _build_collect_rows(content: str, opts: Dict[str, Any], specs: List[Tuple[in
 
         if len(parts) < need_cols:
             # 精确指出是哪个字段/列取不到（便于定位字段序号误配）
-            missing = ["{}(第{}列)".format(name, index)
-                       for index, name, _ in specs if index > len(parts)]
+            missing = [
+                "{}(第{}列)".format(name, index) for index, name, _ in specs if index > len(parts)
+            ]
             if key_field > len(parts):
                 missing.append("key_field(第{}列)".format(key_field))
             if time_field > len(parts):
                 missing.append("time_field(第{}列)".format(time_field))
-            errors.append("第 {} 行 列数不足（实际 {} 列）: 取不到 {}".format(
-                lineno, len(parts), "、".join(missing)))
+            errors.append(
+                "第 {} 行 列数不足（实际 {} 列）: 取不到 {}".format(
+                    lineno, len(parts), "、".join(missing)
+                )
+            )
             continue
 
         ts = _parse_field_time(parts[time_field - 1])
         if ts is None:
-            errors.append("第 {} 行 第 {} 列（time_field）不是合法时间: {}".format(
-                lineno, time_field, parts[time_field - 1][:30]))
+            errors.append(
+                "第 {} 行 第 {} 列（time_field）不是合法时间: {}".format(
+                    lineno, time_field, parts[time_field - 1][:30]
+                )
+            )
             continue
 
         key = _strip_quotes(parts[key_field - 1])
@@ -731,8 +814,11 @@ def _build_collect_rows(content: str, opts: Dict[str, Any], specs: List[Tuple[in
                 value = _format_field_value(raw_value, vtype)
             except ValueError:
                 if strict:
-                    errors.append("第 {} 行 第 {} 列（{}）值非法: {}".format(
-                        lineno, index, name, raw_value[:20]))
+                    errors.append(
+                        "第 {} 行 第 {} 列（{}）值非法: {}".format(
+                            lineno, index, name, raw_value[:20]
+                        )
+                    )
                     continue
                 value = raw_value  # 宽容模式：原样输出
             rows.append("{}{}|{}|{}|{}\n".format(prefix, key, name, value, ts))
@@ -742,6 +828,7 @@ def _build_collect_rows(content: str, opts: Dict[str, Any], specs: List[Tuple[in
         if len(errors) > 5:
             detail += "；…共 {} 处".format(len(errors))
         from common.exceptions import ValidationError
+
         raise ValidationError("采集源数据异常（{}）: {}".format(source or "未知文件", detail))
     return rows, timestamps
 
@@ -752,12 +839,16 @@ def _build_collect_filename(template: str, h_name: str, h_ip: str, ts_min: str, 
     占位符：``{host}``=主机名、``{ip}``=主机IP、``{ts}``=时间戳到分钟(YYYYMMDDHHMM)、
     ``{task}``=任务名（非法文件名字符自动替换为 ``_``）。标识可放在模板任意位置。
     """
-    safe_task = "".join(c if (c.isalnum() or c in "_-") else "_" for c in str(task or "")).strip("_")
-    return (str(template or _COLLECT_FILENAME_DEFAULT)
-            .replace("{host}", str(h_name))
-            .replace("{ip}", str(h_ip))
-            .replace("{ts}", ts_min)
-            .replace("{task}", safe_task))
+    safe_task = "".join(c if (c.isalnum() or c in "_-") else "_" for c in str(task or "")).strip(
+        "_"
+    )
+    return (
+        str(template or _COLLECT_FILENAME_DEFAULT)
+        .replace("{host}", str(h_name))
+        .replace("{ip}", str(h_ip))
+        .replace("{ts}", ts_min)
+        .replace("{task}", safe_task)
+    )
 
 
 def _write_format_collect(rows: List[str], file_name: str, output_dir: str = "") -> str:
@@ -798,7 +889,11 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
         safe_print("[!] 警告: 未找到采集配置文件 {}，按命令行参数执行单次采集".format(prof_path))
         jobs = {"cli": {}}
     else:
-        safe_print("[!] 错误: 未找到采集配置文件 {}，且未通过命令行指定 --src-file/--fields".format(prof_path))
+        safe_print(
+            "[!] 错误: 未找到采集配置文件 {}，且未通过命令行指定 --src-file/--fields".format(
+                prof_path
+            )
+        )
         return
 
     if not jobs:
@@ -809,13 +904,19 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
 
     if getattr(args, "list_profiles", False):
         for name, job in jobs.items():
-            safe_print("  - {:<16} file={} fields={}".format(name, job.get("file", ""), job.get("fields", "")))
+            safe_print(
+                "  - {:<16} file={} fields={}".format(
+                    name, job.get("file", ""), job.get("fields", "")
+                )
+            )
         return
 
     # 选择要执行的任务
     if profile:
         if profile not in jobs:
-            safe_print("[!] 错误: 任务不存在: {}（可选: {}）".format(profile, ", ".join(jobs.keys())))
+            safe_print(
+                "[!] 错误: 任务不存在: {}（可选: {}）".format(profile, ", ".join(jobs.keys()))
+            )
             return
         selected = [profile]
     elif enabled:
@@ -841,8 +942,8 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
     else:
         safe_print("[!] 警告: 未找到 config.ini（{}），跳过 OUTPUT/PUSH 配置".format(config_path))
     config_out_dir = ""
-    if config.has_section('OUTPUT'):
-        config_out_dir = dict(config.items('OUTPUT')).get('output_dir', '').strip()
+    if config.has_section("OUTPUT"):
+        config_out_dir = dict(config.items("OUTPUT")).get("output_dir", "").strip()
 
     # 每个任务各自写一个文件，靠模板里的 {task}（或任务段独立 filename）区分
     generated: List[str] = []
@@ -856,12 +957,20 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
         data_file = opts["file"]
         if not os.path.isfile(data_file):
             from common.exceptions import ValidationError
+
             raise ValidationError("任务 {} 源文件不存在: {}".format(name, data_file))
         rows, ts_list = _build_collect_rows(
             read_text_auto(data_file, encodings=_COLLECT_SOURCE_ENCODINGS),
-            opts, specs, renames_map.get(name, {}), source=data_file)
-        safe_print("[*] 任务 {}: {} 条记录 × {} 个字段 = {} 行".format(
-            name, len(ts_list), len(specs), len(rows)))
+            opts,
+            specs,
+            renames_map.get(name, {}),
+            source=data_file,
+        )
+        safe_print(
+            "[*] 任务 {}: {} 条记录 × {} 个字段 = {} 行".format(
+                name, len(ts_list), len(specs), len(rows)
+            )
+        )
         if not rows:
             safe_print("[!] 警告: 任务 {} 无数据行，未生成文件".format(name))
             continue
@@ -875,8 +984,11 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
         safe_print("[!] 警告: 所选任务均未产出数据，未生成文件")
         return
 
-    safe_print("[*] 采集汇总: 任务 {} / {} 个文件 / {} 行".format(
-        ",".join(selected), len(generated), total_rows))
+    safe_print(
+        "[*] 采集汇总: 任务 {} / {} 个文件 / {} 行".format(
+            ",".join(selected), len(generated), total_rows
+        )
+    )
 
     if getattr(args, "no_push", False):
         safe_print("[*] --no-push：跳过推送")
@@ -894,37 +1006,75 @@ def main():
     from modules.report.dpzs_data.config import DEFAULT_SRC_DIR
 
     parser = argparse.ArgumentParser(description="报表数据处理")
-    parser.add_argument("--src-dir", default=DEFAULT_SRC_DIR, help="源数据目录（扫描 *_result.txt 或 *.csv）")
+    parser.add_argument(
+        "--src-dir", default=DEFAULT_SRC_DIR, help="源数据目录（扫描 *_result.txt 或 *.csv）"
+    )
     parser.add_argument("--config", default=None, help="配置文件（缺省取 dpzs.config_ini 配置）")
-    parser.add_argument("--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果")
-    parser.add_argument("--csv", action="store_true", dest="csv_mode", help="CSV输入模式：直接提取 chenggonglv 和 success_count 字段")
+    parser.add_argument(
+        "--json", action="store_true", dest="json_mode", help="以 JSON 格式输出结果"
+    )
+    parser.add_argument(
+        "--csv",
+        action="store_true",
+        dest="csv_mode",
+        help="CSV输入模式：直接提取 chenggonglv 和 success_count 字段",
+    )
     # --- [EXTENSION] 通用字段采集模式参数（新增，与上面旧模式并存；验收通过后再替换旧逻辑）---
-    parser.add_argument("--collect", action="store_true", dest="collect_mode",
-                        help="[EXTENSION] 通用字段采集模式：执行采集配置文件里的任务")
-    parser.add_argument("--collect-config", default=None,
-                        help="采集任务配置文件（键=值；缺省取 framework.yaml dpzs.collect.config_ini，默认 collect.ini）")
-    parser.add_argument("--profile", default=None,
-                        help="只执行指定任务（默认执行 [COLLECT] enabled 列出的任务；未配置则执行全部）")
-    parser.add_argument("--list-profiles", action="store_true", dest="list_profiles",
-                        help="列出采集配置文件中的所有任务")
+    parser.add_argument(
+        "--collect",
+        action="store_true",
+        dest="collect_mode",
+        help="[EXTENSION] 通用字段采集模式：执行采集配置文件里的任务",
+    )
+    parser.add_argument(
+        "--collect-config",
+        default=None,
+        help="采集任务配置文件（键=值；缺省取 framework.yaml dpzs.collect.config_ini，默认 collect.ini）",
+    )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="只执行指定任务（默认执行 [COLLECT] enabled 列出的任务；未配置则执行全部）",
+    )
+    parser.add_argument(
+        "--list-profiles",
+        action="store_true",
+        dest="list_profiles",
+        help="列出采集配置文件中的所有任务",
+    )
     parser.add_argument("--src-file", default=None, help="[临时覆盖] 采集源文件路径")
-    parser.add_argument("--fields", default=None,
-                        help='[临时覆盖] 采集字段规格，逗号分隔 "<列序号1基>:<指标名>[:int|float2|raw]"，数量不限')
-    parser.add_argument("--key-field", type=int, default=None, help="[临时覆盖] 拼前缀所用列序号（1 基）")
-    parser.add_argument("--time-field", type=int, default=None, help="[临时覆盖] 生成时间戳所用列序号（1 基）")
+    parser.add_argument(
+        "--fields",
+        default=None,
+        help='[临时覆盖] 采集字段规格，逗号分隔 "<列序号1基>:<指标名>[:int|float2|raw]"，数量不限',
+    )
+    parser.add_argument(
+        "--key-field", type=int, default=None, help="[临时覆盖] 拼前缀所用列序号（1 基）"
+    )
+    parser.add_argument(
+        "--time-field", type=int, default=None, help="[临时覆盖] 生成时间戳所用列序号（1 基）"
+    )
     parser.add_argument("--prefix", default=None, help="[临时覆盖] 行首固定前缀")
     parser.add_argument("--sep", default=None, help="[临时覆盖] 字段分隔符")
-    parser.add_argument("--no-push", action="store_true", dest="no_push",
-                        help="仅生成本地文件，不执行推送（验收用）")
+    parser.add_argument(
+        "--no-push",
+        action="store_true",
+        dest="no_push",
+        help="仅生成本地文件，不执行推送（验收用）",
+    )
     args = parser.parse_args()
     if not args.config:
         # 评审 P2-17：config.ini 路径收敛到配置源（缺省 config.ini 保持兼容）
         from common.framework_config import get as get_config
+
         args.config = str(get_config("dpzs", "config_ini", "config.ini") or "config.ini")
     fmt = create_formatter(json_mode=args.json_mode, command="dpzs")
 
-    fmt.info("处理数据目录: {} -> 配置: {} [CSV模式: {}] [采集模式: {}]".format(
-        args.src_dir, args.config, args.csv_mode, args.collect_mode))
+    fmt.info(
+        "处理数据目录: {} -> 配置: {} [CSV模式: {}] [采集模式: {}]".format(
+            args.src_dir, args.config, args.csv_mode, args.collect_mode
+        )
+    )
 
     if args.collect_mode:
         process_data_by_collect(args, args.config)
@@ -933,8 +1083,15 @@ def main():
     else:
         process_data_by_category_summary(args.src_dir, args.config)
 
-    fmt.success("报表生成完成", data={"src_dir": args.src_dir, "config": args.config,
-                                      "csv_mode": args.csv_mode, "collect_mode": args.collect_mode})
+    fmt.success(
+        "报表生成完成",
+        data={
+            "src_dir": args.src_dir,
+            "config": args.config,
+            "csv_mode": args.csv_mode,
+            "collect_mode": args.collect_mode,
+        },
+    )
     fmt.output_result()
 
 

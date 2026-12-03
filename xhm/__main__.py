@@ -239,11 +239,14 @@ def _cmd_config(argv: Sequence[str]) -> int:
     )
 
     ok, errors = validate_config_dict(config)
+    # `xhm config --json` 的 stdout 必须是可直接 json.loads / jq 的纯 JSON：
+    # 校验结论改走 stderr，否则 JSON 后面追加一行 "[OK] ..." 会破坏可解析性。
+    stream = sys.stderr if as_json and not validate_only else sys.stdout
     if ok:
-        print("[OK] 配置校验通过")
+        stream.write("[OK] 配置校验通过\n")
         return 0
-    print("[!] 配置校验发现 {} 处问题".format(len(errors)))
-    print(format_validation_errors(errors))
+    stream.write("[!] 配置校验发现 {} 处问题\n".format(len(errors)))
+    stream.write(format_validation_errors(errors) + "\n")
     return 1
 
 

@@ -474,6 +474,118 @@ def _validate_timestamp(
     return False, matched_fmt
 
 
+def _apply_percent_fields(data_context: Dict[str, Any], config: Dict[str, Any]) -> None:
+    """[EXTENSION] 派生百分比字段：config.percent_fields = {新字段: [分子, 分母]}。
+
+    值 = 分子/分母*100（保留 2 位）。用于不改导出 SQL 的前提下把次数列
+    转为百分比供模板展示与阈值比较；分子/分母缺失或除零时跳过该字段。
+    """
+    for out_key, pair in (config.get("percent_fields") or {}).items():
+        try:
+            num_key, den_key = pair
+            data_context[out_key] = round(
+                float(data_context[num_key]) / float(data_context[den_key]) * 100, 2
+            )
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            pass
+
+
+def _apply_float_fields(data_context: Dict[str, Any], config: Dict[str, Any]) -> None:
+    """[EXTENSION] 数值字段转换：config.float_fields 中的字段强制转 float。
+
+    CSV/TSV 按位置解析出的均为字符串，模板里 '{字段:.2f}' 的 'f' 格式码
+    只接受数值，转换失败（缺失/非数值）时跳过原值。
+    """
+    for fk in config.get("float_fields") or []:
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            data_context[fk] = float(data_context[fk])
+
+
+def _inject_thresholds(data_context: Dict[str, Any], rule: Dict[str, Any]) -> Any:
+    """把规则阈值注入模板上下文，返回 rule.conditions（供条件判定复用）。
+
+    单条件规则模板可用 {threshold} 动态引用 rule.threshold；多条件规则另按
+    条件注入 "<字段名>_threshold"。
+    """
+    data_context["threshold"] = rule.get("threshold", "")
+    conditions = rule.get("conditions")
+    if isinstance(conditions, list):
+        for cond in conditions:
+            if isinstance(cond, dict) and cond.get("check_field"):
+                data_context["{}_threshold".format(cond["check_field"])] = cond.get("threshold", "")
+    return conditions
+
+
+def _first_triggered_condition(
+    data_context: Dict[str, Any], conditions: List[Any]
+) -> Optional[Tuple[str, Any]]:
+    """多条件判定：任一条件满足即触发（OR），返回首个满足的 (字段, 值)。"""
+    for cond in conditions:
+        if not isinstance(cond, dict):
+            continue
+        field_name = str(cond.get("check_field") or "")
+        value = data_context.get(field_name)
+        if value is not None and check_condition(
+            value, cond.get("operator", "=="), cond.get("threshold", "0")
+        ):
+            return field_name, value
+    return None
+
+
+def _single_triggered_condition(
+    data_context: Dict[str, Any], rule: Dict[str, Any]
+) -> Optional[Tuple[str, Any]]:
+    """传统单条件判定（check_field/operator/threshold）。"""
+    check_field = str(rule.get("check_field") or "")
+    value = data_context.get(check_field)
+    if value is not None and check_condition(
+        value, rule.get("operator", "=="), rule.get("threshold", "0")
+    ):
+        return check_field, value
+    return None
+
+
+def _evaluate_conditions(
+    data_context: Dict[str, Any], rule: Dict[str, Any], conditions: Any
+) -> Optional[Tuple[str, Any]]:
+    """按是否配置 conditions 选择多条件/单条件判定，返回触发的 (字段, 值)。"""
+    # [EXTENSION] 多条件判定：rule.conditions = [{check_field, operator, threshold}, ...]
+    # 任一条件满足即触发（OR）；未配置 conditions 时走传统单条件，
+    # 存量规则零影响。
+    if isinstance(conditions, list) and conditions:
+        return _first_triggered_condition(data_context, conditions)
+    return _single_triggered_condition(data_context, rule)
+
+
+def _send_triggered_alert(
+    data_context: Dict[str, Any],
+    template: str,
+    config: Dict[str, Any],
+    rule_name: str,
+    dedup_key: str,
+    identity: str,
+    actual_value: Any,
+) -> None:
+    """渲染模板并发送告警；发送/渲染失败记入失败清单（不静默）。"""
+    try:
+        alert_msg = template.format(**data_context)
+        safe_print(
+            " -> [告警触发] 规则: {} | 对象: {} | 关键值: {}".format(
+                rule_name, identity, actual_value
+            )
+        )
+        ok, out = call_send_sms(alert_msg, config.get("channel", ""), config.get("code", ""))
+        if not ok:
+            safe_print("    [-] 发送失败: {}".format(out))
+            _record_send_failure(dedup_key, "短信通道返回失败: {}".format(out))
+    except KeyError as e:
+        safe_print("    [-] 模板渲染失败，缺失字段: {}".format(e))
+        _record_send_failure(dedup_key, "模板渲染失败，缺失字段 {}".format(e))
+    except Exception as e:
+        safe_print("    [-] 执行告警逻辑异常: {}".format(e))
+        _record_send_failure(dedup_key, "执行异常: {}".format(e))
+
+
 def _process_line(
     line: str,
     config: Dict[str, Any],
@@ -486,98 +598,38 @@ def _process_line(
 ) -> Optional[str]:
     """处理单行日志"""
     data_context = _parse_line(line, config, rule)
-
-    # [EXTENSION] 派生百分比字段：config.percent_fields = {新字段: [分子字段, 分母字段]}
-    # → 值 = 分子/分母*100（保留 2 位）。用于不改导出 SQL 的前提下把次数列
-    # 转为百分比供模板展示与阈值比较；分子/分母缺失或除零时跳过该字段。
-    for out_key, pair in (config.get("percent_fields") or {}).items():
-        try:
-            num_key, den_key = pair
-            data_context[out_key] = round(
-                float(data_context[num_key]) / float(data_context[den_key]) * 100, 2
-            )
-        except (KeyError, TypeError, ValueError, ZeroDivisionError):
-            pass
-
-    # [EXTENSION] 数值字段转换：config.float_fields 列表中的字段强制转 float。
-    # CSV/TSV 按位置解析出的均为字符串，模板里 '{字段:.2f}' 的 'f' 格式码
-    # 只接受数值，转换失败（缺失/非数值）时跳过原值。
-    for fk in config.get("float_fields") or []:
-        with contextlib.suppress(KeyError, TypeError, ValueError):
-            data_context[fk] = float(data_context[fk])
-
-    # 当前规则阈值注入模板上下文：单条件规则模板可用 {threshold} 动态引用
-    # rule.threshold；多条件规则另按条件注入 "<字段名>_threshold"（见下）。
-    data_context["threshold"] = rule.get("threshold", "")
-    conditions = rule.get("conditions")
-    if isinstance(conditions, list):
-        for cond in conditions:
-            if isinstance(cond, dict) and cond.get("check_field"):
-                data_context["{}_threshold".format(cond["check_field"])] = cond.get("threshold", "")
+    _apply_percent_fields(data_context, config)
+    _apply_float_fields(data_context, config)
+    conditions = _inject_thresholds(data_context, rule)
 
     is_too_old, cached_dt_fmt = _validate_timestamp(
         data_context, cached_dt_fmt, content_valid_sec, now_ts
     )
-
     if is_too_old:
         return cached_dt_fmt
 
-    # [EXTENSION] 多条件判定：rule.conditions = [{check_field, operator, threshold}, ...]
-    # 任一条件满足即触发（OR），取首个满足条件作为告警值；未配置 conditions 时
-    # 走传统单条件（check_field/operator/threshold），存量规则零影响。
-    triggered = None
-    if isinstance(conditions, list) and conditions:
-        for cond in conditions:
-            if not isinstance(cond, dict):
-                continue
-            f = str(cond.get("check_field") or "")
-            v = data_context.get(f)
-            if v is not None and check_condition(
-                v, cond.get("operator", "=="), cond.get("threshold", "0")
-            ):
-                triggered = (f, v)
-                break
-    else:
-        check_field = str(rule.get("check_field") or "")
-        v = data_context.get(check_field)
-        if v is not None and check_condition(
-            v, rule.get("operator", "=="), rule.get("threshold", "0")
-        ):
-            triggered = (check_field, v)
+    triggered = _evaluate_conditions(data_context, rule, conditions)
+    if triggered is None:
+        return cached_dt_fmt
 
-    if triggered is not None:
-        check_field, actual_value = triggered
-        # 周期去重（2026-09-05）：同一监控周期内同一「对象 + 异常值」只发 1 条，
-        # 监控文件更新推进周期后再次放行（故障持续=每周期 1 条心跳短信）。
-        # 评审 P1-1：键里必须带身份，否则多个应用同时异常会被并成 1 条。
-        identity = _alert_identity(data_context, rule)
-        dedup_key = "{}:{}:{}".format(rule_name, identity, str(actual_value))
-        allowed, reason = _edge_decision(dedup_key, now_ts)
-        if not allowed:
-            safe_print(
-                " -> [已抑制] 规则: {} | 对象: {} | 关键值: {} ({})".format(
-                    rule_name, identity, actual_value, reason
-                )
+    _, actual_value = triggered
+    # 周期去重（2026-09-05）：同一监控周期内同一「对象 + 异常值」只发 1 条，
+    # 监控文件更新推进周期后再次放行（故障持续=每周期 1 条心跳短信）。
+    # 评审 P1-1：键里必须带身份，否则多个应用同时异常会被并成 1 条。
+    identity = _alert_identity(data_context, rule)
+    dedup_key = "{}:{}:{}".format(rule_name, identity, str(actual_value))
+    allowed, reason = _edge_decision(dedup_key, now_ts)
+    if not allowed:
+        safe_print(
+            " -> [已抑制] 规则: {} | 对象: {} | 关键值: {} ({})".format(
+                rule_name, identity, actual_value, reason
             )
-            return cached_dt_fmt
-        try:
-            alert_msg = template.format(**data_context)
-            safe_print(
-                " -> [告警触发] 规则: {} | 对象: {} | 关键值: {}".format(
-                    rule_name, identity, actual_value
-                )
-            )
-            ok, out = call_send_sms(alert_msg, config.get("channel", ""), config.get("code", ""))
-            if not ok:
-                safe_print("    [-] 发送失败: {}".format(out))
-                _record_send_failure(dedup_key, "短信通道返回失败: {}".format(out))
-        except KeyError as e:
-            safe_print("    [-] 模板渲染失败，缺失字段: {}".format(e))
-            _record_send_failure(dedup_key, "模板渲染失败，缺失字段 {}".format(e))
-        except Exception as e:
-            safe_print("    [-] 执行告警逻辑异常: {}".format(e))
-            _record_send_failure(dedup_key, "执行异常: {}".format(e))
+        )
+        return cached_dt_fmt
 
+    _send_triggered_alert(
+        data_context, template, config, rule_name, dedup_key, identity, actual_value
+    )
     return cached_dt_fmt
 
 

@@ -286,6 +286,99 @@ def check_remote_process(
     return bool(pids), pids
 
 
+def _add_probe_names(
+    probes: Dict[str, List[str]], strategy: str, names: Optional[List[str]]
+) -> None:
+    """把一批进程名并入对应策略桶，同名时从其他策略桶移除（后写优先）。"""
+    key = get_process_match(strategy)
+    bucket = probes.setdefault(key, [])
+    for name in names or []:
+        if not name:
+            continue
+        name = str(name)
+        for other in probes.values():
+            if name in other and other is not bucket:
+                other.remove(name)
+        if name not in bucket:
+            bucket.append(name)
+
+
+def _collect_probe_names(
+    exact_names: Optional[List[str]],
+    fuzzy_names: Optional[List[str]],
+    matches: Optional[Dict[str, Optional[str]]],
+) -> Dict[str, List[str]]:
+    """把 exact/fuzzy/matches 三类入参归并成 {策略: [进程名]}。"""
+    probes: Dict[str, List[str]] = {}
+    _add_probe_names(probes, "exact", exact_names)
+    _add_probe_names(probes, DEFAULT_PROCESS_MATCH, fuzzy_names)
+    for name, strategy in (matches or {}).items():
+        if name:
+            _add_probe_names(probes, strategy or DEFAULT_PROCESS_MATCH, [str(name)])
+    return {key: names for key, names in probes.items() if names}
+
+
+def _build_probe_script(probes: Dict[str, List[str]]) -> str:
+    """拼装一次 SSH 批量探测脚本（进程段 + 端口段）。"""
+
+    def _quote_all(names: List[str]) -> str:
+        return " ".join(shlex.quote(n) for n in names)
+
+    script: List[str] = [
+        "printf '%s\\n' {!r}".format(_MARK_PROC),
+    ]
+    # 每个策略一段循环；pgrep 参数来自登记表，新增策略无需改这里
+    for strategy in sorted(probes):
+        script.append(
+            "for n in {}; do printf '{}\\t%s\\t' \"$n\"; "
+            "pgrep {} \"$n\" 2>/dev/null | tr '\\n' ','; printf '\\n'; done".format(
+                _quote_all(probes[strategy]),
+                _match_marker(strategy),
+                " ".join(_PROCESS_MATCH_ARGS[strategy]),
+            )
+        )
+    script.append("printf '%s\\n' {!r}".format(_MARK_PORT))
+    script.append("({}) 2>/dev/null".format(_port_probe_chain()))
+    return "; ".join(script)
+
+
+def _parse_proc_line(line: str, result: Dict[str, Any]) -> None:
+    """解析 ``<标记>\t<进程名>\t<pid,pid,>`` 一行。"""
+    parts = line.split("\t")
+    if len(parts) < 2:
+        return
+    name = parts[1]
+    pids_text = parts[2] if len(parts) > 2 else ""
+    result["processes"][name] = [pid for pid in pids_text.split(",") if pid.strip().isdigit()]
+
+
+def _parse_port_line(line: str, result: Dict[str, Any]) -> None:
+    """解析监听端口快照中的一行。"""
+    match = _PORT_RE.search(line)
+    if match:
+        result["listening"].add(int(match.group(1)))
+
+
+def _parse_probe_output(output: str, requested_ports: Set[int]) -> Dict[str, Any]:
+    """解析批量探测输出；无输出时 ok=False（调用方按「探测不可用」处理）。"""
+    result: Dict[str, Any] = {"ok": True, "processes": {}, "listening": set()}
+    section = "proc"
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if line == _MARK_PORT:
+            section = "port"
+            continue
+        if line == _MARK_PROC or not line:
+            continue
+        if section == "proc":
+            _parse_proc_line(line, result)
+        else:
+            _parse_port_line(line, result)
+    if requested_ports:
+        result["listening"] &= requested_ports
+    return result
+
+
 def batch_probe_host(
     host: str,
     exact_names: Optional[List[str]] = None,
@@ -323,53 +416,14 @@ def batch_probe_host(
 
     utils = inv_utils._lazy_import_utils()
     # strategy -> [进程名]，保持调用方给出的顺序；同名后写覆盖先写
-    probes: Dict[str, List[str]] = {}
-
-    def _add(strategy: str, names: Optional[List[str]]) -> None:
-        key = get_process_match(strategy)
-        bucket = probes.setdefault(key, [])
-        for name in names or []:
-            if not name:
-                continue
-            name = str(name)
-            for other in probes.values():
-                if name in other and other is not bucket:
-                    other.remove(name)
-            if name not in bucket:
-                bucket.append(name)
-
-    _add("exact", exact_names)
-    _add(DEFAULT_PROCESS_MATCH, fuzzy_names)
-    for name, strategy in (matches or {}).items():
-        if name:
-            _add(strategy or DEFAULT_PROCESS_MATCH, [str(name)])
-    probes = {k: v for k, v in probes.items() if v}
+    probes = _collect_probe_names(exact_names, fuzzy_names, matches)
 
     # OCR 批次二十八：ports 原先只在函数内规范化却从未参与后续逻辑（纯死工
     # 作），docstring 又暗示会按端口过滤，误导调用方。现按文档语义真正生效：
     # 非空时把解析出的 listening 收窄到请求端口；空/None 保持全量快照不变。
     requested_ports = {int(p) for p in (ports or [])}
 
-    def _quote_all(names: List[str]) -> str:
-        return " ".join(shlex.quote(n) for n in names)
-
-    script: List[str] = [
-        "printf '%s\\n' {!r}".format(_MARK_PROC),
-    ]
-    # 每个策略一段循环；pgrep 参数来自登记表，新增策略无需改这里
-    for strategy in sorted(probes):
-        script.append(
-            "for n in {}; do printf '{}\\t%s\\t' \"$n\"; "
-            "pgrep {} \"$n\" 2>/dev/null | tr '\\n' ','; printf '\\n'; done".format(
-                _quote_all(probes[strategy]),
-                _match_marker(strategy),
-                " ".join(_PROCESS_MATCH_ARGS[strategy]),
-            )
-        )
-    script.append("printf '%s\\n' {!r}".format(_MARK_PORT))
-    script.append("({}) 2>/dev/null".format(_port_probe_chain()))
-    command = "; ".join(script)
-
+    command = _build_probe_script(probes)
     ok, output = utils.run_remote_command(host, command, inv_utils._resolve_user(user))
     result: Dict[str, Any] = {"ok": ok, "processes": {}, "listening": set()}
     if not ok:
@@ -381,29 +435,7 @@ def batch_probe_host(
         result["ok"] = False
         return result
 
-    section = "proc"
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if line == _MARK_PORT:
-            section = "port"
-            continue
-        if line == _MARK_PROC or not line:
-            continue
-        if section == "proc":
-            parts = line.split("\t")
-            if len(parts) >= 2:
-                name = parts[1]
-                pids_text = parts[2] if len(parts) > 2 else ""
-                result["processes"][name] = [
-                    pid for pid in pids_text.split(",") if pid.strip().isdigit()
-                ]
-        else:
-            match = _PORT_RE.search(line)
-            if match:
-                result["listening"].add(int(match.group(1)))
-    if requested_ports:
-        result["listening"] &= requested_ports
-    return result
+    return _parse_probe_output(output, requested_ports)
 
 
 def check_remote_port(

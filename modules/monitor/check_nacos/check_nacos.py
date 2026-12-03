@@ -249,7 +249,7 @@ def detect_env() -> Optional[str]:
     return active[0] if active else None
 
 
-def write_results(results: List[Tuple[str, str, str, int]]) -> None:
+def write_results(results: List[Tuple[str, str, str, int]]) -> bool:
     """
     仅输出最新的实时结果文件，并采用 JSON 格式以解决字段偏移问题。
 
@@ -260,6 +260,9 @@ def write_results(results: List[Tuple[str, str, str, int]]) -> None:
     说明：仓库内没有读取方（告警的 nacos_server_fail 读的是
     process_monitor/output/nacos/...），此处保留文件名与路径不变，仅为兼容
     仓库外的消费方（FTP 抓取 / 人工查看）。
+
+    Returns:
+        True 表示已落盘；False 表示写入失败（调用方需把失败带进退出码）。
     """
     temp_file = os.path.join(LOG_DIR, "check_nacos_server_temp.txt")
 
@@ -279,6 +282,8 @@ def write_results(results: List[Tuple[str, str, str, int]]) -> None:
         safe_print(f"[+] 巡检结果已更新: {temp_file}")
     except Exception as e:
         safe_print(f"[-] 写入结果失败: {e}")
+        return False
+    return True
 
 
 def _login_nacos(nacos_ips: List[str]) -> Tuple[Optional[str], Optional[str]]:
@@ -458,7 +463,10 @@ def main() -> None:
             "[!] 存在查询失败（环境异常，未计入缩容判定）: {}".format(", ".join(query_failed_apps))
         )
 
-    write_results(all_results)
+    if not write_results(all_results):
+        # OCR：写入失败原先只打一行就继续，退出码仍为 0——巡检结果没落盘
+        # 与「一切正常」在 cron 侧无法区分。记入 formatter 让退出码非零。
+        fmt.error("巡检结果写入失败")
 
     result_data = {
         "environment": label,

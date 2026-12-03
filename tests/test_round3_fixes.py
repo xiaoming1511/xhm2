@@ -145,6 +145,11 @@ class BatchProbeTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["processes"], {})
 
+    def test_probe_names_dedupe_and_later_wins(self):
+        """同名进程只保留在最后指定的策略桶里（matches 优先于 fuzzy）。"""
+        probes = self.monitoring._collect_probe_names(["a", "b"], ["b", "c"], {"c": "exact"})
+        self.assertEqual(probes, {"exact": ["a", "c"], "cmdline": ["b"]})
+
 
 class HintCacheTest(unittest.TestCase):
     """P3-⑦：查询全失败不写缓存。"""

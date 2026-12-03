@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List
 
 from common.exceptions import XhmError
 from common.text import read_text_auto
@@ -46,7 +45,7 @@ class TemplateStatus:
     path: str
     ready: bool
     reason: str = ""
-    placeholders: List[str] = field(default_factory=list)
+    placeholders: list[str] = field(default_factory=list)
 
 
 def template_path(name: str) -> str:
@@ -62,9 +61,9 @@ def strip_comments(text: str) -> str:
     return _LINE_COMMENT.sub(" ", without_block)
 
 
-def _placeholders(sql: str) -> List[str]:
+def _placeholders(sql: str) -> list[str]:
     """提取 SQL（去注释后）中出现的占位符，保序去重。"""
-    seen: List[str] = []
+    seen: list[str] = []
     for match in PLACEHOLDER_PATTERN.finditer(sql):
         name = match.group(1)
         if name not in seen:
@@ -123,7 +122,7 @@ def load_template(name: str) -> str:
         raise TemplateError("读取 SQL 模板失败：{}（{}）".format(path, exc)) from exc
 
 
-def render_text(text: str, params: Dict[str, str]) -> str:
+def render_text(text: str, params: dict[str, str]) -> str:
     """把模板文本中的 ``{{name}}`` 替换为参数值。
 
     Args:
@@ -157,7 +156,7 @@ def render_text(text: str, params: Dict[str, str]) -> str:
     return PLACEHOLDER_PATTERN.sub(_substitute, text)
 
 
-def render_template(name: str, params: Dict[str, str]) -> str:
+def render_template(name: str, params: dict[str, str]) -> str:
     """加载并渲染模板，模板未就绪时抛出可读错误。
 
     Raises:

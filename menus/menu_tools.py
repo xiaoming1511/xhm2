@@ -10,12 +10,14 @@ menu_tools.py - 通用终端菜单引擎
   - 中文对齐渲染、参数交互收集、二次确认
 """
 
+from __future__ import annotations
+
 import shlex
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from shutil import get_terminal_size
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Sequence
 
 import common.terminal_ui as tui
 import common.utils as utils
@@ -57,21 +59,21 @@ class Prompt:
     ptype: str = "str"  # str / int / choice / line
     label: str = "请输入参数"
     required: bool = False
-    default: Optional[str] = None
-    example: Optional[str] = None
-    choices: List[str] = field(default_factory=list)
+    default: str | None = None
+    example: str | None = None
+    choices: list[str] = field(default_factory=list)
 
 
 @dataclass
 class Task:
     ttype: str = "python"  # python / cmd
-    script: Optional[str] = None  # when python
-    cmd: Optional[List[str]] = None  # when cmd
-    fixed_args: List[str] = field(default_factory=list)
-    prompts: List[Prompt] = field(default_factory=list)
-    confirm: Optional[str] = None
+    script: str | None = None  # when python
+    cmd: list[str] | None = None  # when cmd
+    fixed_args: list[str] = field(default_factory=list)
+    prompts: list[Prompt] = field(default_factory=list)
+    confirm: str | None = None
     check: bool = True
-    cwd: Optional[str] = None
+    cwd: str | None = None
 
 
 @dataclass
@@ -79,10 +81,10 @@ class MenuItem:
     key: str
     title: str
     hint: str = ""
-    task: Optional[Task] = None
-    submenu: Optional[List["MenuItem"]] = None
-    handler: Optional[Callable[..., None]] = None
-    args_provider: Optional[Callable[[], Optional[Tuple[Any, ...]]]] = None
+    task: Task | None = None
+    submenu: list["MenuItem"] | None = None
+    handler: Callable[..., None] | None = None
+    args_provider: Callable[[], tuple[Any, ...] | None] | None = None
 
 
 # ============================================================
@@ -90,7 +92,7 @@ class MenuItem:
 # ============================================================
 
 
-def parse_prompt(d: Dict[str, Any]) -> Prompt:
+def parse_prompt(d: dict[str, Any]) -> Prompt:
     """parse prompt"""
     return Prompt(
         ptype=str(d.get("type", "str")),
@@ -102,7 +104,7 @@ def parse_prompt(d: Dict[str, Any]) -> Prompt:
     )
 
 
-def parse_task(d: Dict[str, Any]) -> Task:
+def parse_task(d: dict[str, Any]) -> Task:
     """parse task"""
     return Task(
         ttype=str(d.get("type", "python")),
@@ -116,9 +118,9 @@ def parse_task(d: Dict[str, Any]) -> Task:
     )
 
 
-def build_menu(defs: Sequence[Dict[str, Any]]) -> List[MenuItem]:
+def build_menu(defs: Sequence[dict[str, Any]]) -> list[MenuItem]:
     """从字典列表构建菜单结构（支持多级嵌套）。"""
-    items: List[MenuItem] = []
+    items: list[MenuItem] = []
     for d in defs:
         key = str(d.get("key", ""))
         title = str(d.get("title", ""))
@@ -161,19 +163,19 @@ def cmd_to_str(cmd: Sequence[str]) -> str:
     return " ".join(shlex.quote(str(x)) for x in cmd)
 
 
-def run_command(cmd: List[str], *, check: bool, cwd: Optional[str]) -> int:
+def run_command(cmd: list[str], *, check: bool, cwd: str | None) -> int:
     """run command"""
     safe_print(f"{CYAN}$ {cmd_to_str(cmd)}{RESET}")
     return utils.run_foreground_command(cmd, cwd=cwd, check=check)
 
 
-def build_cmd(task: Task, dyn_args: List[str]) -> List[str]:
+def build_cmd(task: Task, dyn_args: list[str]) -> list[str]:
     """按 task.type 构建命令行（执行方式见 menu_registry 注册表）。"""
     builder = get_task_runner(task.ttype)
     return builder(task, dyn_args)
 
 
-def _build_cmd_python(task: Task, dyn_args: List[str]) -> List[str]:
+def _build_cmd_python(task: Task, dyn_args: list[str]) -> list[str]:
     """task.type=python：用当前解释器跑脚本。"""
     if not task.script:
         raise ValueError("task.type=python 必须提供 script")
@@ -184,19 +186,19 @@ def _build_cmd_python(task: Task, dyn_args: List[str]) -> List[str]:
     return [sys.executable, script_path, *task.fixed_args, *dyn_args]
 
 
-def _build_cmd_command(task: Task, dyn_args: List[str]) -> List[str]:
+def _build_cmd_command(task: Task, dyn_args: list[str]) -> list[str]:
     """task.type=cmd：直接执行配置的命令列表。"""
     if not task.cmd:
         raise ValueError("task.type=cmd 必须提供 cmd(list)")
     return list(task.cmd) + task.fixed_args + dyn_args
 
 
-def _collect_int(p: Prompt, out: List[str]) -> bool:
+def _collect_int(p: Prompt, out: list[str]) -> bool:
     """收集 int 类型参数（collect_task_args 辅助）。返回 False 表示取消。"""
     # OCR：int(p.default) 急切求值且未校验——default 为 ""/非数字时
     # ValueError 直接冲出 collect_task_args 中断整个任务。解析失败回退
     # None（交给交互输入兜底）。
-    default: Optional[int]
+    default: int | None
     try:
         default = int(p.default) if p.default not in (None, "") else None
     except (TypeError, ValueError):
@@ -214,7 +216,7 @@ def _collect_int(p: Prompt, out: List[str]) -> bool:
     return True
 
 
-def _collect_choice(p: Prompt, out: List[str]) -> bool:
+def _collect_choice(p: Prompt, out: list[str]) -> bool:
     """收集 choice 类型参数（collect_task_args 辅助）。返回 False 表示取消。"""
     ex = p.example if p.example else ("/".join(p.choices) if p.choices else None)
     v = ask_str(p.label, p.default, example=ex, required=p.required).strip()
@@ -225,7 +227,7 @@ def _collect_choice(p: Prompt, out: List[str]) -> bool:
     return True
 
 
-def _collect_str(p: Prompt, out: List[str]) -> bool:
+def _collect_str(p: Prompt, out: list[str]) -> bool:
     """收集 str 类型参数。"""
     v = ask_str(p.label, p.default, example=p.example, required=p.required)
     # OCR 批次八：可选提示留空时 ask_str 返回 ""，原样追加会让下游
@@ -235,7 +237,7 @@ def _collect_str(p: Prompt, out: List[str]) -> bool:
     return True
 
 
-def _collect_line(p: Prompt, out: List[str]) -> bool:
+def _collect_line(p: Prompt, out: list[str]) -> bool:
     """收集 line 类型参数（整行按 shell 规则切分成多个参数）。"""
     # OCR：line 分支此前写死 required=False，配置里 required: true
     # 仍接受空答案且不产出参数——与其他分支口径一致化
@@ -245,9 +247,9 @@ def _collect_line(p: Prompt, out: List[str]) -> bool:
     return True
 
 
-def collect_task_args(prompts: List[Prompt]) -> Optional[List[str]]:
+def collect_task_args(prompts: list[Prompt]) -> list[str] | None:
     """交互式收集 Task 所需的动态参数（参数类型见 menu_registry 注册表）。"""
-    out: List[str] = []
+    out: list[str] = []
     for p in prompts:
         collector = get_param_collector(p.ptype)
         if not collector(p, out):
@@ -281,7 +283,7 @@ def run_handler_item(item: MenuItem) -> None:
     """执行 Handler 模式菜单项（本地 Python 函数）。"""
     if item.handler is None:
         return
-    args: Tuple[Any, ...] = ()
+    args: tuple[Any, ...] = ()
     if item.args_provider:
         provided = item.args_provider()
         if provided is None:
@@ -295,7 +297,7 @@ def run_handler_item(item: MenuItem) -> None:
 # ============================================================
 
 
-def compute_widths(items: List[MenuItem], back_right: str, total_w: int) -> Tuple[int, int]:
+def compute_widths(items: list[MenuItem], back_right: str, total_w: int) -> tuple[int, int]:
     """compute widths"""
     right_w = max([display_width(it.hint) for it in items] + [display_width(back_right)])
     left_w = total_w - COLUMN_GAP - right_w
@@ -336,7 +338,7 @@ def print_row(left: str, right: str, left_w: int, right_w: int) -> None:
     )
 
 
-def print_menu(title: str, items: List[MenuItem], is_root: bool) -> None:
+def print_menu(title: str, items: list[MenuItem], is_root: bool) -> None:
     """print menu"""
     cols = get_terminal_size(fallback=(120, 24)).columns
     total_w = max(70, min(110, cols - 6))
@@ -360,13 +362,13 @@ def print_menu(title: str, items: List[MenuItem], is_root: bool) -> None:
 # ============================================================
 
 
-def _pick_item(choice: str, menu: List[MenuItem]) -> Optional[MenuItem]:
+def _pick_item(choice: str, menu: list[MenuItem]) -> MenuItem | None:
     """按按键匹配菜单项（不区分大小写）。"""
     normalized = choice.upper()
     return next((item for item in menu if item.key.upper() == normalized), None)
 
 
-def _exec_picked(picked: MenuItem, stack: List[Tuple[str, List[MenuItem]]]) -> bool:
+def _exec_picked(picked: MenuItem, stack: list[tuple[str, list[MenuItem]]]) -> bool:
     """执行选中项（进入子菜单 / 运行任务 / 执行 handler），返回是否退出。"""
     if picked.submenu:
         stack.append((f"子菜单：{picked.title}", picked.submenu))
@@ -391,7 +393,7 @@ def _exec_picked(picked: MenuItem, stack: List[Tuple[str, List[MenuItem]]]) -> b
     return False
 
 
-def _handle_choice(choice: str, stack: List[Tuple[str, List[MenuItem]]]) -> bool:
+def _handle_choice(choice: str, stack: list[tuple[str, list[MenuItem]]]) -> bool:
     """处理用户选择"""
     _current_title, menu = stack[-1]
 
@@ -411,13 +413,13 @@ def _handle_choice(choice: str, stack: List[Tuple[str, List[MenuItem]]]) -> bool
     return _exec_picked(picked, stack)
 
 
-def main_loop(menu_items: List[MenuItem], title: str = "主菜单") -> None:
+def main_loop(menu_items: list[MenuItem], title: str = "主菜单") -> None:
     """通用菜单主循环。
 
     :param menu_items: 顶层菜单项列表
     :param title:      顶层菜单标题
     """
-    stack: List[Tuple[str, List[MenuItem]]] = [(title, menu_items)]
+    stack: list[tuple[str, list[MenuItem]]] = [(title, menu_items)]
 
     while True:
         clear_screen()
@@ -432,7 +434,7 @@ def main_loop(menu_items: List[MenuItem], title: str = "主菜单") -> None:
             return
 
 
-def list_menu_json(items: List[MenuItem]) -> List[Dict[str, Any]]:
+def list_menu_json(items: list[MenuItem]) -> list[dict[str, Any]]:
     """将菜单转换为 JSON 可序列化的字典列表"""
     result = []
     for item in items:

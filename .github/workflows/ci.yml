@@ -1,0 +1,58 @@
+# GitHub Actions 质量门禁：ruff 静态检查 + 格式检查 + 单元测试
+#
+# 与本地 pre-commit 保持一致：
+#   - ruff 固定为 .pre-commit-config.yaml 中的版本（v0.17.5），
+#     避免上游版本漂移导致 CI 与本地结果不一致；升级时两处同步修改。
+#   - 规则与格式化配置全部来自 pyproject.toml，工作流不重复声明。
+#
+# 无 secrets、无部署/发布步骤，仅做只读校验。
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# 最小权限：工作流只需要读取仓库内容
+permissions:
+  contents: read
+
+# 同一分支的新推送取消旧运行，节省 CI 时长
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-test:
+    name: ruff + unittest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # pyproject.toml 的 target-version = "py38"，必须守住最低支持版本；
+        # 3.12 覆盖较新的运行时。ubuntu-22.04 提供 3.8 的预编译包。
+        python-version: ["3.8", "3.12"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install ruff==0.17.5
+
+      - name: Ruff check
+        run: python -m ruff check .
+
+      - name: Ruff format check
+        run: python -m ruff format --check .
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests

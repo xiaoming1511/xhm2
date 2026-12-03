@@ -476,7 +476,7 @@ def _validate_timestamp(
     return False, matched_fmt
 
 
-def _apply_percent_fields(data_context: Dict[str, Any], config: Dict[str, Any]) -> None:
+def _apply_percent_fields(data_context: dict[str, Any], config: dict[str, Any]) -> None:
     """[EXTENSION] 派生百分比字段：config.percent_fields = {新字段: [分子, 分母]}。
 
     值 = 分子/分母*100（保留 2 位）。用于不改导出 SQL 的前提下把次数列
@@ -492,7 +492,7 @@ def _apply_percent_fields(data_context: Dict[str, Any], config: Dict[str, Any]) 
             pass
 
 
-def _apply_float_fields(data_context: Dict[str, Any], config: Dict[str, Any]) -> None:
+def _apply_float_fields(data_context: dict[str, Any], config: dict[str, Any]) -> None:
     """[EXTENSION] 数值字段转换：config.float_fields 中的字段强制转 float。
 
     CSV/TSV 按位置解析出的均为字符串，模板里 '{字段:.2f}' 的 'f' 格式码
@@ -503,7 +503,7 @@ def _apply_float_fields(data_context: Dict[str, Any], config: Dict[str, Any]) ->
             data_context[fk] = float(data_context[fk])
 
 
-def _inject_thresholds(data_context: Dict[str, Any], rule: Dict[str, Any]) -> Any:
+def _inject_thresholds(data_context: dict[str, Any], rule: dict[str, Any]) -> Any:
     """把规则阈值注入模板上下文，返回 rule.conditions（供条件判定复用）。
 
     单条件规则模板可用 {threshold} 动态引用 rule.threshold；多条件规则另按
@@ -519,8 +519,8 @@ def _inject_thresholds(data_context: Dict[str, Any], rule: Dict[str, Any]) -> An
 
 
 def _first_triggered_condition(
-    data_context: Dict[str, Any], conditions: List[Any]
-) -> Optional[Tuple[str, Any]]:
+    data_context: dict[str, Any], conditions: list[Any]
+) -> tuple[str, Any] | None:
     """多条件判定：任一条件满足即触发（OR），返回首个满足的 (字段, 值)。"""
     for cond in conditions:
         if not isinstance(cond, dict):
@@ -535,8 +535,8 @@ def _first_triggered_condition(
 
 
 def _single_triggered_condition(
-    data_context: Dict[str, Any], rule: Dict[str, Any]
-) -> Optional[Tuple[str, Any]]:
+    data_context: dict[str, Any], rule: dict[str, Any]
+) -> tuple[str, Any] | None:
     """传统单条件判定（check_field/operator/threshold）。"""
     check_field = str(rule.get("check_field") or "")
     value = data_context.get(check_field)
@@ -548,8 +548,8 @@ def _single_triggered_condition(
 
 
 def _evaluate_conditions(
-    data_context: Dict[str, Any], rule: Dict[str, Any], conditions: Any
-) -> Optional[Tuple[str, Any]]:
+    data_context: dict[str, Any], rule: dict[str, Any], conditions: Any
+) -> tuple[str, Any] | None:
     """按是否配置 conditions 选择多条件/单条件判定，返回触发的 (字段, 值)。"""
     # [EXTENSION] 多条件判定：rule.conditions = [{check_field, operator, threshold}, ...]
     # 任一条件满足即触发（OR）；未配置 conditions 时走传统单条件，
@@ -560,9 +560,9 @@ def _evaluate_conditions(
 
 
 def _send_triggered_alert(
-    data_context: Dict[str, Any],
+    data_context: dict[str, Any],
     template: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     rule_name: str,
     dedup_key: str,
     identity: str,

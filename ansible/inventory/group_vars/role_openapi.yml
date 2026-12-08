@@ -15,4 +15,3 @@ host_subset_of: role_common
 
 apps_base:
   - { name: hsh-mini-openapi-service, jar: hsh-mini-openapi-service.jar, port: 9003 }
-

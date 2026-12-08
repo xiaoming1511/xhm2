@@ -116,6 +116,10 @@ id_ed25519*
 
 # 代码规范工具缓存
 .ruff_cache/
+# coverage.py 本地产物（CI 在临时工作区生成，不入库）
+.coverage
+.coverage.*
+htmlcov/
 # OCR 批次二十八：删除重复的 .pytest_cache/（文件顶部 Python 段已声明）
 
 # Open Code Review 全量扫描产物（本地查阅，不入库）

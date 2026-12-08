@@ -1,0 +1,26 @@
+# =============================================================================
+# CI / 本地开发工具锁定（质量门禁专用）
+#
+# 运行时依赖不在这里，先按 lock 安装：
+#
+#   python -m pip install --require-hashes -r requirements.lock
+#   python -m pip install -r requirements-dev.txt
+#
+# 版本策略：
+# - ruff 与 .pre-commit-config.yaml 的 ruff-pre-commit `rev` 保持一致（v0.17.5），
+#   否则本地 pre-commit / CI / 直接调用 ruff 会给出不同结果。
+# - httpx 用于 check_nacos 的 httpx 路径测试：0.29.0 起要求 Python >= 3.10，
+#   而 CI 矩阵包含 3.8，故锁 0.28.1（最后一个支持 3.8 的版本）。
+# - 带 python_version 标记的工具只在 quality job（Python 3.12）安装，
+#   避免 3.8 的 lint-and-test job 为装不上的工具失败。
+# =============================================================================
+
+# 所有 job 都需要：静态检查与 httpx 路径测试
+ruff==0.17.5
+httpx==0.28.1
+
+# quality job（Python 3.12）专用
+coverage==7.18.0; python_version >= "3.11"
+pre-commit==4.7.0; python_version >= "3.11"
+pip-audit==2.10.1; python_version >= "3.11"
+ansible-core==2.21.5; python_version >= "3.12"

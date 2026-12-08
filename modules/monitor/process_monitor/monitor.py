@@ -679,6 +679,54 @@ register_monitor_strategy("service_port_map", _strategy_service_port_map)
 """ =============== 主入口 =============== """
 
 
+def _group_host_sets(
+    group_names: list[str], hosts_by_group: dict[str, list[dict[str, str]]]
+) -> dict[str, frozenset]:
+    """把每个组的主机解析成 IP 集合并丢弃空 IP。"""
+    return {
+        name: frozenset(
+            ip
+            for ip in (_resolve_cluster_ip(item) for item in (hosts_by_group.get(name) or []))
+            if ip
+        )
+        for name in group_names
+    }
+
+
+def _is_aggregate_parent(
+    name: str, host_sets: dict[str, frozenset], group_names: list[str]
+) -> bool:
+    """判断 ``name`` 是否为「被另一个匹配组完全包含」的聚合父组。"""
+    return any(
+        # OCR 批次二十七：子集测试必须跳过空集合——空集是任何非空集合的
+        # 真子集，只要存在一个匹配前缀的空组，所有非空候选都会被误判成
+        # 「父组」而被剔除，回退分支又按清单顺序把聚合父组（如 jar）加回，
+        # 重新引入本函数要消除的重复监控。
+        host_sets[other]
+        and other != name
+        and (
+            host_sets[other] < host_sets[name]  # 真子集：name 是父组
+            or (host_sets[other] == host_sets[name] and other < name)  # 同集合：按名字留一个
+        )
+        for other in group_names
+    )
+
+
+def _add_uncovered_groups(
+    keep: list[str], group_names: list[str], host_sets: dict[str, frozenset]
+) -> None:
+    """把含子组覆盖不到主机的父组按清单顺序补回 ``keep``。"""
+    covered: set = set()
+    for name in keep:
+        covered |= host_sets[name]
+    for name in group_names:
+        if name in keep or not host_sets[name]:
+            continue
+        if host_sets[name] - covered:
+            keep.append(name)
+            covered |= host_sets[name]
+
+
 def _select_finest_groups(
     group_names: list[str], hosts_by_group: dict[str, list[dict[str, str]]]
 ) -> list[str]:
@@ -691,43 +739,15 @@ def _select_finest_groups(
     父组若含有子组覆盖不到的成员（清单写错或子组拆分不全），父组仍然保留，
     由 :func:`_pending_hosts` 按 IP 去重，既不多跑也不漏主机。
     """
-    host_sets = {
-        name: frozenset(
-            ip
-            for ip in (_resolve_cluster_ip(item) for item in (hosts_by_group.get(name) or []))
-            if ip
-        )
-        for name in group_names
-    }
+    host_sets = _group_host_sets(group_names, hosts_by_group)
 
     keep = [
         name
         for name in group_names
-        if host_sets[name]
-        and not any(
-            # OCR 批次二十七：子集测试必须跳过空集合——空集是任何非空集合的
-            # 真子集，只要存在一个匹配前缀的空组，所有非空候选都会被误判成
-            # 「父组」而被剔除，回退分支又按清单顺序把聚合父组（如 jar）加回，
-            # 重新引入本函数要消除的重复监控。
-            host_sets[other]
-            and other != name
-            and (
-                host_sets[other] < host_sets[name]  # 真子集：name 是父组
-                or (host_sets[other] == host_sets[name] and other < name)  # 同集合：按名字留一个
-            )
-            for other in group_names
-        )
+        if host_sets[name] and not _is_aggregate_parent(name, host_sets, group_names)
     ]
 
-    covered: set = set()
-    for name in keep:
-        covered |= host_sets[name]
-    for name in group_names:
-        if name in keep or not host_sets[name]:
-            continue
-        if host_sets[name] - covered:
-            keep.append(name)
-            covered |= host_sets[name]
+    _add_uncovered_groups(keep, group_names, host_sets)
 
     return [name for name in group_names if name in keep]
 

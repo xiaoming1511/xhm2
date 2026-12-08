@@ -561,6 +561,150 @@ def _remote_redis(
 # ==================== 单节点处理 ====================
 
 
+def _emit_node_line(output: list[str] | None, text: str) -> None:
+    """输出一行节点日志：有缓冲时入队，否则直接安全打印。"""
+    if output is None:
+        safe_print(text)
+    else:
+        output.append(text)
+
+
+def _ping_node(
+    ip_num: str,
+    node_host: str,
+    node_ip: str,
+    cli: str,
+    extra_args: list[str],
+    password: str,
+    output: list[str] | None,
+) -> bool:
+    """连通性自检：PING 不通就不要往下走，避免把「连错实例」当成「键不存在」。"""
+    ok_ping, ping_out = _remote_redis(
+        node_host, cli, extra_args, ["PING"], password, show_identity=True, timeout=30
+    )
+    identity, ping_body, ping_rc = _parse_probe(ping_out)
+    if identity:
+        _emit_node_line(output, "[i] 节点 {0} 执行落点: {1}".format(ip_num, identity))
+    ping_text = _reply_text(ping_body)
+    if ping_rc is not None:
+        ok_ping = ping_rc == 0
+    if not ok_ping or ping_text.upper() != "PONG":
+        _emit_node_line(
+            output,
+            "[!] 节点 {0}({1}) PING 失败，中止该节点: {2}".format(
+                ip_num, node_ip, ping_text[:200] or "无输出"
+            ),
+        )
+        if "NOAUTH" in ping_text.upper():
+            _emit_node_line(
+                output,
+                "    该实例要求认证：加 --with-auth 并导出 XHM_REDIS_PASSWORD"
+                "（或 XHM_REDIS_ENC_PASS）后重跑。",
+            )
+        return False
+    return True
+
+
+def _pre_read_node(
+    ip_num: str,
+    node_host: str,
+    node_ip: str,
+    cli: str,
+    extra_args: list[str],
+    password: str,
+    full_key: str,
+    output: list[str] | None,
+) -> bool:
+    """预读缓存值：读不成功就不允许删（否则真实根因会被 DEL 结果掩盖）。"""
+    _emit_node_line(output, "--- 获取缓存值 ---")
+    ok_get, get_out = _remote_redis(node_host, cli, extra_args, ["GET", full_key], password)
+    _, get_body, get_rc = _parse_probe(get_out)
+    if get_rc is not None:
+        ok_get = get_rc == 0
+    get_text = _reply_text(get_body)
+    if not ok_get:
+        _emit_node_line(
+            output,
+            "[!] 节点 {0}({1}) 预读缓存值失败，中止删除: {2}".format(
+                ip_num, node_ip, get_text[:200] or "无输出"
+            ),
+        )
+        return False
+    _emit_node_line(output, "[GET] {0}".format(get_text or "(无输出)"))
+    return True
+
+
+def _delete_node_key(
+    node_host: str,
+    cli: str,
+    extra_args: list[str],
+    password: str,
+    full_key: str,
+    output: list[str] | None,
+) -> bool:
+    """删除缓存键；DEL 返回 0 只提示不中止（应用首次读取会重新写入）。"""
+    _emit_node_line(output, "--- 删除缓存 ---")
+    ok_del, del_out = _remote_redis(node_host, cli, extra_args, ["DEL", full_key], password)
+    _, del_body, del_rc = _parse_probe(del_out)
+    if del_rc is not None:
+        ok_del = del_rc == 0
+    del_text = _reply_text(del_body)
+    if not ok_del:
+        _emit_node_line(
+            output, "[!] 删除失败，跳过重载等待: {0}".format(del_text[:200] or "无输出")
+        )
+        return False
+    deleted = _parse_del_count(del_text)
+    _emit_node_line(output, "[DEL] {0}".format(del_text or "(无输出)"))
+    if deleted == 0:
+        _emit_node_line(
+            output,
+            "[!] DEL 返回 0：键此前不存在。可能是键名/环境不对，或值本就没缓存；"
+            "继续等待重载（应用首次读取时会写入）。",
+        )
+    return True
+
+
+def _wait_reload(
+    node_host: str,
+    cli: str,
+    extra_args: list[str],
+    password: str,
+    full_key: str,
+    output: list[str] | None,
+) -> bool:
+    """轮询等待应用重新加载缓存键。"""
+    from modules.tools.config import RELOAD_MAX_RETRIES, RELOAD_WAIT_SEC
+
+    _emit_node_line(
+        output,
+        "--- 等待缓存从数据库重新加载（每{0}秒重试，最多{1}次） ---".format(
+            RELOAD_WAIT_SEC, RELOAD_MAX_RETRIES
+        ),
+    )
+    for retry in range(1, RELOAD_MAX_RETRIES + 1):
+        time.sleep(RELOAD_WAIT_SEC)
+        ok_poll, poll_out = _remote_redis(node_host, cli, extra_args, ["GET", full_key], password)
+        _, poll_body, poll_rc = _parse_probe(poll_out)
+        if poll_rc is not None:
+            ok_poll = poll_rc == 0
+        value = _reply_text(poll_body)
+        # (nil) 是非空字符串，真值判断会在第一次 GET 就误报「已重新加载」；
+        # 反之真实重载成的空串 "" 会被当成未加载一直重试到超时。显式比对哨兵。
+        if ok_poll and value and value != "(nil)":
+            _emit_node_line(
+                output, "[+] 缓存已重新加载（第{0}次重试）: {1}".format(retry, value[:120])
+            )
+            return True
+        if retry < RELOAD_MAX_RETRIES:
+            _emit_node_line(output, "[i] 缓存未加载，{0}秒后重试...".format(RELOAD_WAIT_SEC))
+
+    _emit_node_line(
+        output, "[!] 缓存重载超时（{0}秒）".format(RELOAD_WAIT_SEC * RELOAD_MAX_RETRIES)
+    )
+    return False
+
+
 def _process_single_node(
     ip_num: str,
     idx: int,
@@ -587,30 +731,20 @@ def _process_single_node(
     Returns:
         True 表示该节点成功；False 表示失败（调用方据此决定退出码）。
     """
-    from modules.tools.config import (
-        IP_LABELS,
-        IP_MAP,
-        KEY_PREFIX,
-        RELOAD_MAX_RETRIES,
-        RELOAD_WAIT_SEC,
-    )
-
-    def _emit(text: str) -> None:
-        """输出一行：有缓冲时入队，否则直接安全打印。"""
-        if output is None:
-            safe_print(text)
-        else:
-            output.append(text)
+    from modules.tools.config import IP_LABELS, IP_MAP, KEY_PREFIX
 
     node_host = IP_MAP[ip_num]
     node_ip = _resolve_host(node_host)
     label = IP_LABELS.get(ip_num, ip_num)
     if total > 1:
-        _emit("\n========== [{0}/{1}] {2} ==========".format(idx + 1, total, label))
+        _emit_node_line(
+            output, "\n========== [{0}/{1}] {2} ==========".format(idx + 1, total, label)
+        )
 
     full_key = "{prefix}{key}".format(prefix=KEY_PREFIX, key=cache_key)
-    _emit("[i] 节点 {0} 目标地址: {1}".format(ip_num, node_ip))
-    _emit(
+    _emit_node_line(output, "[i] 节点 {0} 目标地址: {1}".format(ip_num, node_ip))
+    _emit_node_line(
+        output,
         "[i] 节点 {0} 执行方式: {1}".format(
             ip_num,
             _masked_cmd(
@@ -619,89 +753,23 @@ def _process_single_node(
                 ),
                 password,
             ),
-        )
+        ),
     )
 
-    # 1) 连通性自检：PING 不通就不要往下走，避免把「连错实例」当成「键不存在」
-    ok_ping, ping_out = _remote_redis(
-        node_host, cli, extra_args, ["PING"], password, show_identity=True, timeout=30
-    )
-    identity, ping_body, ping_rc = _parse_probe(ping_out)
-    if identity:
-        _emit("[i] 节点 {0} 执行落点: {1}".format(ip_num, identity))
-    ping_text = _reply_text(ping_body)
-    if ping_rc is not None:
-        ok_ping = ping_rc == 0
-    if not ok_ping or ping_text.upper() != "PONG":
-        _emit(
-            "[!] 节点 {0}({1}) PING 失败，中止该节点: {2}".format(
-                ip_num, node_ip, ping_text[:200] or "无输出"
-            )
-        )
-        if "NOAUTH" in ping_text.upper():
-            _emit(
-                "    该实例要求认证：加 --with-auth 并导出 XHM_REDIS_PASSWORD"
-                "（或 XHM_REDIS_ENC_PASS）后重跑。"
-            )
+    # 1) 连通性自检
+    if not _ping_node(ip_num, node_host, node_ip, cli, extra_args, password, output):
         return False
 
-    # 2) 预读：读不成功就不允许删（否则真实根因会被 DEL 结果掩盖）
-    _emit("--- 获取缓存值 ---")
-    ok_get, get_out = _remote_redis(node_host, cli, extra_args, ["GET", full_key], password)
-    _, get_body, get_rc = _parse_probe(get_out)
-    if get_rc is not None:
-        ok_get = get_rc == 0
-    get_text = _reply_text(get_body)
-    if not ok_get:
-        _emit(
-            "[!] 节点 {0}({1}) 预读缓存值失败，中止删除: {2}".format(
-                ip_num, node_ip, get_text[:200] or "无输出"
-            )
-        )
+    # 2) 预读
+    if not _pre_read_node(ip_num, node_host, node_ip, cli, extra_args, password, full_key, output):
         return False
-    _emit("[GET] {0}".format(get_text or "(无输出)"))
 
     # 3) 删除
-    _emit("--- 删除缓存 ---")
-    ok_del, del_out = _remote_redis(node_host, cli, extra_args, ["DEL", full_key], password)
-    _, del_body, del_rc = _parse_probe(del_out)
-    if del_rc is not None:
-        ok_del = del_rc == 0
-    del_text = _reply_text(del_body)
-    if not ok_del:
-        _emit("[!] 删除失败，跳过重载等待: {0}".format(del_text[:200] or "无输出"))
+    if not _delete_node_key(node_host, cli, extra_args, password, full_key, output):
         return False
-    deleted = _parse_del_count(del_text)
-    _emit("[DEL] {0}".format(del_text or "(无输出)"))
-    if deleted == 0:
-        _emit(
-            "[!] DEL 返回 0：键此前不存在。可能是键名/环境不对，或值本就没缓存；"
-            "继续等待重载（应用首次读取时会写入）。"
-        )
 
     # 4) 轮询等待应用重新加载
-    _emit(
-        "--- 等待缓存从数据库重新加载（每{0}秒重试，最多{1}次） ---".format(
-            RELOAD_WAIT_SEC, RELOAD_MAX_RETRIES
-        )
-    )
-    for retry in range(1, RELOAD_MAX_RETRIES + 1):
-        time.sleep(RELOAD_WAIT_SEC)
-        ok_poll, poll_out = _remote_redis(node_host, cli, extra_args, ["GET", full_key], password)
-        _, poll_body, poll_rc = _parse_probe(poll_out)
-        if poll_rc is not None:
-            ok_poll = poll_rc == 0
-        value = _reply_text(poll_body)
-        # (nil) 是非空字符串，真值判断会在第一次 GET 就误报「已重新加载」；
-        # 反之真实重载成的空串 "" 会被当成未加载一直重试到超时。显式比对哨兵。
-        if ok_poll and value and value != "(nil)":
-            _emit("[+] 缓存已重新加载（第{0}次重试）: {1}".format(retry, value[:120]))
-            return True
-        if retry < RELOAD_MAX_RETRIES:
-            _emit("[i] 缓存未加载，{0}秒后重试...".format(RELOAD_WAIT_SEC))
-
-    _emit("[!] 缓存重载超时（{0}秒）".format(RELOAD_WAIT_SEC * RELOAD_MAX_RETRIES))
-    return False
+    return _wait_reload(node_host, cli, extra_args, password, full_key, output)
 
 
 def _parallel_node_workers(node_count: int) -> int:
@@ -1089,15 +1157,8 @@ def _mask_secrets(text: str) -> str:
     return out
 
 
-def _dbg_node_probe(
-    host: str, cli: str, extra_args: list[str], password: str, cache_key: str
-) -> str:
-    """2/4 + 3/4：单节点的落点、cli 解析、PING、键值。"""
-    from modules.tools.config import KEY_PREFIX
-
-    host_ip = _resolve_host(host)
-    safe_print("\n--- 节点 {0}{1} ---".format(host, "" if host_ip == host else " -> " + host_ip))
-
+def _dbg_probe_ssh(host_ip: str) -> str | None:
+    """探测 SSH 落点；成功返回 None，失败返回 ``"SSH"`` 标记。"""
     ok, out = _remote_exec(
         host_ip, "hostname; id -un; hostname -I", user=DEFAULT_REMOTE_USER, timeout=20
     )
@@ -1113,7 +1174,11 @@ def _dbg_node_probe(
             " ".join(parts[2:]) if len(parts) > 2 else "?",
         ),
     )
+    return None
 
+
+def _dbg_probe_cli(host_ip: str, cli: str) -> str | None:
+    """探测客户端命令是否可执行；成功返回 None，失败返回 ``"CONN"`` 标记。"""
     # cli 是否真能执行：走登录 shell 的 PATH（能顺带看出是二进制还是 wrapper）
     ok_cli, cli_out = _remote_exec(
         host_ip,
@@ -1128,7 +1193,11 @@ def _dbg_node_probe(
         return "CONN"
     _dbg("OK", "{0} 实际路径: {1}".format(cli, cli_found[:160]))
     _dbg_cli_script(host_ip, cli_found)
+    return None
 
+
+def _dbg_probe_ping(host: str, cli: str, extra_args: list[str], password: str) -> str | None:
+    """探测 PING；PONG 返回 None，认证/连接问题返回对应标记。"""
     ok_ping, ping_out = _remote_redis(
         host, cli, extra_args, ["PING"], password, show_identity=True, timeout=30
     )
@@ -1140,20 +1209,27 @@ def _dbg_node_probe(
     ping_text = _reply_text(body)
     if ok_ping and ping_text.upper() == "PONG":
         _dbg("OK", "PING=PONG，{0} 可用".format(cli))
-    elif "NOAUTH" in ping_text.upper():
+        return None
+    if "NOAUTH" in ping_text.upper():
         _dbg("FAIL", "PING 被要求认证: {0}".format(ping_text[:160]))
         _dbg(
             "INFO", "该实例需要口令 → 加 --with-auth 并导出 XHM_REDIS_PASSWORD / XHM_REDIS_ENC_PASS"
         )
         return "AUTH"
-    else:
-        _dbg("FAIL", "PING 失败（rc={0}，无 __XHM_RC__ 标记说明脚本没跑完）".format(rc))
-        for line in str(body).splitlines():
-            if line.strip():
-                _dbg("INFO", "  | {0}".format(line.strip()[:180]))
-        if not str(body).strip():
-            _dbg("INFO", "  | (无任何输出)")
-        return "CONN"
+    _dbg("FAIL", "PING 失败（rc={0}，无 __XHM_RC__ 标记说明脚本没跑完）".format(rc))
+    for line in str(body).splitlines():
+        if line.strip():
+            _dbg("INFO", "  | {0}".format(line.strip()[:180]))
+    if not str(body).strip():
+        _dbg("INFO", "  | (无任何输出)")
+    return "CONN"
+
+
+def _dbg_probe_key(
+    host: str, cli: str, extra_args: list[str], password: str, cache_key: str
+) -> None:
+    """只读探测目标键：GET 值与非集群模式下的 CLUSTER KEYSLOT。"""
+    from modules.tools.config import KEY_PREFIX
 
     full_key = "{prefix}{key}".format(prefix=KEY_PREFIX, key=cache_key)
     ok_get, get_out = _remote_redis(host, cli, extra_args, ["GET", full_key], password)
@@ -1174,6 +1250,25 @@ def _dbg_node_probe(
             "INFO",
             "CLUSTER KEYSLOT 不可用（非集群模式可忽略）: {0}".format(_reply_text(slot_body)[:100]),
         )
+
+
+def _dbg_node_probe(
+    host: str, cli: str, extra_args: list[str], password: str, cache_key: str
+) -> str:
+    """2/4 + 3/4：单节点的落点、cli 解析、PING、键值。"""
+    host_ip = _resolve_host(host)
+    safe_print("\n--- 节点 {0}{1} ---".format(host, "" if host_ip == host else " -> " + host_ip))
+
+    mark = _dbg_probe_ssh(host_ip)
+    if mark:
+        return mark
+    mark = _dbg_probe_cli(host_ip, cli)
+    if mark:
+        return mark
+    mark = _dbg_probe_ping(host, cli, extra_args, password)
+    if mark:
+        return mark
+    _dbg_probe_key(host, cli, extra_args, password, cache_key)
     return "OK"
 
 

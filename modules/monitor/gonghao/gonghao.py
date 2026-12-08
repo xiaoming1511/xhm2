@@ -9,21 +9,16 @@
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 from collections import Counter
 from datetime import datetime, timedelta
-from typing import Any, Iterator
+from typing import Iterator
 
 from common.config import COMMAND_TIMEOUT, DEFAULT_REMOTE_USER
 from common.inventory_monitoring import get_active_cluster_jar_hosts
 from common.settings import get_output_encoding
 from common.utils import read_text_auto, run_remote_command, safe_main, safe_print
-
-# 同时打开的工号结果文件上限（评审 P3-10）：异常工号可能上百个，
-# 每个工号常开一个句柄会逼近 ulimit -n，按此值分块扫描。
-_MAX_OPEN_TARGETS = 256
 
 
 def fetch_remote_logs(host: str, start_ts: str, end_ts: str) -> str:
@@ -97,21 +92,65 @@ def _fetch_all_parallel(hosts: list[str], start_ts: str, end_ts: str) -> list[st
     return chunks
 
 
-def parse_and_count(all_log: str, threshold: int) -> list:
-    """解析日志，按 (接口, 工号) 统计调用次数，返回超过阈值的结果。"""
-    counter: Counter = Counter()
-    for line in all_log.splitlines():
+def _iter_parsed_records(all_log: str) -> Iterator[tuple[int, int, str, str]]:
+    """按行解析实时日志，产出 ``(start, end, 接口, 工号)``。
+
+    工号为空的行使调用方无从归属，直接跳过；接口为空的行仍会产出（工号
+    非空），因为明细文件按工号归档，接口字段缺失不影响原样写入。
+
+    偏移 ``(start, end)`` 指向 ``all_log`` 中不含换行符的行内容，调用方可
+    用 ``all_log[start:end]`` 回取原始行，无需在内存里再复制一份日志。
+    """
+    for start, end in _iter_line_spans(all_log):
+        line = all_log[start:end]
         if not line.strip():
             continue
         fields = line.split("|")
         if len(fields) < 10:
             continue
-        jiekou = fields[5].strip()
         gonghao = fields[9].strip()
-        if jiekou and gonghao:
+        if not gonghao:
+            continue
+        yield start, end, fields[5].strip(), gonghao
+
+
+def parse_and_count(all_log: str, threshold: int) -> list:
+    """解析日志，按 (接口, 工号) 统计调用次数，返回超过阈值的结果。"""
+    counter: Counter = Counter()
+    for _start, _end, jiekou, gonghao in _iter_parsed_records(all_log):
+        if jiekou:
             counter[(jiekou, gonghao)] += 1
 
     return [(cnt, jk, gh) for (jk, gh), cnt in counter.most_common() if cnt >= threshold]
+
+
+def analyze_realtime_logs(all_log: str, threshold: int) -> tuple[list, dict[str, list[int]]]:
+    """单次扫描同时产出计数结果与明细行偏移（实时模式）。
+
+    旧路径先用 :func:`parse_and_count` 全量扫描计数，再由
+    :func:`save_anomaly_logs_multi` 为写明细再扫描一次（异常工号多时还会
+    按块多次重扫）。这里一次遍历同时完成两件事，写明细时按偏移回取原行，
+    不再重复 ``splitlines()`` / ``split("|")``。
+
+    由于异常工号集合要等计数结束才能确定，扫描期间需要为每个工号记录行
+    偏移；计数完成后立即剪除未超阈值的工号，只保留写明细所需的那部分。
+
+    Returns:
+        ``(results, spans)``：``results`` 结构同 :func:`parse_and_count`；
+        ``spans`` 为 ``{工号: [start, end, start, end, ...]}``，仅含异常工号。
+    """
+    counter: Counter = Counter()
+    spans: dict[str, list[int]] = {}
+    for start, end, jiekou, gonghao in _iter_parsed_records(all_log):
+        if jiekou:
+            counter[(jiekou, gonghao)] += 1
+        spans.setdefault(gonghao, []).extend((start, end))
+
+    results = [(cnt, jk, gh) for (jk, gh), cnt in counter.most_common() if cnt >= threshold]
+    targets = {gh for _cnt, _jk, gh in results}
+    for gonghao in [gh for gh in spans if gh not in targets]:
+        del spans[gonghao]
+    return results, spans
 
 
 def _parse_minute_window(time_str: str) -> tuple[str, int] | None:
@@ -152,7 +191,7 @@ def parse_and_count_by_window(all_log: str, threshold: int) -> list:
     """
     counter: Counter = Counter()
 
-    for line in all_log.splitlines():
+    for line in _iter_lines(all_log):
         if not line.strip():
             continue
         fields = line.split("|")
@@ -181,21 +220,37 @@ def parse_and_count_by_window(all_log: str, threshold: int) -> list:
     return results
 
 
-def _iter_lines(text: str) -> Iterator[str]:
-    """按行迭代字符串，不生成完整的行列表（评审 P2-10）。
+def _iter_line_spans(text: str) -> Iterator[tuple[int, int]]:
+    """按行产出 ``(start, end)`` 偏移，不复制行内容（评审 P2-10）。
 
-    ``str.splitlines()`` 会把整份日志复制成 list，几十 MB 日志下峰值内存翻倍；
-    这里用 find 逐行切，内存只与单行长度相关。
+    行内容可用 ``text[start:end]`` 回取；``end`` 指向换行符或字符串末尾。
+    需要「解析一次、多处复用」时用它代替 ``splitlines()``，避免为每一遍
+    用途都把整份日志复制成 list。
     """
     start = 0
     length = len(text)
     while start < length:
         index = text.find("\n", start)
         if index < 0:
-            yield text[start:]
+            yield start, length
             return
-        yield text[start:index]
+        yield start, index
         start = index + 1
+
+
+def _iter_lines(text: str) -> Iterator[str]:
+    """按行迭代字符串，不生成完整的行列表（评审 P2-10）。
+
+    ``str.splitlines()`` 会把整份日志复制成 list，几十 MB 日志下峰值内存翻倍；
+    这里用 find 逐行切，内存只与单行长度相关。
+    """
+    for start, end in _iter_line_spans(text):
+        yield text[start:end]
+
+
+def _count_lines(text: str) -> int:
+    """统计行数而不把整份文本复制成 list（与 ``splitlines()`` 计数一致）。"""
+    return sum(1 for _ in _iter_lines(text))
 
 
 def _safe_component(name: str) -> str:
@@ -238,59 +293,76 @@ def save_anomaly_logs(all_log: str, target_gonghao: str, output_path: str) -> in
 def save_anomaly_logs_multi(
     all_log: str, targets: list[str], base_dir: str, period: str
 ) -> dict[str, int]:
-    """把日志按工号分发到各自文件（分块单遍扫描，评审 P2-10 / P3-10）。
+    """把日志按工号分发到各自文件（单遍扫描，评审 P2-10 / P3-10）。
 
     旧实现每个异常工号都完整重扫一遍日志（O(工号数 × 日志量)）；上一版改成
-    一次扫描边扫边写，但同时为**每个**工号常开一个文件句柄 —— 异常工号上百个
-    时会逼近 ``ulimit -n``。这里按 ``_MAX_OPEN_TARGETS`` 分块：每块内只扫一遍、
-    只开这一块的句柄，块数 = ⌈工号数 / 256⌉，句柄数与内存都封顶。
+    一次扫描边扫边写，但为控制句柄数按固定大小分块，异常工号多时仍要按块
+    多次重扫。现在单遍扫描只为调用方指定的工号记录行偏移，随后逐个工号
+    回取原行写盘：扫描次数恒为 1，同时打开的句柄恒为 1。
 
     Returns:
         {工号: 写入行数}
     """
-    counts: dict[str, int] = dict.fromkeys(targets, 0)
     unique_targets = list(dict.fromkeys(targets))
-    for start in range(0, len(unique_targets), _MAX_OPEN_TARGETS):
-        chunk = unique_targets[start : start + _MAX_OPEN_TARGETS]
-        for target, written in _scan_chunk_to_files(all_log, chunk, base_dir, period).items():
-            counts[target] = written
-    return counts
+    if not unique_targets:
+        return {}
+    spans = _collect_line_spans(all_log, set(unique_targets))
+    return _write_detail_files(all_log, spans, unique_targets, base_dir, period)
 
 
-def _scan_chunk_to_files(
-    all_log: str, targets: list[str], base_dir: str, period: str
-) -> dict[str, int]:
-    """单遍扫描日志，把这一批工号的匹配行分别写入各自 item.txt。
+def _collect_line_spans(all_log: str, targets: set[str] | None = None) -> dict[str, list[int]]:
+    """收集工号明细行的偏移索引。
 
     Args:
-        all_log: 汇总日志路径
-        targets: 本批工号（数量不超过 _MAX_OPEN_TARGETS）
-        base_dir: 输出根目录
-        period: 时间片目录名
+        all_log: 汇总日志内容
+        targets: 需要收集的工号集合；``None`` 表示收集全部工号（实时模式在
+            计数完成前无法确定异常工号，只能先全量建索引，随后剪除）
 
     Returns:
-        {工号: 本批写入行数}
+        ``{工号: [start, end, start, end, ...]}``，按日志出现顺序排列。
     """
-    counts: dict[str, int] = dict.fromkeys(targets, 0)
-    # ExitStack 统一托管句柄：正常结束与异常退出都会关闭，避免句柄泄漏
-    with contextlib.ExitStack() as stack:
-        handles: dict[str, Any] = {}
-        for target in targets:
-            path = os.path.join(base_dir, "logs", period, _safe_component(target), "item.txt")
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            handles[target] = stack.enter_context(
-                open(path, "w", encoding=get_output_encoding(), newline="\n")
-            )
-        for line in _iter_lines(all_log):
-            fields = line.split("|")
-            if len(fields) < 10:
-                continue
-            key = fields[9].strip()
-            handle = handles.get(key)
-            if handle is None:
-                continue
-            handle.write(line + "\n")
-            counts[key] += 1
+    spans: dict[str, list[int]] = {}
+    for start, end in _iter_line_spans(all_log):
+        line = all_log[start:end]
+        if not line.strip():
+            continue
+        fields = line.split("|")
+        if len(fields) < 10:
+            continue
+        gonghao = fields[9].strip()
+        if not gonghao or (targets is not None and gonghao not in targets):
+            continue
+        spans.setdefault(gonghao, []).extend((start, end))
+    return spans
+
+
+def _write_detail_files(
+    all_log: str,
+    spans: dict[str, list[int]],
+    targets: list[str],
+    base_dir: str,
+    period: str,
+) -> dict[str, int]:
+    """按偏移索引把各工号的原始行写入各自 item.txt。
+
+    逐个工号打开、写入、关闭：写入内容与旧实现逐字节一致（原始行 + ``\\n``），
+    但不再需要同时持有多个文件句柄，异常工号再多也不会逼近 ``ulimit -n``。
+
+    Returns:
+        {工号: 写入行数}
+    """
+    counts: dict[str, int] = {}
+    for target in targets:
+        path = os.path.join(base_dir, "logs", period, _safe_component(target), "item.txt")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        offsets = spans.get(target, [])
+        written = 0
+        with open(path, "w", encoding=get_output_encoding(), newline="\n") as handle:
+            for pos in range(0, len(offsets), 2):
+                handle.write(all_log[offsets[pos] : offsets[pos + 1]])
+                handle.write("\n")
+                written += 1
+        counts[target] = written
     return counts
 
 
@@ -400,7 +472,7 @@ def _read_historical_batches(host: str, file_list: list[str]) -> tuple[list[str]
     for start in range(0, len(file_list), BATCH_SIZE):
         batch_result = _read_file_batch(host, file_list[start : start + BATCH_SIZE])
         if batch_result:
-            total_lines += len(batch_result.splitlines())
+            total_lines += _count_lines(batch_result)
             results.append(batch_result)
     return results, total_lines
 
@@ -488,7 +560,7 @@ def _step_fetch_logs(hosts, file_patterns):
     if not all_log.strip():
         safe_print("[INFO] 未获取到任何历史日志，分析终止")
         return None
-    safe_print("[OK] [STEP 3/5] 共采集到 {} 行日志".format(len(all_log.splitlines())))
+    safe_print("[OK] [STEP 3/5] 共采集到 {} 行日志".format(_count_lines(all_log)))
     return all_log.strip()
 
 
@@ -577,7 +649,8 @@ def main():
 
     # 评审 M4：主机间并行采集（原来串行 SSH，单台抖动会拖长整轮巡检）
     all_log = "\n".join(_fetch_all_parallel(hosts, start_ts, end_ts)).strip()
-    results = parse_and_count(all_log, THRESHOLD)
+    # 单次扫描同时出计数结果与明细行索引，避免写明细时再全量重扫一遍
+    results, detail_spans = analyze_realtime_logs(all_log, THRESHOLD)
     if not results:
         safe_print("[INFO] 未发现异常高频条目")
         return
@@ -590,7 +663,7 @@ def main():
             f.write("{}|{}|{}|{}\n".format(count, jiekou, gonghao, period))
 
     _build_summary(tongji_dir, day_dir, today)
-    _save_anomaly_details(day_dir, period, results, all_log)
+    _save_anomaly_details(day_dir, period, results, all_log, detail_spans)
     safe_print("[INFO] 所有异常日志提取完成")
 
 
@@ -626,12 +699,25 @@ def _build_summary(tongji_dir: str, day_dir: str, today: str) -> None:
     safe_print("[INFO] 时间段统计已写入 {}".format(os.path.join(tongji_dir, "*.txt")))
 
 
-def _save_anomaly_details(day_dir: str, period: str, results, all_log: str) -> None:
-    """提取异常条目明细到日志目录（单次扫描分发，评审 P2-10）。"""
-    targets = [gonghao for _count, _jiekou, gonghao in results]
+def _save_anomaly_details(
+    day_dir: str,
+    period: str,
+    results,
+    all_log: str,
+    spans: dict[str, list[int]] | None = None,
+) -> None:
+    """提取异常条目明细到日志目录（复用计数阶段的行索引）。
+
+    Args:
+        spans: 计数阶段产出的行偏移索引；未提供时回退到单遍扫描收集，
+            仅为兼容旧的调用方式保留。
+    """
+    targets = list(dict.fromkeys(gonghao for _count, _jiekou, gonghao in results))
     if not targets:
         return
-    save_anomaly_logs_multi(all_log, targets, day_dir, period)
+    if spans is None:
+        spans = _collect_line_spans(all_log, set(targets))
+    _write_detail_files(all_log, spans, targets, day_dir, period)
 
 
 if __name__ == "__main__":

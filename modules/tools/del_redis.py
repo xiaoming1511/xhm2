@@ -715,6 +715,37 @@ def _parallel_node_workers(node_count: int) -> int:
     return max(1, min(configured, node_count))
 
 
+def _emit_node_starts(ip_num_list: list[str], want_auth: bool) -> None:
+    """提交并行任务前，按节点顺序打印「开始」信息。
+
+    并行后每节点的完整日志要等全部完成才整块输出，节点多/重载慢时用户
+    长时间看不到任何进展，容易误以为卡死。这里在提交任务**之前**由主线程
+    先打印一次开始信息（节点号/地址/认证方式），既不与工作线程日志交错，
+    也让等待期间有明确预期；完成后的明细仍按 ``ip_num_list`` 顺序整块输出。
+
+    Args:
+        ip_num_list: 节点编号列表（输出顺序）
+        want_auth: 是否注入 REDISCLI_AUTH
+    """
+    from modules.tools.config import IP_LABELS, IP_MAP
+
+    auth_desc = (
+        "注入 REDISCLI_AUTH（--with-auth）"
+        if want_auth
+        else "沿用节点本机 rediscli 配置（不注入口令）"
+    )
+    total = len(ip_num_list)
+    for idx, ip_num in enumerate(ip_num_list):
+        label = IP_LABELS.get(ip_num, ip_num)
+        node_host = IP_MAP.get(ip_num, "?")
+        node_ip = _resolve_host(node_host) if node_host != "?" else "?"
+        safe_print(
+            "[→] [{0}/{1}] {2} 开始处理: 地址={3} 认证={4}".format(
+                idx + 1, total, label, node_ip, auth_desc
+            )
+        )
+
+
 def _process_nodes(
     ip_num_list: list[str],
     cache_key: str,
@@ -724,9 +755,9 @@ def _process_nodes(
 ) -> list[bool]:
     """并行处理全部节点，结果与日志均按 ip_num_list 顺序返回/输出。
 
-    每节点日志先写入各自缓冲，全部完成后再按节点顺序整块打印，避免
-    多线程输出相互穿插；任一节点返回 False 都保留在结果列表里，由调用方
-    决定退出码。
+    提交任务前先打印各节点开始信息；每节点详细日志写入各自缓冲，全部完成
+    后再按节点顺序整块打印，避免多线程输出相互穿插。任一节点返回 False
+    都保留在结果列表里，由调用方决定退出码。
     """
     passwords: dict[str, str] = {}
     if want_auth:
@@ -734,6 +765,8 @@ def _process_nodes(
         # 且 _log_password_source 的输出不应与节点日志交错。
         for ip_num in ip_num_list:
             passwords[ip_num] = get_password(ip_num)
+
+    _emit_node_starts(ip_num_list, want_auth)
 
     outputs: list[list[str]] = [[] for _ in ip_num_list]
     results = [False] * len(ip_num_list)

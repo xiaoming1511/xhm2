@@ -114,6 +114,7 @@ except Exception as e:
 try:
     task_scheduler = import_sibling("task_scheduler")
     should_run_task = task_scheduler.should_run_task
+    mark_task_run = task_scheduler.mark_task_run
     mark_tasks_run = task_scheduler.mark_tasks_run
 except Exception as e:
     safe_print("[!] 导入 task_scheduler 失败: {}".format(e))
@@ -493,8 +494,12 @@ def _process_task(
         stderr,
     )
 
-    # last_run 由调用方在全部任务结束后批量写一次（见 _run_*_tasks），
-    # 避免每个成功任务都读改写状态文件。
+    # 成功即持久化：追加一条 journal（只写不读，成本与任务大小无关）。
+    # PR #11 曾改为全部任务结束后批量写一次，进程中途被 SIGKILL 时本批已
+    # 成功任务的 last_run 会整批丢失、下次重复导出；恢复逐任务持久化。
+    if ok and config_path:
+        mark_task_run(config_path, task_key)
+
     return {
         "ok": ok,
         "task_key": task_key,
@@ -535,8 +540,6 @@ def _run_single_task(
     result = _process_task(
         0, task, time_params, auto_hint=auto_hint, semaphore=semaphore, config_path=config_path
     )
-    if config_path and result["ok"] and not result.get("skipped") and result.get("task_key"):
-        mark_tasks_run(config_path, [result["task_key"]])
     results = [_build_result_entry(1, result)]
     failed = [] if result["ok"] else [1]
     return results, failed
@@ -553,7 +556,6 @@ def _run_parallel_tasks(
     """并行执行多个任务，返回 (results, failed_indices)。"""
     results: list[dict] = []
     failed_indices: list[int] = []
-    successful_keys: list[str] = []
     safe_print("[i] 共 {} 个任务，并行执行（max_workers={}）".format(len(tasks), max_workers))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
@@ -569,8 +571,6 @@ def _run_parallel_tasks(
                 results.append(_build_result_entry(idx + 1, result))
                 if not result["ok"]:
                     failed_indices.append(idx + 1)
-                elif not result.get("skipped") and result.get("task_key"):
-                    successful_keys.append(result["task_key"])
             except Exception as exc:
                 safe_print("[!] 任务 #{} 执行异常: {}".format(idx + 1, exc))
                 results.append(
@@ -583,10 +583,8 @@ def _run_parallel_tasks(
                     }
                 )
                 failed_indices.append(idx + 1)
-    # 全部任务结束后一次性写状态文件：100 个成功任务只产生 1 次 JSON 读写。
-    # 失败/跳过的任务不写 last_run，语义与逐任务写入时一致。
-    if config_path and successful_keys:
-        mark_tasks_run(config_path, successful_keys)
+    # last_run 由 _process_task 在任务成功当下逐条追加到 journal：
+    # 失败/跳过任务不写，进程中途退出也不会丢掉已成功任务的记录。
     # OCR 批次二十七：as_completed 完成序 ≠ 配置任务序，JSON 里的 tasks 数组
     # 原先与任务序号错位，按位置映射任务的消费方会张冠李戴。循环结束后
     # 统一按任务号排序，并给异常条目补齐 label/start_time 字段保持对称。

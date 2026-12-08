@@ -22,6 +22,7 @@ modules/**/output/
 # 任务运行态数据（执行时间戳、巡检中间状态、报表临时输出）
 # 每次跑任务都会变，入库只会产生脏 diff 与误提交
 *_runtime.json
+*_runtime.journal
 modules/**/running.txt
 modules/**/alerting.txt
 dpzs_data/*.txt

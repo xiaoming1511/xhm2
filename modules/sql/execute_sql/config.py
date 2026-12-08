@@ -15,7 +15,7 @@ import os
 from typing import Any
 
 from common.framework_config import get as _fc_get
-from common.settings import make_lazy_attrs
+from common.settings import SpecTable, make_lazy_attrs
 
 
 def _abs_dirs(dirs: Any) -> list[str]:
@@ -46,7 +46,7 @@ def _abs_dirs(dirs: Any) -> list[str]:
     return resolved
 
 
-_SPEC = {
+_SPEC: SpecTable = {
     # --- hint_analyzer：SQL 优化建议阈值 ---
     "LARGE_TABLE_THRESHOLD": ("hint_analyzer", "large_table_threshold", 100000),
     "SMALL_DRIVER_THRESHOLD": ("hint_analyzer", "small_driver_threshold", 50000),

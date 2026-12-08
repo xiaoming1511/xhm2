@@ -512,7 +512,7 @@ def _layered_group_cfg(service: str, group_name: str) -> dict[str, Any]:
     return merged
 
 
-def build_layered_service_config(service: str, group_name: str, host_name: str) -> dict:
+def build_layered_service_config(service: str, group_name: str, host_name: str | None) -> dict:
     """Merge group and host overrides for a monitored service."""
     from common import inventory_utils as inv_utils
 

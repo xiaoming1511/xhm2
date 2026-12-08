@@ -26,13 +26,13 @@
 """
 
 import os
-from typing import Any, Callable, Dict, Tuple, Union
+from typing import Any, Callable, Mapping, Tuple, Union
 
 from common.framework_config import get as _fc_get
 
 # 规范表条目：属性名 -> (配置节, 配置键, 默认值) 或
 # (配置节, 配置键, 默认值, 加工函数)（加工函数对读取结果做转换，如 tuple/list 包裹）
-SpecTable = Dict[str, Union[Tuple[str, str, Any], Tuple[str, str, Any, Callable[[Any], Any]]]]
+SpecTable = Mapping[str, Union[Tuple[str, str, Any], Tuple[str, str, Any, Callable[[Any], Any]]]]
 
 
 def _read_config(section: str, key: str, default: Any) -> Any:
@@ -68,7 +68,7 @@ def lazy_get(spec: SpecTable, name: str) -> Any:
     if item is None:
         raise AttributeError(name)
     if len(item) == 4:
-        section, key, default, transform = item  # type: ignore
+        section, key, default, transform = item
         return transform(_read_config(section, key, default))
     section, key, default = item
     return _read_config(section, key, default)

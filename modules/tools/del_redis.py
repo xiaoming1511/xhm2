@@ -397,7 +397,7 @@ def _remote_exec(
             """签名不可用时按新版假设。"""
             return True
 
-    kwargs = {"host": host, "command": command}
+    kwargs: dict[str, Any] = {"host": host, "command": command}
     if _supports("timeout"):
         kwargs["timeout"] = timeout
     if user and _supports("user"):

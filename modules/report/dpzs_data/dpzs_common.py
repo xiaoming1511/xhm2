@@ -20,7 +20,7 @@ import os
 import socket
 from typing import Callable
 
-from common.push import LocalCopyChannel, PushManager, ScpChannel
+from common.push import LocalCopyChannel, PushChannel, PushManager, ScpChannel
 from common.utils import ensure_dir, read_text_auto, safe_print
 
 
@@ -199,7 +199,7 @@ def build_push_manager(config) -> PushManager:
         safe_print("[!] 警告: file_mode 配置无效 ({}), 使用默认 755".format(mode_str))
         file_mode = 0o755
 
-    channels = []
+    channels: list[PushChannel] = []
     if local_dir:
         channels.append(LocalCopyChannel(local_dir, file_mode=file_mode))
     if remote_host and remote_dir:

@@ -18,6 +18,7 @@ _sys.path.insert(
 )
 import json
 import re
+from typing import Any
 
 import common.utils as utils
 
@@ -333,7 +334,7 @@ def _execute_ansible(
     # `-l`，导致 Play 1 的 target 断言必然失败（功能整体不可用）。
     # 整体 JSON 传参：k=v 形式会被 Ansible 的 parse_kv 再分词，
     # target_jars 这类含空格的 JSON 字符串会被截断。
-    extra_vars = {"svc_action": action, "target": target_alias}
+    extra_vars: dict[str, Any] = {"svc_action": action, "target": target_alias}
     if jars:
         extra_vars["target_jars"] = jars
 

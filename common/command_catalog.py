@@ -97,17 +97,21 @@ _NAME_INDEX: dict[str, CommandSpec] = {}
 _ALIAS_INDEX: dict[str, str] = {}
 
 
-def register_command_spec(spec: CommandSpec, *, replace: bool = False) -> None:
-    """登记一条命令。
+def _validate_alias(spec: CommandSpec, alias: str, replace: bool) -> None:
+    """校验单个别名：非空、未被其他命令占用、不与已有命令名冲突。"""
+    if not alias.strip():
+        raise ValueError("命令 {} 的别名为空".format(spec.name))
+    if alias == spec.name:
+        return
+    owner = _ALIAS_INDEX.get(alias) or (alias if alias in _NAME_INDEX else None)
+    if owner is not None and owner != spec.name and not replace:
+        raise ValueError("别名 {!r} 已被命令 {} 占用（登记 {} 时）".format(alias, owner, spec.name))
+    if alias in _NAME_INDEX and alias != spec.name and not replace:
+        raise ValueError("别名 {!r} 与已有命令名冲突（登记 {} 时）".format(alias, spec.name))
 
-    Args:
-        spec: 命令登记项
-        replace: 同名命令/别名已存在时是否覆盖
 
-    Raises:
-        TypeError: ``spec`` 不是 :class:`CommandSpec`
-        ValueError: 命令名为空、分组未登记、重名/别名冲突且未 ``replace``
-    """
+def _validate_spec(spec: CommandSpec, replace: bool) -> None:
+    """登记前的静态校验（类型/命令名/分组/重名/别名冲突）。"""
     if not isinstance(spec, CommandSpec):
         raise TypeError("register_command_spec 需要 CommandSpec: {!r}".format(spec))
     if not spec.name.strip():
@@ -120,29 +124,42 @@ def register_command_spec(spec: CommandSpec, *, replace: bool = False) -> None:
     if spec.name in _NAME_INDEX and not replace:
         raise ValueError("命令已登记: {}".format(spec.name))
     for alias in spec.aliases:
-        if not alias.strip():
-            raise ValueError("命令 {} 的别名为空".format(spec.name))
-        if alias == spec.name:
-            continue
-        owner = _ALIAS_INDEX.get(alias) or (alias if alias in _NAME_INDEX else None)
-        if owner is not None and owner != spec.name and not replace:
-            raise ValueError(
-                "别名 {!r} 已被命令 {} 占用（登记 {} 时）".format(alias, owner, spec.name)
-            )
-        if alias in _NAME_INDEX and alias != spec.name and not replace:
-            raise ValueError("别名 {!r} 与已有命令名冲突（登记 {} 时）".format(alias, spec.name))
+        _validate_alias(spec, alias, replace)
 
-    if spec.name in _NAME_INDEX:
-        # replace：先摘掉旧项（含旧别名），再按新值登记
-        _SPECS.remove(_NAME_INDEX[spec.name])
-        for alias, owner in list(_ALIAS_INDEX.items()):
-            if owner == spec.name:
-                del _ALIAS_INDEX[alias]
+
+def _unregister_existing(name: str) -> None:
+    """replace 场景：先摘掉旧登记项及其全部旧别名。"""
+    if name not in _NAME_INDEX:
+        return
+    _SPECS.remove(_NAME_INDEX[name])
+    for alias, owner in list(_ALIAS_INDEX.items()):
+        if owner == name:
+            del _ALIAS_INDEX[alias]
+
+
+def _commit_spec(spec: CommandSpec) -> None:
+    """把校验通过的登记项写入别名/命令/顺序三个索引。"""
     for alias in spec.aliases:
         if alias != spec.name:
             _ALIAS_INDEX[alias] = spec.name
     _NAME_INDEX[spec.name] = spec
     _SPECS.append(spec)
+
+
+def register_command_spec(spec: CommandSpec, *, replace: bool = False) -> None:
+    """登记一条命令。
+
+    Args:
+        spec: 命令登记项
+        replace: 同名命令/别名已存在时是否覆盖
+
+    Raises:
+        TypeError: ``spec`` 不是 :class:`CommandSpec`
+        ValueError: 命令名为空、分组未登记、重名/别名冲突且未 ``replace``
+    """
+    _validate_spec(spec, replace)
+    _unregister_existing(spec.name)
+    _commit_spec(spec)
 
 
 def iter_commands() -> tuple[CommandSpec, ...]:

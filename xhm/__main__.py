@@ -20,7 +20,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
-from typing import Callable, Sequence
+from typing import Callable, NamedTuple, Sequence
 
 from common.cli import get_command
 from common.command_catalog import (
@@ -284,17 +284,40 @@ def _cmd_code_quality(argv: Sequence[str]) -> int:
     return 1 if total else 0
 
 
-def _cmd_search(argv: Sequence[str]) -> int:
-    """跨主机并行日志检索。"""
-    from common.log_search import search_logs_parallel
+class _SearchArgs(NamedTuple):
+    """``xhm search`` 的解析结果。"""
 
+    hosts: list[str]
+    keyword: str
+    log_path: str
+    pattern: str
+    recent: int
+    max_lines: int
+
+
+def _parse_search_int_option(argv: Sequence[str], index: int, arg: str) -> tuple[int | None, int]:
+    """解析 ``--recent`` / ``--lines`` 的整数参数。
+
+    Returns:
+        ``(值, 0)`` 表示成功；``(None, 2)`` 表示参数非法（已写 stderr）。
+    """
+    # 评审：int() 裸抛——`xhm search foo --recent abc` 直接 traceback
+    # 而不是用法提示。坏值按 usage 错误处理（exit 2）。
+    try:
+        return int(argv[index + 1]), 0
+    except ValueError:
+        sys.stderr.write("[!] {} 需要整数参数: {}\n".format(arg, argv[index + 1]))
+        return None, 2
+
+
+def _parse_search_args(argv: Sequence[str]) -> tuple[_SearchArgs | None, int]:
+    """解析 ``xhm search`` 的参数；失败时已写 stderr 并返回退出码 2。"""
     hosts: list[str] = []
     keyword = ""
     log_path = "/"
     pattern = "*.log"
     recent = 0
     max_lines = 500
-    as_json = "--json" in argv
 
     index = 0
     while index < len(argv):
@@ -316,13 +339,9 @@ def _cmd_search(argv: Sequence[str]) -> int:
             index += 2
             continue
         if arg in ("--recent", "--lines") and index + 1 < len(argv):
-            # 评审：int() 裸抛——`xhm search foo --recent abc` 直接 traceback
-            # 而不是用法提示。坏值按 usage 错误处理（exit 2）。
-            try:
-                value = int(argv[index + 1])
-            except ValueError:
-                sys.stderr.write("[!] {} 需要整数参数: {}\n".format(arg, argv[index + 1]))
-                return 2
+            value, rc = _parse_search_int_option(argv, index, arg)
+            if value is None:
+                return None, rc
             if arg == "--recent":
                 recent = value
             else:
@@ -341,18 +360,28 @@ def _cmd_search(argv: Sequence[str]) -> int:
             "用法: xhm search <关键字> --host H1[,H2] [--path /logs] "
             "[--pattern '*.log'] [--recent 分钟] [--lines N] [--json]\n"
         )
-        return 2
+        return None, 2
+    return _SearchArgs(hosts, keyword, log_path, pattern, recent, max_lines), 0
+
+
+def _cmd_search(argv: Sequence[str]) -> int:
+    """跨主机并行日志检索。"""
+    from common.log_search import search_logs_parallel
+
+    args, rc = _parse_search_args(argv)
+    if args is None:
+        return rc
 
     results = search_logs_parallel(
-        hosts,
-        keyword,
-        log_path,
-        pattern,
-        recent_minutes=recent,
-        max_lines=max_lines,
+        args.hosts,
+        args.keyword,
+        args.log_path,
+        args.pattern,
+        recent_minutes=args.recent,
+        max_lines=args.max_lines,
     )
 
-    if as_json:
+    if "--json" in argv:
         print(
             json.dumps(
                 {host: {"ok": ok, "output": out} for host, (ok, out) in results.items()},

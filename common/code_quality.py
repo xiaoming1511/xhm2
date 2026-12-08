@@ -122,7 +122,7 @@ class CodeQualityChecker:
         self._base_dir = os.path.abspath(self._project_dir)
         # 评审（性能）：同一文件在 run_all_checks 里会被 8~10 个检查项反复解析，
         # 这里按路径缓存 AST，避免重复 IO + 解析。
-        self._tree_cache: dict[str, ast.AST | None] = {}
+        self._tree_cache: dict[str, ast.Module | None] = {}
         # 父指针表按 tree 缓存：原来每个 ImportFrom 节点都重建一次全树映射（O(k×N)）
         self._parent_map_cache: dict[int, dict[ast.AST, ast.AST]] = {}
 
@@ -145,7 +145,7 @@ class CodeQualityChecker:
                     continue
                 yield filepath
 
-    def _parse_file(self, filepath: str) -> ast.AST | None:
+    def _parse_file(self, filepath: str) -> ast.Module | None:
         """Parse one Python source file, returning None on failure.
 
         AST 结果按路径缓存（评审：性能），同一轮检查内只解析一次。

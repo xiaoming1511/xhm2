@@ -10,6 +10,7 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 
 from common.utils import (
     ConfigParseError,
@@ -22,13 +23,20 @@ from common.utils import (
     safe_print,
 )
 
+
 # HTTP 后端：优先 httpx（连接池复用，避免每次请求 fork 一个 curl 进程），
 # httpx 缺失或请求异常（如 https 证书不被 certifi 信任）时自动回退 curl。
 # 两者都保持「密码走请求体、token 走 Authorization 头」的安全契约（评审 M4）。
-try:
-    import httpx as _httpx
-except ImportError:  # pragma: no cover - httpx 为可选依赖
-    _httpx = None
+def _load_httpx() -> Any:
+    """加载可选依赖 httpx；未安装时返回 None（调用方回退 curl）。"""
+    try:
+        import httpx
+    except ImportError:  # pragma: no cover - httpx 为可选依赖
+        return None
+    return httpx
+
+
+_httpx: Any = _load_httpx()
 
 _HTTP_TIMEOUT = 30.0
 _http_client = None
@@ -65,7 +73,7 @@ def _split_http_code(out: str) -> tuple[bool, str]:
     return True, out
 
 
-def _curl_post_form(url: str, data: dict[str, str], timeout: int = 30) -> tuple[bool, str]:
+def _curl_post_form(url: str, data: dict[str, Any], timeout: int = 30) -> tuple[bool, str]:
     """curl 回退：POST 表单。
 
     评审 M3：
@@ -133,7 +141,7 @@ def _curl_get_json(url: str, token: str, timeout: int = 30) -> tuple[bool, str]:
     return _split_http_code(out) if ok else (False, out)
 
 
-def _http_post_form(url: str, data: dict[str, str], timeout: int = 30) -> tuple[bool, str]:
+def _http_post_form(url: str, data: dict[str, Any], timeout: int = 30) -> tuple[bool, str]:
     """POST 表单：httpx 优先，异常或无 httpx 时回退 curl。"""
     if _httpx is not None:
         try:

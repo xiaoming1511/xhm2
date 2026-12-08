@@ -123,10 +123,10 @@ def _check_host(
     if not ssh_ok:
         raise RuntimeError("SSH 连接失败，主机不可达: {}".format(ip))
     proc_ok, pids = utils.check_remote_process(ip, process_name, default_user, match=process_match)
-    port_results: list[tuple[int, bool]] = []
+    fallback_port_results: list[tuple[int, bool]] = []
     for p in ports:
-        port_results.append((p, utils.check_remote_port(ip, p, default_user)))
-    return (group, host_name, ip, process_name, pids, proc_ok, port_results)
+        fallback_port_results.append((p, utils.check_remote_port(ip, p, default_user)))
+    return (group, host_name, ip, process_name, pids, proc_ok, fallback_port_results)
 
 
 def _host_status(proc_ok: bool, port_results: list[tuple[int, bool]]) -> str:

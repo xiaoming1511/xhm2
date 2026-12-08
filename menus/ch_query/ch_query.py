@@ -24,7 +24,7 @@ import json
 import shlex
 import sys
 from datetime import datetime, timedelta
-from typing import Sequence
+from typing import Any, Sequence
 
 import common.terminal_ui as tui
 from common.exceptions import XhmError
@@ -233,7 +233,7 @@ def build_menus() -> list[MenuItem]:
 
 def _list_templates(json_mode: bool) -> None:
     """输出模板接入状态（--list-templates）。"""
-    items = []
+    items: list[dict[str, Any]] = []
     for variant in VARIANTS:
         status = ch_templates.template_status(variant.template)
         items.append(

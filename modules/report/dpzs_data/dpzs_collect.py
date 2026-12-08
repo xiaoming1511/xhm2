@@ -279,7 +279,7 @@ def _load_collect_profiles(
         # 会把「在 [COLLECT] 里显式覆盖过的同名键」也丢掉——共享 filename/enabled
         # 在 [DEFAULT] 定义、[COLLECT] 重新赋值时，覆盖值被静默丢弃（collect_cfg
         # 变空/全局 filename 失效）。只排除未被段内覆盖的 DEFAULT 继承键。
-        section_own = parser._sections.get("COLLECT", {})
+        section_own = getattr(parser, "_sections", {}).get("COLLECT", {})
         collect_cfg = {
             k: (v or "").strip()
             for k, v in parser.items("COLLECT")

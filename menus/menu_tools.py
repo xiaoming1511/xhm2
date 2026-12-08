@@ -200,7 +200,7 @@ def _collect_int(p: Prompt, out: list[str]) -> bool:
     # None（交给交互输入兜底）。
     default: int | None
     try:
-        default = int(p.default) if p.default not in (None, "") else None
+        default = int(p.default) if p.default else None
     except (TypeError, ValueError):
         default = None
     v = ask_int(
@@ -436,9 +436,9 @@ def main_loop(menu_items: list[MenuItem], title: str = "主菜单") -> None:
 
 def list_menu_json(items: list[MenuItem]) -> list[dict[str, Any]]:
     """将菜单转换为 JSON 可序列化的字典列表"""
-    result = []
+    result: list[dict[str, Any]] = []
     for item in items:
-        entry = {
+        entry: dict[str, Any] = {
             "key": item.key,
             "title": item.title,
             "hint": item.hint,
@@ -478,7 +478,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     # 示例菜单
-    _demo_menu = [
+    _demo_menu: list[dict[str, Any]] = [
         {
             "key": "1",
             "title": "打印当前目录",

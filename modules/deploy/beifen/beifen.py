@@ -456,7 +456,7 @@ def main() -> None:
     if rollback_mode:
         _main_rollback(target, json_mode, list_only, timestamp_val)
     else:
-        _main_deploy(update_dir, target, json_mode, dry_run)
+        _main_deploy(cast(str, update_dir), target, json_mode, dry_run)
 
 
 if __name__ == "__main__":

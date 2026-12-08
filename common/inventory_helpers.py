@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Any, Sequence
+from typing import Any, Collection, Sequence
 
 
 def expand_group_hosts(group_items: list[dict[str, str]]) -> list[str]:
@@ -22,7 +22,7 @@ def expand_group_hosts(group_items: list[dict[str, str]]) -> list[str]:
 
 
 def is_app_host(
-    inventory_name: str, hosts_enabled: dict[str, Any], app_host_names: Sequence[str]
+    inventory_name: str, hosts_enabled: dict[str, Any], app_host_names: Collection[str]
 ) -> bool:
     """判断主机是否为已启用的应用主机（按组归属判定，取代名字前缀）。
 
@@ -67,9 +67,9 @@ def app_service_prefixes() -> list[str]:
 
 def collect_app_host_names(
     hosts_by_group: dict[str, list[dict[str, str]]], prefixes: Sequence[str]
-) -> set:
+) -> set[str]:
     """收集归属于任一应用服务前缀分组的主机名集合。"""
-    names = set()
+    names: set[str] = set()
     for group, items in (hosts_by_group or {}).items():
         if any(group.startswith(prefix) for prefix in prefixes):
             for item in items:

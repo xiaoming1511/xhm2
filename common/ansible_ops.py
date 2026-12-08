@@ -475,36 +475,6 @@ def modify_config(
     return run_playbook_checked("config", extra_vars)
 
 
-def fetch_file(target: str, remote_path: str, local_dir: str) -> tuple[bool, str]:
-    """从远程主机拉取文件到本地控制机。"""
-    os.makedirs(local_dir, exist_ok=True)
-    return run_playbook_checked(
-        "fetch",
-        {
-            "src_host": target,
-            "src_path": remote_path,
-            "dest": "local",
-            "dest_path": local_dir,
-        },
-    )
-
-
-def transfer_file(
-    src_host: str, src_path: str, dest_host: str, dest_path: str, cleanup: bool = True
-) -> tuple[bool, str]:
-    """在远程主机之间传输文件。"""
-    return run_playbook_checked(
-        "copy",
-        {
-            "src_host": src_host,
-            "src_path": src_path,
-            "dest_host": dest_host,
-            "dest_path": dest_path,
-            "cleanup": "yes" if cleanup else "no",
-        },
-    )
-
-
 _LOG_KEYWORD = "log"
 
 # 通配符模式可能展开成日志名，用 fnmatch 反推（评审 P3-12）
@@ -599,25 +569,6 @@ def _reject_log_path(
     return None
 
 
-def _build_clean_vars(
-    path: str | None,
-    directory: str | None,
-    pattern: str | None,
-    older_than_days: int | None,
-) -> dict[str, Any]:
-    """构造 clean playbook extra_vars（clean_files 辅助）。"""
-    extra_vars: dict[str, Any] = {}
-    if path:
-        extra_vars["clean_path"] = path
-    if directory:
-        extra_vars["clean_dir"] = directory
-    if pattern:
-        extra_vars["clean_pattern"] = pattern
-    if older_than_days:
-        extra_vars["clean_age_days"] = str(older_than_days)
-    return extra_vars
-
-
 def validate_clean_args(
     path: str | None = None, directory: str | None = None, pattern: str | None = None
 ) -> str | None:
@@ -631,65 +582,6 @@ def validate_clean_args(
     return _reject_shell_metachars(path, directory, pattern) or _reject_log_path(
         path, pattern, directory=directory
     )
-
-
-def clean_files(
-    target: str,
-    path: str | None = None,
-    directory: str | None = None,
-    pattern: str | None = None,
-    older_than_days: int | None = None,
-    limit: str | None = None,
-    confirm: bool = False,
-) -> tuple[bool, str]:
-    """清理远程主机文件（安全限制：禁止删除含 log 的文件）。
-
-    Args:
-        target: 目标主机/组
-        path: 待清理路径（与 directory 二选一）
-        directory: 清理目录（配合 pattern/older_than_days）
-        pattern: 匹配模式
-        older_than_days: 仅清理 N 天前的文件
-        limit: ansible -l 主机限制
-        confirm: True 表示跳过交互确认（评审 P2-④）。默认 False 让 playbook
-            逐台 ``pause`` 确认；非交互场景（cron/CI）必须显式传 True，
-            否则 playbook 会卡在等待输入。
-
-    Returns:
-        (是否通过安全校验并执行, 消息)
-    """
-    rejection = validate_clean_args(path, directory, pattern)
-    if rejection:
-        return False, rejection
-    extra_vars = {"target": target}
-    extra_vars.update(_build_clean_vars(path, directory, pattern, older_than_days))
-    # 评审 P2-④：此前从不传 confirm，playbook 的 pause 在自动化场景必然阻塞
-    extra_vars["confirm"] = "true" if confirm else "false"
-    return run_playbook_checked("clean", extra_vars, limit=limit)
-
-
-def archive_files(
-    target: str,
-    src: str,
-    dest: str,
-    format: str = "gz",
-    remove_source: bool = False,
-    transfer_to: str | None = None,
-    transfer_dest: str = "/tmp/",
-) -> tuple[bool, str]:
-    """压缩远程主机文件。"""
-    extra_vars = {
-        "target": target,
-        "src": src,
-        "dest": dest,
-        "format": format,
-        "remove_source": "yes" if remove_source else "no",
-    }
-    if transfer_to:
-        extra_vars["transfer_to"] = transfer_to
-        extra_vars["transfer_dest"] = transfer_dest
-
-    return run_playbook_checked("archive", extra_vars)
 
 
 # Re-export from log_search for backward compatibility

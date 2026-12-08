@@ -584,6 +584,22 @@ def _collect_output_dir(config: configparser.ConfigParser) -> str:
     return ""
 
 
+def _read_collect_source(data_file: str, source_cache: dict[str, str] | None) -> str:
+    """读取采集源文件；同一次运行内同一文件只读一次。
+
+    缓存键用 ``realpath + st_mtime_ns + st_size``：任务共用同一源文件时直接
+    复用已读内容；文件被替换/改写后 stat 变化，自然失效。缓存只在单次
+    ``process_data_by_collect`` 运行内存在，不跨运行复用。
+    """
+    if source_cache is None:
+        return read_text_auto(data_file, encodings=_COLLECT_SOURCE_ENCODINGS)
+    stat = os.stat(data_file)
+    cache_key = "{}|{}|{}".format(os.path.realpath(data_file), stat.st_mtime_ns, stat.st_size)
+    if cache_key not in source_cache:
+        source_cache[cache_key] = read_text_auto(data_file, encodings=_COLLECT_SOURCE_ENCODINGS)
+    return source_cache[cache_key]
+
+
 def _collect_one_job(
     name: str,
     job: dict[str, Any],
@@ -594,6 +610,7 @@ def _collect_one_job(
     ts_min: str,
     config_out_dir: str,
     seen_file_names: dict[str, str],
+    source_cache: dict[str, str] | None = None,
 ) -> tuple[int, str | None]:
     """执行单个采集任务，返回 (行数, 生成的文件路径)；跳过时路径为 None。"""
     opts = _merged_job_settings(job, overrides)
@@ -606,7 +623,7 @@ def _collect_one_job(
     if not os.path.isfile(data_file):
         raise ValidationError("任务 {} 源文件不存在: {}".format(name, data_file))
     rows, ts_list = _build_collect_rows(
-        read_text_auto(data_file, encodings=_COLLECT_SOURCE_ENCODINGS),
+        _read_collect_source(data_file, source_cache),
         opts,
         specs,
         renames,
@@ -653,6 +670,9 @@ def _run_collect_jobs(
     """逐个执行任务，返回 (生成文件列表, 总行数)。"""
     generated: list[str] = []
     seen_file_names: dict[str, str] = {}
+    # 同一运行内共用一份源文件内容缓存：多个任务指向同一文件时只做一次
+    # 全量读取（键含 realpath + mtime_ns + size，文件变化自然失效）。
+    source_cache: dict[str, str] = {}
     total_rows = 0
     for name in selected:
         row_count, file_path = _collect_one_job(
@@ -665,6 +685,7 @@ def _run_collect_jobs(
             ts_min,
             config_out_dir,
             seen_file_names,
+            source_cache,
         )
         if file_path is None:
             continue

@@ -105,14 +105,31 @@ def should_run_task(config_path, task_key, cron_minutes):
         return True
 
 
+def mark_tasks_run(config_path, task_keys):
+    """批量标记任务已执行，只读/写状态文件一次。
+
+    并行任务全部结束后调用一次即可：一次加载、一次原子保存，避免每个
+    成功任务都「读-改-写」状态文件（100 个任务 = 100 次 JSON 往返）。
+
+    Args:
+        task_keys: 任务标识序列（取自 _comment 字段，支持中文）。
+    """
+    keys = [str(key) for key in task_keys if str(key or "").strip()]
+    if not keys:
+        return
+    last_run = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # 评审 M5：读-改-写整体持锁，避免与其他写入者互相覆盖 last_run
+    with _STATE_LOCK:
+        state = _load_state(config_path)
+        for task_key in keys:
+            state[task_key] = {"last_run": last_run}
+        _save_state(config_path, state)
+
+
 def mark_task_run(config_path, task_key):
-    """标记任务已执行，更新状态文件中的 last_run 时间。
+    """标记单个任务已执行（兼容旧调用；内部委托给 :func:`mark_tasks_run`）。
 
     Args:
         task_key: 任务标识（取自 _comment 字段，支持中文）。
     """
-    # 评审 M5：读-改-写整体持锁，避免并发任务互相覆盖 last_run
-    with _STATE_LOCK:
-        state = _load_state(config_path)
-        state[task_key] = {"last_run": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-        _save_state(config_path, state)
+    mark_tasks_run(config_path, [task_key])

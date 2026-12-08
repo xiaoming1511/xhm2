@@ -6,6 +6,8 @@
 （评审 P2-8 配置收敛）：每次属性访问实时读取，支持配置热重载。
 """
 
+from typing import Any
+
 from common.framework_config import get_encodings, get_ssh_user
 from common.settings import lazy_get
 
@@ -31,7 +33,7 @@ def __dir__() -> list:
     return sorted(set(globals()) | set(_SPEC) | set(_DYNAMIC))
 
 
-def __getattr__(name: str) -> object:
+def __getattr__(name: str) -> Any:
     """惰性读取框架级配置常量（PEP 562）。"""
     if name in _SPEC:
         return lazy_get(_SPEC, name)

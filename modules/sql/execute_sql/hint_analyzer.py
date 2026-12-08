@@ -93,9 +93,9 @@ def _parse_from_clause(sql_clean: str, tables: list[TableInfo]) -> None:
         r"(?:\s+(?:as\s+)?(?!on\b|using\b|where\b|group\b|order\b|limit\b)(\w+))?",
         re.IGNORECASE,
     )
-    for m in join_pattern.finditer(from_clause):
-        name = m.group(1)
-        tables.append(TableInfo(name, m.group(2) or name.split(".")[-1]))
+    for join_match in join_pattern.finditer(from_clause):
+        name = join_match.group(1)
+        tables.append(TableInfo(name, join_match.group(2) or name.split(".")[-1]))
     from_clause_no_joins = join_pattern.sub("", from_clause)
 
     # 移除 ON 条件

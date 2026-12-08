@@ -8,7 +8,7 @@
 
 import os
 
-from common.settings import make_lazy_attrs
+from common.settings import SpecTable, make_lazy_attrs
 
 
 def _as_int(default):
@@ -28,7 +28,7 @@ def _as_int(default):
     return _transform
 
 
-_SPEC = {
+_SPEC: SpecTable = {
     "REMOTE_CMD_PREFIX": (
         "sendsms",
         "remote_cmd_prefix",

@@ -220,7 +220,6 @@ def collect_sql_files(args: argparse.Namespace) -> list[str]:
     """收集 SQL 文件列表，按文件名排序。"""
     files: list[str] = []
     seen: set = set()
-    files: list[str] = []
     for path in args.paths:
         # OCR 批次八：规范化 + 去重——同一路径传两次、或目录与目录内文件
         # 混传时，同一 DML 文件会被重复执行（对生产数据是双重变更）。

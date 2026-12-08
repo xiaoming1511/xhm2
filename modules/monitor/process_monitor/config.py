@@ -8,9 +8,9 @@
 新增监控服务类型时只改 framework.yaml 的 ``monitor.services``，无需动代码。
 """
 
-from common.settings import make_lazy_attrs
+from common.settings import SpecTable, make_lazy_attrs
 
-_SPEC = {
+_SPEC: SpecTable = {
     "SERVICES": ("monitor", "services", {}),
 }
 

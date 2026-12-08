@@ -557,6 +557,18 @@ def apply_clean_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int
     Returns:
         None 表示继续执行，否则为应返回的退出码
     """
+    rc = _validate_clean_scope(extra_vars)
+    if rc is not None:
+        return rc
+    return _confirm_clean_execution(extra_vars, argv)
+
+
+def _validate_clean_scope(extra_vars: dict[str, object]) -> int | None:
+    """校验 clean 的目标组合、路径白名单与用户级敏感路径。
+
+    Returns:
+        None 表示通过，否则为应返回的退出码
+    """
     from common.ansible_ops import validate_clean_args
 
     clean_path = str(extra_vars.get("clean_path") or "").strip()
@@ -588,7 +600,11 @@ def apply_clean_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int
                 extra_vars,
                 "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(path),
             )
+    return None
 
+
+def _confirm_clean_execution(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
+    """执行破坏性目标守卫并决定 confirm 取值（--yes / 交互确认）。"""
     rc = _check_target_guard(extra_vars, argv, destructive=True)
     if rc is not None:
         return rc

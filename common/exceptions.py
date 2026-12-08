@@ -42,8 +42,8 @@ class XhmError(Exception):
         """
         return (self.__class__, (self.message,), {"context": self.context})
 
-    def __setstate__(self, state: dict) -> None:
-        self.context = state.get("context") or {}
+    def __setstate__(self, state: dict[str, Any] | None) -> None:
+        self.context = (state or {}).get("context") or {}
         self.message = self.args[0] if self.args else str(self)
 
     def __str__(self) -> str:

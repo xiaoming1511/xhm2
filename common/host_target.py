@@ -49,7 +49,7 @@ def _single_group_host(
     Raises:
         ValueError: 组内不是恰好一台主机
     """
-    names = [item.get("name") for item in hosts_by_group[token] if item.get("name")]
+    names = [name for item in hosts_by_group[token] if (name := item.get("name"))]
     if len(names) != 1:
         raise ValueError("组 {} 含 {} 台主机，这里要求 target 为单台主机".format(token, len(names)))
     return names[0], addr_map.get(names[0], names[0])

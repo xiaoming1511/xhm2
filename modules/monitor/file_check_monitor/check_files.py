@@ -157,12 +157,13 @@ def _rule_config_error(rule: dict[str, Any]) -> str | None:
     if operator not in _OPS:
         return "operator 非法: {}（可选 {}）".format(operator, "|".join(_OPS))
 
-    if rule.get("expected") is None:
+    expected = rule.get("expected")
+    if expected is None:
         return "缺少必填项 expected（期望文件数）"
     try:
-        int(rule.get("expected"))
+        int(expected)
     except (TypeError, ValueError):
-        return "expected 不是整数: {}".format(rule.get("expected"))
+        return "expected 不是整数: {}".format(expected)
     return None
 
 

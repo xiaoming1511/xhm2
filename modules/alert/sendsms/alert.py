@@ -82,7 +82,8 @@ def _ds() -> Any:
     try:
         from modules.alert.sendsms import dedup_state
     except ImportError:  # 脚本模式直跑时与 alert.py 同目录
-        import dedup_state  # type: ignore
+        # 脚本模式直跑时模块名不同，mypy 视为重复定义；两者只命中一条分支。
+        import dedup_state  # type: ignore[no-redef]
     return dedup_state
 
 
@@ -459,7 +460,7 @@ def _probe_dt_format(
 def _validate_timestamp(
     data_context: dict[str, Any],
     cached_dt_fmt: str | None,
-    content_valid_sec: int,
+    content_valid_sec: float,
     now_ts: float,
 ) -> tuple[bool, str | None]:
     """验证时间戳是否有效"""
@@ -595,7 +596,7 @@ def _process_line(
     template: str,
     rule_name: str,
     cached_dt_fmt: str | None,
-    content_valid_sec: int,
+    content_valid_sec: float,
     now_ts: float,
 ) -> str | None:
     """处理单行日志"""

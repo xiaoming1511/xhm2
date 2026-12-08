@@ -147,7 +147,7 @@ def query_audit(
     # 也不再带 traceback 崩掉查询
     path = _audit_file_path(dt)
     if not os.path.exists(path):
-        return records
+        return list(records)
     try:
         with open(path, "r", encoding="utf-8") as f:
             for line in f:

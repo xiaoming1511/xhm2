@@ -27,6 +27,7 @@ import ast
 import json
 import os
 import sys
+from typing import Any
 
 # 扫描范围：仓库内的包目录。archive/ 默认排除（历史归档，不参与演进），
 # 用 --all 时才纳入。
@@ -107,7 +108,7 @@ def _load_source(path: str) -> tuple[str, ast.AST] | None:
 
 def _scan_file(path: str, rel: str, prefix: str, name: str) -> dict[str, list[str]]:
     """扫描单个文件，返回 import/call/attr 三类命中（file:line 形式）。"""
-    result = {"imports": [], "calls": [], "attrs": []}
+    result: dict[str, list[str]] = {"imports": [], "calls": [], "attrs": []}
     loaded = _load_source(path)
     if loaded is None:
         return result
@@ -143,7 +144,7 @@ def _scan_file(path: str, rel: str, prefix: str, name: str) -> dict[str, list[st
     return result
 
 
-def find_references(symbol: str, include_archive: bool = False) -> dict[str, object]:
+def find_references(symbol: str, include_archive: bool = False) -> dict[str, Any]:
     """定位 ``symbol`` 的定义与全部引用点。
 
     Args:
@@ -155,7 +156,7 @@ def find_references(symbol: str, include_archive: bool = False) -> dict[str, obj
     """
     root = _repo_root()
     prefix, name = _split_symbol(symbol)
-    report: dict[str, object] = {
+    report: dict[str, Any] = {
         "symbol": symbol,
         "root": root,
         "definitions": [],
@@ -174,35 +175,35 @@ def find_references(symbol: str, include_archive: bool = False) -> dict[str, obj
             report["definitions"].extend("{}:{}".format(rel, line) for line, _ in defs)
         found = _scan_file(path, rel, prefix, name)
         for key in ("imports", "calls", "attrs"):
-            report[key].extend(found[key])  # type: ignore[union-attr]
+            report[key].extend(found[key])
     return report
 
 
-def format_report(report: dict[str, object]) -> str:
+def format_report(report: dict[str, Any]) -> str:
     """把 find_references 的结果渲染成可读文本。"""
     out: list[str] = []
     out.append("符号: {}".format(report["symbol"]))
-    definitions = report["definitions"]  # type: ignore[assignment]
+    definitions = report["definitions"]
     if definitions:
-        out.append("定义: " + ", ".join(definitions))  # type: ignore[arg-type]
+        out.append("定义: " + ", ".join(definitions))
     else:
         out.append("定义: 未找到（裸名可能来自第三方库，或符号名写错）")
 
-    imports = report["imports"]  # type: ignore[assignment]
-    calls = report["calls"]  # type: ignore[assignment]
-    attrs = report["attrs"]  # type: ignore[assignment]
+    imports = report["imports"]
+    calls = report["calls"]
+    attrs = report["attrs"]
     out.append("")
-    out.append("导入点 {} 处:".format(len(imports)))  # type: ignore[arg-type]
-    out.extend("  " + item for item in imports)  # type: ignore[union-attr]
+    out.append("导入点 {} 处:".format(len(imports)))
+    out.extend("  " + item for item in imports)
     out.append("")
-    out.append("直接调用 {} 处:".format(len(calls)))  # type: ignore[arg-type]
-    out.extend("  " + item for item in calls)  # type: ignore[union-attr]
+    out.append("直接调用 {} 处:".format(len(calls)))
+    out.extend("  " + item for item in calls)
     if attrs:
         out.append("")
-        out.append("属性访问 {} 处（module.symbol，需人工确认是否调用）:".format(len(attrs)))  # type: ignore[arg-type]
-        out.extend("  " + item for item in attrs)  # type: ignore[union-attr]
+        out.append("属性访问 {} 处（module.symbol，需人工确认是否调用）:".format(len(attrs)))
+        out.extend("  " + item for item in attrs)
     out.append("")
-    total = len(imports) + len(calls) + len(attrs)  # type: ignore[arg-type]
+    total = len(imports) + len(calls) + len(attrs)
     if total:
         out.append("共 {} 处引用。改动前逐条核对；新参数务必带默认值，".format(total))
         out.append("这样上面这些调用点可以一行不改（见 docs/EXTENSION_POINTS.md 第 21 节）。")
@@ -227,7 +228,7 @@ def run(argv: list[str]) -> int:
     else:
         print(format_report(report))
 
-    total = len(report["imports"]) + len(report["calls"]) + len(report["attrs"])  # type: ignore[arg-type]
+    total = len(report["imports"]) + len(report["calls"]) + len(report["attrs"])
     return 0 if total else 1
 
 

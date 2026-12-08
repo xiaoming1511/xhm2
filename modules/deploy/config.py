@@ -12,9 +12,9 @@ playbook 默认值不写死项目名：配置留空时按仓库根派生，
 """
 
 from common.paths import get_playbook_path
-from common.settings import make_lazy_attrs
+from common.settings import SpecTable, make_lazy_attrs
 
-_SPEC = {
+_SPEC: SpecTable = {
     # OCR 批次二十六：playbook 路径改走 common.paths.get_playbook_path——
     # 原先直接拼接 get_repo_root()/ansible/playbook，绕过了该函数支持的
     # XHM_PLAYBOOK_DIR/ANSIBLE_PLAYBOOK_DIR 环境变量与 ansible.playbook_dir

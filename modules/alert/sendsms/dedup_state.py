@@ -34,7 +34,7 @@ from typing import Any, Iterable
 try:  # Windows 无 fcntl：退化为不加锁（生产为 Linux）
     import fcntl
 except ImportError:  # pragma: no cover - 平台差异
-    fcntl = None  # type: ignore[assignment]
+    fcntl = None  # type: ignore[assignment]  # Windows 无 fcntl，退化为不加锁
 
 STATUS_KEY_CYCLE = "cycle"
 

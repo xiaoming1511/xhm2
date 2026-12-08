@@ -131,8 +131,12 @@ def parse_rows(out: str) -> list[list[str]]:
     return param_core.parse_rows(out, _config.SEP)
 
 
-def print_switch(rows: list[list[str]]) -> None:
-    """按「开关」语义输出查询/更新结果（简洁三行式）。"""
+def print_switch(rows: list[list[str]], headers: list[str] | None = None) -> None:
+    """按「开关」语义输出查询/更新结果（简洁三行式）。
+
+    ``headers`` 由 :class:`param_core.ParamOps` 按 ``render(rows, headers)``
+    契约传入，本渲染风格不使用列名，保留参数以匹配回调签名。
+    """
     safe_print(param_core.format_switch(rows))
 
 

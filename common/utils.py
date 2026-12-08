@@ -177,9 +177,12 @@ def _append_log_line(text: str, log_file: str) -> None:
                 stat = os.fstat(fd)
                 _log_file_ident = (stat.st_dev, stat.st_ino)
                 _log_file_checked = now
-            _log_file_handle.write(text + "\n")
+            handle = _log_file_handle
+            if handle is None:  # pragma: no cover - need_reopen 分支已保证打开
+                return
+            handle.write(text + "\n")
             # 保持「tail -f 实时可见」，只 flush 不再重开文件
-            _log_file_handle.flush()
+            handle.flush()
         except (OSError, ValueError):
             # OCR：句柄已失效（fd 被关闭 → ValueError、磁盘满/只读 → 持续
             # OSError）时保留缓存会让 need_reopen 恒为 False——此后进程
@@ -354,6 +357,7 @@ def atomic_write_lines(path: str, lines: Sequence[str], encoding: str | None = N
             except PermissionError as exc:
                 last_error = exc
                 time.sleep(0.05 * (attempt + 1))
+        # 循环内至少重试一次；能走到这里 last_error 必已赋值。
         raise last_error  # type: ignore[misc]
     except BaseException:
         with contextlib.suppress(OSError):
@@ -599,8 +603,9 @@ def run_command_streaming(
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-        with contextlib.suppress(Exception):
-            proc.stdout.close()
+        if proc.stdout is not None:
+            with contextlib.suppress(Exception):
+                proc.stdout.close()
         return 130
     finally:
         if timer is not None:

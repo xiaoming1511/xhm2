@@ -174,6 +174,68 @@ def _split_own_flags(args: Sequence[str], guarded: bool) -> list[str]:
     return kept
 
 
+def _split_payload(op, argv: Sequence[str]) -> tuple[list[str], list[str]]:
+    """按子命令语义把参数拆成位置参数与 k=v 额外变量。
+
+    OCR 批次二十四：先分离本入口的选项，再按子命令语义区分载荷与 k=v。
+    原实现对全部 token 一刀切：startswith("-") 把 cmd 透传的 -l/-n 等
+    flag 静默丢弃（剩余位置参数不够时还会误报 usage）；"=" in arg 把
+    echo a=b、sh -c 'export X=1' 这类载荷误解析成 ansible extra vars。
+    「哪些子命令收 k=v」由登记表的 allow_kv_extras 决定，不再写死集合。
+
+    后续遗留项：--yes/-y 只属于带 guard 的破坏性操作，且只在选项区剥离。
+    旧实现对任意位置一刀切剥离，`remote cmd host echo --yes` 会少一个参数。
+    """
+    guarded = op.guard is not None
+    payload = _split_own_flags(argv[1:], guarded)
+    if not op.allow_kv_extras:
+        return payload, []
+    positional = [arg for arg in payload if "=" not in arg or arg.startswith("-")]
+    extras = [arg for arg in payload if "=" in arg and not arg.startswith("-")]
+    if guarded:
+        # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
+        # 把 --yes 写在末尾），但不能当成路径/目标。
+        positional = [arg for arg in positional if arg not in _OWN_FLAGS]
+    return positional, extras
+
+
+def _build_extra_vars(op, positional: list[str], extras: list[str]) -> dict[str, object]:
+    """调用登记表的 build_extra_vars，并合入命令行 k=v 额外变量。"""
+    extra_vars: dict[str, object] = op.build_extra_vars(positional)
+    for item in extras:
+        key, _, value = item.partition("=")
+        if key and key not in extra_vars:
+            extra_vars[key] = value
+    return extra_vars
+
+
+def _find_invalid_target(extra_vars: dict[str, object]) -> str | None:
+    """返回第一个空串 target 键（非法），全部合法时返回 None。"""
+    for key in _TARGET_KEYS:
+        if key in extra_vars and not str(extra_vars[key]).strip():
+            return key
+    return None
+
+
+def _apply_guard(op, sub: str, extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
+    """执行登记表挂载的安全校验钩子；拒绝/取消时写审计并返回退出码。"""
+    if op.guard is None:
+        return None
+    rc = op.guard(extra_vars, argv)
+    # guard 拒绝/取消时也会写审计：动作、目标、原因、退出码都要能追溯。
+    # 原因由 guard 暂存在 REJECT_REASON_KEY，这里读走后删除，绝不进 playbook。
+    reason = extra_vars.pop(REJECT_REASON_KEY, None)
+    if rc is None:
+        return None
+    _audit_remote(
+        sub,
+        extra_vars,
+        rc,
+        detail="guard 拒绝 (rc={}): {}".format(rc, reason or "未说明原因"),
+    )
+    return rc
+
+
 def run(argv: Sequence[str]) -> int:
     """``xhm remote`` 入口。
 
@@ -193,67 +255,38 @@ def run(argv: Sequence[str]) -> int:
         sys.stderr.write("[!] 未知子命令: {}\n\n{}".format(sub, remote_usage()))
         return 2
 
-    # OCR 批次二十四：先分离本入口的选项，再按子命令语义区分载荷与 k=v。
-    # 原实现对全部 token 一刀切：startswith("-") 把 cmd 透传的 -l/-n 等
-    # flag 静默丢弃（剩余位置参数不够时还会误报 usage）；"=" in arg 把
-    # echo a=b、sh -c 'export X=1' 这类载荷误解析成 ansible extra vars。
-    # 「哪些子命令收 k=v」由登记表的 allow_kv_extras 决定，不再写死集合。
-    #
-    # 后续遗留项：--yes/-y 只属于带 guard 的破坏性操作，且只在选项区剥离。
-    # 旧实现对任意位置一刀切剥离，`remote cmd host echo --yes` 会少一个参数。
-    guarded = op.guard is not None
-    payload = _split_own_flags(argv[1:], guarded)
-    if op.allow_kv_extras:
-        positional = [arg for arg in payload if "=" not in arg or arg.startswith("-")]
-        extras = [arg for arg in payload if "=" in arg and not arg.startswith("-")]
-        if guarded:
-            # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
-            # 把 --yes 写在末尾），但不能当成路径/目标。
-            positional = [arg for arg in positional if arg not in _OWN_FLAGS]
-    else:
-        positional = payload
-        extras = []
-
+    positional, extras = _split_payload(op, argv)
     if len(positional) < op.min_args:
         print(remote_usage())
         _audit_remote(sub, {}, 2, detail="参数不足，未执行 (rc=2)")
         return 2
 
     try:
-        extra_vars: dict[str, object] = op.build_extra_vars(positional)
+        extra_vars = _build_extra_vars(op, positional, extras)
     except ValueError as exc:
         # 参数语义错误（如 clean 位置参数过多）：给出明确原因而不是 traceback。
         sys.stderr.write("[!] {}\n".format(exc))
         print(remote_usage())
         _audit_remote(sub, {}, 2, detail="参数校验失败 (rc=2): {}".format(exc))
         return 2
-    for item in extras:
-        key, _, value = item.partition("=")
-        if key and key not in extra_vars:
-            extra_vars[key] = value
 
     # 非法 target（空串）：playbook 会以空 hosts 运行或直接报错，这里提前拒绝
     # 并写审计（动作/原因/退出码可追溯）。
-    for key in _TARGET_KEYS:
-        if key in extra_vars and not str(extra_vars[key]).strip():
-            sys.stderr.write("[!] {} 不能为空\n".format(key))
-            _audit_remote(sub, extra_vars, 2, detail="非法 target: {} 为空 (rc=2)".format(key))
-            return 2
+    invalid_target = _find_invalid_target(extra_vars)
+    if invalid_target is not None:
+        sys.stderr.write("[!] {} 不能为空\n".format(invalid_target))
+        _audit_remote(
+            sub,
+            extra_vars,
+            2,
+            detail="非法 target: {} 为空 (rc=2)".format(invalid_target),
+        )
+        return 2
 
     # 安全校验钩子由登记表挂载（clean / archive 各自一份，新增操作自带即可）
-    if op.guard is not None:
-        rc = op.guard(extra_vars, argv)
-        # guard 拒绝/取消时也会写审计：动作、目标、原因、退出码都要能追溯。
-        # 原因由 guard 暂存在 REJECT_REASON_KEY，这里读走后删除，绝不进 playbook。
-        reason = extra_vars.pop(REJECT_REASON_KEY, None)
-        if rc is not None:
-            _audit_remote(
-                sub,
-                extra_vars,
-                rc,
-                detail="guard 拒绝 (rc={}): {}".format(rc, reason or "未说明原因"),
-            )
-            return rc
+    guard_rc = _apply_guard(op, sub, extra_vars, argv)
+    if guard_rc is not None:
+        return guard_rc
 
     resolved = _normalize_targets(extra_vars)
     rc = _run_playbook(op, resolved)

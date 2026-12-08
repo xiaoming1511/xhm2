@@ -3,7 +3,7 @@
 # 两个 job：
 #   lint-and-test —— Python 3.8/3.12 矩阵：ruff 静态检查 + 格式检查 + 单元测试，
 #                    守住最低支持版本与较新运行时。
-#   quality       —— Python 3.12：覆盖率阈值、pre-commit 全仓检查、
+#   quality       —— Python 3.12：mypy 类型检查、覆盖率阈值、pre-commit 全仓检查、
 #                    Ansible playbook 语法检查、依赖漏洞扫描。
 #
 # 依赖可复现：
@@ -102,6 +102,12 @@ jobs:
       # ruff-check / ruff-format 全部在这里跑。任何 hook 改动文件即视为失败。
       - name: Pre-commit checks
         run: pre-commit run --all-files --show-diff-on-failure
+
+      # 类型门禁：mypy 与 types-PyYAML 版本固定在 requirements-dev.txt，
+      # 任何类型错误都会让本 job 失败。yaml 的 stub 由 types-PyYAML 提供，
+      # --ignore-missing-imports 只用于第三方无 stub 的库，不掩盖 yaml。
+      - name: Mypy type check
+        run: python3 -m mypy common modules menus xhm --ignore-missing-imports
 
       # 覆盖率只在 3.12 跑一次：3.8 已由 lint-and-test 覆盖，避免重复耗时。
       # 阈值 56：当前实测 57.31%（Python 3.12 本地口径），留约 1 点余量抗抖动。

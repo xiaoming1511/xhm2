@@ -51,8 +51,13 @@ def align_stdio_encoding(encoding: str | None = None) -> None:
             continue
         # LookupError 不是 ValueError 子类——非法编码名（如 gb2312x）必须一并
         # 抑制，否则会在 import 期直接崩掉整个包。
+        # typeshed 把 sys.stdout 标注为 TextIO（无 reconfigure）；实际是
+        # TextIOWrapper。getattr 取不到时跳过，与原先 suppress(AttributeError) 等价。
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
         with contextlib.suppress(AttributeError, LookupError, ValueError, OSError):
-            stream.reconfigure(encoding=target, errors="replace")
+            reconfigure(encoding=target, errors="replace")
 
 
 def decode_bytes(data: bytes, encodings: Sequence[str] | None = None) -> str:

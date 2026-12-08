@@ -111,7 +111,7 @@ def process_backup_and_md5_check(
         return "SKIP"
 
     safe_print("    -> {}: 远端文件存在，先执行备份...".format(jar_filename))
-    safe_print("       本地 MD5: {} | 远端 MD5: {}".format(local_md5[:12], remote_md5[:12]))
+    safe_print("       本地 MD5: {} | 远端 MD5: {}".format(local_md5[:12], (remote_md5 or "")[:12]))
     ssh_command = "cp -f {} {} && echo 'OK'".format(
         shlex.quote(remote_file_path),
         shlex.quote(backup_file),

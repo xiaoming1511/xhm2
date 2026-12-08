@@ -8,7 +8,7 @@ import os
 import re
 import sys
 import threading
-from typing import Any, Sequence
+from typing import Any, Sequence, cast
 
 import common.inventory_helpers as inventory_helpers
 from common.inventory_parser import resolve_inventory_file
@@ -33,15 +33,15 @@ try:
     )
 except ImportError:
 
-    def _fc_get(section, key=None, default=None):
+    def _fc_get(section: str, key: str | None = None, default: Any = None) -> Any:
         """Fallback config getter used before the config layer is ready."""
         return default
 
-    def _fc_ssh():
+    def _fc_ssh() -> str:
         """Fallback SSH user used before the config layer is ready."""
         return "wasadmin"
 
-    def _fc_enc():
+    def _fc_enc() -> Sequence[str]:
         """Fallback text encodings used before the config layer is ready."""
         return ("utf-8", "gbk", "gb18030", "latin-1")
 
@@ -180,10 +180,13 @@ def load_ansible_aliases(file_path: str | None = None) -> dict[str, list[str]]:
             if _aliases_cache is not None:
                 return dict(_aliases_cache)
     hosts_by_group, _, _ = load_inventory_file(target_file, warn=utils.safe_print)
-    aliases = {
-        group: [item.get("name") or item.get("ansible_host") for item in hosts]
-        for group, hosts in hosts_by_group.items()
-    }
+    aliases = cast(
+        "dict[str, list[str]]",
+        {
+            group: [item.get("name") or item.get("ansible_host") for item in hosts]
+            for group, hosts in hosts_by_group.items()
+        },
+    )
     if file_path is None:
         with _inventory_lock:
             _aliases_cache = aliases

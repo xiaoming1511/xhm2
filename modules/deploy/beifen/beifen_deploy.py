@@ -386,7 +386,7 @@ def _restore_after_failed_upload(
 
 
 def _count_result(
-    status: str, msg: str, jar_name: str, host_ip: str, success: int, skip: int, fail: int
+    status: str, msg: str | None, jar_name: str, host_ip: str, success: int, skip: int, fail: int
 ) -> tuple[int, int, int]:
     """按部署结果统计 success/skip/fail 并输出（_deploy_single_jar_distribution 辅助）。"""
     if status == "OK":

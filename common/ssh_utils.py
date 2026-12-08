@@ -81,7 +81,7 @@ def _scp_uses_sftp() -> bool:
         _ok, out, err = run_command(["ssh", "-V"], timeout=10)
         text = "{} {}".format(out, err)
         m = re.search(r"OpenSSH(?:_[A-Za-z]+)*_(\d+)\.(\d+)", text)
-        _SCP_SFTP = bool(m) and (int(m.group(1)), int(m.group(2))) >= (9, 0)
+        _SCP_SFTP = (int(m.group(1)), int(m.group(2))) >= (9, 0) if m else False
     return _SCP_SFTP
 
 

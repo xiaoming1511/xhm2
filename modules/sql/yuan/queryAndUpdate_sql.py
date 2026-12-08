@@ -25,10 +25,10 @@
 
 from __future__ import annotations
 
-import os
 import sys
 
 from common.importer import lazy_module
+from common.mysql_client import build_mysql_env, build_mysql_query_cmd
 from common.utils import safe_main, safe_print
 from modules.sql import param_core
 
@@ -54,9 +54,7 @@ def normalize_paramvalue(value: str):
 
 def usage() -> None:
     """打印用法（入口名取真实脚本名，避免提示里出现不存在的文件名）。"""
-    prog = os.path.basename(sys.argv[0]) or "queryAndUpdate_sql.py"
-    for line in param_core.build_usage(prog, json_flag=True):
-        safe_print(line)
+    param_core.emit_usage(json_flag=True)
 
 
 def build_mysql_cmd(sql: str) -> list[str]:
@@ -74,24 +72,18 @@ def build_mysql_cmd(sql: str) -> list[str]:
 
     Returns:
         可直接交给 subprocess 的 argv 列表
+
+    选项顺序由 :func:`common.mysql_client.build_mysql_query_cmd` 统一保证。
     """
-    cmd = ["mysql"]
-    if not _config.MYSQL_PASSWORD:
-        cmd.append("--login-path={}".format(_config.LOGIN_PATH))
-    cmd.append("--default-character-set={}".format(_MYSQL_CHARSET))
-    if _config.MYSQL_PASSWORD:
-        cmd.extend(
-            [
-                "-u",
-                str(_config.MYSQL_USER),
-                "-h",
-                str(_config.MYSQL_HOST),
-                "-P",
-                str(_config.MYSQL_PORT),
-            ]
-        )
-    cmd.extend(["-N", "-s", "-e", sql])
-    return cmd
+    return build_mysql_query_cmd(
+        login_path=_config.LOGIN_PATH,
+        user=_config.MYSQL_USER,
+        host=_config.MYSQL_HOST,
+        port=_config.MYSQL_PORT,
+        password=_config.MYSQL_PASSWORD,
+        charset=_MYSQL_CHARSET,
+        sql=sql,
+    )
 
 
 def _mysql_env() -> dict[str, str]:
@@ -100,13 +92,7 @@ def _mysql_env() -> dict[str, str]:
     评审 S3：``--password=xxx`` 会出现在 ``ps``/``/proc/<pid>/cmdline``，
     本机任何用户都能读到；``MYSQL_PWD`` 只有同用户（或 root）可读。
     """
-    env = dict(os.environ)
-    password = _config.MYSQL_PASSWORD
-    if password:
-        env["MYSQL_PWD"] = str(password)
-    else:
-        env.pop("MYSQL_PWD", None)
-    return env
+    return build_mysql_env(_config.MYSQL_PASSWORD)
 
 
 def run_mysql(sql: str) -> str:

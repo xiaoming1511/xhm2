@@ -241,6 +241,82 @@ def build_mysql_cmd(task: dict[str, Any], sql: str | None = None) -> list[str]:
     return cmd
 
 
+def build_mysql_query_cmd(
+    *,
+    login_path: str | None = None,
+    user: str = "",
+    host: str = "",
+    port: int | str = "",
+    password: str = "",
+    charset: str = "",
+    sql: str | None = None,
+    client: str = "mysql",
+) -> list[str]:
+    """构建一次性查询的 mysql 命令（login-path 或显式账号二选一）。
+
+    供生产入口 ``modules/sql/queryAndUpdate_sql.py`` 与演练副本共用：两个
+    入口只在「凭据来源」与「SQL 传递方式」上不同，其余 argv 顺序由本函数
+    统一保证：
+
+    - ``password`` 非空 → 显式凭据：``--default-character-set`` → ``-u/-h/-P``；
+    - 否则 → ``--login-path``，``--default-character-set`` 紧随其后。
+
+    ``--login-path`` / ``--default-character-set`` 这类影响选项文件处理的选项
+    必须排在 ``-u/-h/-P`` 之前（MySQL BUG #70856/#94239），顺序写错会报
+    ``unknown variable 'login-path=xxx'``。
+
+    Args:
+        login_path: ``--login-path`` 值；``None`` 表示不传（显式凭据模式下忽略）。
+            传空字符串时仍拼出 ``--login-path=``，与入口原有行为一致。
+        user: 显式凭据用户名（``password`` 非空时生效）
+        host: 显式凭据主机
+        port: 显式凭据端口
+        password: 仅用于**选择**凭据模式；口令本身经 :func:`build_mysql_env`
+            以 ``MYSQL_PWD`` 传给子进程，不进入 argv
+        charset: ``--default-character-set`` 值；空字符串表示不传
+        sql: 非 ``None`` 时用 ``-e`` 传入；``None`` 表示由调用方经 stdin 传 SQL
+        client: mysql 客户端路径（默认直接调用 PATH 中的 ``mysql``）
+
+    Returns:
+        可直接交给 subprocess 的 argv 列表
+    """
+    cmd = [client]
+    if password:
+        if charset:
+            cmd.append("--default-character-set={}".format(charset))
+        cmd.extend(["-u", str(user), "-h", str(host), "-P", str(port)])
+    else:
+        if login_path is not None:
+            cmd.append("--login-path={}".format(login_path))
+        if charset:
+            cmd.append("--default-character-set={}".format(charset))
+    cmd.extend(["-N", "-s"])
+    if sql is not None:
+        cmd.extend(["-e", sql])
+    return cmd
+
+
+def build_mysql_env(password: str | None = None) -> dict[str, str]:
+    """构造 mysql 子进程环境：口令经 ``MYSQL_PWD`` 传递，避免出现在 argv。
+
+    ``--password=xxx`` 会出现在 ``ps``/``/proc/<pid>/cmdline``，本机任何用户
+    都能读到；``MYSQL_PWD`` 只有同用户（或 root）可读。
+
+    Args:
+        password: 口令；空/``None`` 时**删除**继承的 ``MYSQL_PWD``，
+            避免父进程环境里的旧口令被 mysql 客户端静默采用
+
+    Returns:
+        基于当前 ``os.environ`` 的新环境字典
+    """
+    env = dict(os.environ)
+    if password:
+        env["MYSQL_PWD"] = str(password)
+    else:
+        env.pop("MYSQL_PWD", None)
+    return env
+
+
 def get_db_semaphore(max_workers: int) -> threading.Semaphore:
     """获取 DB 连接限流信号量（懒加载，线程安全）。
 

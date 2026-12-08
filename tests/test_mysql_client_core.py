@@ -125,6 +125,79 @@ class BuildMysqlCmdTest(unittest.TestCase):
         self.assertFalse(any(token.startswith("--login-path") for token in cmd))
 
 
+class BuildMysqlQueryCmdTest(unittest.TestCase):
+    """一次性查询命令构造（queryAndUpdate 两个入口共用）。"""
+
+    def test_login_path_layout_with_e(self):
+        cmd = mc.build_mysql_query_cmd(login_path="lp", charset="utf8mb4", sql="SELECT 1")
+        self.assertEqual(
+            cmd,
+            [
+                "mysql",
+                "--login-path=lp",
+                "--default-character-set=utf8mb4",
+                "-N",
+                "-s",
+                "-e",
+                "SELECT 1",
+            ],
+        )
+
+    def test_stdin_mode_omits_e(self):
+        cmd = mc.build_mysql_query_cmd(login_path="lp")
+        self.assertEqual(cmd, ["mysql", "--login-path=lp", "-N", "-s"])
+
+    def test_explicit_credentials_layout(self):
+        cmd = mc.build_mysql_query_cmd(
+            user="u",
+            host="h",
+            port=3306,
+            password="secret",
+            charset="utf8mb4",
+            sql="SELECT 1",
+        )
+        self.assertEqual(
+            cmd,
+            [
+                "mysql",
+                "--default-character-set=utf8mb4",
+                "-u",
+                "u",
+                "-h",
+                "h",
+                "-P",
+                "3306",
+                "-N",
+                "-s",
+                "-e",
+                "SELECT 1",
+            ],
+        )
+
+    def test_explicit_credentials_ignore_login_path(self):
+        cmd = mc.build_mysql_query_cmd(login_path="lp", password="secret", charset="utf8mb4")
+        self.assertNotIn("--login-path=lp", cmd)
+
+    def test_none_login_path_omits_option(self):
+        self.assertEqual(mc.build_mysql_query_cmd(), ["mysql", "-N", "-s"])
+
+    def test_empty_charset_omitted(self):
+        cmd = mc.build_mysql_query_cmd(login_path="lp", charset="")
+        self.assertFalse(any(token.startswith("--default-character-set") for token in cmd))
+
+
+class BuildMysqlEnvTest(unittest.TestCase):
+    def test_password_goes_to_mysql_pwd(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            env = mc.build_mysql_env("secret")
+        self.assertEqual(env["MYSQL_PWD"], "secret")
+
+    def test_missing_password_removes_inherited_value(self):
+        with mock.patch.dict(os.environ, {"MYSQL_PWD": "stale"}, clear=True):
+            self.assertNotIn("MYSQL_PWD", mc.build_mysql_env(""))
+            self.assertNotIn("MYSQL_PWD", mc.build_mysql_env(None))
+
+
 class DumpOptionsTest(unittest.TestCase):
     ALLOWED = ["--single-transaction", "--no-tablespaces", "--routines"]
 

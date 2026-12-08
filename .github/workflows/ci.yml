@@ -1,10 +1,12 @@
 # GitHub Actions 质量门禁
 #
-# 两个 job：
+# 三个 job：
 #   lint-and-test —— Python 3.8/3.12 矩阵：ruff 静态检查 + 格式检查 + 单元测试，
 #                    守住最低支持版本与较新运行时。
 #   quality       —— Python 3.12：mypy 类型检查、覆盖率阈值、pre-commit 全仓检查、
 #                    Ansible playbook 语法检查、依赖漏洞扫描。
+#   smoke         —— Python 3.12：MySQL/Redis service 容器 + 本机 sshd，跑真实依赖的
+#                    最小集成 smoke（tests/smoke），默认单测不连任何外部服务。
 #
 # 依赖可复现：
 #   - requirements.lock 锁定运行时依赖（PyYAML）并用 --require-hashes 安装；
@@ -136,3 +138,119 @@ jobs:
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.lock
+
+  # 真实依赖 smoke：验证「项目代码 → 真实 mysql/redis/ssh/ansible」这条链路。
+  # 只连一次性 service 容器与本机 sshd，不接任何真实生产主机；默认单测不受影响
+  # （tests/smoke 的用例全部由 XHM_SMOKE=1 守卫）。
+  smoke:
+    name: integration smoke (mysql / redis / ssh / ansible)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: xhm_smoke_root
+          # 测试从 runner 主机经发布端口连接，需允许 root 从容器外登录
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: xhm_smoke
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pxhm_smoke_root"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+          --health-start-period=30s
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.txt
+
+      - name: Install MySQL/Redis clients and sshd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mysql-client redis-tools openssh-server
+
+      # 一次性 SSH key：只写入 runner 用户的 authorized_keys，测试结束随 runner
+      # 销毁；不读取、不打印任何现有私钥。
+      - name: Configure one-off sshd
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /run/sshd
+          install -d -m 700 "$HOME/.ssh"
+          rm -f "$HOME/.ssh/xhm_smoke_key" "$HOME/.ssh/xhm_smoke_key.pub"
+          ssh-keygen -q -t ed25519 -N "" -f "$HOME/.ssh/xhm_smoke_key" -C "xhm-smoke"
+          touch "$HOME/.ssh/authorized_keys"
+          cat "$HOME/.ssh/xhm_smoke_key.pub" >> "$HOME/.ssh/authorized_keys"
+          chmod 600 "$HOME/.ssh/authorized_keys" "$HOME/.ssh/xhm_smoke_key"
+          sudo /usr/sbin/sshd -p 2222 \
+            -o "PidFile=/run/sshd/xhm_smoke.pid" \
+            -o "PasswordAuthentication=no"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install -r requirements-dev.txt
+
+      # service 的 health check 已保证容器就绪，这里再用有界轮询兜底
+      # （health check 与测试步骤之间仍可能有短暂窗口）。
+      - name: Wait for smoke services
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 60))
+          # mysqladmin ping 只要服务在监听就返回 0（即使认证失败），
+          # 因此这里不需要把测试口令写进 CI 脚本；认证由 smoke 用例验证。
+          until mysqladmin ping -h 127.0.0.1 -P 3306 --silent; do
+            if (( SECONDS >= deadline )); then echo "MySQL 未就绪"; exit 1; fi
+            sleep 2
+          done
+          deadline=$((SECONDS + 60))
+          until [ "$(redis-cli -h 127.0.0.1 -p 6379 ping)" = "PONG" ]; do
+            if (( SECONDS >= deadline )); then echo "Redis 未就绪"; exit 1; fi
+            sleep 2
+          done
+          deadline=$((SECONDS + 60))
+          until ssh -p 2222 -i "$HOME/.ssh/xhm_smoke_key" \
+              -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+              -o LogLevel=ERROR -o BatchMode=yes "$(id -un)@127.0.0.1" true; do
+            if (( SECONDS >= deadline )); then echo "sshd 未就绪"; exit 1; fi
+            sleep 2
+          done
+
+      - name: Run integration smoke tests
+        env:
+          XHM_SMOKE: "1"
+          XHM_SMOKE_MYSQL_HOST: 127.0.0.1
+          XHM_SMOKE_MYSQL_PORT: "3306"
+          XHM_SMOKE_MYSQL_USER: root
+          XHM_SMOKE_MYSQL_PASSWORD: xhm_smoke_root
+          XHM_SMOKE_MYSQL_DATABASE: xhm_smoke
+          XHM_SMOKE_REDIS_HOST: 127.0.0.1
+          XHM_SMOKE_REDIS_PORT: "6379"
+          XHM_SMOKE_SSH_HOST: 127.0.0.1
+          XHM_SMOKE_SSH_PORT: "2222"
+        run: |
+          set -euo pipefail
+          export XHM_SMOKE_SSH_USER="$(id -un)"
+          export XHM_SMOKE_SSH_KEY="$HOME/.ssh/xhm_smoke_key"
+          python -m unittest discover -s tests/smoke -t . -v

@@ -108,8 +108,9 @@ jobs:
       # 类型门禁：mypy 与 types-PyYAML 版本固定在 requirements-dev.txt，
       # 任何类型错误都会让本 job 失败。yaml 的 stub 由 types-PyYAML 提供，
       # --ignore-missing-imports 只用于第三方无 stub 的库，不掩盖 yaml。
+      # --check-untyped-defs 让无注解的函数体也参与检查，堵住默认模式下的类型盲区。
       - name: Mypy type check
-        run: python3 -m mypy common modules menus xhm --ignore-missing-imports
+        run: python3 -m mypy --check-untyped-defs common modules menus xhm --ignore-missing-imports
 
       # 覆盖率只在 3.12 跑一次：3.8 已由 lint-and-test 覆盖，避免重复耗时。
       # 阈值 56：当前实测 57.31%（Python 3.12 本地口径），留约 1 点余量抗抖动。

@@ -150,5 +150,9 @@ CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断�
   相对导入——脚本模式下 `__package__` 为空，相对导入会失败。
 - 各业务目录的 `config.py` 保持同名但靠包路径区分（`modules.sql.config` /
   `modules.tools.config` …）。新增同名文件时先确认所在目录已有 `__init__.py`。
-- 静态检查基线命令：`python3 -m mypy common modules menus xhm --ignore-missing-imports`；
-  历史遗留的真实类型错误允许存在，但**不得再出现 duplicate module**。
+- 静态检查基线命令：`python3 -m mypy --check-untyped-defs common modules menus xhm
+  --ignore-missing-imports`；历史遗留的真实类型错误允许存在，但**不得再出现
+  duplicate module**。
+- `--check-untyped-defs` 是门禁的一部分：没有参数/返回值注解的函数体也会被检查，
+  避免类型盲区。补注解时优先写参数与返回值类型，确实无法表达时才用 `cast`
+  或带错误码的 `# type: ignore[...]`。

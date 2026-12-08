@@ -34,7 +34,6 @@ def _build_search_cmd(
     file_pattern: str,
     recent_minutes: int,
     max_lines: int,
-    max_files: int = 200,
 ) -> str:
     """Build a shell-safe remote log search command."""
     grep_cmd = "zgrep" if file_pattern.endswith(".gz") else "grep"
@@ -75,7 +74,6 @@ def search_logs(
     user: str | None = None,
     recent_minutes: int = 0,
     max_lines: int = 500,
-    max_files: int = 200,
 ) -> tuple[bool, str]:
     """Search logs on a remote host through SSH."""
     cmd = _build_search_cmd(
@@ -84,7 +82,6 @@ def search_logs(
         file_pattern,
         recent_minutes,
         max_lines,
-        max_files=max_files,
     )
     ok, output = run_remote_command(
         host,
@@ -125,7 +122,6 @@ def search_logs_parallel(
     user: str | None = None,
     recent_minutes: int = 0,
     max_lines: int = 500,
-    max_files: int = 200,
     max_workers: int = 4,
 ) -> dict[str, tuple[bool, str]]:
     """Search logs on multiple remote hosts in parallel."""
@@ -143,7 +139,6 @@ def search_logs_parallel(
                 user=resolved_user,
                 recent_minutes=recent_minutes,
                 max_lines=max_lines,
-                max_files=max_files,
             ): host
             for host in hosts
         }

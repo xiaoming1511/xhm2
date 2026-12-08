@@ -562,14 +562,15 @@ def redact_config(value: Any, key: str = "") -> Any:
     return copy.deepcopy(value)
 
 
-def load_config() -> dict[str, Any]:
-    """加载并缓存框架配置。"""
+def _load_config_cached() -> dict[str, Any]:
+    """惰性加载配置并返回模块级缓存对象（**不拷贝**，仅限内部只读使用）。
+
+    调用方只能读取，不得修改返回值或其中的嵌套容器；对外公开的
+    :func:`load_config` / :func:`get` 负责在边界处拷贝。
+    """
     global _cache
     if _cache is not None:
-        # OCR：直接交出模块级缓存对象——任何调用方修改返回值（含嵌套节）
-        # 都会永久污染共享缓存，reload_config 也无法恢复。交出深拷贝，
-        # 缓存本身保持模块私有不可变语义。
-        return copy.deepcopy(_cache)
+        return _cache
 
     config = copy.deepcopy(_DEFAULTS)
     load_error = None
@@ -587,7 +588,15 @@ def load_config() -> dict[str, Any]:
     config = _env_override(config)
     config = _resolve_config_placeholders(config)
     _cache = config
-    return config
+    return _cache
+
+
+def load_config() -> dict[str, Any]:
+    """加载并缓存框架配置，返回整份深拷贝。"""
+    # OCR：交出深拷贝而非缓存对象——任何调用方修改返回值（含嵌套节）
+    # 都会永久污染共享缓存，reload_config 也无法恢复。缓存本身保持
+    # 模块私有不可变语义。
+    return copy.deepcopy(_load_config_cached())
 
 
 def _resolve_sensitive_subtree(data: Any, path: str) -> Any:
@@ -619,17 +628,19 @@ def get(section: str, key: str | None = None, default: Any = None) -> Any:
     敏感键（password/token/secret）占位符在**实际读取该键**时若环境变量
     未定义则抛 ``ConfigParseError``，防密钥静默缺失。
     """
-    cfg = load_config()
+    cfg = _load_config_cached()
     section_data = cfg.get(section, {})
     if not isinstance(section_data, dict):
         return default
     if key is None:
-        # OCR 批次二十五：整节返回也不能绕过敏感键严格解析
-        return _resolve_sensitive_subtree(section_data, str(section))
+        # OCR 批次二十五：整节返回也不能绕过敏感键严格解析。
+        # 只拷贝返回的这一节，不再深拷贝整份配置。
+        return copy.deepcopy(_resolve_sensitive_subtree(section_data, str(section)))
     value = section_data.get(key, default)
     if isinstance(value, str) and is_sensitive_key(str(key)):
         return _resolve_env_placeholder(value, "{}.{}".format(section, key), strict=True)
-    return value
+    # 调用方修改返回的嵌套容器不得污染缓存；标量深拷贝开销可忽略。
+    return copy.deepcopy(value)
 
 
 def get_services() -> dict[str, dict[str, str]]:
@@ -640,18 +651,6 @@ def get_services() -> dict[str, dict[str, str]]:
 def get_ssh_user() -> str:
     """获取默认 SSH 用户。"""
     return cast(str, get("defaults", "ssh_user", "wasadmin"))
-
-
-def get_timeouts() -> dict[str, int]:
-    """获取所有超时配置。"""
-    defaults = get("defaults", default={})
-    return {
-        "ssh": defaults.get("ssh_timeout", 60),
-        "connect": defaults.get("connect_timeout", 10),
-        "command": defaults.get("command_timeout", 30),
-        "scp": defaults.get("scp_timeout", 60),
-        "rsync": defaults.get("rsync_timeout", 600),
-    }
 
 
 def get_encodings() -> Sequence[str]:

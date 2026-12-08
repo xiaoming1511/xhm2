@@ -33,6 +33,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 # 仓库根自举（必须早于 common/modules 的任何导入）：
@@ -100,6 +101,14 @@ def __getattr__(name: str) -> Any:
     Raises:
         AttributeError: 未知属性
     """
+    # 双下划线属性（__warningregistry__、__all__ 等）由模块/导入系统自行处理，
+    # 绝不能触发业务配置导入：unittest.assertWarns / pytest 在遍历 sys.modules
+    # 时会对每个模块 getattr(v, "__warningregistry__")，这里若顺手 import
+    # modules.tools.config，会在遍历过程中修改 sys.modules 并抛
+    # RuntimeError: dictionary changed size during iteration。
+    if name.startswith("__") and name.endswith("__"):
+        raise AttributeError("module {!r} has no attribute {!r}".format(__name__, name))
+
     from modules.tools.config import (
         DECRYPT_TOOL,
         DEFAULT_IP_NUM,
@@ -560,6 +569,7 @@ def _process_single_node(
     cli: str,
     extra_args: list[str],
     password: str = "",
+    output: list[str] | None = None,
 ) -> bool:
     """处理单个 Redis 节点：PING 自检 → GET 预读 → DEL → 等待重载。
 
@@ -571,6 +581,8 @@ def _process_single_node(
         cli: redis 客户端命令
         extra_args: 附加参数
         password: 需要认证时的口令
+        output: 可选输出缓冲。非 None 时日志追加到该列表而不是直接打印，
+            由调用方在全部节点完成后按节点顺序整块输出，避免线程日志交错。
 
     Returns:
         True 表示该节点成功；False 表示失败（调用方据此决定退出码）。
@@ -583,15 +595,22 @@ def _process_single_node(
         RELOAD_WAIT_SEC,
     )
 
+    def _emit(text: str) -> None:
+        """输出一行：有缓冲时入队，否则直接安全打印。"""
+        if output is None:
+            safe_print(text)
+        else:
+            output.append(text)
+
     node_host = IP_MAP[ip_num]
     node_ip = _resolve_host(node_host)
     label = IP_LABELS.get(ip_num, ip_num)
     if total > 1:
-        safe_print("\n========== [{0}/{1}] {2} ==========".format(idx + 1, total, label))
+        _emit("\n========== [{0}/{1}] {2} ==========".format(idx + 1, total, label))
 
     full_key = "{prefix}{key}".format(prefix=KEY_PREFIX, key=cache_key)
-    safe_print("[i] 节点 {0} 目标地址: {1}".format(ip_num, node_ip))
-    safe_print(
+    _emit("[i] 节点 {0} 目标地址: {1}".format(ip_num, node_ip))
+    _emit(
         "[i] 节点 {0} 执行方式: {1}".format(
             ip_num,
             _masked_cmd(
@@ -609,59 +628,59 @@ def _process_single_node(
     )
     identity, ping_body, ping_rc = _parse_probe(ping_out)
     if identity:
-        safe_print("[i] 节点 {0} 执行落点: {1}".format(ip_num, identity))
+        _emit("[i] 节点 {0} 执行落点: {1}".format(ip_num, identity))
     ping_text = _reply_text(ping_body)
     if ping_rc is not None:
         ok_ping = ping_rc == 0
     if not ok_ping or ping_text.upper() != "PONG":
-        safe_print(
+        _emit(
             "[!] 节点 {0}({1}) PING 失败，中止该节点: {2}".format(
                 ip_num, node_ip, ping_text[:200] or "无输出"
             )
         )
         if "NOAUTH" in ping_text.upper():
-            safe_print(
+            _emit(
                 "    该实例要求认证：加 --with-auth 并导出 XHM_REDIS_PASSWORD"
                 "（或 XHM_REDIS_ENC_PASS）后重跑。"
             )
         return False
 
     # 2) 预读：读不成功就不允许删（否则真实根因会被 DEL 结果掩盖）
-    safe_print("--- 获取缓存值 ---")
+    _emit("--- 获取缓存值 ---")
     ok_get, get_out = _remote_redis(node_host, cli, extra_args, ["GET", full_key], password)
     _, get_body, get_rc = _parse_probe(get_out)
     if get_rc is not None:
         ok_get = get_rc == 0
     get_text = _reply_text(get_body)
     if not ok_get:
-        safe_print(
+        _emit(
             "[!] 节点 {0}({1}) 预读缓存值失败，中止删除: {2}".format(
                 ip_num, node_ip, get_text[:200] or "无输出"
             )
         )
         return False
-    safe_print("[GET] {0}".format(get_text or "(无输出)"))
+    _emit("[GET] {0}".format(get_text or "(无输出)"))
 
     # 3) 删除
-    safe_print("--- 删除缓存 ---")
+    _emit("--- 删除缓存 ---")
     ok_del, del_out = _remote_redis(node_host, cli, extra_args, ["DEL", full_key], password)
     _, del_body, del_rc = _parse_probe(del_out)
     if del_rc is not None:
         ok_del = del_rc == 0
     del_text = _reply_text(del_body)
     if not ok_del:
-        safe_print("[!] 删除失败，跳过重载等待: {0}".format(del_text[:200] or "无输出"))
+        _emit("[!] 删除失败，跳过重载等待: {0}".format(del_text[:200] or "无输出"))
         return False
     deleted = _parse_del_count(del_text)
-    safe_print("[DEL] {0}".format(del_text or "(无输出)"))
+    _emit("[DEL] {0}".format(del_text or "(无输出)"))
     if deleted == 0:
-        safe_print(
+        _emit(
             "[!] DEL 返回 0：键此前不存在。可能是键名/环境不对，或值本就没缓存；"
             "继续等待重载（应用首次读取时会写入）。"
         )
 
     # 4) 轮询等待应用重新加载
-    safe_print(
+    _emit(
         "--- 等待缓存从数据库重新加载（每{0}秒重试，最多{1}次） ---".format(
             RELOAD_WAIT_SEC, RELOAD_MAX_RETRIES
         )
@@ -676,13 +695,87 @@ def _process_single_node(
         # (nil) 是非空字符串，真值判断会在第一次 GET 就误报「已重新加载」；
         # 反之真实重载成的空串 "" 会被当成未加载一直重试到超时。显式比对哨兵。
         if ok_poll and value and value != "(nil)":
-            safe_print("[+] 缓存已重新加载（第{0}次重试）: {1}".format(retry, value[:120]))
+            _emit("[+] 缓存已重新加载（第{0}次重试）: {1}".format(retry, value[:120]))
             return True
         if retry < RELOAD_MAX_RETRIES:
-            safe_print("[i] 缓存未加载，{0}秒后重试...".format(RELOAD_WAIT_SEC))
+            _emit("[i] 缓存未加载，{0}秒后重试...".format(RELOAD_WAIT_SEC))
 
-    safe_print("[!] 缓存重载超时（{0}秒）".format(RELOAD_WAIT_SEC * RELOAD_MAX_RETRIES))
+    _emit("[!] 缓存重载超时（{0}秒）".format(RELOAD_WAIT_SEC * RELOAD_MAX_RETRIES))
     return False
+
+
+def _parallel_node_workers(node_count: int) -> int:
+    """节点并行度：framework.yaml ``defaults.parallel_workers``，clamp 到 1..节点数。"""
+    try:
+        from common.framework_config import get as get_config
+
+        configured = int(get_config("defaults", "parallel_workers", 4))
+    except (TypeError, ValueError):
+        configured = 4
+    return max(1, min(configured, node_count))
+
+
+def _process_nodes(
+    ip_num_list: list[str],
+    cache_key: str,
+    cli: str,
+    extra_args: list[str],
+    want_auth: bool,
+) -> list[bool]:
+    """并行处理全部节点，结果与日志均按 ip_num_list 顺序返回/输出。
+
+    每节点日志先写入各自缓冲，全部完成后再按节点顺序整块打印，避免
+    多线程输出相互穿插；任一节点返回 False 都保留在结果列表里，由调用方
+    决定退出码。
+    """
+    passwords: dict[str, str] = {}
+    if want_auth:
+        # 口令获取放在工作线程之前：解密/环境变量错误是整体配置问题，
+        # 且 _log_password_source 的输出不应与节点日志交错。
+        for ip_num in ip_num_list:
+            passwords[ip_num] = get_password(ip_num)
+
+    outputs: list[list[str]] = [[] for _ in ip_num_list]
+    results = [False] * len(ip_num_list)
+
+    def _run(index: int) -> bool:
+        ip_num = ip_num_list[index]
+        return _process_single_node(
+            ip_num,
+            index,
+            len(ip_num_list),
+            cache_key,
+            cli,
+            extra_args,
+            passwords.get(ip_num, ""),
+            output=outputs[index],
+        )
+
+    def _record_failure(index: int, exc: Exception) -> None:
+        outputs[index].append("[!] 节点 {0} 执行异常: {1}".format(ip_num_list[index], exc))
+        results[index] = False
+
+    workers = _parallel_node_workers(len(ip_num_list))
+    if workers == 1:
+        for index in range(len(ip_num_list)):
+            try:
+                results[index] = _run(index)
+            except Exception as exc:
+                _record_failure(index, exc)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(_run, index): index for index in range(len(ip_num_list))}
+            for future in as_completed(futures):
+                index = futures[future]
+                try:
+                    results[index] = future.result()
+                except Exception as exc:
+                    _record_failure(index, exc)
+
+    for lines in outputs:
+        for line in lines:
+            safe_print(line)
+    return results
 
 
 # ==================== 参数 / 确认 ====================
@@ -1136,14 +1229,9 @@ def main() -> None:
 
     _confirm_del(cache_key, ip_num_list, assume_yes)
 
-    results = []
-    for i, ip_num in enumerate(ip_num_list):
-        password = ""
-        if want_auth:
-            password = get_password(ip_num)
-        results.append(
-            _process_single_node(ip_num, i, len(ip_num_list), cache_key, cli, extra_args, password)
-        )
+    # 节点并行执行（并发度取 defaults.parallel_workers，clamp 到节点数）；
+    # 每节点输出先缓冲，全部完成后按节点顺序整块打印，避免线程日志交错。
+    results = _process_nodes(ip_num_list, cache_key, cli, extra_args, want_auth)
 
     if any(not r for r in results):
         safe_print("[!] 操作完成，但部分节点存在错误。")

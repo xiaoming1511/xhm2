@@ -12,7 +12,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections import defaultdict
 from typing import Any, Callable, Iterable, Sequence
 
 """
@@ -314,13 +313,6 @@ def write_text(path: str, content: str, encoding: str | None = None, append: boo
         f.write(content)
 
 
-def write_lines(
-    path: str, lines: Sequence[str], encoding: str | None = None, append: bool = False
-) -> None:
-    """将字符串列表拼接后写入文件（编码规则同 write_text）"""
-    write_text(path, "".join(lines), encoding=encoding, append=append)
-
-
 def atomic_write_lines(path: str, lines: Sequence[str], encoding: str | None = None) -> None:
     """原子写文件（临时文件 + ``os.replace``），编码规则同 write_text。
 
@@ -339,7 +331,7 @@ def atomic_write_lines(path: str, lines: Sequence[str], encoding: str | None = N
     ensure_dir(target_dir)
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp_atomic_", dir=target_dir)
     # OCR 批次二十六：mkstemp 固定以 0o600 建临时文件，os.replace 会把这个
-    # 权限带到目标文件——与 write_text/write_lines（遵循 umask，通常 0o644）
+    # 权限带到目标文件——与 write_text（遵循 umask，通常 0o644）
     # 不一致，跨账号消费方会突然读不了。覆盖已有文件时沿用其权限，新建时
     # 按 0o644；失败不影响写入流程。
     with contextlib.suppress(OSError):
@@ -373,32 +365,6 @@ def format_timestamp(fmt: str = "%Y%m%d%H%M", dt: datetime.datetime | None = Non
     """格式化时间戳，默认为 YYYYMMDDHHmm"""
     base = dt or datetime.datetime.now()
     return base.strftime(fmt)
-
-
-# --- 按时间粒度 + 维度字段进行两级分组 ---
-def group_by_time_and_key(
-    items: list[dict],
-    timestamp_field: str,
-    key_field: str,
-    time_fmt: str = "%Y%m%d_%H",
-) -> dict[str, dict[str, list[dict]]]:
-    """
-    将记录按时间粒度（由 time_fmt 控制）和指定字段进行两级分组。
-    例如 time_fmt="%Y%m%d_%H" 表示按小时分组。
-    :param items: 待分组的记录列表
-    :param timestamp_field: 记录中 datetime 类型的时间戳字段名
-    :param key_field: 第二级分组的字段名（如 hostname）
-    :param time_fmt: 时间粒度的 strftime 格式
-    :return: {time_key: {key_value: [records]}}
-    """
-    groups: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
-    for item in items:
-        ts = item.get(timestamp_field)
-        if ts is None:
-            continue
-        time_key = ts.strftime(time_fmt) if isinstance(ts, datetime.datetime) else str(ts)
-        groups[time_key][item.get(key_field, "-")].append(item)
-    return groups
 
 
 def _reject_shell_with_sequence(cmd: Iterable[str] | str, shell: bool) -> None:
@@ -650,18 +616,6 @@ from common.ssh_utils import (  # noqa: E402,F401  门面再导出，勿删
     run_scp_command,
     shell_quote,
 )
-
-
-def backup_local_file(path: str) -> bool:
-    """在本地对指定路径进行带日期后缀的备份（cp -rp）"""
-    if not os.path.exists(path):
-        _debug("错误: 本地源路径不存在, 无法备份")
-        return False
-    backup_path = "{}_{}".format(path, format_timestamp("%Y%m%d"))
-    ok, _, _ = run_command(["cp", "-rp", path, backup_path])
-    if ok:
-        _debug("本地备份成功: {}".format(backup_path))
-    return ok
 
 
 def get_dynamic_parallel_count() -> int:

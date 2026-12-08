@@ -3,7 +3,9 @@
 
 import io
 import json
+import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -45,6 +47,92 @@ class FindReferencesTest(unittest.TestCase):
         default = impact.find_references("push_file")
         with_archive = impact.find_references("push_file", include_archive=True)
         assert len(with_archive["imports"]) >= len(default["imports"])
+
+
+class ScanFileTest(unittest.TestCase):
+    """``_scan_file`` 单文件扫描：三类命中、前缀过滤、去重规则、解析失败。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _write(self, source, name="sample.py"):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(source)
+        return path
+
+    def test_import_call_and_attr_hits(self):
+        """裸名：import、直接调用、属性访问分别归类，file:line 文案不变。"""
+        path = self._write("from elsewhere import target\ntarget(1)\nobj.target\n")
+        result = impact._scan_file(path, "sample.py", "", "target")
+        assert result["imports"] == ["sample.py:1"]
+        assert result["calls"] == ["sample.py:2  target(1)"]
+        assert result["attrs"] == ["sample.py:3"]
+
+    def test_prefix_filters_import_forms(self):
+        """限定前缀时只认对应模块的 from-import 与 ``import prefix``。"""
+        path = self._write(
+            "from pkg.mod import target\n"
+            "from other.mod import target\n"
+            "import pkg.mod\n"
+            "import other.mod\n"
+        )
+        result = impact._scan_file(path, "sample.py", "pkg.mod", "target")
+        # 第 1、3 行命中；第 2 行模块前缀不符、第 4 行 import 的不是 prefix。
+        assert result["imports"] == ["sample.py:1", "sample.py:3"]
+        assert result["calls"] == []
+        assert result["attrs"] == []
+
+    def test_repeated_references_keep_occurrence_level_hits(self):
+        """每个 AST 出现各记一条；同一行的重复引用不去重（保持既有规则）"""
+        path = self._write("target(); target()\ntarget\n")
+        result = impact._scan_file(path, "sample.py", "", "target")
+        # 单行两次调用各产生一条，行号相同、片段相同；裸 Name 不算引用。
+        assert result["calls"] == [
+            "sample.py:1  target(); target()",
+            "sample.py:1  target(); target()",
+        ]
+        assert result["imports"] == []
+        assert result["attrs"] == []
+
+    def test_attribute_qualified_call_counted_once_as_attr(self):
+        """``mod.target()`` 只记一条 attr，不会同时被当成直接调用。"""
+        path = self._write("mod.target(1)\n")
+        result = impact._scan_file(path, "sample.py", "", "target")
+        assert result["attrs"] == ["sample.py:1"]
+        assert result["calls"] == []
+
+    def test_parse_failure_returns_empty_result(self):
+        """语法错误（或读取失败）文件返回三类空列表，不抛异常。"""
+        path = self._write("def broken(:\n")
+        result = impact._scan_file(path, "broken.py", "", "target")
+        assert result == {"imports": [], "calls": [], "attrs": []}
+
+        missing = os.path.join(self.tmp, "missing.py")
+        assert impact._scan_file(missing, "missing.py", "", "target") == {
+            "imports": [],
+            "calls": [],
+            "attrs": [],
+        }
+
+    def test_long_call_snippet_is_truncated(self):
+        """调用行超过 100 字符时截断为 97 字符加省略号。"""
+        path = self._write("target(" + "a" * 120 + ")\n")
+        result = impact._scan_file(path, "long.py", "", "target")
+        call = result["calls"][0]
+        snippet = call.split("  ", 1)[1]
+        assert snippet.endswith("...")
+        assert len(snippet) == 100
+
+    def test_import_does_not_double_count(self):
+        """一个导入语句只记一条 import，重复导入按行各记一条。"""
+        path = self._write("from pkg import target\nfrom pkg import target\n")
+        result = impact._scan_file(path, "sample.py", "", "target")
+        assert result["imports"] == ["sample.py:1", "sample.py:2"]
 
 
 class RunCommandTest(unittest.TestCase):

@@ -547,6 +547,53 @@ class TargetCountTest(unittest.TestCase):
             self.assertEqual(_target_host_count("g*"), (3, ""))
             self.assertEqual(_target_host_count("10.0.0.2"), (1, ""))
 
+    def test_single_host_group_and_comma_lists(self):
+        """单主机、单组、逗号/冒号列表都按并集计数，重复主机只算一次。"""
+        with mock.patch(
+            "common.inventory_utils.get_raw_inventory", return_value=self._FAKE_INVENTORY
+        ):
+            # 单主机（名字 / IP 两种写法）
+            self.assertEqual(_target_host_count("h1"), (1, ""))
+            self.assertEqual(_target_host_count("10.0.0.3"), (1, ""))
+            # 单组
+            self.assertEqual(_target_host_count("g2"), (1, ""))
+            # 逗号列表：h1 + g2(h3) = 2，重复的 h1 不重复计数
+            self.assertEqual(_target_host_count("h1,g2"), (2, ""))
+            self.assertEqual(_target_host_count("h1,h1"), (1, ""))
+            # 冒号/&/! 与逗号等价，都是分隔符
+            self.assertEqual(_target_host_count("g1:g2"), (3, ""))
+            self.assertEqual(_target_host_count("g1&h3"), (3, ""))
+            self.assertEqual(_target_host_count("h1!h2"), (2, ""))
+
+    def test_all_and_wildcard_variants(self):
+        """all / * / 组通配 / 主机通配都展开为并集。"""
+        with mock.patch(
+            "common.inventory_utils.get_raw_inventory", return_value=self._FAKE_INVENTORY
+        ):
+            self.assertEqual(_target_host_count("ALL"), (3, ""))
+            self.assertEqual(_target_host_count("*"), (3, ""))
+            self.assertEqual(_target_host_count("h*"), (3, ""))
+            self.assertEqual(_target_host_count("g?"), (3, ""))
+
+    def test_empty_target_returns_zero_without_touching_inventory(self):
+        """空目标直接返回 0，不读取清单。"""
+        with mock.patch(
+            "common.inventory_utils.get_raw_inventory", side_effect=AssertionError("不应读清单")
+        ):
+            self.assertEqual(_target_host_count(None), (0, ""))
+            self.assertEqual(_target_host_count(""), (0, ""))
+            self.assertEqual(_target_host_count("   "), (0, ""))
+
+    def test_mixed_unknown_token_reports_all_unknown(self):
+        """列表中含未知 token 时整体返回 None，并在提示里列出未知项。"""
+        with mock.patch(
+            "common.inventory_utils.get_raw_inventory", return_value=self._FAKE_INVENTORY
+        ):
+            count, warning = _target_host_count("h1,ghost,other")
+        self.assertIsNone(count)
+        self.assertIn("ghost", warning)
+        self.assertIn("other", warning)
+
     def test_unknown_target_reports_instead_of_rejecting(self):
         with mock.patch(
             "common.inventory_utils.get_raw_inventory", return_value=self._FAKE_INVENTORY

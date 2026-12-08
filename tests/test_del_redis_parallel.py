@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""del_redis 节点并行执行与输出缓冲回归测试。"""
+"""del_redis 节点并行执行、进度输出与输出缓冲回归测试。"""
 
 import os
 import sys
@@ -33,6 +33,8 @@ class ProcessNodesTest(unittest.TestCase):
             del_redis, "_process_single_node", side_effect=fake_node
         ), mock.patch.object(
             del_redis, "_parallel_node_workers", return_value=3
+        ), mock.patch.object(
+            del_redis, "_resolve_host", side_effect=lambda host: host
         ), mock.patch.object(del_redis, "safe_print") as printer:
             results = del_redis._process_nodes(["3", "1", "2"], "cache", "cli", [], want_auth=False)
 
@@ -40,7 +42,37 @@ class ProcessNodesTest(unittest.TestCase):
         self.assertEqual(sorted(seen), ["1", "2", "3"])
         # 完成顺序由线程调度决定，但打印必须按 ip_num_list 顺序。
         printed = [call.args[0] for call in printer.call_args_list]
-        self.assertEqual(printed, ["node-3", "node-1", "node-2"])
+        detail = [line for line in printed if line.startswith("node-")]
+        self.assertEqual(detail, ["node-3", "node-1", "node-2"])
+
+    def test_start_lines_printed_before_any_detail_block(self):
+        """并行时先打印各节点开始信息，最终明细仍按 ip_num_list 顺序。"""
+
+        def fake_node(ip_num, idx, total, cache_key, cli, extra_args, password="", output=None):
+            output.append("node-{0}".format(ip_num))
+            return True
+
+        with mock.patch.object(
+            del_redis, "_process_single_node", side_effect=fake_node
+        ), mock.patch.object(
+            del_redis, "_parallel_node_workers", return_value=2
+        ), mock.patch.object(del_redis, "get_password", return_value="pw"), mock.patch.object(
+            del_redis, "_resolve_host", side_effect=lambda host: host
+        ), mock.patch.object(del_redis, "safe_print") as printer:
+            del_redis._process_nodes(["2", "1"], "cache", "cli", [], want_auth=True)
+
+        printed = [call.args[0] for call in printer.call_args_list]
+        starts = [line for line in printed if "开始处理" in line]
+        self.assertEqual(len(starts), 2)
+        # 开始行按 ip_num_list 顺序，且都出现在任何完成块之前
+        first_detail = next(pos for pos, line in enumerate(printed) if line.startswith("node-"))
+        self.assertTrue(all(printed.index(line) < first_detail for line in starts))
+        self.assertIn("Redis节点2", starts[0])
+        self.assertIn("Redis节点1", starts[1])
+        self.assertIn("认证=注入 REDISCLI_AUTH", starts[0])
+        # 最终明细仍按 ip_num_list 顺序
+        detail = [line for line in printed if line.startswith("node-")]
+        self.assertEqual(detail, ["node-2", "node-1"])
 
     def test_false_result_preserved_in_node_order(self):
         def fake_node(ip_num, *args, **kwargs):
@@ -51,6 +83,8 @@ class ProcessNodesTest(unittest.TestCase):
             del_redis, "_process_single_node", side_effect=fake_node
         ), mock.patch.object(
             del_redis, "_parallel_node_workers", return_value=2
+        ), mock.patch.object(
+            del_redis, "_resolve_host", side_effect=lambda host: host
         ), mock.patch.object(del_redis, "safe_print"):
             results = del_redis._process_nodes(["1", "2", "3"], "cache", "cli", [], want_auth=False)
 
@@ -66,6 +100,8 @@ class ProcessNodesTest(unittest.TestCase):
             del_redis, "_process_single_node", side_effect=fake_node
         ), mock.patch.object(
             del_redis, "_parallel_node_workers", return_value=2
+        ), mock.patch.object(
+            del_redis, "_resolve_host", side_effect=lambda host: host
         ), mock.patch.object(del_redis, "safe_print") as printer:
             results = del_redis._process_nodes(["1", "2"], "cache", "cli", [], want_auth=False)
 

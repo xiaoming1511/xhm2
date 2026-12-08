@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import datetime
-import glob
 import importlib
 import os
 import sys
@@ -56,6 +55,9 @@ _build_push_manager = _common.build_push_manager
 _push_report_files = _common.push_report_files
 resolve_path = _common.resolve_path
 locate_config = _common.locate_config
+_get_output_dir = _common.get_output_dir
+_output_file_path = _common.output_file_path
+_scan_input_files = _common.scan_input_files
 
 
 def _parse_3col(parts: list[str], cat_map: dict, stats_category: dict) -> None:
@@ -147,7 +149,7 @@ def _write_format_v1(
         """
         if not rows:
             return
-        path = os.path.join(output_dir, filename) if output_dir else filename
+        path = _output_file_path(output_dir, filename)
         content = "".join(
             "{}|{}|{}|{}|{}|{}\n".format(
                 r["city"], r["cat"], r["biz"], r["total"], r["rate"], ts_min
@@ -181,9 +183,7 @@ def _write_format_v2(
 ) -> str:
     """写入格式二（指标文件），按 (prefix, suffix) 去重，避免同一大类重复输出"""
     file_name = "{}_{}_{}.tok".format(h_name, h_ip, ts_min)
-    file_v2 = os.path.join(output_dir, file_name) if output_dir else file_name
-    if output_dir:
-        ensure_dir(output_dir)
+    file_v2 = _output_file_path(output_dir, file_name)
     seen = set()
     v2_content = []
     for biz_key, sfx in suffix_map.items():
@@ -208,28 +208,6 @@ def _write_format_v2(
     write_text(file_v2, "".join(v2_content), encoding="gbk")
     safe_print("已生成指标文件: " + file_v2)
     return file_v2
-
-
-def _scan_result_files(src_dir: str) -> list[str]:
-    """扫描目录下所有 *_result.txt 文件"""
-    if not os.path.isdir(src_dir):
-        safe_print("错误：源数据目录未找到: " + src_dir)
-        return []
-    result_files = sorted(glob.glob(os.path.join(src_dir, "*_result.txt")))
-    if not result_files:
-        safe_print("错误：目录 {} 下未找到 *_result.txt 文件".format(src_dir))
-    return result_files
-
-
-def _scan_csv_files(src_dir: str) -> list[str]:
-    """扫描目录下所有 *.csv 文件"""
-    if not os.path.isdir(src_dir):
-        safe_print("错误：源数据目录未找到: " + src_dir)
-        return []
-    csv_files = sorted(glob.glob(os.path.join(src_dir, "*.csv")))
-    if not csv_files:
-        safe_print("错误：目录 {} 下未找到 *.csv 文件".format(src_dir))
-    return csv_files
 
 
 _CSV_SKIP_COUNT = 0  # OCR 批次二十七：CSV 解析失败被跳过的行数（计入汇总）
@@ -279,9 +257,7 @@ def _write_format_v3(
 ) -> str:
     """写入格式三（CSV输入模式）：YX*HSH*{capability_code}|table|value|time"""
     file_name = "{}_nk_{}_{}.tok".format(h_name, h_ip, ts_min)
-    file_v3 = os.path.join(output_dir, file_name) if output_dir else file_name
-    if output_dir:
-        ensure_dir(output_dir)
+    file_v3 = _output_file_path(output_dir, file_name)
 
     # 能力编码归一化：上游存在带 _echannel / _pre 后缀的变体编码，
     # 报表口径要求并入主编码（此处按旧版 dpzs_temp.py 行为保留映射）。
@@ -385,7 +361,7 @@ register_report_mode(
 
 def process_data_by_csv(src_dir: str, config_path: str) -> None:
     """扫描目录下所有 *.csv，直接提取字段生成指标文件"""
-    csv_files = _scan_csv_files(src_dir)
+    csv_files = _scan_input_files(src_dir, "*.csv")
     if not csv_files:
         # OCR 批次二十七：输入缺失/为空不能按成功处理——此处直接 return
         # 会让 main 仍打印「报表生成完成」并 exit 0，cron 无法区分空跑与失败。
@@ -395,9 +371,7 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
     config = load_config(config_path)
 
     # 读取输出目录配置
-    output_dir = ""
-    if config.has_section("OUTPUT"):
-        output_dir = resolve_path(dict(config.items("OUTPUT")).get("output_dir", "").strip())
+    output_dir = resolve_path(_get_output_dir(config))
 
     csv_data = []
     global _CSV_SKIP_COUNT
@@ -436,7 +410,7 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
 
 def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     """扫描目录下所有 *_result.txt，按大类进行全局汇总，并生成报表"""
-    result_files = _scan_result_files(src_dir)
+    result_files = _scan_input_files(src_dir, "*_result.txt")
     if not result_files:
         # OCR 批次二十七：输入缺失/为空不能按成功处理（同 process_data_by_csv），
         # 抛 XhmError 让 cron 与真实失败区分开。
@@ -450,9 +424,7 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     suffix_map = dict(config.items("SUFFIX_MAP"))
 
     # 读取输出目录配置（[OUTPUT] output_dir），为空则在当前目录生成
-    output_dir = ""
-    if config.has_section("OUTPUT"):
-        output_dir = resolve_path(dict(config.items("OUTPUT")).get("output_dir", "").strip())
+    output_dir = resolve_path(_get_output_dir(config))
 
     stats_city: dict[str, Any] = {}
     stats_category: dict[str, Any] = {}

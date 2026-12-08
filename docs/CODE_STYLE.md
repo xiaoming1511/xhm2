@@ -133,4 +133,24 @@ CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断�
 4. 跑 `python -m ruff check .` + 全量 `pytest`，并保留一条**不传新参数**的
    回归用例，证明老写法仍然可用。
 
+## 9. 包结构与模块命名
+
+两种运行方式都必须保持可用：
+
+- 脚本模式（crontab）：`PYTHONPATH=<repo_root> python3 modules/.../x.py`；
+- 包模式：`python -m xhm <command>`。
+
+因此：
+
+- `common/`、`modules/`、`menus/`、`xhm/` 下的**每个含 `.py` 的目录都有
+  `__init__.py`**（纯标记即可，勿在包初始化时做重逻辑）。缺少包标记时，
+  mypy 会把不同目录下的 `config.py` 当成同一个顶层模块，报
+  `Duplicate module named "config"`。
+- 业务代码统一用顶层绝对导入（`from modules.X.config import ...`），不要用
+  相对导入——脚本模式下 `__package__` 为空，相对导入会失败。
+- 各业务目录的 `config.py` 保持同名但靠包路径区分（`modules.sql.config` /
+  `modules.tools.config` …）。新增同名文件时先确认所在目录已有 `__init__.py`。
+- 静态检查基线命令：`python3 -m mypy common modules menus xhm --ignore-missing-imports`；
+  历史遗留的真实类型错误允许存在，但**不得再出现 duplicate module**。
+
 

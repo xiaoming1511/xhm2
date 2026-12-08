@@ -17,7 +17,7 @@ import os
 import sys
 
 from common.terminal_ui import print_table
-from common.utils import MySQLQueryError, run_command, safe_main, safe_print
+from common.utils import safe_main, safe_print
 from modules.sql import param_core
 
 # 兼容旧引用（历史代码/测试按模块内私有名取用）
@@ -54,10 +54,7 @@ def run_mysql(sql: str) -> str:
         "-N",
         "-s",
     ]
-    ok, out, err = run_command(cmd, timeout=60, stdin_data=sql)
-    if not ok:
-        raise MySQLQueryError("MySQL 执行失败", stdout=out, stderr=err)
-    return str(out)
+    return param_core.run_sql_command(cmd, timeout=60, stdin_data=sql)
 
 
 def build_query_sql(paramname: str) -> str:

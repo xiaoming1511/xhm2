@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import Callable, Sequence
 
-from common.utils import ValidationError
+from common.utils import MySQLQueryError, ValidationError, run_command
 
 # 传给 mysql 客户端的列顺序，render 与 JSON 消费方共用
 PARAM_COLUMNS = ["PARAMNAME", "PARAMDESC", "PARAMVALUE"]
@@ -141,6 +141,24 @@ def _select_concat(sep_literal: str) -> str:
         value_col=sanitize_col("IFNULL(PARAMVALUE, '')", sep_literal),
         sep=sep_literal,
     )
+
+
+def run_sql_command(
+    cmd: Sequence[str],
+    *,
+    timeout: int = 60,
+    env: dict[str, str] | None = None,
+    stdin_data: str | bytes | None = None,
+) -> str:
+    """执行 mysql 命令并返回标准输出，失败统一抛 :class:`MySQLQueryError`。
+
+    生产入口（stdin 传 SQL）与演练副本（``env`` 传口令）原先各写一遍
+    「run_command + 非零即抛」；错误类型与文案收敛到这里，避免两侧分叉。
+    """
+    ok, out, err = run_command(cmd, timeout=timeout, env=env, stdin_data=stdin_data)
+    if not ok:
+        raise MySQLQueryError("MySQL 执行失败", stdout=out, stderr=err)
+    return str(out)
 
 
 def build_query_sql(paramname: str, *, table: str, sep: str) -> str:
@@ -379,6 +397,7 @@ __all__ = [
     "format_switch",
     "normalize_paramvalue",
     "parse_rows",
+    "run_sql_command",
     "sanitize_col",
     "sql_quote",
     "validate_paramname",

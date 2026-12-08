@@ -106,6 +106,39 @@ def _load_source(path: str) -> tuple[str, ast.AST] | None:
     return source, tree
 
 
+def _import_hit_lines(node: ast.AST, prefix: str, name: str) -> list[int]:
+    """import 形态命中的行号。
+
+    - 形态 1 / 3：``from X import name``（限定前缀存在时要求模块名以它开头）；
+    - 带模块前缀的 import：``import common.ssh_utils as x``。
+    """
+    hits: list[int] = []
+    if isinstance(node, ast.ImportFrom) and node.level == 0:
+        for alias in node.names:
+            if alias.name == name and (not prefix or (node.module or "").startswith(prefix)):
+                hits.append(node.lineno)
+    elif isinstance(node, ast.Import):
+        for alias in node.names:
+            if prefix and alias.name == prefix:
+                hits.append(node.lineno)
+    return hits
+
+
+def _call_hit_snippet(node: ast.AST, name: str, lines: list[str]) -> tuple[int, str] | None:
+    """直接调用 ``name(...)`` 的 (行号, 源码片段)；非调用节点返回 None。
+
+    片段超过 100 字符时截断为前 97 字符加省略号，保持既有输出文案。
+    """
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+        return None
+    if node.func.id != name:
+        return None
+    snippet = lines[node.lineno - 1].strip() if node.lineno - 1 < len(lines) else ""
+    if len(snippet) > 100:
+        snippet = snippet[:97] + "..."
+    return node.lineno, snippet
+
+
 def _scan_file(path: str, rel: str, prefix: str, name: str) -> dict[str, list[str]]:
     """扫描单个文件，返回 import/call/attr 三类命中（file:line 形式）。"""
     result: dict[str, list[str]] = {"imports": [], "calls": [], "attrs": []}
@@ -113,34 +146,18 @@ def _scan_file(path: str, rel: str, prefix: str, name: str) -> dict[str, list[st
     if loaded is None:
         return result
     source, tree = loaded
-
     lines = source.splitlines()
 
-    def _where(lineno: int) -> str:
-        return "{}:{}".format(rel, lineno)
-
     for node in ast.walk(tree):
-        # 形态 1 / 3：from X import name
-        if isinstance(node, ast.ImportFrom) and node.level == 0:
-            for alias in node.names:
-                if alias.name == name and (not prefix or (node.module or "").startswith(prefix)):
-                    result["imports"].append(_where(node.lineno))
-        # 带模块前缀的 import：import common.ssh_utils as x
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if prefix and alias.name == prefix:
-                    result["imports"].append(_where(node.lineno))
-        # 形态 2：obj.name(...)
-        elif isinstance(node, ast.Attribute) and node.attr == name:
-            result["attrs"].append(_where(node.lineno))
-        # 直接调用：name(...)
-        elif (
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
-        ):
-            snippet = lines[node.lineno - 1].strip() if node.lineno - 1 < len(lines) else ""
-            if len(snippet) > 100:
-                snippet = snippet[:97] + "..."
-            result["calls"].append("{}  {}".format(_where(node.lineno), snippet))
+        for lineno in _import_hit_lines(node, prefix, name):
+            result["imports"].append("{}:{}".format(rel, lineno))
+        # 形态 2：obj.name(...)；单独归类，供人工确认是否为调用。
+        if isinstance(node, ast.Attribute) and node.attr == name:
+            result["attrs"].append("{}:{}".format(rel, node.lineno))
+        call = _call_hit_snippet(node, name, lines)
+        if call is not None:
+            lineno, snippet = call
+            result["calls"].append("{}:{}  {}".format(rel, lineno, snippet))
     return result
 
 

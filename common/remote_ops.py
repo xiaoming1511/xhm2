@@ -46,7 +46,7 @@ import os
 import posixpath
 import re
 import sys
-from typing import Callable, Dict, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
 
 __all__ = [
     "DEFAULT_MAX_TARGETS",
@@ -361,6 +361,45 @@ def _configured_max_targets() -> int:
         return DEFAULT_MAX_TARGETS
 
 
+def _group_hosts(hosts_by_group: dict[str, Any], group: str) -> set[str]:
+    """组内主机名集合；清单成员缺少 ``name`` 时跳过。"""
+    return {str(item.get("name")) for item in hosts_by_group.get(group, []) if item.get("name")}
+
+
+def _resolve_target_token(
+    token: str,
+    all_hosts: set[str],
+    hosts_by_group: dict[str, Any],
+    addr_map: dict[str, Any],
+) -> tuple[set[str], bool]:
+    """解析单个目标 token。
+
+    Returns:
+        (命中的主机集合, 是否解析成功)。解析失败时集合为空、标志为 False；
+        ``all`` / 组名 / 主机名 / IP / 通配符各分支的匹配语义与原实现一致，
+        通配符只匹配到空组时仍视为解析成功（避免误报未知目标）。
+    """
+    if token.lower() == "all":
+        return set(all_hosts), True
+    if token in hosts_by_group:
+        return _group_hosts(hosts_by_group, token), True
+    if token in all_hosts or token in addr_map:
+        return {token}, True
+    if token in addr_map.values():
+        return {name for name, addr in addr_map.items() if addr == token}, True
+    if any(ch in token for ch in "*?["):
+        matched = False
+        hosts: set[str] = set()
+        for group in fnmatch.filter(hosts_by_group, token):
+            hosts.update(_group_hosts(hosts_by_group, group))
+            matched = True
+        for name in fnmatch.filter(all_hosts, token):
+            hosts.add(name)
+            matched = True
+        return hosts, matched
+    return set(), False
+
+
 def _target_host_count(target: object) -> tuple[int | None, str]:
     """按清单解析目标包含的主机数。
 
@@ -379,36 +418,18 @@ def _target_host_count(target: object) -> tuple[int | None, str]:
         return None, "清单解析失败，跳过目标数量校验: {}".format(exc)
 
     all_hosts = {str(name) for name in (inventory.get("hosts") or [])}
-    hosts_by_group = inventory.get("hosts_by_group") or {}
-    addr_map = inventory.get("hosts_addr_map") or {}
+    hosts_by_group: dict[str, Any] = inventory.get("hosts_by_group") or {}
+    addr_map: dict[str, Any] = inventory.get("hosts_addr_map") or {}
 
-    def group_hosts(group: str) -> set:
-        return {str(item.get("name")) for item in hosts_by_group.get(group, []) if item.get("name")}
-
-    selected = set()
-    unknown = []
+    selected: set[str] = set()
+    unknown: list[str] = []
     for raw_token in re.split(r"[,:&!]", text):
         token = raw_token.strip()
         if not token:
             continue
-        if token.lower() == "all":
-            selected.update(all_hosts)
-        elif token in hosts_by_group:
-            selected.update(group_hosts(token))
-        elif token in all_hosts or token in addr_map:
-            selected.add(token)
-        elif token in addr_map.values():
-            selected.update(name for name, addr in addr_map.items() if addr == token)
-        elif any(ch in token for ch in "*?["):
-            matched = False
-            for group in fnmatch.filter(hosts_by_group, token):
-                selected.update(group_hosts(group))
-                matched = True
-            for name in fnmatch.filter(all_hosts, token):
-                selected.add(name)
-                matched = True
-            if not matched:
-                unknown.append(token)
+        hosts, resolved = _resolve_target_token(token, all_hosts, hosts_by_group, addr_map)
+        if resolved:
+            selected.update(hosts)
         else:
             unknown.append(token)
     if unknown:

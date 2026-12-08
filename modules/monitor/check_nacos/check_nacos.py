@@ -147,7 +147,8 @@ def _http_post_form(url: str, data: dict[str, Any], timeout: int = 30) -> tuple[
         try:
             resp = _get_http_client().post(url, data=data, timeout=timeout)
             return resp.status_code < 400, resp.text
-        except Exception as exc:
+        # httpx 异常一律回退 curl（可选依赖/证书/网络问题都可能抛不同异常）。
+        except (_httpx.HTTPError, _httpx.InvalidURL) as exc:
             safe_print("[!] httpx 登录请求失败，回退 curl: {}".format(exc))
     return _curl_post_form(url, data, timeout)
 
@@ -160,7 +161,8 @@ def _http_get_json(url: str, token: str, timeout: int = 30) -> tuple[bool, str]:
                 url, headers={"Authorization": "Bearer {}".format(token)}, timeout=timeout
             )
             return resp.status_code < 400, resp.text
-        except Exception as exc:
+        # httpx 异常一律回退 curl（可选依赖/证书/网络问题都可能抛不同异常）。
+        except (_httpx.HTTPError, _httpx.InvalidURL) as exc:
             safe_print("[!] httpx 查询请求失败，回退 curl: {}".format(exc))
     return _curl_get_json(url, token, timeout)
 
@@ -289,7 +291,7 @@ def write_results(results: list[tuple[str, str, str, int]]) -> bool:
     try:
         atomic_write_lines(temp_file, json_lines)
         safe_print(f"[+] 巡检结果已更新: {temp_file}")
-    except Exception as e:
+    except (OSError, ValueError) as e:
         safe_print(f"[-] 写入结果失败: {e}")
         return False
     return True
@@ -316,7 +318,7 @@ def _login_nacos(nacos_ips: list[str]) -> tuple[str | None, str | None]:
                 token = json.loads(out).get("accessToken")
                 if token:
                     return token, addr
-            except Exception as e:
+            except (ValueError, AttributeError) as e:
                 safe_print("[-] Nacos 登录响应解析失败 ({}): {}".format(addr, e))
                 continue
     return None, None
@@ -359,7 +361,7 @@ def _query_one_app(active_nacos: str, token: str, app_name: str) -> tuple[str, l
 
     try:
         actual_ips = [h.get("ip") for h in json.loads(d_out).get("hosts", [])]
-    except Exception:
+    except (ValueError, AttributeError):
         safe_print("[-] Nacos 实例响应解析失败（非业务异常）: {}".format(app_name))
         return app_name, [], True
     return app_name, actual_ips, False
@@ -385,6 +387,7 @@ def _query_app_instances(
             try:
                 app_name, actual_ips, failed = future.result()
                 app_results[app_name] = (actual_ips, failed)
+            # 单应用查询异常不能中断其余应用，标记为查询失败。
             except Exception as e:
                 app_name = futures[future]
                 app_results[app_name] = ([], True)

@@ -60,7 +60,7 @@ def _load_config() -> list[dict]:
         return []
     try:
         data = json.loads(utils.read_text_auto(CONFIG_FILE))
-    except Exception as e:
+    except (OSError, ValueError) as e:
         safe_print(f"\033[33m读取配置文件失败：{e}\033[0m")
         return []
     # OCR 批次二十六：配置内容原先不做类型/结构校验就返回给 build_menus()，

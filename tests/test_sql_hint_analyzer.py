@@ -186,7 +186,7 @@ class ShardByTest(unittest.TestCase):
             self.assertIsNone(ha._query_shard_by({}, "db", "t"))
 
     def test_exception_returns_none(self):
-        with mock.patch.object(ha, "run_mysql_query", side_effect=RuntimeError("boom")):
+        with mock.patch.object(ha, "run_mysql_query", side_effect=OSError("boom")):
             self.assertIsNone(ha._query_shard_by({}, "db", "t"))
 
 
@@ -411,7 +411,7 @@ class AutoOptimizeTest(unittest.TestCase):
 
     def test_parse_exception_falls_back(self):
         with mock.patch.object(
-            ha, "parse_sql", side_effect=RuntimeError("bad sql")
+            ha, "parse_sql", side_effect=ValueError("bad sql")
         ), mock.patch.object(ha, "safe_print") as printer:
             sql, reason = ha.auto_optimize({}, "SELECT 1")
         self.assertEqual(sql, "SELECT 1")

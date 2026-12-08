@@ -20,6 +20,7 @@ import os
 import socket
 from typing import Callable
 
+from common.exceptions import XhmError
 from common.push import LocalCopyChannel, PushChannel, PushManager, ScpChannel
 from common.utils import ensure_dir, read_text_auto, safe_print
 
@@ -168,7 +169,7 @@ def _framework_push_cfg() -> dict:
         push = fc_get("dpzs", "push")
         if isinstance(push, dict):
             return {k: str(v).strip() if v is not None else "" for k, v in push.items()}
-    except Exception as exc:
+    except (ImportError, XhmError, OSError, ValueError, TypeError) as exc:
         safe_print(
             "[!] 警告: 读取 framework.yaml dpzs.push 失败（{}），回退 config.ini [PUSH]".format(exc)
         )

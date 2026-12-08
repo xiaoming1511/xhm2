@@ -122,7 +122,7 @@ class FrameworkSchemaTest(unittest.TestCase):
 
     def test_optional_section_names_falls_back_when_defaults_unavailable(self):
         with mock.patch(
-            "common.framework_config.default_section_names", side_effect=RuntimeError("boom")
+            "common.framework_config.default_section_names", side_effect=ImportError("boom")
         ):
             names = optional_section_names()
         self.assertIn("inventory", names)

@@ -294,7 +294,7 @@ def _read_and_validate(
     """
     try:
         content = read_text_auto(file_path)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         print_step("校验", "失败", "读取文件异常: {}".format(exc))
         result = _init_result(idx, total, file_name)
         result["status"] = "failed"

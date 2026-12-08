@@ -101,7 +101,7 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
     try:
         proc.wait(timeout=3)
-    except Exception:
+    except (OSError, subprocess.TimeoutExpired):
         with contextlib.suppress(Exception):
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         with contextlib.suppress(Exception):

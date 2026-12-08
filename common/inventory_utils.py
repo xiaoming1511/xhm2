@@ -10,6 +10,8 @@ import sys
 import threading
 from typing import Any, Sequence, cast
 
+import yaml
+
 import common.inventory_helpers as inventory_helpers
 from common.inventory_parser import resolve_inventory_file
 
@@ -156,11 +158,9 @@ def _yaml_load(path: str) -> dict:
         utils.safe_print("[!] YAML 文件不存在: {}".format(path))
         return {}
     try:
-        import yaml
-
         with open(path, "r", encoding="utf-8") as handle:
             return yaml.safe_load(handle) or {}
-    except Exception as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         utils.safe_print("[!] YAML 解析失败 ({}): {}".format(path, exc))
         return {}
 
@@ -229,7 +229,7 @@ def _load_inventory() -> tuple[
 
     try:
         hosts_enabled = read_enabled_flags(ANSIBLE_INVENTORY_FILE)
-    except Exception as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         utils.safe_print(
             "[!] Ansible enabled flags read failed ({}): {}".format(ANSIBLE_INVENTORY_FILE, exc)
         )
@@ -464,7 +464,7 @@ def is_valid_ip(ip: str) -> bool:
             if not 0 <= int(part) <= 255:
                 return False
         return True
-    except Exception:
+    except (TypeError, ValueError):
         return False
 
 

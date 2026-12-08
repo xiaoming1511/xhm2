@@ -77,11 +77,11 @@ def _current_user() -> str:
         import pwd  # POSIX only
 
         return pwd.getpwuid(os.getuid()).pw_name
-    except Exception:
+    except (ImportError, KeyError, OSError):
         pass
     try:
         return getpass.getuser()
-    except Exception:
+    except (OSError, KeyError):
         return os.environ.get("USERNAME") or "unknown"
 
 

@@ -72,6 +72,7 @@ def safe_main(func: Callable) -> Callable:
         except XhmError as e:
             safe_print("[!] 业务错误: {}".format(e))
             sys.exit(EXIT_CONFIG)
+        # 顶层 CLI 边界：未知异常统一转成退出码，不能把 traceback 抛给用户。
         except Exception as e:
             safe_print("[!] 未知异常: {}".format(e))
             sys.exit(EXIT_RUNTIME)
@@ -254,6 +255,7 @@ def cleanup_active_procs() -> None:
                     # OCR：kill 后必须 wait 收尸，否则子进程成僵尸直到 GC
                     with contextlib.suppress(subprocess.TimeoutExpired, OSError):
                         proc.wait(timeout=3)
+            # 清理阶段 best-effort：单个子进程清理失败不能阻断其余进程清理。
             except Exception as exc:
                 # OCR：全吞会让清理失效完全不可见，至少留痕
                 safe_print("[!] 子进程清理失败: {}".format(exc))
@@ -296,7 +298,7 @@ def _output_encoding() -> str:
         from common.settings import get_output_encoding
 
         return get_output_encoding()
-    except Exception:  # 配置层未就绪时退回 GBK，避免写文件直接失败
+    except (ImportError, XhmError):  # 配置层未就绪时退回 GBK，避免写文件直接失败
         return "gbk"
 
 
@@ -359,6 +361,8 @@ def atomic_write_lines(path: str, lines: Sequence[str], encoding: str | None = N
                 time.sleep(0.05 * (attempt + 1))
         # 循环内至少重试一次；能走到这里 last_error 必已赋值。
         raise last_error  # type: ignore[misc]
+    # 必须兜住 BaseException（含 KeyboardInterrupt/SystemExit）以确保临时文件被删，
+    # 捕获后原样 raise，Ctrl-C 仍能正常退出。
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp_path)
@@ -411,7 +415,7 @@ def run_command(
             input=payload,
             check=False,
         )
-    except Exception as exc:
+    except (OSError, ValueError, TypeError, LookupError, subprocess.SubprocessError) as exc:
         return False, "", str(exc)
 
     out = decode_bytes(p.stdout or b"").strip()
@@ -468,7 +472,7 @@ def run_command_rc(
         out = decode_bytes(getattr(exc, "stdout", None) or b"").strip()
         err = decode_bytes(getattr(exc, "stderr", None) or b"").strip()
         return 124, out, err or "命令超时（{}s）".format(timeout)
-    except Exception as exc:
+    except (OSError, ValueError, TypeError, LookupError, subprocess.SubprocessError) as exc:
         return -1, "", str(exc)
 
     out = decode_bytes(p.stdout or b"").strip()
@@ -630,7 +634,7 @@ def get_dynamic_parallel_count() -> int:
         load_1, _, _ = os.getloadavg()
         available = int(cpu_count - load_1)
         return max(1, min(available, 10))
-    except Exception:
+    except (AttributeError, OSError):
         return 2
 
 

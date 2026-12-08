@@ -319,7 +319,7 @@ def _main_deploy(update_dir: str, target: str, json_mode: bool, dry_run: bool) -
 
         try:
             target_ips = _resolve_target_ips(target, raw_inventory)
-        except Exception as exc:
+        except (ImportError, ValueError, TypeError, KeyError, OSError, XhmError) as exc:
             formatter.error("目标解析失败 {}: {}".format(target, exc))
             return
 
@@ -392,7 +392,7 @@ def _main_rollback(
 
         try:
             target_ips = _resolve_target_ips(target, raw_inventory)
-        except Exception as exc:
+        except (ImportError, ValueError, TypeError, KeyError, OSError, XhmError) as exc:
             formatter.error("目标解析失败 {}: {}".format(target, exc))
             return
 

@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, cast
 
 from common.config_path import resolve_config_path
+from common.exceptions import XhmError
 from common.text import decode_bytes, open_file_with_encoding, read_text_auto
 from common.utils import ConfigParseError, format_timestamp, safe_main, safe_print
 
@@ -43,7 +44,7 @@ def _log_alert(message: str) -> None:
     try:
         with open(_ALERT_LOG_FILE, "a", encoding="utf-8", newline="\n") as f:
             f.write(line)
-    except Exception as exc:
+    except OSError as exc:
         # 告警已经发出，日志失败不回滚发送；但必须让人看见 ——
         # 少了这一行，事后无法证明「这条告警确实发过」。
         safe_print("[!] 告警日志写入失败（不影响本次发送）: {}".format(exc))
@@ -172,7 +173,7 @@ def find_config(custom_path: str | None = None) -> str | None:
             data = json.loads(
                 read_text_auto(candidate, encodings=("utf-8", "gbk", "gb18030", "latin-1"))
             )
-        except Exception:
+        except (OSError, ValueError):
             continue
         if isinstance(data, dict) and "alert_rules" in data:
             return candidate
@@ -189,7 +190,7 @@ def load_config(config_path: str | None) -> dict[str, Any]:
     ]:
         try:
             data = json.loads(read_text_auto(config_path, encodings=encodings))
-        except Exception:
+        except (OSError, ValueError):
             continue
         if not isinstance(data, dict) or "alert_rules" not in data:
             raise ConfigParseError("无效告警配置(缺 alert_rules)", path=config_path)
@@ -307,7 +308,7 @@ def call_send_sms(message: str, channel: str, code: str) -> tuple[bool, str]:
         ok = p.returncode == 0
         out = decode_bytes(p.stdout or b"").strip()
         err = decode_bytes(p.stderr or b"").strip()
-    except Exception as exc:
+    except (OSError, ValueError, TypeError, LookupError, subprocess.SubprocessError) as exc:
         _log_alert("[SEND] 异常: {}".format(str(exc)[:200]))
         return False, str(exc)
 
@@ -364,7 +365,7 @@ def _parse_json_or_delim(line: str, config: dict[str, Any], rule: dict[str, Any]
     """
     try:
         parsed = json.loads(line)
-    except Exception:
+    except (TypeError, ValueError):
         parsed = None
     if isinstance(parsed, dict):
         return parsed
@@ -584,6 +585,7 @@ def _send_triggered_alert(
     except KeyError as e:
         safe_print("    [-] 模板渲染失败，缺失字段: {}".format(e))
         _record_send_failure(dedup_key, "模板渲染失败，缺失字段 {}".format(e))
+    # 单条告警规则失败不能中断整轮，记录失败后继续处理后续规则。
     except Exception as e:
         safe_print("    [-] 执行告警逻辑异常: {}".format(e))
         _record_send_failure(dedup_key, "执行异常: {}".format(e))
@@ -798,7 +800,15 @@ def mode_direct_trigger(args: argparse.Namespace, config: dict[str, Any]) -> Non
         safe_print(" -> 结果: {}".format("成功" if ok else "失败 {}".format(out)))
         if not ok:
             _send_failures.append("直接触发 {}: 短信通道返回失败 {}".format(args.rule, out))
-    except Exception as exc:
+    except (
+        KeyError,
+        IndexError,
+        AttributeError,
+        ValueError,
+        TypeError,
+        OSError,
+        XhmError,
+    ) as exc:
         safe_print("执行异常: {}".format(exc))
         _send_failures.append("直接触发 {}: 执行异常 {}".format(args.rule, exc))
 

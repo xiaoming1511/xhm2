@@ -43,7 +43,7 @@ def get_inventory_data() -> dict[str, Any]:
         )
         if success:
             return json.loads(stdout)
-    except Exception as exc:
+    except (ImportError, OSError, ValueError) as exc:
         safe_print("[!] 获取 Ansible 资产清单失败: {}".format(exc))
     return {}
 
@@ -67,7 +67,7 @@ def parse_target_input(target_input: str, inventory_data: dict) -> str:
 
     try:
         return ",".join(ip_to_alias.get(ip, ip) for ip in utils.parse_ips(target))
-    except Exception:
+    except (TypeError, ValueError, OSError, ImportError, utils.XhmError):
         return target
 
 
@@ -294,6 +294,7 @@ def _run_interactive_mode(inventory_data: dict) -> None:
                 break
         except KeyboardInterrupt:
             break
+        # 交互循环边界：单次操作失败只提示，不能让菜单整体退出。
         except Exception as exc:
             safe_print("\n执行时异常: {}".format(exc))
 

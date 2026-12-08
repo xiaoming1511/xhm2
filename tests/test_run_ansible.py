@@ -63,7 +63,7 @@ class InventoryTest(unittest.TestCase):
 
     def test_inventory_exception_wrapped(self):
         with mock.patch(
-            "common.ansible_ops.get_ansible_bin", side_effect=RuntimeError("no ansible")
+            "common.ansible_ops.get_ansible_bin", side_effect=ra.utils.XhmError("no ansible")
         ):
             with self.assertRaises(ra.utils.ValidationError) as ctx:
                 ra.get_inventory_data()

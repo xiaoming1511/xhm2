@@ -90,6 +90,7 @@ def refresh_runtime_snapshots(*, raise_errors: bool = False) -> list[str]:
     for name in sorted(_HOOKS):
         try:
             _HOOKS[name]()
+        # 注册钩子来自各业务模块，单个钩子写坏不能让其余模块停留在旧配置。
         except Exception as exc:
             failures.append("{}: {}".format(name, exc))
     if failures and not raise_errors:

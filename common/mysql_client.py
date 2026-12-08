@@ -267,6 +267,7 @@ def _read_stream_to_bytes(stream: BinaryIO, buffer: dict, key: str) -> None:
     """
     try:
         buffer[key] = stream.read()
+    # 后台读线程边界：读取失败只降级为空 stderr，不能把异常抛进线程。
     except Exception:
         buffer[key] = b""
     finally:
@@ -343,7 +344,7 @@ def _start_proc(
         try:
             proc.stdin.write(stdin_data)
             proc.stdin.close()
-        except Exception:
+        except (OSError, ValueError):
             pass
 
     return proc, timer, stderr_thread, stderr_buffer
@@ -434,7 +435,7 @@ def _stream_output_to_file(
             held = b""
             try:
                 held = overflow_decoder.getstate()[0]
-            except Exception:
+            except (AttributeError, ValueError):
                 held = b""
             first_text = overflow_decoder.decode(held + lines[0], final=True)
             out_f.write((first_text.replace("\t", separator) + "\n").encode("utf-8"))
@@ -538,6 +539,7 @@ def _cleanup_on_exception(proc: subprocess.Popen | None, tmp_path: str) -> None:
         try:
             proc.terminate()
             proc.wait(timeout=5)
+        # 异常清理路径：终止失败不能掩盖原始异常，尽力 kill 后继续收尾。
         except Exception:
             with contextlib.suppress(Exception):
                 proc.kill()
@@ -590,7 +592,15 @@ def run_mysql_streaming(
 
         os.replace(tmp_path, output_path)
         return True, rows, ""
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+        ValidationError,
+    ) as exc:
         _cleanup_on_exception(proc, tmp_path)
         return False, rows, str(exc)
 
@@ -661,7 +671,15 @@ def run_mysql_streaming_multi(
 
         os.replace(tmp_path, output_path)
         return True, rows, ""
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+        ValidationError,
+    ) as exc:
         _cleanup_on_exception(proc, tmp_path)
         return False, rows, str(exc)
 
@@ -699,7 +717,15 @@ def run_mysqldump(
 
         os.replace(tmp_path, output_path)
         return True, rows, ""
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+        ValidationError,
+    ) as exc:
         _cleanup_on_exception(proc, tmp_path)
         return False, rows, str(exc)
 
@@ -725,7 +751,15 @@ def run_mysql_query(task: dict[str, Any], sql: str, timeout: int = 60) -> tuple[
         if returncode != 0:
             return False, stdout_text, stderr_text or "mysql 退出码 {}".format(returncode)
         return True, stdout_text, ""
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+        ValidationError,
+    ) as exc:
         if proc is not None:
             _cleanup_on_exception(proc, "")
         return False, "", str(exc)

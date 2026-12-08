@@ -21,6 +21,7 @@ import re
 import threading
 from typing import Any
 
+from common.exceptions import XhmError
 from common.mysql_client import run_mysql_query
 from common.utils import safe_print
 
@@ -298,7 +299,7 @@ def _query_shard_by(task: dict[str, Any], schema: str, table_name: str) -> str |
     )
     try:
         ok, out, _ = run_mysql_query(task, sql, timeout=_METADATA_QUERY_TIMEOUT)
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError, XhmError):
         return None
     if not ok or not out:
         return None
@@ -593,6 +594,6 @@ def auto_optimize(task: dict[str, Any], sql: str) -> tuple[str, str]:
 
         return final_sql, reason
 
-    except Exception as exc:
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError, XhmError) as exc:
         safe_print("[!] 自动分析失败，使用原 SQL: {}".format(exc))
         return sql, "分析异常: {}".format(exc)

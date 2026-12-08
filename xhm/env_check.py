@@ -27,6 +27,7 @@ import unicodedata
 from typing import Optional, Tuple
 
 from common.ansible_ops import get_ansible_bin, get_ansible_env, get_inventory_file
+from common.exceptions import XhmError
 
 # 结果三元组：(是否通过, 标签, 说明)；通过为 None 表示「警告但不算失败」
 _Result = Tuple[Optional[bool], str, str]
@@ -170,7 +171,7 @@ def _check_inventory() -> _Result:
         raw = get_raw_inventory()
         groups = len(raw.get("hosts_by_group") or {})
         hosts = len(raw.get("hosts") or {})
-    except Exception as exc:
+    except (ImportError, XhmError, OSError, ValueError, TypeError, KeyError) as exc:
         return False, "清单", "{}（解析失败: {}）".format(path, exc)
     if hosts == 0:
         return False, "清单", "{}（解析出 0 台主机）".format(path)

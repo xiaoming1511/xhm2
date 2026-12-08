@@ -53,7 +53,7 @@ def load_state(path: str) -> dict[str, Any]:
         with open(path, "r", encoding="utf-8") as f:
             loaded = json.load(f)
         return loaded if isinstance(loaded, dict) else {}
-    except Exception:
+    except (OSError, ValueError):
         return {}
 
 

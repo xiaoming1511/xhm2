@@ -44,7 +44,7 @@ try:
     validate_database_name = sql_safety.validate_database_name
     apply_hint = sql_safety.apply_hint
     validate_ch_functions = sql_safety.validate_ch_functions
-except Exception as e:
+except (ImportError, AttributeError) as e:
     safe_print("[!] 导入 sql_safety 失败: {}".format(e))
     raise
 
@@ -254,7 +254,7 @@ def _log_task_to_file(
                 f.seek(0, 2)
                 f.seek(max(0, f.tell() - 2048))
                 need_header = header_tag.encode("utf-8") not in f.read()
-        except Exception:
+        except OSError:
             pass
 
     lines = []

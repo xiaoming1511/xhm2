@@ -283,6 +283,7 @@ def _check_ssh_batch(host_ips: list[str], remote_user: str) -> dict[str, bool]:
                         "OK" if ok else "!!", host_ip, "成功" if ok else "失败，跳过"
                     )
                 )
+            # 单主机 SSH 检查异常不能中断整轮，按不可达记录后继续。
             except Exception as exc:
                 reachable[host_ip] = False
                 safe_print("[!] {} SSH 检查异常: {}".format(host_ip, exc))
@@ -356,6 +357,7 @@ def _deploy_single_to_host(
                 host_ip, remote_dir, jar_name, timestamp, remote_user
             )
         return ("FAIL", jar_name, (err or "") + note)
+    # 单个 JAR 部署失败必须保留回滚机会，异常转为该 JAR 的失败结果。
     except Exception as exc:
         # OCR 批次二十六：异常路径同样尝试回滚，避免留下损坏的远端 JAR
         # 且无任何恢复尝试提示。
@@ -460,6 +462,7 @@ def _deploy_single_jar_distribution(
             host_ip = futures[future]
             try:
                 status, _, msg = future.result()
+            # 单主机部署异常不能中断整轮，转为该主机的失败结果。
             except Exception as exc:
                 status, msg = "FAIL", str(exc)
             success, skip, fail = _count_result(status, msg, jar_name, host_ip, success, skip, fail)

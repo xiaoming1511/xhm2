@@ -178,7 +178,7 @@ def _probe_workers(count: int) -> int:
         return 1
     try:
         base = int(utils.get_dynamic_parallel_count())
-    except Exception:
+    except (AttributeError, OSError, TypeError, ValueError):
         base = 2
     return max(1, min(count, base, _MAX_PROBE_WORKERS))
 
@@ -870,7 +870,7 @@ def _close_cluster_loggers() -> None:
             try:
                 handler.flush()
                 handler.close()
-            except Exception:
+            except (OSError, ValueError):
                 pass
             logger.removeHandler(handler)
     _cluster_loggers.clear()

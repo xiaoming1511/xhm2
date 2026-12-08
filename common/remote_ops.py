@@ -48,6 +48,8 @@ import re
 import sys
 from typing import Any, Callable, Dict, Optional, Sequence
 
+from common.exceptions import XhmError
+
 __all__ = [
     "DEFAULT_MAX_TARGETS",
     "REJECT_REASON_KEY",
@@ -353,7 +355,13 @@ def _configured_max_targets() -> int:
             from common.framework_config import get as get_config
 
             raw = get_config("remote", "max_targets", DEFAULT_MAX_TARGETS)
-        except Exception:  # 配置层异常不能把 guard 变成 traceback
+        except (
+            ImportError,
+            XhmError,
+            OSError,
+            ValueError,
+            TypeError,
+        ):  # 配置层异常不能把 guard 变成 traceback
             raw = DEFAULT_MAX_TARGETS
     try:
         return max(0, int(str(raw).strip()))
@@ -414,7 +422,7 @@ def _target_host_count(target: object) -> tuple[int | None, str]:
         from common.inventory_utils import get_raw_inventory
 
         inventory = get_raw_inventory()
-    except Exception as exc:
+    except (ImportError, XhmError, OSError, ValueError, TypeError, KeyError) as exc:
         return None, "清单解析失败，跳过目标数量校验: {}".format(exc)
 
     all_hosts = {str(name) for name in (inventory.get("hosts") or [])}

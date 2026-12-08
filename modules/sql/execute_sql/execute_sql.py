@@ -106,7 +106,7 @@ try:
     _prepare_dump = task_preparer._prepare_dump
     _prepare_task = task_preparer._prepare_task
     _to_int_setting = task_preparer.to_int_setting
-except Exception as e:
+except (ImportError, AttributeError) as e:
     safe_print("[!] 导入 task_preparer 失败: {}".format(e))
     raise
 
@@ -116,7 +116,7 @@ try:
     should_run_task = task_scheduler.should_run_task
     mark_task_run = task_scheduler.mark_task_run
     mark_tasks_run = task_scheduler.mark_tasks_run
-except Exception as e:
+except (ImportError, AttributeError) as e:
     safe_print("[!] 导入 task_scheduler 失败: {}".format(e))
     raise
 
@@ -310,7 +310,7 @@ def _load_tasks(file_path: str) -> list[dict[str, Any]]:
 
     try:
         content = read_text_auto(target_file)
-    except Exception as e:
+    except (OSError, ValueError) as e:
         raise FileOperationError("无法识别文件编码", path=file_path, detail=str(e)) from e
 
     try:
@@ -571,6 +571,7 @@ def _run_parallel_tasks(
                 results.append(_build_result_entry(idx + 1, result))
                 if not result["ok"]:
                     failed_indices.append(idx + 1)
+            # 单任务执行异常不能中断整轮，转为该任务的失败结果。
             except Exception as exc:
                 safe_print("[!] 任务 #{} 执行异常: {}".format(idx + 1, exc))
                 results.append(

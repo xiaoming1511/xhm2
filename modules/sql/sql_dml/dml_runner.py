@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import subprocess
 import time
 from typing import Any
 
@@ -157,7 +158,14 @@ def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
         proc, timer, stderr_thread, stderr_buffer = executor._start_proc(
             cmd, timeout, stdin_data=sql_bytes
         )
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+    ) as exc:
         return False, "", str(exc), 0.0
 
     start_ts = time.time()
@@ -166,7 +174,14 @@ def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
         returncode, stderr_text = executor._finalize_mysql_proc(
             proc, timer, stderr_thread, stderr_buffer
         )
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+    ) as exc:
         executor._cleanup_on_exception(proc, "")
         return False, "", str(exc), 0.0
 
@@ -284,7 +299,7 @@ def write_audit_log(
             # 追加前都重复写入表头，破坏「每天一个表头」的约定并撑爆文件。
             with open(log_path, "rb") as f:
                 need_header = header.encode("utf-8") not in f.read(4096)
-        except Exception:
+        except OSError:
             pass
 
     lines = []
@@ -324,7 +339,7 @@ def write_audit_log(
         with contextlib.suppress(OSError):
             os.chmod(log_path, 0o600)
         return True
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         safe_print("[!] 审计日志写入失败: {}".format(exc))
         return False
 

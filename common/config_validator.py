@@ -176,7 +176,7 @@ def optional_section_names() -> list[str]:
         from common.framework_config import default_section_names
 
         names = [name for name in default_section_names() if name not in _REQUIRED_SECTIONS]
-    except Exception:  # pragma: no cover - 仅在默认值表不可导入时走到
+    except ImportError:  # pragma: no cover - 仅在默认值表不可导入时走到
         names = list(_FALLBACK_SECTIONS)
     return names
 
@@ -385,7 +385,7 @@ def validate_config_file(
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f) or {}
-    except Exception as e:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         return False, [
             ValidationError(
                 path=config_path,

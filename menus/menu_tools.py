@@ -386,6 +386,7 @@ def _exec_picked(picked: MenuItem, stack: list[tuple[str, list[MenuItem]]]) -> b
             execute_task(picked.task)
         elif picked.handler:
             run_handler_item(picked)
+    # 菜单回调边界：单个菜单处理失败必须回到菜单主循环，而不是退出整个程序。
     except Exception as e:
         safe_print(f"\n{YELLOW}执行异常：{e}{RESET}")
     safe_print("")

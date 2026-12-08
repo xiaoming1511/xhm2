@@ -222,7 +222,7 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> str | None:
     lock_dir = get_lock_dir()
     try:
         ensure_dir(lock_dir)
-    except Exception as exc:
+    except OSError as exc:
         safe_print("[!] 无法创建锁目录 {}: {}".format(lock_dir, exc))
         return None
 

@@ -64,7 +64,7 @@ from typing import Any, Callable
 
 from common.exceptions import ValidationError
 from common.importer import import_sibling
-from common.utils import read_text_auto, safe_print, write_text
+from common.utils import read_text_auto, safe_print
 
 # 与 dpzs.py 共用：配置读取、主机信息、推送（脚本模式与包模式均可用）
 _common = import_sibling("dpzs_common")
@@ -77,6 +77,9 @@ resolve_path = _common.resolve_path
 locate_config = _common.locate_config
 _get_output_dir = _common.get_output_dir
 _output_file_path = _common.output_file_path
+_now_timestamps = _common.now_timestamps
+_metric_line = _common.metric_line
+_write_report_file = _common.write_report_file
 
 # 默认采集源文件：相对仓库根，避免写死 /projects/xhm 导致切项目后读错目录
 _COLLECT_DEFAULT_FILE = "modules/monitor/ato_monitor/ato.txt"
@@ -469,7 +472,7 @@ def _build_collect_rows(
                     )
                     continue
                 value = raw_value  # 宽容模式：原样输出
-            rows.append("{}{}|{}|{}|{}\n".format(prefix, key, name, value, ts))
+            rows.append(_metric_line(prefix, key, name, value, ts))
 
     if errors:
         detail = "；".join(errors[:5])
@@ -510,12 +513,11 @@ def _write_format_collect(rows: list[str], file_name: str, output_dir: str = "")
     """
     file_path = _output_file_path(output_dir, file_name)
     try:
-        write_text(file_path, "".join(rows))
+        _write_report_file(file_path, "".join(rows), "采集指标文件")
     except UnicodeEncodeError as exc:
         from common.exceptions import ValidationError
 
         raise ValidationError("生成采集文件失败（{}）: {}".format(file_path, exc)) from exc
-    safe_print("已生成采集指标文件: " + file_path)
     return file_path
 
 
@@ -733,7 +735,7 @@ def process_data_by_collect(args: Any, config_path: str) -> None:
 
     # 文件名时间戳取「脚本实际执行时间」（与旧 --csv 行为一致）；
     # 行内末段的时间戳仍取自源数据的时间列，两者用途不同。
-    ts_min = datetime.datetime.now().strftime("%Y%m%d%H%M")
+    ts_min, _ = _now_timestamps()
     h_name, h_ip = get_host_info()
     # config.ini 用于 [OUTPUT]（默认输出目录兜底）与 [PUSH]；缺失时降级（写当前目录、不推送）
     config = _load_collect_config(config_path)

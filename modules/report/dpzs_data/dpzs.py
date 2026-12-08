@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import datetime
 import importlib
 import os
 import sys
@@ -14,10 +13,8 @@ from common.importer import import_sibling
 from common.utils import (
     XhmError,
     ensure_dir,
-    read_text_auto,
     safe_main,
     safe_print,
-    write_text,
 )
 
 """
@@ -53,11 +50,16 @@ _strip_quotes = _common.strip_quotes
 _format_datetime = _common.format_datetime
 _build_push_manager = _common.build_push_manager
 _push_report_files = _common.push_report_files
-resolve_path = _common.resolve_path
 locate_config = _common.locate_config
-_get_output_dir = _common.get_output_dir
 _output_file_path = _common.output_file_path
-_scan_input_files = _common.scan_input_files
+_section_map = _common.config_section
+_resolve_output_dir = _common.resolve_output_dir
+_now_timestamps = _common.now_timestamps
+_default_config_path = _common.default_config_path
+_require_input_files = _common.require_input_files
+_iter_input_lines = _common.iter_input_lines
+_metric_line = _common.metric_line
+_write_report_file = _common.write_report_file
 
 
 def _parse_3col(parts: list[str], cat_map: dict, stats_category: dict) -> None:
@@ -156,8 +158,7 @@ def _write_format_v1(
             )
             for r in rows
         )
-        write_text(path, content, encoding="gbk")
-        safe_print("已生成文件: " + path)
+        _write_report_file(path, content, "文件", encoding="gbk")
         generated.append(path)
 
     _write_group(
@@ -198,15 +199,24 @@ def _write_format_v2(
         t_cat, s_cat = stats_category[category]
         rate_cat = (s_cat / t_cat * 100) if t_cat > 0 else 0.0
         v2_content.append(
-            "YX*HSH*{}*{}|success_rate_table|{:.2f}|{}\n".format(
-                prefix, sfx.upper(), rate_cat, ts_long
+            _metric_line(
+                "YX*HSH*",
+                "{}*{}".format(prefix, sfx.upper()),
+                "success_rate_table",
+                "{:.2f}".format(rate_cat),
+                ts_long,
             )
         )
         v2_content.append(
-            "YX*HSH*{}*{}|process_volume_table|{}|{}\n".format(prefix, sfx.upper(), t_cat, ts_long)
+            _metric_line(
+                "YX*HSH*",
+                "{}*{}".format(prefix, sfx.upper()),
+                "process_volume_table",
+                str(t_cat),
+                ts_long,
+            )
         )
-    write_text(file_v2, "".join(v2_content), encoding="gbk")
-    safe_print("已生成指标文件: " + file_v2)
+    _write_report_file(file_v2, "".join(v2_content), "指标文件", encoding="gbk")
     return file_v2
 
 
@@ -277,19 +287,22 @@ def _write_format_v3(
 
         # 成功率行 - 格式化为两位小数（如 99.00）
         v3_content.append(
-            "YX*HSH*{}|success_rate_table|{:.2f}|{}\n".format(
-                capability_code, chenggonglv, time_val
+            _metric_line(
+                "YX*HSH*",
+                capability_code,
+                "success_rate_table",
+                "{:.2f}".format(chenggonglv),
+                time_val,
             )
         )
         # 成功量行
         v3_content.append(
-            "YX*HSH*{}|process_volume_table|{}|{}\n".format(
-                capability_code, success_count, time_val
+            _metric_line(
+                "YX*HSH*", capability_code, "process_volume_table", str(success_count), time_val
             )
         )
 
-    write_text(file_v3, "".join(v3_content), encoding="gbk")
-    safe_print("已生成CSV模式指标文件: " + file_v3)
+    _write_report_file(file_v3, "".join(v3_content), "CSV模式指标文件", encoding="gbk")
     return file_v3
 
 
@@ -361,28 +374,22 @@ register_report_mode(
 
 def process_data_by_csv(src_dir: str, config_path: str) -> None:
     """扫描目录下所有 *.csv，直接提取字段生成指标文件"""
-    csv_files = _scan_input_files(src_dir, "*.csv")
-    if not csv_files:
-        # OCR 批次二十七：输入缺失/为空不能按成功处理——此处直接 return
-        # 会让 main 仍打印「报表生成完成」并 exit 0，cron 无法区分空跑与失败。
-        # 抛 XhmError 由 safe_main 统一记为业务错误（exit 2）。
-        raise XhmError("未找到可处理的输入：目录 {} 下没有 *.csv".format(src_dir))
+    # 输入缺失/为空不能按成功处理（否则 cron 无法区分空跑与失败）；
+    # 抛 XhmError 由 safe_main 统一记为业务错误（exit 2）。
+    csv_files = _require_input_files(src_dir, "*.csv")
 
     config = load_config(config_path)
 
     # 读取输出目录配置
-    output_dir = resolve_path(_get_output_dir(config))
+    output_dir = _resolve_output_dir(config)
 
     csv_data = []
     global _CSV_SKIP_COUNT
     _CSV_SKIP_COUNT = 0
-    for f in csv_files:
-        safe_print("正在解析CSV: " + os.path.basename(f))
-        content = read_text_auto(f)
-        for line in content.splitlines():
-            parsed = _parse_csv_line(line)
-            if parsed:
-                csv_data.append(parsed)
+    for line in _iter_input_lines(csv_files, "正在解析CSV"):
+        parsed = _parse_csv_line(line)
+        if parsed:
+            csv_data.append(parsed)
 
     safe_print(
         "共解析 {} 个CSV文件，提取 {} 条记录，跳过畸形行 {} 行".format(
@@ -397,9 +404,7 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
             "CSV 中未解析出任何有效记录（跳过畸形行 {}），中止生成与推送".format(_CSV_SKIP_COUNT)
         )
 
-    now = datetime.datetime.now()
-    ts_min = now.strftime("%Y%m%d%H%M")
-    ts_long = now.strftime("%Y%m%d%H%M%S")
+    ts_min, ts_long = _now_timestamps()
     h_name, h_ip = get_host_info()
 
     file_v3 = _write_format_v3(csv_data, ts_min, ts_long, h_name, h_ip, output_dir=output_dir)
@@ -410,30 +415,23 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
 
 def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     """扫描目录下所有 *_result.txt，按大类进行全局汇总，并生成报表"""
-    result_files = _scan_input_files(src_dir, "*_result.txt")
-    if not result_files:
-        # OCR 批次二十七：输入缺失/为空不能按成功处理（同 process_data_by_csv），
-        # 抛 XhmError 让 cron 与真实失败区分开。
-        raise XhmError("未找到可处理的输入：目录 {} 下没有 *_result.txt".format(src_dir))
+    result_files = _require_input_files(src_dir, "*_result.txt")
 
     config = load_config(config_path)
-    city_map = dict(config.items("CITY_MAP"))
-    cat_map = dict(config.items("CAT_MAP"))
-    prefix_map = dict(config.items("PREFIX_MAP"))
-    biz_name_map = dict(config.items("BIZ_NAME_MAP"))
-    suffix_map = dict(config.items("SUFFIX_MAP"))
+    city_map = _section_map(config, "CITY_MAP")
+    cat_map = _section_map(config, "CAT_MAP")
+    prefix_map = _section_map(config, "PREFIX_MAP")
+    biz_name_map = _section_map(config, "BIZ_NAME_MAP")
+    suffix_map = _section_map(config, "SUFFIX_MAP")
 
     # 读取输出目录配置（[OUTPUT] output_dir），为空则在当前目录生成
-    output_dir = resolve_path(_get_output_dir(config))
+    output_dir = _resolve_output_dir(config)
 
     stats_city: dict[str, Any] = {}
     stats_category: dict[str, Any] = {}
 
-    for f in result_files:
-        safe_print("正在解析: " + os.path.basename(f))
-        content = read_text_auto(f)
-        for line in content.splitlines():
-            _parse_line(line, cat_map, stats_city, stats_category)
+    for line in _iter_input_lines(result_files):
+        _parse_line(line, cat_map, stats_city, stats_category)
 
     safe_print(
         "共解析 {} 个文件，地市明细 {} 条，大类汇总 {} 条".format(
@@ -441,9 +439,7 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
         )
     )
 
-    now = datetime.datetime.now()
-    ts_min = now.strftime("%Y%m%d%H%M")
-    ts_long = now.strftime("%Y%m%d%H%M%S")
+    ts_min, ts_long = _now_timestamps()
     h_name, h_ip = get_host_info()
 
     files_v1 = _write_format_v1(
@@ -555,9 +551,7 @@ def main():
     args = parser.parse_args()
     if not args.config:
         # 评审 P2-17：config.ini 路径收敛到配置源（缺省 config.ini 保持兼容）
-        from modules.report.dpzs_data.config import CONFIG_INI
-
-        args.config = str(CONFIG_INI or "config.ini")
+        args.config = _default_config_path()
     # cwd 不可控（crontab）时回退到模块目录查找 config.ini
     args.config = locate_config(args.config)
     fmt = create_formatter(json_mode=args.json_mode, command="dpzs")

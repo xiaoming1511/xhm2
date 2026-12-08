@@ -362,5 +362,3 @@ ch_query:
   sql_time_format: "%Y-%m-%d %H:%M:%S"
   # 查询库名；留空 = 使用上方 clickhouse.default_database
   default_database: ""
-
-

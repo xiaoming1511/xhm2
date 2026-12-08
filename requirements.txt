@@ -1,6 +1,8 @@
 # xhm 运行时依赖（Python 3.8+）
 #
 # 安装：pip install -r requirements.txt
+# 可复现安装（CI / 生产）：pip install --require-hashes -r requirements.lock
+# 开发与 CI 工具版本：requirements-dev.txt
 # 仅需标准库即可启动核心功能；下列第三方包按功能启用。
 
 # 必需：framework.yaml / ansible 清单解析
@@ -13,6 +15,9 @@ PyYAML>=6.0.1,<7.0
 
 # 可选：系统指标采集（缺失时监控指标输出占位数据并打印一次告警）
 # psutil>=5.8
+
+# 可选：Nacos 巡检的 HTTP 后端（缺失或请求异常时自动回退 curl）
+# httpx>=0.28
 
 # 可选：单元测试使用标准库 unittest，无需额外依赖
 # 运行：python -m unittest discover -s tests -v

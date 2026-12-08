@@ -231,4 +231,3 @@
    `ansible-playbook --syntax-check remote_command.yml remote_clean.yml remote_config.yml remote_archive.yml manage_jar.yml`
    并跑一次 `xhm remote clean --help` / 小范围主机灰度。
 4. `requirements.txt` 已锁定区间，如需完全可复现建议补 `pip-compile` 生成的 lock 文件。
-

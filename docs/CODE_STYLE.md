@@ -152,5 +152,3 @@ CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断�
   `modules.tools.config` …）。新增同名文件时先确认所在目录已有 `__init__.py`。
 - 静态检查基线命令：`python3 -m mypy common modules menus xhm --ignore-missing-imports`；
   历史遗留的真实类型错误允许存在，但**不得再出现 duplicate module**。
-
-

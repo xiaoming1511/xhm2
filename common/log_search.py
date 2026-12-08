@@ -147,6 +147,7 @@ def search_logs_parallel(
             try:
                 ok, out = future.result()
                 results[host] = _process_search_result(host, ok, out)
+            # 单主机搜索失败不能中断整轮，转为该主机的失败结果。
             except Exception as exc:
                 results[host] = (False, str(exc))
                 safe_print("  [!] {} 搜索异常: {}".format(host, exc))

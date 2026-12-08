@@ -326,7 +326,7 @@ def _resolve_host(hostname: str) -> str:
             "[!] 主机名 {0} 未在 Ansible 清单中解析到 IP（清单缺失或别名不存在），"
             "将原样交给 ssh，可能报 Could not resolve hostname".format(host)
         )
-    except Exception as exc:
+    except (ImportError, XhmError, OSError, ValueError, TypeError, KeyError) as exc:
         safe_print("[!] 主机名 {0} 解析失败: {1}".format(host, exc))
     return host
 
@@ -861,6 +861,7 @@ def _process_nodes(
         for index in range(len(ip_num_list)):
             try:
                 results[index] = _run(index)
+            # 单节点删除失败不能中断整轮，记录失败后继续其余节点。
             except Exception as exc:
                 _record_failure(index, exc)
     else:
@@ -870,6 +871,7 @@ def _process_nodes(
                 index = futures[future]
                 try:
                     results[index] = future.result()
+                # 单节点删除失败不能中断整轮，记录失败后继续其余节点。
                 except Exception as exc:
                     _record_failure(index, exc)
 

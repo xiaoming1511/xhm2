@@ -452,6 +452,7 @@ class PushManager:
                 self._log("FAIL", channel.name, msg)
                 return PushResult(False, channel.name, msg)
             result = channel.push(local_path, file_mode)
+        # 单个渠道失败不能影响其他渠道，转为该渠道的失败结果。
         except Exception as exc:
             result = PushResult(False, channel.name, "异常: {}".format(exc))
 

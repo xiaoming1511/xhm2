@@ -70,7 +70,7 @@ def get_inventory_data():
         raise utils.ValidationError("ansible-inventory 执行失败: {}".format(stderr or "无输出"))
     except utils.ValidationError:
         raise
-    except Exception as e:
+    except (utils.XhmError, OSError, ValueError, TypeError, KeyError) as e:
         raise utils.ValidationError("获取 Ansible 资产数据失败: {}".format(e)) from e
 
 
@@ -454,6 +454,7 @@ def _run_interactive_mode(inv_data):
                 break
         except (KeyboardInterrupt, EOFError):
             break
+        # 交互循环边界：单次操作失败只提示，不退出菜单。
         except Exception as e:
             safe_print("\n运行时异常: {}".format(e))
 

@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from typing import Any
 
+from common.exceptions import XhmError
 from common.importer import import_sibling
 from common.utils import safe_print
 
@@ -342,5 +344,13 @@ def validate_syntax(task: dict[str, Any], sql_content: str, timeout: int = 30) -
         # 独立运行（不在 xhm 包内）时跳过
         safe_print("[i] 未集成 execute_sql 模块，跳过语法校验")
         return True, "SKIP"
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+        XhmError,
+    ) as exc:
         return False, "校验异常: {}".format(exc)

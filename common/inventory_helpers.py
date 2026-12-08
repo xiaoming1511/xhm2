@@ -45,7 +45,7 @@ def app_service_prefixes() -> list[str]:
         from common.framework_config import get_services
 
         services = get_services() or {}
-    except Exception as exc:
+    except (ImportError, OSError, ValueError, TypeError) as exc:
         # OCR 批次二十五：静默降级会让 public 等非 jar 前缀的应用主机
         # 在监控配置里整体消失且无人察觉，必须至少留一条告警。
         print(

@@ -7,6 +7,8 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 
+from common.exceptions import XhmError
+
 _PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _REPO_ROOT = os.path.dirname(_PACKAGE_ROOT)
 # 仓库根的判据文件：部署规范要求每个项目根下都有 framework.yaml
@@ -56,7 +58,7 @@ def _config_get(section: str, key: str, default: str) -> str:
     except ImportError:
         # OCR 批次二十六：配置层尚未就绪属正常场景，静默回退默认值。
         return default
-    except Exception as exc:
+    except (XhmError, OSError, ValueError, TypeError) as exc:
         # OCR 批次二十六：原来 except Exception 全量吞掉（包括
         # ConfigParseError 与配置加载器的内部 bug），framework.yaml 损坏时
         # 所有路径消费方毫无痕迹地落到默认值。收窄预期异常，其余必须留痕。

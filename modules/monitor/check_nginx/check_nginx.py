@@ -220,6 +220,7 @@ def main() -> None:
         for future in as_completed(futures):
             try:
                 info = _build_host_info(*future.result())
+            # 单主机检查异常不能中断整轮，异常主机仍需写入结果。
             except Exception as e:
                 fmt.error("{} 检查异常: {}".format(futures[future][2], e))
                 # OCR 批次二十七：异常主机也要写进 hosts（带 error 字段），

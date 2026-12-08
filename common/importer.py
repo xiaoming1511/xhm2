@@ -131,6 +131,7 @@ def _import_with_dir(module_name: str, base_dir: str) -> Any:
             sys.modules[module_name] = module
             try:
                 spec.loader.exec_module(module)
+            # 执行的是任意模块代码，异常类型不可预知；清理 sys.modules 后原样上抛。
             except Exception:
                 sys.modules.pop(module_name, None)
                 raise

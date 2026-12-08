@@ -250,7 +250,7 @@ class CodeQualityChecker:
             try:
                 with open(filepath, "r", encoding="utf-8") as handle:
                     line_count = sum(1 for _ in handle)
-            except Exception as exc:
+            except (OSError, UnicodeDecodeError) as exc:
                 # OCR：与 _parse_file 同口径——质量门不能对不可读文件静默放行，
                 # 否则「无法检查」会被报告成「通过」。
                 safe_print("[!] 代码质量检查跳过无法读取的文件 {}: {}".format(filepath, exc))

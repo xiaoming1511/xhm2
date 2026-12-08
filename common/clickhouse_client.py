@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from typing import Any
 
 from common.exceptions import XhmError
@@ -289,6 +290,14 @@ def run_ch_streaming(
 
         os.replace(tmp_path, output_path)
         return True, rows, ""
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        LookupError,
+        subprocess.SubprocessError,
+        XhmError,
+    ) as exc:
         _cleanup_on_exception(proc, tmp_path)
         return False, rows, str(exc)

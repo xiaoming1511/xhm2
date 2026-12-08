@@ -83,6 +83,7 @@ def _process_future(future: Future, results: list[Any], errors: list[Exception])
         result = future.result()
         if result is not None:
             results.append(result)
+    # future 执行的是调用方回调，异常类型不可预知；单批失败不拖垮整轮。
     except Exception as exc:
         errors.append(exc)
         safe_print("[!] 并行批次执行异常: {}".format(exc))
@@ -323,6 +324,7 @@ def _collect_dispatch_results(futures: dict, failed: list[tuple[str, str]]) -> N
         local_src, ip = futures[future]
         try:
             result = future.result()
+        # 单个分发任务异常不能中断其余主机，转为该主机的失败结果。
         except Exception as exc:
             result = (ip, "执行异常: {}".format(exc))
         if result is None:

@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from typing import Iterator
 
 from common.config import COMMAND_TIMEOUT, DEFAULT_REMOTE_USER
+from common.exceptions import XhmError
 from common.inventory_monitoring import get_active_cluster_jar_hosts
 from common.settings import get_output_encoding
 from common.utils import read_text_auto, run_remote_command, safe_main, safe_print
@@ -524,7 +525,7 @@ def _step_get_hosts():
             "[OK] [STEP 1/5] 成功获取 {} 台备份主机: {}".format(len(hosts), ", ".join(hosts))
         )
         return hosts
-    except Exception as e:
+    except (ImportError, XhmError, OSError, ValueError, TypeError, KeyError) as e:
         safe_print("[ERROR] [STEP 1/5] 获取备份主机列表失败: {}".format(e))
         return None
 
@@ -536,7 +537,7 @@ def _step_build_patterns(start_date: str, end_date: str):
         patterns = build_mpaasend_file_patterns(start_date, end_date)
         safe_print("[OK] [STEP 2/5] 成功构造 {} 个文件模式".format(len(patterns)))
         return patterns
-    except Exception as e:
+    except (ImportError, ValueError, TypeError, KeyError) as e:
         safe_print("[ERROR] [STEP 2/5] 构造文件通配符失败: {}".format(e))
         return None
 
@@ -574,7 +575,7 @@ def _step_analyze(all_log: str):
         results = parse_and_count_by_window(all_log, THRESHOLD)
         safe_print("[OK] [STEP 4/5] 分析完成，发现 {} 个异常高频条目".format(len(results)))
         return results
-    except Exception as e:
+    except (ValueError, TypeError, KeyError, IndexError) as e:
         safe_print("[ERROR] [STEP 4/5] 日志分析失败: {}".format(e))
         return None
 
@@ -592,7 +593,7 @@ def _step_write_results(results, start_date: str, end_date: str):
                 if not check_special_rules(jiekou, count):
                     f.write("{}|{}|{}|{}\n".format(count, jiekou, gonghao, window))
         safe_print("[OK] [STEP 5/5] 汇总文件已写入: {}".format(output_file))
-    except Exception as e:
+    except (OSError, ValueError) as e:
         safe_print("[ERROR] [STEP 5/5] 写入汇总文件失败: {}".format(e))
         return False
     return True

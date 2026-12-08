@@ -478,7 +478,7 @@ def normalize_ports(value: Any) -> list[int]:
         return [int(p) for p in value.split(",") if p.strip().isdigit()]
     try:
         return [int(value)]
-    except Exception:
+    except (TypeError, ValueError):
         return []
 
 
@@ -547,7 +547,7 @@ def parse_compact_datetime(
     try:
         if len(time_str) == len(datetime.datetime.now().strftime(fmt)):
             return datetime.datetime.strptime(time_str, fmt)
-    except Exception:
+    except (TypeError, ValueError):
         pass
     return None
 

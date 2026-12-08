@@ -603,9 +603,7 @@ class TargetCountTest(unittest.TestCase):
         self.assertIn("无法在清单中解析", warning)
 
     def test_inventory_failure_reports_instead_of_crashing(self):
-        with mock.patch(
-            "common.inventory_utils.get_raw_inventory", side_effect=RuntimeError("boom")
-        ):
+        with mock.patch("common.inventory_utils.get_raw_inventory", side_effect=OSError("boom")):
             count, warning = _target_host_count("g1")
         self.assertIsNone(count)
         self.assertIn("清单解析失败", warning)

@@ -112,9 +112,7 @@ class ProbeHelpersTest(BaseMonitorTest):
             self.assertEqual(mon._probe_workers(10), 4)
         with mock.patch.object(mon.utils, "get_dynamic_parallel_count", return_value=100):
             self.assertEqual(mon._probe_workers(20), mon._MAX_PROBE_WORKERS)
-        with mock.patch.object(
-            mon.utils, "get_dynamic_parallel_count", side_effect=RuntimeError("x")
-        ):
+        with mock.patch.object(mon.utils, "get_dynamic_parallel_count", side_effect=OSError("x")):
             self.assertEqual(mon._probe_workers(10), 2)
 
     def test_probe_hosts_empty_and_serial(self):

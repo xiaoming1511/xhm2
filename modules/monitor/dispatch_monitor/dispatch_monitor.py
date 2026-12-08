@@ -128,6 +128,7 @@ def _collect_task_results(futures: dict[Future, tuple[str, str]], fmt: Any) -> l
             )
             if not ok:
                 fmt.error("任务执行失败: {}".format(task[1]))
+        # 单任务异常不能中断整轮，转为该任务的 error 结果。
         except Exception as e:
             fmt.error("任务执行异常: {}".format(e))
             results.append({"task": task[1], "status": "error"})

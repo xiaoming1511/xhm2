@@ -274,7 +274,7 @@ class MainDeployTest(unittest.TestCase):
         phase.assert_not_called()
 
     def test_target_resolution_error_and_empty_targets(self):
-        code, fmt, _deploy, phase, _validate = self._run(resolve_error=RuntimeError("bad target"))
+        code, fmt, _deploy, phase, _validate = self._run(resolve_error=ValueError("bad target"))
         self.assertEqual(code, 0)
         self.assertIn("目标解析失败", fmt.error.call_args.args[0])
 

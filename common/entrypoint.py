@@ -111,8 +111,21 @@ def register_module_entry(
         module_import = spec.module
     if aliases is None:
         aliases = list(spec.aliases) if spec is not None else []
+    else:
+        # 别名只在 command_catalog 登记；显式传入的别名若指向别的命令，
+        # 必须在导入期报错——cli 只保存 canonical handler，别名路由统一查
+        # 目录，静默忽略会让模块以为自己注册了别名而实际路由不到。
+        for alias in aliases:
+            owner = get_command_spec(alias)
+            if owner is not None and owner.name != command:
+                raise ValueError(
+                    "命令别名 {!r} 已被命令 {} 占用（注册 {} 时）".format(
+                        alias, owner.name, command
+                    )
+                )
     if help_text is None:
         help_text = spec.help_text if spec is not None else ""
+    # 别名/帮助不再进入 cli 状态；这里仍按旧签名传参，便于外部调用方复用。
     return _register_command(
         command,
         aliases=aliases or [],

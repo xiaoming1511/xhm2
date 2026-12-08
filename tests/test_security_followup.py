@@ -133,7 +133,10 @@ class QueryUpdateStdinTest(unittest.TestCase):
             "WHERE PARAMNAME = 'SWITCH'; COMMIT; "
             "SELECT PARAMNAME FROM MCI_SA_SYSTEMPARAM;"
         )
-        with mock.patch.object(entry, "run_command", return_value=(True, "ok\n", "")) as run:
+        # 执行/抛错已收敛到 param_core.run_sql_command，patch 实际调用点
+        with mock.patch(
+            "modules.sql.param_core.run_command", return_value=(True, "ok\n", "")
+        ) as run:
             output = entry.run_mysql(sql)
 
         self.assertEqual(output, "ok\n")
@@ -149,7 +152,9 @@ class QueryUpdateStdinTest(unittest.TestCase):
     def test_failure_still_raises(self):
         from modules.sql import queryAndUpdate_sql as entry
 
-        with mock.patch.object(entry, "run_command", return_value=(False, "", "ERROR 1146")):
+        with mock.patch(
+            "modules.sql.param_core.run_command", return_value=(False, "", "ERROR 1146")
+        ):
             with self.assertRaises(MySQLQueryError):
                 entry.run_mysql("SELECT 1;")
 

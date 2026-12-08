@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import configparser
 import datetime
+import glob
 import os
 import socket
 from typing import Callable
 
 from common.push import LocalCopyChannel, PushManager, ScpChannel
-from common.utils import read_text_auto, safe_print
+from common.utils import ensure_dir, read_text_auto, safe_print
 
 
 def load_config(config_path: str) -> configparser.ConfigParser:
@@ -85,6 +86,45 @@ def format_datetime(dt_str: str) -> str:
         except ValueError:
             continue
     return dt_str.replace("-", "").replace(":", "").replace(" ", "").replace("/", "")
+
+
+def get_output_dir(config: configparser.ConfigParser) -> str:
+    """读取 config.ini ``[OUTPUT] output_dir``（原样返回，未配置为空串）。
+
+    v1/v2/v3 与 collect 两代实现原先各写一遍同样三行；这里收敛后调用方
+    再按需 ``resolve_path``（collect 会与任务级 output_dir 合并后再解析）。
+    """
+    if config.has_section("OUTPUT"):
+        return dict(config.items("OUTPUT")).get("output_dir", "").strip()
+    return ""
+
+
+def output_file_path(output_dir: str, file_name: str) -> str:
+    """按输出目录拼出文件路径；目录非空时先确保其存在。
+
+    两代实现（v1/v2/v3 与 collect）的落盘逻辑一致，原先在 4 处重复。
+    ``output_dir`` 为空表示写当前工作目录。``ensure_dir`` 幂等，重复调用安全。
+    """
+    if not output_dir:
+        return file_name
+    ensure_dir(output_dir)
+    return os.path.join(output_dir, file_name)
+
+
+def scan_input_files(src_dir: str, pattern: str) -> list[str]:
+    """扫描 ``src_dir`` 下匹配 ``pattern`` 的文件（排序后返回）。
+
+    原先 ``_scan_result_files`` / ``_scan_csv_files`` 两个函数只有 glob
+    模式不同，错误文案与排序规则完全一致，合并到这里。找不到目录/文件时
+    打印与旧实现相同的中文错误并返回空列表（由调用方决定是否抛业务异常）。
+    """
+    if not os.path.isdir(src_dir):
+        safe_print("错误：源数据目录未找到: " + src_dir)
+        return []
+    files = sorted(glob.glob(os.path.join(src_dir, pattern)))
+    if not files:
+        safe_print("错误：目录 {} 下未找到 {} 文件".format(src_dir, pattern))
+    return files
 
 
 def locate_config(path: str) -> str:

@@ -15,6 +15,12 @@
 选项顺序：``--login-path`` / ``--default-character-set`` 这类影响选项文件
 处理的选项必须排在 ``-u/-h/-P`` 之前，否则 MySQL 报
 ``unknown variable 'login-path=xxx'``（BUG #70856/#94239）。
+
+.. warning::
+   本文件是**演练/灰度副本**，仍被外部 cron 直接执行。修改
+   :mod:`modules.sql.param_core`（两侧共用内核）或本文件的连接/渲染分支时，
+   必须同时验证生产入口 ``modules/sql/queryAndUpdate_sql.py``——两份入口
+   只在文件头列出的连接方式与渲染风格上允许不同，其余行为必须一致。
 """
 
 from __future__ import annotations
@@ -23,7 +29,7 @@ import os
 import sys
 
 from common.importer import lazy_module
-from common.utils import MySQLQueryError, run_command, safe_main, safe_print
+from common.utils import safe_main, safe_print
 from modules.sql import param_core
 
 # 配置源：脚本**同目录**的 config.py（而非框架内的 modules.sql.config）。
@@ -105,10 +111,7 @@ def _mysql_env() -> dict[str, str]:
 
 def run_mysql(sql: str) -> str:
     """执行 SQL 并返回标准输出。"""
-    ok, out, err = run_command(build_mysql_cmd(sql), timeout=60, env=_mysql_env())
-    if not ok:
-        raise MySQLQueryError("MySQL 执行失败", stdout=out, stderr=err)
-    return str(out)
+    return param_core.run_sql_command(build_mysql_cmd(sql), timeout=60, env=_mysql_env())
 
 
 def build_query_sql(paramname: str) -> str:

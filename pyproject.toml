@@ -60,6 +60,10 @@ ignore = [
 "archive/**" = ["N806"]
 # 包入口按惯例用 __all__ / 显式导入做重导出，不算未使用
 "**/__init__.py" = ["F401"]
+# 历史脚本文件名（camelCase）被外部 cron 直接按路径执行，改名会断调度；
+# 目录补上 __init__.py 后 ruff 才把它当模块名检查（N999），故原样放行。
+"modules/sql/queryAndUpdate_sql.py" = ["N999"]
+"modules/sql/yuan/queryAndUpdate_sql.py" = ["N999"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["common", "modules", "xhm", "menus"]

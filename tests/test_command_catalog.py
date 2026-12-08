@@ -99,6 +99,77 @@ class CommandCatalogTest(unittest.TestCase):
             )
 
 
+class CliRegistrySourceOfTruthTest(unittest.TestCase):
+    """``common.cli`` 只保存 handler，别名/帮助统一来自命令目录。"""
+
+    def test_alias_resolution_comes_from_catalog(self):
+        import modules.monitor.check_nacos.check_nacos  # noqa: F401  (触发自注册)
+        from common import cli
+
+        self.assertEqual(cli.resolve_command("nacos"), "check-nacos")
+        self.assertIsNotNone(cli.get_command("nacos"))
+        self.assertIs(cli.get_command("nacos"), cli.get_command("check-nacos"))
+
+    def test_unknown_command_is_not_resolved(self):
+        from common import cli
+
+        self.assertEqual(cli.resolve_command("zz-no-such-command"), "zz-no-such-command")
+        self.assertIsNone(cli.get_command("zz-no-such-command"))
+
+    def test_list_commands_help_text_comes_from_catalog(self):
+        import modules.monitor.check_nacos.check_nacos  # noqa: F401
+        from common import cli
+
+        registered = cli.list_commands()
+        for spec in command_catalog.iter_commands():
+            if spec.module and cli.get_command(spec.name) is not None:
+                self.assertEqual(
+                    registered.get(spec.name),
+                    spec.help_text,
+                    "命令 {} 的帮助文本未取自 command_catalog".format(spec.name),
+                )
+
+    def test_register_command_does_not_keep_alias_or_help(self):
+        from common import cli
+
+        @cli.register_command("zz-direct-handler", aliases=["zz-direct-alias"], help_text="忽略")
+        def _handler(argv):
+            """测试用 handler。"""
+            return 0
+
+        try:
+            self.assertIs(cli.get_command("zz-direct-handler"), _handler)
+            # 未在目录登记的别名不再由 register_command 生效
+            self.assertIsNone(cli.get_command("zz-direct-alias"))
+            self.assertEqual(cli.resolve_command("zz-direct-alias"), "zz-direct-alias")
+            self.assertEqual(cli.list_commands().get("zz-direct-handler"), "")
+        finally:
+            cli._COMMANDS.pop("zz-direct-handler", None)
+
+    def test_alias_conflicts_rejected_by_catalog(self):
+        group = command_catalog.group_order()[0]
+        # 别名已被别的命令占用
+        with self.assertRaises(ValueError):
+            command_catalog.register_command_spec(
+                command_catalog.CommandSpec(
+                    name="zz-alias-conflict", group=group, help_text="", aliases=("nacos",)
+                )
+            )
+        # 别名与已有命令名冲突
+        with self.assertRaises(ValueError):
+            command_catalog.register_command_spec(
+                command_catalog.CommandSpec(
+                    name="zz-name-conflict", group=group, help_text="", aliases=("monitor",)
+                )
+            )
+
+    def test_module_entry_rejects_alias_owned_by_other_command(self):
+        from common.entrypoint import register_module_entry
+
+        with self.assertRaises(ValueError):
+            register_module_entry("monitor", aliases=["nacos"])
+
+
 class RuntimeRefreshHooksTest(unittest.TestCase):
     """配置热更新钩子：登记、覆盖、注销、异常隔离。"""
 

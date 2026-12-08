@@ -135,6 +135,12 @@ sys.exit(ops.run(sys.argv[1:]))
 ```
 
 - 校验、转义、建 SQL、解析、三行式展示都在内核里；入口只保留「怎么连、怎么显示」。
+- 执行命令统一走 `param_core.run_sql_command(cmd, timeout=..., env=..., stdin_data=...)`：
+  非零退出码统一转成 `MySQLQueryError`，两个入口不再各写一遍。
+- 生产入口 `modules/sql/queryAndUpdate_sql.py` 与演练副本
+  `modules/sql/yuan/queryAndUpdate_sql.py` 是**薄封装**，只允许在「连接方式 /
+  配置来源 / 渲染风格」上不同；修改内核或任一副本时必须双份验证（副本仍被
+  外部 cron 直接执行）。
 - 新增数据库方言时给 `ParamOps` 传不同的 `build_*` 结果或 `uppercase_codes` 等参数，
   不要 fork 一份内核。
 
@@ -154,29 +160,39 @@ sys.exit(ops.run(sys.argv[1:]))
 
 ## 11. 命令行登记：`common/command_catalog.py` + `common/entrypoint.py`
 
-命令名、分组、别名、帮助文本只有**一份**：`common/command_catalog.py` 的
-`_BUILTIN_SPECS`。`xhm help` 表格、`--check` 一致性自检、别名解析都读它。
+命令名、分组、别名、帮助文本、模块路径只有**一份**：`common/command_catalog.py`
+的 `_SPECS`（通过 `CommandSpec` / `register_command_spec` 登记）。`xhm help`
+表格、`--check` 一致性自检、别名解析都读它；`common/cli.py` **只保存
+canonical name → handler**，不再保存别名/帮助，也不做第二套冲突校验。
 
-新增一个子命令 = 在自己的模块里加两行，**不用改 `xhm/__main__.py`**：
+新增一个子命令 = 目录登记一条 + 模块底部自注册一行，**不用改
+`xhm/__main__.py`**：
 
 ```python
+# 1) common/command_catalog.py 的登记表里加一条
+CommandSpec(
+    "my-command",
+    "工具",
+    "一句话说明",
+    "modules.tools.my_tool",
+    ("myc",),
+)
+
+# 2) 模块入口文件底部
 from common.entrypoint import register_module_entry
-
-
-def main() -> int: ...
-
 
 if __name__ == "__main__":
     sys.exit(main())
 else:
-    register_module_entry("my-command", __name__, aliases=("myc",), help_text="一句话说明")
+    register_module_entry("my-command")  # 别名/说明自动从目录补齐
 ```
 
-- `__main__.py` 启动时 import `_BUILTIN_SPECS` 里登记的模块，模块自身在 import
-  期调 `register_module_entry` 完成登记，二者必须一致。
+- `register_module_entry(command)` 缺省从目录取别名/说明/模块路径；只有脚本
+  模式专用、不进 `xhm` 子命令的模块不必登记。
 - 一致性由 `xhm help --check` 校验（模块未登记命令 / 命令无模块 / 别名冲突），
   不一致时退出码 2；`tests/test_command_catalog.py` 覆盖同样规则。
-- 别名冲突在 import 期就抛错，不会出现两个命令抢同一个别名。
+- 别名冲突在 `register_command_spec` / 导入期就抛错，不会出现两个命令抢同一个
+  别名；`register_module_entry` 显式传入的别名若指向别的命令也会立即报错。
 
 ## 12. 告警行格式：`modules/alert/sendsms/alert.py`
 

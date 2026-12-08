@@ -64,7 +64,7 @@ from typing import Any, Callable
 
 from common.exceptions import ValidationError
 from common.importer import import_sibling
-from common.utils import ensure_dir, read_text_auto, safe_print, write_text
+from common.utils import read_text_auto, safe_print, write_text
 
 # 与 dpzs.py 共用：配置读取、主机信息、推送（脚本模式与包模式均可用）
 _common = import_sibling("dpzs_common")
@@ -75,6 +75,8 @@ _build_push_manager = _common.build_push_manager
 _push_report_files = _common.push_report_files
 resolve_path = _common.resolve_path
 locate_config = _common.locate_config
+_get_output_dir = _common.get_output_dir
+_output_file_path = _common.output_file_path
 
 # 默认采集源文件：相对仓库根，避免写死 /projects/xhm 导致切项目后读错目录
 _COLLECT_DEFAULT_FILE = "modules/monitor/ato_monitor/ato.txt"
@@ -253,6 +255,11 @@ def _load_collect_profiles(
 
     Args:
         path: 配置文件路径
+
+    注意：这里**不能**换成 :func:`dpzs_common.load_config`。collect.ini 使用
+    ``key=value``（只认 ``=`` 分隔）、允许行内 ``#`` 注释，而 config.ini 的
+    加载语义是标准 INI（``:`` 也作分隔符、无行内注释）。两者只是长得像，
+    强行合并会让 collect.ini 的注释/值被错误解析。
 
     Returns:
         ``([COLLECT] 全局段, {任务名: 任务键值对}, {任务名: {原名: 新名}})``。
@@ -501,9 +508,7 @@ def _write_format_collect(rows: list[str], file_name: str, output_dir: str = "")
     UnicodeEncodeError 且已写盘的任务文件不推送；现在统一转成
     ValidationError，与其他数据异常的报错契约一致。
     """
-    file_path = os.path.join(output_dir, file_name) if output_dir else file_name
-    if output_dir:
-        ensure_dir(output_dir)
+    file_path = _output_file_path(output_dir, file_name)
     try:
         write_text(file_path, "".join(rows))
     except UnicodeEncodeError as exc:
@@ -578,10 +583,13 @@ def _load_collect_config(config_path: str) -> configparser.ConfigParser:
 
 
 def _collect_output_dir(config: configparser.ConfigParser) -> str:
-    """读取 config.ini 的 [OUTPUT] output_dir；缺节时为空（写当前目录）。"""
-    if config.has_section("OUTPUT"):
-        return dict(config.items("OUTPUT")).get("output_dir", "").strip()
-    return ""
+    """读取 config.ini 的 [OUTPUT] output_dir；缺节时为空（写当前目录）。
+
+    保留本函数名供既有调用点/测试使用，实现与 v1/v2/v3 共用
+    :func:`dpzs_common.get_output_dir`。这里返回原样值，由
+    ``_collect_one_job`` 与任务级 output_dir 合并后再 ``resolve_path``。
+    """
+    return _get_output_dir(config)
 
 
 def _read_collect_source(data_file: str, source_cache: dict[str, str] | None) -> str:

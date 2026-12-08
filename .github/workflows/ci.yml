@@ -115,11 +115,12 @@ jobs:
       #   hostvars['localhost']['_target_host'] / ['_resolved_host'] 动态选主机；
       #   --syntax-check 不执行 play 1，故注入同名 dummy hostvars，只验证
       #   YAML/任务语法，不验证运行期主机解析。
-      # - 其余 playbook 用 target/src_host 等变量选主机，同样只给 dummy 值。
+      # - 其余 playbook 用 target/src_host/service 等变量选主机或渲染 name，
+      #   同样只给 dummy 值。
       - name: Ansible playbook syntax check
         working-directory: ansible
         run: |
-          VARS='{"target":"localhost","svc_action":"status","hostvars":{"localhost":{"_target_host":"localhost","_resolved_host":"localhost"}}}'
+          VARS='{"target":"localhost","svc_action":"status","service":"nacos","action":"status","src":"local","src_path":"/tmp/x","dest_host":"localhost","dest_path":"/tmp/","cmd":"whoami","config_path":"/tmp/x","clean_path":"/tmp/x","hostvars":{"localhost":{"_target_host":"localhost","_resolved_host":"localhost"}}}'
           for playbook in playbook/*.yml; do
             echo "::group::syntax-check ${playbook}"
             ansible-playbook --syntax-check -i 'localhost,' "$playbook" -e "$VARS"

@@ -267,6 +267,61 @@ class SingleNodeTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("缓存重载超时", "\n".join(output))
 
+    def test_reload_success_on_later_retry_reports_attempt(self):
+        replies = [
+            (True, "PONG\n__XHM_RC__ 0"),
+            (True, "old\n__XHM_RC__ 0"),
+            (True, "(integer) 1\n__XHM_RC__ 0"),
+            (True, "(nil)\n__XHM_RC__ 0"),
+            (True, "fresh\n__XHM_RC__ 0"),
+        ]
+        output = []
+        ok, remote = self._run(replies, output=output)
+        self.assertTrue(ok)
+        self.assertEqual(remote.call_count, 5)
+        text = "\n".join(output)
+        self.assertIn("第2次重试", text)
+        self.assertIn("fresh", text)
+
+    def test_poll_exit_code_failure_is_not_treated_as_loaded(self):
+        # 值非空但真实退出码非 0：不能当成已重新加载，最终超时返回 False
+        replies = [
+            (True, "PONG\n__XHM_RC__ 0"),
+            (True, "old\n__XHM_RC__ 0"),
+            (True, "(integer) 1\n__XHM_RC__ 0"),
+        ] + [(True, "value\n__XHM_RC__ 1")] * 3
+        output = []
+        ok, _ = self._run(replies, output=output)
+        self.assertFalse(ok)
+        text = "\n".join(output)
+        self.assertNotIn("缓存已重新加载", text)
+        self.assertIn("缓存重载超时", text)
+
+    def test_ping_identity_is_echoed(self):
+        replies = [
+            (True, "__XHM_AT__ hostA wasadmin\nPONG\n__XHM_RC__ 0"),
+            (True, "old\n__XHM_RC__ 0"),
+            (True, "(integer) 1\n__XHM_RC__ 0"),
+            (True, "new\n__XHM_RC__ 0"),
+        ]
+        output = []
+        ok, _ = self._run(replies, output=output)
+        self.assertTrue(ok)
+        self.assertIn("执行落点: HOST=hostA USER=wasadmin", "\n".join(output))
+
+    def test_multi_node_header_uses_label(self):
+        replies = [
+            (True, "PONG\n__XHM_RC__ 0"),
+            (True, "old\n__XHM_RC__ 0"),
+            (True, "(integer) 1\n__XHM_RC__ 0"),
+            (True, "new\n__XHM_RC__ 0"),
+        ]
+        output = []
+        with mock.patch.object(dr, "_remote_redis", side_effect=replies):
+            ok = dr._process_single_node("1", 0, 2, "key", "rediscli", [], output=output)
+        self.assertTrue(ok)
+        self.assertIn("[1/2] Redis节点1", "\n".join(output))
+
 
 class ParallelWorkersTest(unittest.TestCase):
     def test_configured_worker_count_is_clamped(self):
@@ -470,6 +525,59 @@ class DebugNodeProbeTest(unittest.TestCase):
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
         self.assertIn("PING=PONG", text)
         self.assertIn("CLUSTER KEYSLOT", text)
+
+    def test_ping_connection_failure_returns_conn_mark(self):
+        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
+            dr,
+            "_remote_exec",
+            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
+            dr, "_remote_redis", return_value=(False, "ERR boom\n__XHM_RC__ 1")
+        ), mock.patch.object(dr, "_dbg") as dbg:
+            self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "CONN")
+        text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
+        self.assertIn("PING 失败", text)
+        self.assertIn("ERR boom", text)
+
+    def test_get_and_slot_failures_still_return_ok(self):
+        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
+            dr,
+            "_remote_exec",
+            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
+            dr,
+            "_remote_redis",
+            side_effect=[
+                (True, "PONG\n__XHM_RC__ 0"),
+                (False, "get down\n__XHM_RC__ 1"),
+                (False, "cluster down\n__XHM_RC__ 1"),
+            ],
+        ), mock.patch.object(dr, "_dbg") as dbg:
+            self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "OK")
+        levels = [call.args[0] for call in dbg.call_args_list]
+        text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
+        self.assertIn("WARN", levels)
+        self.assertIn("get down", text)
+        self.assertIn("CLUSTER KEYSLOT 不可用", text)
+        self.assertIn("cluster down", text)
+
+    def test_ping_identity_is_reported(self):
+        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
+            dr,
+            "_remote_exec",
+            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
+            dr,
+            "_remote_redis",
+            side_effect=[
+                (True, "__XHM_AT__ hostA wasadmin\nPONG\n__XHM_RC__ 0"),
+                (True, "value\n__XHM_RC__ 0"),
+                (True, "1234\n__XHM_RC__ 0"),
+            ],
+        ), mock.patch.object(dr, "_dbg") as dbg:
+            self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "OK")
+        text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
+        self.assertIn("HOST=hostA USER=wasadmin", text)
 
 
 class AssertLocalModulesTest(unittest.TestCase):

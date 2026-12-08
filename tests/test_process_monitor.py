@@ -434,6 +434,22 @@ class SelectionTest(BaseMonitorTest):
         }
         self.assertEqual(mon._select_finest_groups(["jar", "jar_a"], groups), ["jar", "jar_a"])
 
+    def test_select_finest_groups_readds_parent_with_uncovered_hosts(self):
+        # 子组只覆盖父组的一部分主机时，父组被剔除后仍要补回，避免漏监控
+        groups = {
+            "jar": [
+                {"ansible_host": "1.1.1.1"},
+                {"ansible_host": "1.1.1.2"},
+                {"ansible_host": "1.1.1.9"},
+            ],
+            "jar_a": [{"ansible_host": "1.1.1.1"}],
+            "jar_b": [{"ansible_host": "1.1.1.2"}],
+        }
+        self.assertEqual(
+            mon._select_finest_groups(["jar", "jar_a", "jar_b"], groups),
+            ["jar", "jar_a", "jar_b"],
+        )
+
     def test_select_finest_groups_empty_sets_are_skipped(self):
         groups = {"jar": [{"ansible_host": "1.1.1.1"}], "empty": []}
         self.assertEqual(mon._select_finest_groups(["jar", "empty"], groups), ["jar"])

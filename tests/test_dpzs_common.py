@@ -10,6 +10,7 @@ dpzs.py（v1/v2/v3）与 dpzs_collect.py（collect）的配置读取、输出目
 - ``tests/test_collect_selection.py`` / ``tests/test_collect_source_cache.py``
 """
 
+import configparser
 import io
 import os
 import shutil
@@ -176,6 +177,144 @@ class FormatOutputTest(_TempDirTest):
             "YX*HSH*odchkorderinfo|success_rate_table|99.00|20261203120000\n"
             "YX*HSH*odchkorderinfo|process_volume_table|5|20261203120000\n",
         )
+
+
+class TextHelpersTest(unittest.TestCase):
+    """strip_quotes / format_datetime / resolve_path 的边界行为。"""
+
+    def test_strip_quotes(self):
+        self.assertEqual(dpzs_common.strip_quotes('"x"'), "x")
+        self.assertEqual(dpzs_common.strip_quotes("'y'"), "y")
+        self.assertEqual(dpzs_common.strip_quotes("plain"), "plain")
+
+    def test_format_datetime_supported_formats(self):
+        self.assertEqual(dpzs_common.format_datetime("2026-12-08 10:00:00"), "20261208100000")
+        self.assertEqual(dpzs_common.format_datetime('"2026/12/08 10:00"'), "20261208100000")
+        # 无法解析时退化为「去掉分隔符」的近似值（保持旧行为）
+        self.assertEqual(dpzs_common.format_datetime("2026-13-40"), "20261340")
+
+    def test_resolve_path(self):
+        self.assertEqual(dpzs_common.resolve_path(""), "")
+        self.assertEqual(dpzs_common.resolve_path("/abs/x"), "/abs/x")
+        with mock.patch("common.paths.get_repo_root", return_value="/repo"):
+            self.assertEqual(dpzs_common.resolve_path("dpzs_data/out"), "/repo/dpzs_data/out")
+
+
+class HostInfoTest(unittest.TestCase):
+    """get_host_info：配置优先，探测失败回退 127.0.0.1。"""
+
+    def test_configured_ip_wins(self):
+        with mock.patch.dict(os.environ, {"XHM_DPZS_LOCAL_IP": "10.1.2.3"}):
+            with mock.patch("socket.gethostname", return_value="h1"):
+                self.assertEqual(dpzs_common.get_host_info(), ("h1", "10.1.2.3"))
+
+    def test_probe_success_and_oserror_fallback(self):
+        class _Sock:
+            def __init__(self, ip):
+                self.ip = ip
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def connect(self, _addr):
+                if self.ip is None:
+                    raise OSError("no route")
+                return None
+
+            def getsockname(self):
+                return (self.ip, 0)
+
+        with mock.patch.dict(os.environ, {"XHM_DPZS_LOCAL_IP": ""}):
+            with mock.patch("modules.report.dpzs_data.config.LOCAL_IP", ""):
+                with mock.patch("socket.gethostname", return_value="h1"):
+                    with mock.patch("socket.socket", return_value=_Sock("10.9.8.7")):
+                        self.assertEqual(dpzs_common.get_host_info(), ("h1", "10.9.8.7"))
+                    with mock.patch("socket.socket", return_value=_Sock(None)):
+                        self.assertEqual(dpzs_common.get_host_info(), ("h1", "127.0.0.1"))
+
+
+class BuildPushManagerTest(unittest.TestCase):
+    """推送管理器：framework 优先、config.ini 兜底、空配置告警。"""
+
+    def _config(self, body):
+        config = configparser.ConfigParser(interpolation=None)
+        config.read_string(body)
+        return config
+
+    def test_framework_config_wins(self):
+        framework = {
+            "local_dir": "/fw/local",
+            "remote_host": "1.1.1.1",
+            "remote_user": "fwuser",
+            "remote_dir": "/fw/remote",
+            "file_mode": "640",
+        }
+        with mock.patch.object(dpzs_common, "_framework_push_cfg", return_value=framework):
+            mgr = dpzs_common.build_push_manager(self._config("[PUSH]\nlocal_dir = /ini/local\n"))
+        self.assertEqual(mgr.list_channels(), ["local", "scp"])
+        local = mgr.get_channel("local")
+        self.assertEqual((local.dest_dir, local.file_mode), ("/fw/local", 0o640))
+        scp = mgr.get_channel("scp")
+        self.assertEqual((scp.host, scp.dest_dir, scp.user), ("1.1.1.1", "/fw/remote", "fwuser"))
+
+    def test_config_ini_fallback_and_invalid_mode(self):
+        body = (
+            "[PUSH]\n"
+            "local_dir = /ini/local\n"
+            "remote_host = 2.2.2.2\n"
+            "remote_dir = /ini/remote\n"
+            "file_mode = not-octal\n"
+        )
+        with mock.patch.object(dpzs_common, "_framework_push_cfg", return_value={}):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                mgr = dpzs_common.build_push_manager(self._config(body))
+        self.assertIn("file_mode 配置无效", buf.getvalue())
+        self.assertEqual(mgr.get_channel("local").file_mode, 0o755)
+        self.assertEqual(mgr.get_channel("scp").host, "2.2.2.2")
+
+    def test_empty_push_config_warns(self):
+        with mock.patch.object(dpzs_common, "_framework_push_cfg", return_value={}):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                mgr = dpzs_common.build_push_manager(self._config(""))
+        self.assertIn("[PUSH] 配置为空", buf.getvalue())
+        self.assertEqual(mgr.list_channels(), [])
+
+    def test_push_report_files_empty_noop(self):
+        mgr = mock.Mock()
+        dpzs_common.push_report_files(mgr, [])
+        mgr.push_all.assert_not_called()
+        mgr.push_to.assert_not_called()
+
+
+class ConfigModuleTest(unittest.TestCase):
+    """config.py：懒加载常量、默认值派生与未知属性。"""
+
+    def test_lazy_values_and_defaults(self):
+        from modules.report.dpzs_data import config as dpzs_config
+
+        values = {
+            "default_src_dir": "",
+            "local_ip": "10.0.0.8",
+            "config_ini": "custom.ini",
+            "collect": {"config_ini": "collect.ini"},
+        }
+
+        def fake_get(_section, key, default=None):
+            return values.get(key, default)
+
+        with mock.patch("common.settings._fc_get", side_effect=fake_get):
+            with mock.patch.object(dpzs_config, "get_repo_root", return_value="/repo"):
+                self.assertEqual(dpzs_config.DEFAULT_SRC_DIR, os.path.join("/repo", "dpzs_data"))
+                self.assertEqual(dpzs_config.LOCAL_IP, "10.0.0.8")
+                self.assertEqual(dpzs_config.CONFIG_INI, "custom.ini")
+                self.assertEqual(dpzs_config.COLLECT, {"config_ini": "collect.ini"})
+                with self.assertRaises(AttributeError):
+                    _ = dpzs_config.NOT_A_REAL_SETTING
 
 
 class CollectReuseTest(unittest.TestCase):

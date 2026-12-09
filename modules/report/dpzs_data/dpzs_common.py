@@ -22,7 +22,7 @@ from typing import Callable
 
 from common.exceptions import XhmError
 from common.push import LocalCopyChannel, PushChannel, PushManager, ScpChannel
-from common.utils import ensure_dir, read_text_auto, safe_print
+from common.utils import ensure_dir, read_text_auto, safe_print, write_text
 
 
 def load_config(config_path: str) -> configparser.ConfigParser:
@@ -38,6 +38,16 @@ def load_config(config_path: str) -> configparser.ConfigParser:
         read_text_auto(config_path, encodings=("gbk", "utf-8", "gb18030", "latin-1"))
     )
     return config
+
+
+def config_section(config: configparser.ConfigParser, section: str) -> dict[str, str]:
+    """读取 config.ini 的一个映射段（如 ``[CAT_MAP]``）。
+
+    ConfigParser 默认把选项名转小写，调用方据此用 ``.lower()`` 查找；
+    这里显式收敛成一个入口，避免两代实现各自 ``dict(config.items(...))``。
+    段不存在时与直接 ``config.items`` 一样抛 ``NoSectionError``（行为不变）。
+    """
+    return dict(config.items(section))
 
 
 def get_prefix(category: str, prefix_map: dict[str, str]) -> str:
@@ -100,6 +110,34 @@ def get_output_dir(config: configparser.ConfigParser) -> str:
     return ""
 
 
+def resolve_output_dir(config: configparser.ConfigParser) -> str:
+    """``[OUTPUT] output_dir`` 解析为绝对路径（空值仍为空，写当前目录）。
+
+    v1/v2/v3 的 csv / category 两个入口原先各自写
+    ``resolve_path(get_output_dir(config))``，收敛到这里。
+    collect 因还要合并任务级 output_dir 后再解析，保留自己的合并逻辑。
+    """
+    return resolve_path(get_output_dir(config))
+
+
+def now_timestamps() -> tuple[str, str]:
+    """返回同一时刻的两个时间戳：``(YYYYMMDDHHMM, YYYYMMDDHHMMSS)``。
+
+    v1/v2/v3 与 collect 都从「脚本执行时刻」生成文件名/指标时间，原先
+    三处各自 ``datetime.now()`` 再 format 两次；统一后保证分钟级与秒级
+    时间戳一定来自同一瞬间（跨分钟边界时不会出现 ts_min 与 ts_long 不一致）。
+    """
+    now = datetime.datetime.now()
+    return now.strftime("%Y%m%d%H%M"), now.strftime("%Y%m%d%H%M%S")
+
+
+def default_config_path() -> str:
+    """报表主配置的缺省路径（framework.yaml ``dpzs.config_ini``，缺省 config.ini）。"""
+    from modules.report.dpzs_data.config import CONFIG_INI
+
+    return str(CONFIG_INI or "config.ini")
+
+
 def output_file_path(output_dir: str, file_name: str) -> str:
     """按输出目录拼出文件路径；目录非空时先确保其存在。
 
@@ -126,6 +164,51 @@ def scan_input_files(src_dir: str, pattern: str) -> list[str]:
     if not files:
         safe_print("错误：目录 {} 下未找到 {} 文件".format(src_dir, pattern))
     return files
+
+
+def require_input_files(src_dir: str, pattern: str) -> list[str]:
+    """扫描输入目录，找不到任何文件时抛业务异常（退出码 2）。
+
+    csv / category 两个模式原先各写一遍「扫描 + 为空则抛 XhmError」，
+    错误文案仅 glob 模式不同；收敛后由 :func:`scan_input_files` 负责
+    打印定位信息，本函数负责把「空输入」变成失败，避免 cron 把空跑当成功。
+    """
+    files = scan_input_files(src_dir, pattern)
+    if not files:
+        raise XhmError("未找到可处理的输入：目录 {} 下没有 {}".format(src_dir, pattern))
+    return files
+
+
+def iter_input_lines(files: list[str], announce: str = "正在解析"):
+    """逐个文件打印一行解析提示并逐行产出文本（共用读文件/编码逻辑）。
+
+    Args:
+        files: 待解析文件列表（顺序由调用方的扫描结果决定）
+        announce: 提示前缀，实际输出形如 ``"正在解析: a_result.txt"``
+    """
+    for path in files:
+        safe_print("{}: {}".format(announce, os.path.basename(path)))
+        yield from read_text_auto(path).splitlines()
+
+
+def metric_line(prefix: str, key: str, metric: str, value: str, ts: str) -> str:
+    """渲染一行 tok 指标：``<prefix><key>|<metric>|<value>|<ts>\\n``。
+
+    v2（``YX*HSH*<大类前缀>*<后缀>``）、v3（``YX*HSH*<能力编码>``）与
+    collect（可配置 prefix）输出的是同一种行格式，原先三处各写一遍模板。
+    """
+    return "{}{}|{}|{}|{}\n".format(prefix, key, metric, value, ts)
+
+
+def write_report_file(path: str, content: str, label: str, encoding: str | None = None) -> str:
+    """写入报表文件并打印「已生成<label>: <path>」，返回路径。
+
+    v1/v2/v3 固定 GBK；collect 不传 ``encoding``，沿用项目可配置输出编码。
+    只负责写入与提示，编码异常由调用方按各自契约处理。
+    """
+    write_text(path, content, encoding=encoding)
+    safe_print("已生成{}: {}".format(label, path))
+    return path
 
 
 def locate_config(path: str) -> str:

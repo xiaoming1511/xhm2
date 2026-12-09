@@ -19,10 +19,12 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from typing import Callable, Sequence
 
-from common.utils import MySQLQueryError, ValidationError, run_command
+from common.utils import MySQLQueryError, ValidationError, run_command, safe_print
 
 # 传给 mysql 客户端的列顺序，render 与 JSON 消费方共用
 PARAM_COLUMNS = ["PARAMNAME", "PARAMDESC", "PARAMVALUE"]
@@ -386,6 +388,20 @@ def build_usage(prog: str, *, json_flag: bool = False) -> list[str]:
     ]
 
 
+def emit_usage(prog: str | None = None, *, json_flag: bool = False) -> None:
+    """打印用法提示（两个入口共用，入口名默认取真实脚本名）。
+
+    Args:
+        prog: 入口文件名；``None`` 时取 ``sys.argv[0]`` 的 basename，取不到
+            时回退 ``queryAndUpdate_sql.py``
+        json_flag: 是否提示 ``--json`` 旗标
+    """
+    if prog is None:
+        prog = os.path.basename(sys.argv[0]) or "queryAndUpdate_sql.py"
+    for line in build_usage(prog, json_flag=json_flag):
+        safe_print(line)
+
+
 __all__ = [
     "PARAMVALUE_FORBIDDEN",
     "PARAMVALUE_MAX_LEN",
@@ -394,6 +410,7 @@ __all__ = [
     "build_query_sql",
     "build_update_sql",
     "build_usage",
+    "emit_usage",
     "format_switch",
     "normalize_paramvalue",
     "parse_rows",

@@ -13,11 +13,10 @@
 ``query_and_update`` 节），不必动本文件。
 """
 
-import os
 import sys
 
 from common.terminal_ui import print_table
-from common.utils import safe_main, safe_print
+from common.utils import safe_main
 from modules.sql import param_core
 
 # 兼容旧引用（历史代码/测试按模块内私有名取用）
@@ -31,9 +30,7 @@ sanitize_col = param_core.sanitize_col
 
 def usage() -> None:
     """打印用法（入口名取真实脚本名，避免提示里出现不存在的文件名）。"""
-    prog = os.path.basename(sys.argv[0]) or "queryAndUpdate_sql.py"
-    for line in param_core.build_usage(prog, json_flag=True):
-        safe_print(line)
+    param_core.emit_usage(json_flag=True)
 
 
 def run_mysql(sql: str) -> str:
@@ -46,14 +43,10 @@ def run_mysql(sql: str) -> str:
     不使用 ``--force``：出错必须让 mysql 以非 0 退出，否则 UPDATE 失败会被
     后续 SELECT 掩盖成「执行成功」（评审 P1-1）。
     """
+    from common.mysql_client import build_mysql_query_cmd
     from modules.sql.config import LOGIN_PATH
 
-    cmd = [
-        "mysql",
-        "--login-path={}".format(LOGIN_PATH),
-        "-N",
-        "-s",
-    ]
+    cmd = build_mysql_query_cmd(login_path=LOGIN_PATH)
     return param_core.run_sql_command(cmd, timeout=60, stdin_data=sql)
 
 

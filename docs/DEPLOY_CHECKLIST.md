@@ -57,3 +57,7 @@
 - [ ] `python -m unittest discover -s tests` 全绿。
 - [ ] `python -m compileall -q common modules xhm menus tests` 无输出。
 - [ ] 监控单轮耗时符合预期（每台主机一次 SSH，主机间并发）。
+- [ ] 升级 Nacos 前先跑 `.github/workflows/nacos-compat.yml` 的真实版本
+      兼容性 job（固定 2.x；Nacos 3 已移除项目使用的 v1 API）。
+- [ ] 需要生产只读自检时，按 `docs/SMOKE_REAL_NACOS_AND_PROD.md` 显式提供
+      目标并二次确认；该脚本默认拒绝，开发期间不得连接生产主机。

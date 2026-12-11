@@ -98,7 +98,7 @@ pre-commit 现已包含 mypy（在 ruff 之后执行），检查范围与 CI 的
 `Mypy type check` 步骤逐字对齐：
 
 ```bash
-python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules menus xhm
+python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules menus xhm benchmarks
 ```
 
 - **版本同步**：`.pre-commit-config.yaml` 的 mirrors-mypy `rev` 必须与
@@ -107,7 +107,7 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 - **Python 版本要求**：mypy 1.19.1 要求 **Python ≥ 3.9**。本机与 CI 的
   quality job（3.12）满足；CI 矩阵中 Python 3.8 的 lint job 不跑 pre-commit，
   不受影响。
-- hook 使用 `pass_filenames: false` 全量检查四个目录，避免只看改动文件而漏掉
+- hook 使用 `pass_filenames: false` 全量检查五个目录，避免只看改动文件而漏掉
   跨模块错误；hook 环境首次运行会下载 mirrors-mypy 镜像并安装类型 stub，需要网络。
 - CI 仍保留独立的 `Mypy type check` 步骤作为兜底：pre-commit 与其重复执行
   是可接受的，任一失败都会阻断合并。
@@ -172,7 +172,7 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 - 各业务目录的 `config.py` 保持同名但靠包路径区分（`modules.sql.config` /
   `modules.tools.config` …）。新增同名文件时先确认所在目录已有 `__init__.py`。
 - 静态检查基线命令：`python3 -m mypy --check-untyped-defs common modules menus xhm
-  --ignore-missing-imports`；历史遗留的真实类型错误允许存在，但**不得再出现
+  benchmarks --ignore-missing-imports`；历史遗留的真实类型错误允许存在，但**不得再出现
   duplicate module**。
 - `--check-untyped-defs` 是门禁的一部分：没有参数/返回值注解的函数体也会被检查，
   避免类型盲区。补注解时优先写参数与返回值类型，确实无法表达时才用 `cast`

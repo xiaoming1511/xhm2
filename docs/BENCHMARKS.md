@@ -14,8 +14,8 @@
 - `python3 -m unittest discover -s tests` **不会**收集 `benchmarks/`，默认
   套件的用例数量与耗时都不受影响；
 - CI 由 `.github/workflows/ci.yml` 的独立 `benchmark` job 运行；
-- `benchmarks/` 不在 mypy 检查范围（CI 只检查 `common modules menus xhm`），
-  但仍受 ruff / pre-commit 约束。
+- `benchmarks/` 与 `common modules menus xhm` 一样纳入 mypy 检查范围
+  （pre-commit hook 与 CI quality job 逐字一致），同时受 ruff / pre-commit 约束。
 
 ## 覆盖的用例
 

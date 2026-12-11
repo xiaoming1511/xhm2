@@ -317,7 +317,10 @@ def _display_cmd(cmd: list[str], extra_vars: dict[str, Any]) -> str:
             if token == "-e":
                 masked[idx + 1] = masked_json
                 break
-    # 脱敏兜底：任何异常都不能让原始 extra_vars 泄露到终端/日志。
+    # 保留宽捕获（脱敏安全边界）：redact_config/json.dumps 处理的是调用方传入
+    # 的任意 extra_vars，遇到不可序列化对象、自定义 __eq__/__repr__ 抛错等
+    # 异常类型无法枚举。只要漏掉一种，原始口令/密钥就会被打到终端并镜像进日志，
+    # 因此这里必须拦所有异常并回落到全量打码。
     except Exception:
         # 兜底必须保持脱敏：脱敏本身失败时若回落原始 cmd，extra_vars 里的
         # 口令/密钥会被 safe_print 打到终端并镜像进日志——正是本函数要防的。

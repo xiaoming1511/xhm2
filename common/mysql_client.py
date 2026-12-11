@@ -343,11 +343,13 @@ def _read_stream_to_bytes(stream: BinaryIO, buffer: dict, key: str) -> None:
     """
     try:
         buffer[key] = stream.read()
-    # 后台读线程边界：读取失败只降级为空 stderr，不能把异常抛进线程。
-    except Exception:
+    # 后台读线程边界：stderr 是 subprocess 管道，read() 只会抛 OSError
+    # （含 BrokenPipeError）或 ValueError（流已被关闭）；读取失败降级为空 stderr，
+    # 不把这两类预期异常抛进线程。其余异常属于编程错误，向上暴露而非静默吞掉。
+    except (OSError, ValueError):
         buffer[key] = b""
     finally:
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(OSError, ValueError):
             stream.close()
 
 
@@ -615,9 +617,10 @@ def _cleanup_on_exception(proc: subprocess.Popen | None, tmp_path: str) -> None:
         try:
             proc.terminate()
             proc.wait(timeout=5)
-        # 异常清理路径：终止失败不能掩盖原始异常，尽力 kill 后继续收尾。
-        except Exception:
-            with contextlib.suppress(Exception):
+        # 异常清理路径：Popen.terminate/wait 只会抛 OSError（进程已退出/无权限）
+        # 或 TimeoutExpired；终止失败不能掩盖原始异常，尽力 kill 后继续收尾。
+        except (OSError, subprocess.TimeoutExpired):
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
                 proc.kill()
     if proc is not None:
         unregister_proc(proc)

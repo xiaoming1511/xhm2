@@ -361,8 +361,10 @@ def atomic_write_lines(path: str, lines: Sequence[str], encoding: str | None = N
                 time.sleep(0.05 * (attempt + 1))
         # 循环内至少重试一次；能走到这里 last_error 必已赋值。
         raise last_error  # type: ignore[misc]
-    # 必须兜住 BaseException（含 KeyboardInterrupt/SystemExit）以确保临时文件被删，
-    # 捕获后原样 raise，Ctrl-C 仍能正常退出。
+    # 保留 BaseException（原子写清理边界，不得收窄为 Exception）：Ctrl-C
+    # （KeyboardInterrupt）或进程退出（SystemExit）发生在写盘/rename 阶段时，
+    # 也必须删掉临时文件，否则残留 .tmp_atomic_*。捕获后原样 raise，
+    # KeyboardInterrupt 不会被吞掉，Ctrl-C 仍能正常退出。
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp_path)

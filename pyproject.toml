@@ -116,6 +116,11 @@ docstring-code-format = false
 #   strict 错误，修复后全仓 strict 由 223 errors / 32 files 降至 169 / 10，
 #   剩余为 10 个大文件（本批不纳入）。
 #
+# 第四批（2026-12，四个中型文件）：modules.sql.execute_sql.task_types /
+#   menus.menu_registry / common.terminal_ui / modules.sql.sql_dml.dml_runner。
+#   共 4 个源文件，纳入前实测 52 个 strict 错误，修复后全仓 strict 由
+#   169 errors / 10 files 降至 117 / 6。
+#
 # 新增模块纳入方式：
 #   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
 #      （只看该模块自身的错误，被导入模块的错误另行处理）；
@@ -173,6 +178,11 @@ module = [
     "modules.sql.sql_dml.__main__",
     "menus.hshsz.hshsz",
     "menus.hshyj.hshyj",
+    # 第四批（中型文件）
+    "modules.sql.execute_sql.task_types",
+    "menus.menu_registry",
+    "common.terminal_ui",
+    "modules.sql.sql_dml.dml_runner",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

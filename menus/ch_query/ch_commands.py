@@ -29,8 +29,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Optional, Sequence
 
+from common.exceptions import ValidationError
 from common.framework_config import get as get_config
-from common.utils import ValidationError
 
 # ============================================================
 # 常量

@@ -10,7 +10,7 @@
 |---|---|
 | 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，已迁移，见第 5 节） |
 | 检查/格式化工具 | **ruff**（Lint + Format 一体，当前 Python 生态事实标准） |
-| 类型检查工具 | **mypy**（固定 1.19.1，`--check-untyped-defs --ignore-missing-imports`；需 Python ≥ 3.9） |
+| 类型检查工具 | **mypy**（固定 1.19.1，`--check-untyped-defs --ignore-missing-imports`，另按模块启用 strict，见第 4 节；需 Python ≥ 3.9） |
 | 行宽 | 100（现有代码 99.9% 的行不超过 100，取此值避免大规模重排） |
 | 目标 Python | 3.8+（与 `requirements.txt` 声明一致） |
 | 编码/换行 | UTF-8 / LF |
@@ -112,6 +112,46 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 - CI 仍保留独立的 `Mypy type check` 步骤作为兜底：pre-commit 与其重复执行
   是可接受的，任一失败都会阻断合并。
 
+### mypy 严格化范围（per-module strict）
+
+命令本身不变，严格化配置放在 `pyproject.toml` 的 `[tool.mypy]` 段，mypy
+从仓库根运行时自动读取，CI 与 pre-commit 因此仍是同一条命令、同一个入口。
+当前纳入 strict 的模块（均已实测 0 错误）：
+
+| 模块 pattern | 说明 |
+|---|---|
+| `benchmarks.*` | 性能基准套件（`benchmarks/`） |
+| `xhm.*` | CLI 入口与内置命令（`xhm/`） |
+| `menus.ch_query.*` | ClickHouse 查询菜单（`menus/ch_query/`） |
+| `modules.monitor.file_check_monitor.*` | 文件存在性监控（`modules/monitor/file_check_monitor/`） |
+
+**为什么不全仓 strict**：在 `f799fa7` 上对 `common modules menus xhm
+benchmarks` 跑 `mypy --strict` 共 **385 个既有错误 / 56 个文件**，集中在历史
+业务模块（`process_monitor` 44、`run_ansible` 35、`execute_sql` 60 等）。
+一次性打开会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增代码立即受
+严格约束，存量目录再逐个收敛。
+
+**如何把新模块纳入**：
+
+1. 先测量该模块自身的 strict 错误：
+   `python3 -m mypy --strict --ignore-missing-imports <模块目录>`。
+   注意 `--strict` 是命令行全局开关，也会检查被导入模块；只看目标模块的
+   报错即可，别把依赖模块的历史错误算进来。
+2. 修到 0 错误（行为不变的注解/收窄优先，禁止用大范围 `# type: ignore`；
+   个别必要处用窄错误码并写明原因）。
+3. 把模块 pattern 加进 `pyproject.toml` 的 `[[tool.mypy.overrides]]` 的
+   `module` 列表，再跑全仓基线命令确认仍为 0 errors。
+4. 负向对照：在该模块里临时写一个未注解的 `def`，确认全仓命令报
+   `no-untyped-def` 且退出码非 0，然后还原。
+
+**回退方式**：删除 `pyproject.toml` 里整个 `[tool.mypy]` 段即可恢复旧行为，
+无需改 CI 或 pre-commit。
+
+**配置写法注意**：mypy 1.19.1 会把 per-module override 里的 `strict = true`
+当成全局开关（实测会给未列出的模块也套用 strict），因此配置里逐项展开
+strict 的开关；`warn_redundant_casts` / `warn_unused_configs` 只支持全局
+配置，无法放进 per-module 段，严格范围内这两项不生效。
+
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 
 | 项 | 现状 | 计划 |
@@ -119,6 +159,7 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 | PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1722 处注解（含 #9 重构新增注解）；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
+| 全仓 mypy `--strict` | **未完成**：`f799fa7` 实测 385 个既有错误 / 56 个文件 | 已完成 per-module strict 试点（`benchmarks` / `xhm` / `menus.ch_query` / `modules.monitor.file_check_monitor`），后续按模块清零并加入 `[tool.mypy.overrides]`，存量目录不全仓一次性打开 |
 
 ## 6. 与既有评审结论的关系
 

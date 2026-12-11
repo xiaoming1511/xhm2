@@ -78,3 +78,56 @@ quote-style = "double"
 indent-style = "space"
 line-ending = "lf"
 docstring-code-format = false
+
+# =============================================================================
+# mypy 类型检查配置（strict 严格化试点）
+#
+# 为什么不做全仓 strict：在 f799fa7 上对 common modules menus xhm benchmarks
+# 跑 `mypy --strict` 共 385 个既有错误（56 个文件），集中在历史业务模块
+# （process_monitor 44、run_ansible 35、execute_sql 60 等）。一次性打开会让
+# 类型门禁长期红灯，实际失去约束力。改为「按模块纳入」：只对当前已零错误的
+# 包开 strict，新增代码立刻受约束，存量目录随后逐个收敛。
+#
+# 纳入范围（均由 `mypy --strict` 实测为 0 错误，见 PR 统计）：
+#   benchmarks.*                         性能基准套件
+#   xhm.*                                CLI 入口/内置命令
+#   menus.ch_query.*                     ClickHouse 查询菜单
+#   modules.monitor.file_check_monitor.* 文件存在性监控
+#
+# 新增模块纳入方式：
+#   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
+#      （只看该模块自身的错误，被导入模块的错误另行处理）；
+#   2. 修到 0 错误后，把模块 pattern 加进下面的 module 列表；
+#   3. 跑 `python3 -m mypy --check-untyped-defs common modules menus xhm benchmarks
+#      --ignore-missing-imports` 确认全仓仍为 0 errors。
+#
+# 回退方式：删除本文件里整个 [tool.mypy] 段，即可恢复「只有命令行
+# --check-untyped-defs」的旧行为，无需改 CI / pre-commit 命令。
+#
+# 注意：这里逐项展开 strict 的开关，而不是写 `strict = true`——mypy 1.19.1
+# 会把 per-module override 里的 `strict = true` 应用到全部模块（实测：
+# 只给 a 开 strict，b 也会被按 strict 报错），等于全仓严格化。逐项展开后
+# 只对 module 列表内的模块生效。`warn_redundant_casts` / `warn_unused_configs`
+# 仅支持全局配置，无法放进 per-module 段，故严格范围内这两项不生效。
+# =============================================================================
+[tool.mypy]
+
+[[tool.mypy.overrides]]
+module = [
+    "benchmarks.*",
+    "xhm.*",
+    "menus.ch_query.*",
+    "modules.monitor.file_check_monitor.*",
+]
+disallow_any_generics = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+warn_unused_ignores = true
+warn_return_any = true
+no_implicit_reexport = true
+strict_equality = true
+extra_checks = true

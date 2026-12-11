@@ -111,6 +111,7 @@ jobs:
       # 任何类型错误都会让本 job 失败。yaml 的 stub 由 types-PyYAML 提供，
       # --ignore-missing-imports 只用于第三方无 stub 的库，不掩盖 yaml。
       # --check-untyped-defs 让无注解的函数体也参与检查，堵住默认模式下的类型盲区。
+      # per-module strict 范围在 pyproject.toml 的 [tool.mypy] 段，命令不变、配置自动生效。
       - name: Mypy type check
         run: python3 -m mypy --check-untyped-defs common modules menus xhm benchmarks --ignore-missing-imports
 

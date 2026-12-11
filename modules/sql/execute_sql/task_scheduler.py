@@ -27,12 +27,12 @@ from common.utils import safe_print
 _STATE_LOCK = threading.RLock()
 
 
-def _get_state_path(config_path):
+def _get_state_path(config_path: str) -> str:
     """获取状态文件路径：与配置文件同目录，后缀 _runtime.json。"""
     return os.path.splitext(os.path.abspath(config_path))[0] + "_runtime.json"
 
 
-def _get_journal_path(config_path):
+def _get_journal_path(config_path: str) -> str:
     """获取追加式 journal 路径：与状态文件同目录，后缀 _runtime.journal。"""
     return os.path.splitext(os.path.abspath(config_path))[0] + "_runtime.journal"
 
@@ -226,7 +226,7 @@ def mark_tasks_run(config_path, task_keys):
         _append_journal(config_path, keys, last_run)
 
 
-def mark_task_run(config_path, task_key):
+def mark_task_run(config_path: str, task_key: str) -> None:
     """标记单个任务已执行（任务成功当下即可持久化）。
 
     只追加一行 journal，不做 JSON 读改写：任务中途被 SIGKILL 时，此前已

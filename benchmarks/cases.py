@@ -182,7 +182,9 @@ def _make_mysql_stream_parse() -> Tuple[Callable[[], Any], Callable[[], None]]:
         out.truncate(0)
         # 只 mock stdout，_stream_output_to_file 也只读 proc.stdout；
         # 按 Popen 做纯类型收窄，运行时仍是 SimpleNamespace，行为不变。
-        proc = cast(subprocess.Popen, types.SimpleNamespace(stdout=io.BytesIO(_STREAM_PAYLOAD)))
+        proc = cast(
+            "subprocess.Popen[bytes]", types.SimpleNamespace(stdout=io.BytesIO(_STREAM_PAYLOAD))
+        )
         rows = _stream_output_to_file(proc, out, "|~|", "bench")
         if rows != _STREAM_ROWS:
             raise AssertionError("流式解析行数不符: {} != {}".format(rows, _STREAM_ROWS))
@@ -432,7 +434,7 @@ def check_mysql_stream_parse() -> str:
     out = tempfile.TemporaryFile()  # noqa: SIM115 (跨多轮复用，cleanup 中关闭)
     try:
         rows = _stream_output_to_file(
-            cast(subprocess.Popen, types.SimpleNamespace(stdout=io.BytesIO(payload))),
+            cast("subprocess.Popen[bytes]", types.SimpleNamespace(stdout=io.BytesIO(payload))),
             out,
             "|~|",
             "check",

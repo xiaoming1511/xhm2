@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 """文件同步分发：多主机并行 rsync 同步。"""
 
+from __future__ import annotations
+
 import glob
 import sys
 from typing import Any

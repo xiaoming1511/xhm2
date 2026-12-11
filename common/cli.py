@@ -17,12 +17,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, List, TypeVar
 
 from common.command_catalog import get_command_spec, iter_commands
 
 #: 命令 handler 统一签名：接收剩余参数列表，返回退出码或任意结果。
-CommandHandler = Callable[[list[str]], Any]
+# 这是运行期求值的类型别名，不能用 PEP 585 的 ``list[str]``（Python 3.8
+# 会抛 ``'type' object is not subscriptable``），故保留 ``typing.List``。
+CommandHandler = Callable[[List[str]], Any]
 _F = TypeVar("_F", bound=CommandHandler)
 
 # 全局命令注册表：只存 canonical name -> handler。

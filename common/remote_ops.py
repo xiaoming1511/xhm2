@@ -302,7 +302,7 @@ DENY_EXACT_PATHS = frozenset(
         "/root",
         "/var",
         "/home",
-        "/tmp",
+        "/tmp",  # nosec B108 # 路径拒绝名单成员，不是写入临时文件
         "/projects",
         "/app",
         "/data",

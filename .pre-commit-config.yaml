@@ -25,6 +25,24 @@ repos:
         # （见文件头说明与 docs/CODE_STYLE.md 第 5 节），不再产生无关 diff。
         types_or: [python, pyi]
 
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    # mypy 版本必须与 requirements-dev.txt 的 mypy 版本同步（当前 1.19.1，
+    # 对应 mirrors-mypy 的 v1.19.1 标签），升级时两处一起改，避免本地
+    # pre-commit 与 CI quality job 的类型检查结果漂移。
+    # 注意：mypy 1.19.1 要求 Python >= 3.9；本机与 CI 的 quality job（3.12）
+    # 满足，CI 矩阵中 Python 3.8 的 lint job 不跑 pre-commit，不受影响。
+    # hook 环境首次运行会下载 mirrors-mypy 镜像并安装 types-PyYAML，需要网络。
+    rev: v1.19.1
+    hooks:
+      - id: mypy
+        # 与 CI 的 Mypy type check 命令逐字对齐；pass_filenames: false 让本 hook
+        # 全量检查 common/modules/menus/xhm 四个目录，而不是只看改动文件，
+        # 避免漏掉跨模块的类型错误。
+        args: [--check-untyped-defs, --ignore-missing-imports, common, modules, menus, xhm]
+        additional_dependencies: [types-PyYAML==6.0.12.20250915]
+        pass_filenames: false
+        types: [python]
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:

@@ -10,6 +10,7 @@
 |---|---|
 | 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，已迁移，见第 5 节） |
 | 检查/格式化工具 | **ruff**（Lint + Format 一体，当前 Python 生态事实标准） |
+| 类型检查工具 | **mypy**（固定 1.19.1，`--check-untyped-defs --ignore-missing-imports`；需 Python ≥ 3.9） |
 | 行宽 | 100（现有代码 99.9% 的行不超过 100，取此值避免大规模重排） |
 | 目标 Python | 3.8+（与 `requirements.txt` 声明一致） |
 | 编码/换行 | UTF-8 / LF |
@@ -90,6 +91,26 @@ pre-commit run --all-files  # 手动跑全仓
 ```
 
 CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断合并）。
+
+### mypy hook
+
+pre-commit 现已包含 mypy（在 ruff 之后执行），检查范围与 CI 的
+`Mypy type check` 步骤逐字对齐：
+
+```bash
+python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules menus xhm
+```
+
+- **版本同步**：`.pre-commit-config.yaml` 的 mirrors-mypy `rev` 必须与
+  `requirements-dev.txt` 的 `mypy==1.19.1` 一致（`additional_dependencies`
+  里的 `types-PyYAML==6.0.12.20250915` 同样如此），升级时三处一起改。
+- **Python 版本要求**：mypy 1.19.1 要求 **Python ≥ 3.9**。本机与 CI 的
+  quality job（3.12）满足；CI 矩阵中 Python 3.8 的 lint job 不跑 pre-commit，
+  不受影响。
+- hook 使用 `pass_filenames: false` 全量检查四个目录，避免只看改动文件而漏掉
+  跨模块错误；hook 环境首次运行会下载 mirrors-mypy 镜像并安装类型 stub，需要网络。
+- CI 仍保留独立的 `Mypy type check` 步骤作为兜底：pre-commit 与其重复执行
+  是可接受的，任一失败都会阻断合并。
 
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 

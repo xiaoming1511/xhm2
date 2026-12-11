@@ -18,6 +18,7 @@ import os
 import tempfile
 import threading
 from datetime import datetime
+from typing import Any, Dict, Iterable, Optional
 
 from common.utils import safe_print
 
@@ -37,7 +38,7 @@ def _get_journal_path(config_path: str) -> str:
     return os.path.splitext(os.path.abspath(config_path))[0] + "_runtime.journal"
 
 
-def _read_state_file(config_path):
+def _read_state_file(config_path: str) -> Dict[str, Any]:
     """读取 JSON 状态文件，返回 dict。文件不存在或损坏时返回空 dict。"""
     state_path = _get_state_path(config_path)
     if not os.path.exists(state_path):
@@ -52,7 +53,7 @@ def _read_state_file(config_path):
     return state if isinstance(state, dict) else {}
 
 
-def _read_journal(config_path):
+def _read_journal(config_path: str) -> Dict[str, str]:
     """读取 journal，返回 ``{任务: last_run}``；同任务以最后一条为准。
 
     进程在写最后一行时被杀可能留下半截 JSON，这类行直接跳过：此处宁可
@@ -88,7 +89,7 @@ def _read_journal(config_path):
     return records
 
 
-def _save_state(config_path, state):
+def _save_state(config_path: str, state: Dict[str, Any]) -> bool:
     """保存状态文件（临时文件 + os.replace 原子替换，权限 0600）。
 
     评审 M5：原地 ``open(..., "w")`` 会在写入过程中清空文件，
@@ -119,13 +120,13 @@ def _save_state(config_path, state):
                 os.unlink(tmp_path)
 
 
-def _clear_journal(config_path):
+def _clear_journal(config_path: str) -> None:
     """状态已合并进 JSON 后删除 journal（删除失败不影响状态读取）。"""
     with contextlib.suppress(OSError):
         os.unlink(_get_journal_path(config_path))
 
 
-def _load_state(config_path):
+def _load_state(config_path: str) -> Dict[str, Any]:
     """加载状态：JSON 状态文件 + journal 合并，返回 dict。
 
     journal 非空时顺手压缩：合并结果原子写回 JSON，成功后再删除 journal。
@@ -143,7 +144,7 @@ def _load_state(config_path):
         return state
 
 
-def _append_journal(config_path, task_keys, last_run):
+def _append_journal(config_path: str, task_keys: Iterable[str], last_run: str) -> None:
     """追加一条或多条 journal 记录并 flush/fsync（持锁调用）。
 
     返回值无意义：写失败时降级为「读-改-写」JSON，至少保证本次状态不丢。
@@ -172,7 +173,7 @@ def _append_journal(config_path, task_keys, last_run):
         _save_state(config_path, state)
 
 
-def should_run_task(config_path, task_key, cron_minutes):
+def should_run_task(config_path: str, task_key: str, cron_minutes: Optional[int]) -> bool:
     """判断任务是否应在此次执行。
 
     如果 cron_minutes 为 0 或未设置，始终执行。
@@ -211,7 +212,7 @@ def should_run_task(config_path, task_key, cron_minutes):
         return True
 
 
-def mark_tasks_run(config_path, task_keys):
+def mark_tasks_run(config_path: str, task_keys: Iterable[Any]) -> None:
     """批量标记任务已执行：一次追加、一次 fsync。
 
     Args:

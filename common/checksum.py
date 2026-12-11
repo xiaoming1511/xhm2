@@ -39,7 +39,7 @@ def compute_md5(file_path: str, chunk_size: int = 65536) -> str | None:
             # 静默返回空文件 MD5（d41d8cd9...）——比对会得出「内容一致」
             # 的错误结论，必须显式拒绝
             raise ValueError("chunk_size 必须为正整数，实际为 {!r}".format(chunk_size))
-        hash_md5 = hashlib.md5()
+        hash_md5 = hashlib.md5()  # nosec B324 # 仅用于文件内容校验，非密码学/安全用途
         with open(file_path, "rb") as handle:
             for chunk in iter(lambda: handle.read(chunk_size), b""):
                 hash_md5.update(chunk)

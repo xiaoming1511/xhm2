@@ -406,7 +406,7 @@ def run_command(
     try:
         p = subprocess.run(
             cmd_arg,
-            shell=shell,
+            shell=shell,  # nosec B602 # shell 默认 False；序列命令 + True 已被 _reject_shell_with_sequence 拒绝
             capture_output=True,
             text=False,
             timeout=timeout,
@@ -456,7 +456,7 @@ def run_command_rc(
     try:
         p = subprocess.run(
             cmd_arg,
-            shell=shell,
+            shell=shell,  # nosec B602 # shell 默认 False；序列命令 + True 已被 _reject_shell_with_sequence 拒绝
             capture_output=True,
             text=False,
             timeout=timeout,
@@ -492,7 +492,7 @@ def run_foreground_command(
     """在前台执行命令（输出直接重定向到终端），返回退出码"""
     _reject_shell_with_sequence(cmd, shell)
     cmd_arg = list(cmd) if not isinstance(cmd, str) else cmd
-    cp = subprocess.run(cmd_arg, shell=shell, cwd=cwd, env=env, check=False, timeout=timeout)
+    cp = subprocess.run(cmd_arg, shell=shell, cwd=cwd, env=env, check=False, timeout=timeout)  # nosec B602 # shell 默认 False；序列命令 + True 已被 _reject_shell_with_sequence 拒绝
     if check and cp.returncode != 0:
         raise RuntimeError("命令执行失败，returncode={}".format(cp.returncode))
     return int(cp.returncode)

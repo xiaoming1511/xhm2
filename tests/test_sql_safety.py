@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """SQL 安全校验回归测试（SELECT 白名单 / 危险模式 / 库表名）。"""
 
+import io
 import os
 import sys
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -271,6 +274,101 @@ class AnsiTokenizationTest(unittest.TestCase):
         self.assertEqual(sql_safety._skip_single_quoted("'x\\'y'", 0, True), 6)
         self.assertEqual(sql_safety._skip_single_quoted("'x\\'y'", 0, False), 4)
         self.assertEqual(sql_safety._skip_single_quoted("'unterminated", 0, True), 13)
+
+
+def _run_with_captured_output(func, sql, label="test"):
+    """执行校验函数并捕获 safe_print 输出，返回 (结果, 用户可见文案)。"""
+    output = io.StringIO()
+    with redirect_stdout(output):
+        allowed = func(sql, label)
+    return allowed, output.getvalue()
+
+
+class FunctionCheckerPathsTest(unittest.TestCase):
+    """函数黑名单校验器本身的边界路径（生产链路会直接调用这两条分支）。"""
+
+    def test_executable_comment_rejected_before_normalization(self):
+        """独立扩展点也必须先拦截可执行注释，否则内容会被规范化藏起来。"""
+        allowed, output = _run_with_captured_output(
+            sql_safety.validate_sql_functions,
+            "SELECT /*!50000 load_file('/etc/passwd') */ 1",
+        )
+        self.assertFalse(allowed)
+        self.assertIn("安全拒绝", output)
+        self.assertIn("含 MySQL 可执行注释", output)
+        self.assertIn("test", output)  # label 出现在用户可见告警里
+
+    def test_empty_blacklist_is_a_noop(self):
+        """配置未给出禁用项时直接放行，不应误杀任何 SQL。"""
+        with mock.patch("modules.sql.execute_sql.config.disallow_functions", return_value=[]):
+            allowed, output = _run_with_captured_output(
+                sql_safety.validate_sql_functions, "DROP TABLE t"
+            )
+        self.assertTrue(allowed)
+        self.assertEqual(output, "")
+
+    def test_clickhouse_blacklist_rejects_dangerous_function(self):
+        """ClickHouse 黑名单走同一实现，报错文案要指出命中的函数名。"""
+        allowed, output = _run_with_captured_output(
+            sql_safety.validate_ch_functions, "SELECT * FROM url('http://example.com')", "ch"
+        )
+        self.assertFalse(allowed)
+        self.assertIn("安全拒绝", output)
+        self.assertIn("禁止函数 'url'", output)
+
+    def test_clickhouse_blacklist_allows_normal_sql(self):
+        allowed, output = _run_with_captured_output(
+            sql_safety.validate_ch_functions, "SELECT count() FROM t", "ch"
+        )
+        self.assertTrue(allowed)
+        self.assertEqual(output, "")
+
+    def test_doubled_single_quote_inside_literal_is_data(self):
+        """SQL 标准 `''` 表示字面量内的单引号，不能让后续内容逃出字符串。"""
+        allowed, output = _run_with_captured_output(
+            sql_safety.validate_sql_functions, "SELECT * FROM t WHERE a = 'it''s'"
+        )
+        self.assertTrue(allowed)
+        self.assertEqual(output, "")
+
+    def test_backtick_quoted_function_name_still_matches_blacklist(self):
+        """反引号在 MySQL 中是标识符，`` `load_file`(...) `` 是真实函数调用。"""
+        allowed, output = _run_with_captured_output(
+            sql_safety.validate_sql_functions, "SELECT `load_file`('/etc/passwd')"
+        )
+        self.assertFalse(allowed)
+        # 规范化不剥离反引号，函数调用形式下退化为标识符命中；
+        # 关键是必须拒绝且在文案里点名 load_file。
+        self.assertIn("安全拒绝", output)
+        self.assertIn("'load_file'", output)
+
+    def test_backtick_identifier_is_tokenized(self):
+        tokens = sql_safety._ansi_tokens("`a``b`", True)
+        self.assertEqual(tokens, [("ident", "a`b", False)])
+
+
+class ApplyHintTest(unittest.TestCase):
+    """hint 注入是纯字符串变换，覆盖空 hint / SELECT / 非 SELECT 三条路径。"""
+
+    def test_empty_hint_returns_sql_unchanged(self):
+        sql = "SELECT * FROM t"
+        self.assertEqual(sql_safety.apply_hint(sql, ""), sql)
+
+    def test_hint_inserted_after_select_keyword(self):
+        hint = "/*+ MAX_EXECUTION_TIME(1000) */"
+        self.assertEqual(
+            sql_safety.apply_hint("SELECT * FROM t", hint),
+            "SELECT /*+ MAX_EXECUTION_TIME(1000) */ * FROM t",
+        )
+        # 小写与带前导空白的 SELECT 同样注入，且保留原有空白
+        self.assertEqual(
+            sql_safety.apply_hint("  select 1", hint),
+            "  select /*+ MAX_EXECUTION_TIME(1000) */ 1",
+        )
+
+    def test_non_select_sql_returned_unchanged(self):
+        sql = "UPDATE t SET a = 1"
+        self.assertEqual(sql_safety.apply_hint(sql, "/*+ H */"), sql)
 
 
 if __name__ == "__main__":

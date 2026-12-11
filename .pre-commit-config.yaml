@@ -44,6 +44,22 @@ repos:
         pass_filenames: false
         types: [python]
 
+  - repo: https://github.com/Yelp/detect-secrets
+    # 轻量 secret 扫描：在提交前拦住误提交的凭据。rev 钉死 v1.5.0，
+    # 与 .secrets.baseline 的 "version" 字段保持一致；升级 hook 时必须
+    # 同时重新生成基线（detect-secrets scan > .secrets.baseline）。
+    #
+    # 基线策略：.secrets.baseline 收录了仓库内**已人工审计**的历史命中，
+    # 全部为测试假密码/CI 一次性凭据（见基线中的 is_secret=false 与
+    # docs/CODE_STYLE.md 安全工具一节）。新出现的 secret 不在基线内，
+    # hook 会直接失败——不要用 --exclude-files 大范围豁免，也不要提交
+    # 未审计的基线；确属测试假阳性时在对应行加 `pragma: allowlist secret`
+    # 并说明原因。
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ['--baseline', '.secrets.baseline']
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:

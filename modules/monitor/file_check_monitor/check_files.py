@@ -54,14 +54,17 @@ import json
 import os
 import sys
 from datetime import datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from common.config_path import resolve_config_path
 from common.status import STATUS_BIZ_FAIL, STATUS_ENV_FAIL, STATUS_OK, label
 from common.utils import safe_main, safe_print
 
+if TYPE_CHECKING:
+    from common.output import OutputFormatter
+
 # 比较运算符映射
-_OPS = {
+_OPS: dict[str, Callable[[int, int], bool]] = {
     "==": lambda a, b: a == b,
     ">=": lambda a, b: a >= b,
     "<=": lambda a, b: a <= b,
@@ -511,7 +514,9 @@ def _print_row(row: dict[str, Any], json_mode: bool) -> None:
     )
 
 
-def _finalize_results(fmt, rows: list[dict[str, Any]], out_path: str, json_mode: bool) -> None:
+def _finalize_results(
+    fmt: "OutputFormatter", rows: list[dict[str, Any]], out_path: str, json_mode: bool
+) -> None:
     """Publish file-check summary and exit with the matching status code."""
     abnormal = sum(1 for row in rows if row["status"] != STATUS_OK)
     fmt.set_data(

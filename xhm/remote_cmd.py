@@ -22,6 +22,7 @@ from typing import Sequence
 
 from common.remote_ops import (
     REJECT_REASON_KEY,
+    RemoteOp,
     get_remote_op,
     remote_ops_table,
     remote_usage,
@@ -72,7 +73,7 @@ def _normalize_targets(extra_vars: dict[str, object]) -> dict[str, object]:
     return resolved
 
 
-def _run_playbook(op, extra_vars: dict[str, object]) -> int:
+def _run_playbook(op: RemoteOp, extra_vars: dict[str, object]) -> int:
     """拼 ansible-playbook 命令行并执行。"""
     from common.ansible_ops import (
         get_ansible_bin,
@@ -171,7 +172,7 @@ def _split_own_flags(args: Sequence[str], guarded: bool) -> list[str]:
     return kept
 
 
-def _split_payload(op, argv: Sequence[str]) -> tuple[list[str], list[str]]:
+def _split_payload(op: RemoteOp, argv: Sequence[str]) -> tuple[list[str], list[str]]:
     """按子命令语义把参数拆成位置参数与 k=v 额外变量。
 
     OCR 批次二十四：先分离本入口的选项，再按子命令语义区分载荷与 k=v。
@@ -196,7 +197,7 @@ def _split_payload(op, argv: Sequence[str]) -> tuple[list[str], list[str]]:
     return positional, extras
 
 
-def _build_extra_vars(op, positional: list[str], extras: list[str]) -> dict[str, object]:
+def _build_extra_vars(op: RemoteOp, positional: list[str], extras: list[str]) -> dict[str, object]:
     """调用登记表的 build_extra_vars，并合入命令行 k=v 额外变量。"""
     extra_vars: dict[str, object] = op.build_extra_vars(positional)
     for item in extras:
@@ -214,7 +215,9 @@ def _find_invalid_target(extra_vars: dict[str, object]) -> str | None:
     return None
 
 
-def _apply_guard(op, sub: str, extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
+def _apply_guard(
+    op: RemoteOp, sub: str, extra_vars: dict[str, object], argv: Sequence[str]
+) -> int | None:
     """执行登记表挂载的安全校验钩子；拒绝/取消时写审计并返回退出码。"""
     if op.guard is None:
         return None

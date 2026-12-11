@@ -7,11 +7,12 @@
 """
 
 import os
+from typing import Any, Callable
 
 from common.settings import SpecTable, make_lazy_attrs
 
 
-def _as_int(default):
+def _as_int(default: int) -> Callable[[Any], int]:
     """构造 int 强转加工函数（OCR 批次二十六）。
 
     framework.yaml 里若把数值写成带引号的字符串（如 ``"300"``），
@@ -19,7 +20,7 @@ def _as_int(default):
     TypeError。这里对读取结果强转 int，非法/缺失时回退默认值。
     """
 
-    def _transform(value):
+    def _transform(value: Any) -> int:
         try:
             return int(value)
         except (TypeError, ValueError):

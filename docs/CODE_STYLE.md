@@ -124,12 +124,27 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 | `xhm.*` | CLI 入口与内置命令（`xhm/`） |
 | `menus.ch_query.*` | ClickHouse 查询菜单（`menus/ch_query/`） |
 | `modules.monitor.file_check_monitor.*` | 文件存在性监控（`modules/monitor/file_check_monitor/`） |
+| `common.cli` | 命令注册与路由（`common/cli.py`） |
+| `common.entrypoint` | 业务模块入口自注册（`common/entrypoint.py`） |
+| `common.inventory_utils` | Ansible 清单解析工具（`common/inventory_utils.py`） |
+| `common.inventory_monitoring` | 分层监控配置与探测（`common/inventory_monitoring.py`） |
+| `modules.alert.sendsms.*` | 短信告警编排/发送/配置（`modules/alert/sendsms/`） |
+| `modules.deploy.deploy_sync.*` | 多主机并行文件同步（`modules/deploy/deploy_sync/`） |
+| `modules.monitor.check_nginx.*` | Nginx 运行状态巡检（`modules/monitor/check_nginx/`） |
+| `modules.monitor.dispatch_monitor.*` | 并发监控调度（`modules/monitor/dispatch_monitor/`） |
+| `modules.monitor.check_nacos.*` | Nacos 实例/配置一致性巡检（`modules/monitor/check_nacos/`） |
+| `modules.report.dpzs_data.dpzs_common` | dpzs 报表共享基础层（`modules/report/dpzs_data/dpzs_common.py`） |
 
-**为什么不全仓 strict**：在 `f799fa7` 上对 `common modules menus xhm
-benchmarks` 跑 `mypy --strict` 共 **385 个既有错误 / 56 个文件**，集中在历史
-业务模块（`process_monitor` 44、`run_ansible` 35、`execute_sql` 60 等）。
-一次性打开会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增代码立即受
-严格约束，存量目录再逐个收敛。
+第二批（2026-12）新增 10 个 pattern、共 20 个源文件（含 `__init__.py`）；
+纳入前按 per-module 口径实测 38 个 strict 错误，修复后为 0。
+
+**为什么不全仓 strict**：在 `6259ee0` 上对 `common modules menus xhm
+benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集中在历史
+业务模块（`process_monitor` 44、`run_ansible` 35、`gonghao` 23、`dpzs` 20、
+`execute_sql` 18 等）。第二批纳入并给 `common.utils` 补 `__all__` 后，同一
+命令降至 **223 个错误 / 32 个文件**（其中 `attr-defined` 再导出错误由 82 降
+到 0）。一次性打开仍会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增
+代码立即受严格约束，存量目录再逐个收敛。
 
 **如何把新模块纳入**：
 
@@ -137,6 +152,10 @@ benchmarks` 跑 `mypy --strict` 共 **385 个既有错误 / 56 个文件**，集
    `python3 -m mypy --strict --ignore-missing-imports <模块目录>`。
    注意 `--strict` 是命令行全局开关，也会检查被导入模块；只看目标模块的
    报错即可，别把依赖模块的历史错误算进来。
+   若目标模块经 `common.utils` 门面导入其它模块的名字，`--strict` 会在目标
+   文件里报 `attr-defined`（`no_implicit_reexport` 认为这些名字未再导出）。
+   门面已在 `common/utils.py` 用 `__all__` 显式声明再导出名单；新增门面名字
+   时把它加进该列表即可，不要用 `# type: ignore` 压掉。
 2. 修到 0 错误（行为不变的注解/收窄优先，禁止用大范围 `# type: ignore`；
    个别必要处用窄错误码并写明原因）。
 3. 把模块 pattern 加进 `pyproject.toml` 的 `[[tool.mypy.overrides]]` 的
@@ -254,7 +273,7 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
 | PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1722 处注解（含 #9 重构新增注解）；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
-| 全仓 mypy `--strict` | **未完成**：`f799fa7` 实测 385 个既有错误 / 56 个文件 | 已完成 per-module strict 试点（`benchmarks` / `xhm` / `menus.ch_query` / `modules.monitor.file_check_monitor`），后续按模块清零并加入 `[tool.mypy.overrides]`，存量目录不全仓一次性打开 |
+| 全仓 mypy `--strict` | **未完成**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后降至 223 / 32 | 已完成两批 per-module strict（首批 `benchmarks` / `xhm` / `menus.ch_query` / `modules.monitor.file_check_monitor`，第二批 `common.cli` / `common.entrypoint` / `common.inventory_utils` / `common.inventory_monitoring` / `modules.alert.sendsms.*` / `modules.deploy.deploy_sync.*` / `modules.monitor.check_nginx.*` / `modules.monitor.dispatch_monitor.*` / `modules.monitor.check_nacos.*` / `modules.report.dpzs_data.dpzs_common`），后续按模块清零并加入 `[tool.mypy.overrides]`，存量目录不全仓一次性打开 |
 
 ## 6. 与既有评审结论的关系
 

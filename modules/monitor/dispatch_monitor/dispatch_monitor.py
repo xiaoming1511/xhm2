@@ -18,7 +18,7 @@ def _get_monitor_script() -> str:
     """惰性读取监控主脚本路径（兼容脚本模式，评审 P2-14）。"""
     from modules.monitor.dispatch_monitor.config import MONITOR_SCRIPT
 
-    return MONITOR_SCRIPT
+    return str(MONITOR_SCRIPT)
 
 
 def get_python_bin() -> str:
@@ -110,9 +110,11 @@ def build_tasks_by_cluster(cluster: str) -> list[tuple[str, str]]:
     return [(flag, "{}_{}".format(prefix, cluster)) for flag, prefix in get_components()]
 
 
-def _collect_task_results(futures: dict[Future, tuple[str, str]], fmt: Any) -> list[dict]:
+def _collect_task_results(
+    futures: dict[Future[tuple[bool, str]], tuple[str, str]], fmt: Any
+) -> list[dict[str, Any]]:
     """收集并发任务结果并按真实成败记录（评审 P2-* 不虚报成功）。"""
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     for future in as_completed(futures):
         task = futures[future]
         try:

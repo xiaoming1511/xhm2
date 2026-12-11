@@ -17,21 +17,25 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable, TypeVar
 
 from common.command_catalog import get_command_spec, iter_commands
+
+#: 命令 handler 统一签名：接收剩余参数列表，返回退出码或任意结果。
+CommandHandler = Callable[[list[str]], Any]
+_F = TypeVar("_F", bound=CommandHandler)
 
 # 全局命令注册表：只存 canonical name -> handler。
 # 别名与帮助文本不在这里——统一查 command_catalog，避免出现「注册时写一套、
 # help 显示另一套」的分叉。
-_COMMANDS: dict[str, Callable] = {}
+_COMMANDS: dict[str, CommandHandler] = {}
 
 
 def register_command(
     name: str,
     aliases: list[str] | None = None,
     help_text: str = "",
-) -> Callable:
+) -> Callable[[_F], _F]:
     """
     命令注册装饰器
 
@@ -54,7 +58,7 @@ def register_command(
         装饰器函数
     """
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(func: _F) -> _F:
         """装饰器：把 handler 登记到 canonical name 下。"""
         _COMMANDS[name] = func
         return func
@@ -62,7 +66,7 @@ def register_command(
     return decorator
 
 
-def get_command(name: str) -> Callable | None:
+def get_command(name: str) -> CommandHandler | None:
     """
     获取命令处理函数
 

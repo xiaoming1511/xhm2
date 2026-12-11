@@ -27,15 +27,16 @@ import os
 import sys
 from typing import Any, Callable
 
+from common.cli import CommandHandler
 from common.cli import register_command as _register_command
 
 # 模块加载缓存：module_import 名 -> 已加载模块
-_loaded: dict = {}
+_loaded: dict[str, Any] = {}
 # xhm 根目录（common/ 的父目录）
 _XHM_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _load_module(module_import: str):
+def _load_module(module_import: str) -> Any:
     """加载（并缓存）目标业务模块，兼容包模式与脚本模式。"""
     if module_import in _loaded:
         return _loaded[module_import]
@@ -80,7 +81,7 @@ def register_module_entry(
     module_import: str | None = None,
     aliases: list[str] | None = None,
     help_text: str | None = None,
-) -> Callable:
+) -> CommandHandler:
     """注册业务模块到 cli.py 路由（模块 import 时调用）。
 
     参数缺省时从 :mod:`common.command_catalog` 取——命令名/别名/说明/模块

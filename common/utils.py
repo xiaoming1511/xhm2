@@ -21,9 +21,10 @@ utils.py - 运维与日志工具通用库
 
 
 # --- 异常体系：从 exceptions.py 导入 ---
-# F401：本模块是兼容门面，下列名字供 `from common.utils import X` 使用，
-# 不得当作「未使用导入」删除（ruff --fix 曾误删导致全仓 ImportError）。
-from common.exceptions import (  # noqa: E402,F401  门面再导出，勿删
+# 本模块是兼容门面，下列名字供 `from common.utils import X` 使用，并统一
+# 登记在文件末尾的 `__all__`；不得当作「未使用导入」删除（ruff --fix 曾
+# 误删导致全仓 ImportError）。
+from common.exceptions import (  # noqa: E402  门面再导出，勿删
     AnsibleInventoryError,
     ConfigError,
     ConfigParseError,
@@ -81,7 +82,7 @@ def safe_main(func: Callable) -> Callable:
 
 
 # --- 常量与配置：从 inventory_utils 导入（门面再导出，同上不得删除）---
-from common.inventory_utils import (  # noqa: E402,F401  门面再导出，勿删
+from common.inventory_utils import (  # noqa: E402  门面再导出，勿删
     ANSIBLE_ALL_GROUP_VARS_FILE,
     ANSIBLE_GROUP_VARS_DIR,
     ANSIBLE_HOST_VARS_DIR,
@@ -107,7 +108,7 @@ def ensure_dir(path: str) -> None:
 
 
 # --- 文本处理：从 text.py 导入（保持向后兼容）---
-from common.text import (  # noqa: E402,F401  门面再导出，勿删
+from common.text import (  # noqa: E402  门面再导出，勿删
     decode_bytes,
     open_file_with_encoding,
     read_text_auto,
@@ -620,7 +621,7 @@ def run_command_streaming(
 
 
 # --- SSH/SCP 操作：从 ssh_utils 导入（保持向后兼容）---
-from common.ssh_utils import (  # noqa: E402,F401  门面再导出，勿删
+from common.ssh_utils import (  # noqa: E402  门面再导出，勿删
     build_ssh_command,
     cmd_to_str,
     run_remote_command,
@@ -642,7 +643,7 @@ def get_dynamic_parallel_count() -> int:
 
 # --- 并行执行：从 parallel_utils 导入（保持向后兼容）---
 # --- Re-exports from inventory_monitoring ---
-from common.inventory_monitoring import (  # noqa: E402,F401  门面再导出，勿删
+from common.inventory_monitoring import (  # noqa: E402  门面再导出，勿删
     _check_host_active,
     available_env_services,
     available_process_matches,
@@ -664,7 +665,7 @@ from common.inventory_monitoring import (  # noqa: E402,F401  门面再导出，
 )
 
 # --- Re-exports from inventory_utils ---
-from common.inventory_utils import (  # noqa: E402,F401  门面再导出，勿删
+from common.inventory_utils import (  # noqa: E402  门面再导出，勿删
     _build_legacy_from_raw,
     _load_hosts_ini,
     _load_inventory,
@@ -681,10 +682,102 @@ from common.inventory_utils import (  # noqa: E402,F401  门面再导出，勿�
     parse_ips,
     set_inventory_base,
 )
-from common.parallel_utils import (  # noqa: E402,F401  门面再导出，勿删
+from common.parallel_utils import (  # noqa: E402  门面再导出，勿删
     cancel_all,
     dispatch_files,
     parallel_batch_execute,
     parallel_sync,
     reset_cancel,
 )
+
+# 显式声明门面公开面：mypy strict 的 no_implicit_reexport 只把 __all__ 里的
+# 名字当作再导出，否则 `from common.utils import X` / `utils.X` 在 strict
+# 模块里会报 attr-defined。这里只列本门面实际提供的名字，不含内部导入的
+# typing / os / subprocess 等实现细节。
+__all__ = [
+    "ANSIBLE_ALL_GROUP_VARS_FILE",
+    "ANSIBLE_GROUP_VARS_DIR",
+    "ANSIBLE_HOST_VARS_DIR",
+    "ANSIBLE_INVENTORY_BASE",
+    "ANSIBLE_INVENTORY_FILE",
+    "ANSIBLE_JAR_GROUP_VARS_FILE",
+    "ANSIBLE_LOG_GROUP_VARS_FILE",
+    "DEFAULT_SUBNET",
+    "DEFAULT_TEXT_ENCODINGS",
+    "DEFAULT_USER",
+    "AnsibleInventoryError",
+    "ConfigError",
+    "ConfigParseError",
+    "FileOperationError",
+    "MySQLQueryError",
+    "NetworkError",
+    "RemoteError",
+    "SCPTransferError",
+    "SSHCommandError",
+    "SSHConnectionError",
+    "SqlError",
+    "ValidationError",
+    "XhmError",
+    "_build_legacy_from_raw",
+    "_check_host_active",
+    "_debug",
+    "_load_hosts_ini",
+    "_load_inventory",
+    "_parse_group_header",
+    "_parse_host_entry",
+    "_yaml_load",
+    "atomic_write_lines",
+    "available_env_services",
+    "available_process_matches",
+    "batch_probe_host",
+    "build_layered_service_config",
+    "build_ssh_command",
+    "cancel_all",
+    "check_remote_port",
+    "check_remote_process",
+    "cleanup_active_procs",
+    "clear_config_cache",
+    "cmd_to_str",
+    "decode_bytes",
+    "detect_active_env_suffixes",
+    "discover_role_group_names",
+    "dispatch_files",
+    "ensure_dir",
+    "env_group_suffix",
+    "expand_target_hosts",
+    "format_compact_minute",
+    "format_timestamp",
+    "get_companion_group",
+    "get_dynamic_parallel_count",
+    "get_monitoring_config",
+    "get_process_match",
+    "get_raw_inventory",
+    "install_signal_handlers",
+    "is_valid_ip",
+    "load_ansible_aliases",
+    "normalize_ports",
+    "open_file_with_encoding",
+    "parallel_batch_execute",
+    "parallel_sync",
+    "parse_compact_datetime",
+    "parse_ips",
+    "process_match_args",
+    "read_text_auto",
+    "register_env_service",
+    "register_proc",
+    "register_process_match",
+    "reset_cancel",
+    "run_command",
+    "run_command_rc",
+    "run_command_streaming",
+    "run_foreground_command",
+    "run_remote_command",
+    "run_scp_command",
+    "safe_main",
+    "safe_print",
+    "set_inventory_base",
+    "shell_quote",
+    "unregister_proc",
+    "validate_config",
+    "write_text",
+]

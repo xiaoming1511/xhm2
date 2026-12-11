@@ -18,7 +18,7 @@ import datetime
 import glob
 import os
 import socket
-from typing import Callable
+from typing import Callable, Iterator
 
 from common.exceptions import XhmError
 from common.push import LocalCopyChannel, PushChannel, PushManager, ScpChannel
@@ -55,7 +55,7 @@ def get_prefix(category: str, prefix_map: dict[str, str]) -> str:
     return prefix_map.get(category, "UNKNOWN")
 
 
-def get_host_info():
+def get_host_info() -> tuple[str, str]:
     """获取主机名和内网 IP。
 
     评审 P2-13：公网 8.8.8.8 UDP 探测在内网会回落 127.0.0.1 并写入报表；
@@ -179,7 +179,7 @@ def require_input_files(src_dir: str, pattern: str) -> list[str]:
     return files
 
 
-def iter_input_lines(files: list[str], announce: str = "正在解析"):
+def iter_input_lines(files: list[str], announce: str = "正在解析") -> Iterator[str]:
     """逐个文件打印一行解析提示并逐行产出文本（共用读文件/编码逻辑）。
 
     Args:
@@ -240,7 +240,7 @@ def resolve_path(path: str) -> str:
     return os.path.join(get_repo_root(), path)
 
 
-def _framework_push_cfg() -> dict:
+def _framework_push_cfg() -> dict[str, str]:
     """读取 framework.yaml ``dpzs.push``（OCR 批次三十一）。
 
     生产 IP/用户/目录已从 config.ini [PUSH] 收敛到框架配置；framework
@@ -259,7 +259,7 @@ def _framework_push_cfg() -> dict:
     return {}
 
 
-def build_push_manager(config) -> PushManager:
+def build_push_manager(config: configparser.ConfigParser) -> PushManager:
     """根据 framework.yaml ``dpzs.push``（优先）或 config.ini [PUSH] 构建推送管理器。
 
     配置项：
@@ -374,7 +374,7 @@ def route_report_file(mgr: PushManager, path: str) -> None:
     get_push_route(ext)(mgr, path)
 
 
-def push_report_files(mgr: PushManager, files) -> None:
+def push_report_files(mgr: PushManager, files: list[str]) -> None:
     """推送生成的报表文件。
 
     分发规则来自推送路由登记表（见 ``register_push_route``），默认：

@@ -8,7 +8,7 @@ import datetime
 import os
 import re
 import shlex
-from typing import Any, List, cast
+from typing import Any
 
 # 批量探测的分段标记与端口提取（batch_probe_host 使用）
 _MARK_PROC = "@@XHM_PROC@@"
@@ -512,7 +512,9 @@ def _layered_group_cfg(service: str, group_name: str) -> dict[str, Any]:
     return merged
 
 
-def build_layered_service_config(service: str, group_name: str, host_name: str | None) -> dict:
+def build_layered_service_config(
+    service: str, group_name: str, host_name: str | None
+) -> dict[str, Any]:
     """Merge group and host overrides for a monitored service."""
     from common import inventory_utils as inv_utils
 
@@ -700,4 +702,4 @@ def get_active_cluster_jar_hosts(*, service: str = DEFAULT_ENV_SERVICE) -> list[
     jar_hosts = inv_utils.expand_target_hosts(companion, raw)
     if not jar_hosts:
         raise ValueError("活跃集群 {} 无 JAR 主机（组 {}）".format(active_cluster, companion))
-    return cast(List[str], jar_hosts)
+    return jar_hosts

@@ -159,7 +159,8 @@ gh run download <run-id> --name perf-scheduled-<run-id> -D /tmp/perf
 
 新用例先以 **report-only** 进入 PR：基线文件里没有对应条目时状态为 `new`，
 不参与失败判定；从该 PR 的 benchmark job 读取 ubuntu runner 实测中位数后，
-再把条目写入 `benchmarks/baseline.json` 并确认 CI 全绿。原有 7 条基线保持不变。
+再把条目写入 `benchmarks/baseline.json` 并确认 CI 全绿。其余用例的基线保持
+不变。
 
 ## 基线文件的产生与更新（两阶段）
 

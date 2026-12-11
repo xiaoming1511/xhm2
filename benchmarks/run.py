@@ -134,6 +134,13 @@ def _format_ms(value: Optional[float]) -> str:
     return "{:.6f}".format(value)
 
 
+def _format_kib(value: Optional[float]) -> str:
+    """格式化内存峰值（KiB；None 显示为 '-'，仅报告不参与门禁）。"""
+    if value is None:
+        return "-"
+    return "{:.1f}".format(value)
+
+
 def _print_checks(checks: List[Dict[str, Any]]) -> None:
     """在终端打印算法性断言结果。"""
     print("\n== 算法性断言（机器无关） ==")
@@ -143,10 +150,10 @@ def _print_checks(checks: List[Dict[str, Any]]) -> None:
 
 
 def _print_table(results: List[Dict[str, Any]], comparison: List[Dict[str, Any]]) -> None:
-    """在终端打印耗时表。"""
+    """在终端打印耗时表（peak 仅为报告值）。"""
     compare_by_name = {row["name"]: row for row in comparison}
-    header = "{:<38} {:>12} {:>10} {:>10} {:>10} {:>12} {:>8}  {}".format(
-        "case", "median(ms)", "min", "max", "stdev", "baseline", "ratio", "status"
+    header = "{:<38} {:>12} {:>10} {:>10} {:>10} {:>12} {:>10} {:>8}  {}".format(
+        "case", "median(ms)", "min", "max", "stdev", "peak(KiB)", "baseline", "ratio", "status"
     )
     print("\n== 基准耗时 ==")
     print(header)
@@ -155,12 +162,13 @@ def _print_table(results: List[Dict[str, Any]], comparison: List[Dict[str, Any]]
         row = compare_by_name.get(result["name"], {})
         ratio = row.get("ratio")
         print(
-            "{:<38} {:>12} {:>10} {:>10} {:>10} {:>12} {:>8}  {}".format(
+            "{:<38} {:>12} {:>10} {:>10} {:>10} {:>12} {:>10} {:>8}  {}".format(
                 result["name"],
                 _format_ms(result["median_ms"]),
                 _format_ms(result["min_ms"]),
                 _format_ms(result["max_ms"]),
                 _format_ms(result["stdev_ms"]),
+                _format_kib(result.get("peak_kib")),
                 _format_ms(row.get("baseline_ms")),
                 "{:.2f}x".format(ratio) if ratio is not None else "-",
                 row.get("status", "-"),
@@ -200,23 +208,31 @@ def _summary_markdown(
     lines.append("### Timings")
     lines.append("")
     compare_by_name = {row["name"]: row for row in comparison}
-    lines.append("| Case | median (ms) | min | max | stdev | baseline (ms) | ratio | status |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    lines.append(
+        "| Case | median (ms) | min | max | stdev | peak (KiB) | baseline (ms) | ratio | status |"
+    )
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
     for result in results:
         row = compare_by_name.get(result["name"], {})
         ratio = row.get("ratio")
         lines.append(
-            "| {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
                 result["name"],
                 _format_ms(result["median_ms"]),
                 _format_ms(result["min_ms"]),
                 _format_ms(result["max_ms"]),
                 _format_ms(result["stdev_ms"]),
+                _format_kib(result.get("peak_kib")),
                 _format_ms(row.get("baseline_ms")),
                 "{:.2f}x".format(ratio) if ratio is not None else "-",
                 row.get("status", "-"),
             )
         )
+    lines.append("")
+    lines.append(
+        "`peak (KiB)` 由 tracemalloc 在计时样本之外单独测量，仅统计 Python 分配，"
+        "**不参与回归判定**；子进程用例（CLI 启动）记为 `-`。"
+    )
     lines.append("")
     if baseline_path:
         lines.append(
@@ -260,7 +276,19 @@ def _write_baseline(path: str, env: Dict[str, str], results: List[Dict[str, Any]
 
     注意：基线必须来自目标 CI runner（ubuntu-22.04 / Python 3.12）的实测值，
     不要在开发机上生成后直接提交，否则阈值会按本地机器速度漂移。
+
+    ``peak_kib`` 可选写入（仅作参考，不参与门禁）；测量失败的用例不写该字段。
     """
+    cases: Dict[str, Dict[str, Any]] = {}
+    for result in results:
+        entry: Dict[str, Any] = {
+            "median_ms": round(float(result["median_ms"]), 9),
+            "factor": result["factor"],
+        }
+        peak_kib = result.get("peak_kib")
+        if peak_kib is not None:
+            entry["peak_kib"] = round(float(peak_kib), 3)
+        cases[result["name"]] = entry
     payload = {
         "schema_version": 1,
         "metadata": {
@@ -271,13 +299,7 @@ def _write_baseline(path: str, env: Dict[str, str], results: List[Dict[str, Any]
                 "ubuntu-22.04 / Python 3.12 benchmark job"
             ),
         },
-        "cases": {
-            result["name"]: {
-                "median_ms": round(float(result["median_ms"]), 9),
-                "factor": result["factor"],
-            }
-            for result in results
-        },
+        "cases": cases,
     }
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)

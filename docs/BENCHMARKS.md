@@ -28,6 +28,7 @@
 | `lazy_module.cached_attr x1000` | `common.importer.lazy_module` 缓存 | 二次加载命中缓存 |
 | `command_catalog.lookup x1000` | 命令名/别名查找 | 别名解析到同一条登记项 |
 | `del_redis.parallel_nodes` | 多节点并行删除（PR #38） | 并行加速比（serial→parallel） |
+| `parallel_batch_execute.8x10ms` | `common.parallel_utils.parallel_batch_execute`：8 任务 / 每批 2 / 4 worker | 串行 vs 并行加速比 ≥ 2x，且批次数/结果内容正确 |
 | `gonghao.analyze_realtime_20k` | gonghao 实时日志单次扫描（2 万行） | 计数与 `parse_and_count` 一致、明细偏移只留异常工号 |
 | `report.dpzs_generate_5k` | 报表生成：解析 5000 行 + 格式一/二写出 | 输出内容逐字节正确（GBK/成功率/指标行） |
 | `task_scheduler.should_run_task x3` | 任务选择/状态推进（200 任务稳态） | 近期跳过、未知/过期/未来时间戳执行、`cron=0` 执行 |
@@ -73,7 +74,30 @@ python3 -m benchmarks.profile --output-dir benchmarks/profiles --top 20
 ```
 
 每项在 warmup 后重复多轮，表中给出 **中位数**、最小值、最大值与总体标准差。
-单次运行通常只需数秒（当前 12 条用例 + 10 条断言，本地约 2 秒）。
+表格另有一列 `peak(KiB)`：在计时样本之外单独执行一次 `work()`，用
+`tracemalloc` 记录 Python 峰值分配（见下节）。单次运行通常只需数秒
+（当前 13 条用例 + 11 条断言，本地约 2–3 秒）。
+
+## 内存指标（report-only）
+
+`benchmarks/cases.py` 的 `Case.run()` 在计时样本跑完后，**再单独执行一次**
+`work()` 来测量峰值内存：`tracemalloc.start()` → `work()` →
+`get_traced_memory()` → `tracemalloc.stop()`，把峰值换算成 `peak_kib` 写入
+结果 JSON、终端表格与 job summary。测量放在计时之外，因此不会扰动
+`median_ms`；测量失败时 `peak_kib` 记为 `null` 并在 `peak_kib_note` 说明
+原因，不影响用例通过。
+
+局限与约定：
+
+- **仅报告，不参与门禁**：回归判定仍只看 `median_ms` / `factor` /
+  `min-delta-ms`。`--write-baseline` 可选写入 `peak_kib` 作为参考，但
+  `_compare` 完全不读取该字段。
+- `tracemalloc` 只统计 Python 层分配，**不含原生库/子进程内存**；它适合
+  观察热路径的临时对象增长，不是进程 RSS。
+- `cli.startup.version/help` 走子进程，测到的是父进程分配，没有参考意义，
+  因此固定记 `null`（summary 中显示为 `-`）。
+- 测量是在 `make()` 建好夹具后进行的，反映的是单次 `work()` 的**增量**
+  分配峰值，而非整个用例生命周期的总和。
 
 ## 定期负载与剖析任务
 
@@ -131,10 +155,12 @@ gh run download <run-id> --name perf-scheduled-<run-id> -D /tmp/perf
 | `task_scheduler.should_run_task x3` | 是 | 4 | 中位数通常 < 1ms，相对离散度偏高，由断言兜底 |
 | `cli.startup.version` | 是 | 4 | 子进程启动受调度/页缓存影响，放宽一档 |
 | `cli.startup.help` | 是 | 4 | 同上，且额外渲染命令目录 |
+| `parallel_batch_execute.8x10ms` | 是 | 3 | 中位数约 20ms，固定 sleep 主导，绝对增量门槛可生效 |
 
 新用例先以 **report-only** 进入 PR：基线文件里没有对应条目时状态为 `new`，
 不参与失败判定；从该 PR 的 benchmark job 读取 ubuntu runner 实测中位数后，
-再把条目写入 `benchmarks/baseline.json` 并确认 CI 全绿。原有 7 条基线保持不变。
+再把条目写入 `benchmarks/baseline.json` 并确认 CI 全绿。其余用例的基线保持
+不变。
 
 ## 基线文件的产生与更新（两阶段）
 
@@ -174,6 +200,26 @@ job 实测值，不能在开发机（macOS/不同 CPU）上生成后直接提交
 更新基线时，PR 描述里应写明新基线的来源 run 链接与生成时间。**不要**为了
 让红色 job 变绿而放宽 `factor` 或直接改小 `median_ms`；先确认性能变化是否
 真实、是否有意为之。
+
+### 基线刷新流程
+
+日常新增用例仍按上面的两阶段流程；当需要整体刷新基线（季度维护或重大性能
+优化之后）时，按以下步骤执行：
+
+1. **只在目标 CI 上生成**：`--write-baseline` 必须运行在
+   `ubuntu-22.04` / Python 3.12 的 GitHub Actions 环境中（`ci.yml` 的
+   `performance benchmark (Python 3.12)` job 或 `perf-scheduled.yml`）。
+   禁止在开发机（macOS / 不同 CPU）上生成后直接提交——阈值会按本地机器速度
+   漂移，导致 CI 反复误报。
+2. **记录来源**：把本次运行的完整链接写入 `metadata.source_run`，并记录
+   commit SHA 与 `generated_at`。同一份 PR 描述里也要给出该链接。
+3. **确认新用例**：新用例先以 `new` 状态跑一轮，从 job 日志 / artifact 的
+   `results.json` 读取实测 `median_ms`，再写入基线；再次推送后确认其状态为
+   `ok`。其余用例的基线**不要顺手改动**，除非确有性能变化并在 PR 中说明。
+4. **频率**：建议每季度刷新一次，或在确认过的大幅性能优化合并后刷新。刷新
+   PR 与业务改动分开，便于审查「基线变化是否与代码变化匹配」。
+5. **回退**：基线刷新出问题时，直接 `git revert` 该提交即可恢复旧阈值；
+   不要通过放宽 `factor` 掩盖回归。
 
 ## 退出码
 

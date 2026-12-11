@@ -23,7 +23,9 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import tracemalloc
 import types
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
@@ -36,6 +38,7 @@ from unittest import mock  # noqa: E402
 from common import command_catalog, framework_config  # noqa: E402
 from common.importer import lazy_module  # noqa: E402
 from common.mysql_client import _stream_output_to_file  # noqa: E402
+from common.parallel_utils import parallel_batch_execute  # noqa: E402
 from modules.monitor.gonghao import gonghao as gonghao_monitor  # noqa: E402
 from modules.report.dpzs_data import dpzs as dpzs_report  # noqa: E402
 from modules.sql.execute_sql import task_scheduler  # noqa: E402
@@ -64,6 +67,35 @@ def _sample(work: Callable[[], Any], warmup: int, repeats: int) -> List[float]:
     return samples
 
 
+def _measure_peak_kib(work: Callable[[], Any]) -> Tuple[Optional[float], Optional[str]]:
+    """在计时样本之外单独跑一次 ``work()``，用 tracemalloc 记录峰值分配。
+
+    tracemalloc 只统计 Python 层分配（``malloc`` 包装），不含原生库内存；
+    结果仅作报告，不参与回归门禁。测量失败不能拖垮用例，返回 ``None`` 与
+    原因文本。
+
+    Args:
+        work: 与计时样本相同的操作。
+
+    Returns:
+        ``(peak_kib, note)``：成功时 note 为 ``None``；失败或被跳过时
+        peak_kib 为 ``None``，note 说明原因。
+    """
+    if tracemalloc.is_tracing():
+        return None, "tracemalloc 已在别处启用，跳过峰值测量"
+    try:
+        tracemalloc.start()
+        try:
+            work()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    # 用例本身可能抛断言/IO 异常；内存测量失败只记录原因，不让用例失败。
+    except Exception as exc:
+        return None, "峰值测量失败: {}".format(exc)
+    return round(peak / 1024.0, 3), None
+
+
 class Case:
     """一条基准用例。
 
@@ -74,6 +106,8 @@ class Case:
         warmup: 预热轮数。
         repeats: 计时轮数。
         factor: 该用例的阈值倍数（默认 3；纯噪声项可放到 4）。
+        measure_memory: 是否测量 ``peak_kib``；子进程类用例的 tracemalloc
+            只覆盖父进程分配，应置 False（记 null 并附原因）。
     """
 
     def __init__(
@@ -85,6 +119,7 @@ class Case:
         warmup: int = 5,
         repeats: int = 21,
         factor: float = 3.0,
+        measure_memory: bool = True,
     ) -> None:
         self.name = name
         self.description = description
@@ -92,12 +127,21 @@ class Case:
         self.warmup = warmup
         self.repeats = repeats
         self.factor = factor
+        self.measure_memory = measure_memory
 
     def run(self) -> Dict[str, Any]:
         """执行用例，返回统计结果。"""
         work, cleanup = self.make()
         try:
             samples = _sample(work, self.warmup, self.repeats)
+            # 峰值测量放在计时样本之后，避免 tracemalloc 开销扰动 median_ms。
+            if self.measure_memory:
+                peak_kib, peak_note = _measure_peak_kib(work)
+            else:
+                peak_kib, peak_note = (
+                    None,
+                    "子进程用例：tracemalloc 仅统计父进程分配，峰值无参考意义",
+                )
         finally:
             if cleanup is not None:
                 cleanup()
@@ -112,6 +156,8 @@ class Case:
             "max_ms": max(samples),
             "stdev_ms": statistics.pstdev(samples) if len(samples) > 1 else 0.0,
             "samples_ms": samples,
+            "peak_kib": peak_kib,
+            "peak_kib_note": peak_note,
         }
 
 
@@ -276,6 +322,59 @@ def _make_del_redis_parallel() -> Tuple[Callable[[], Any], Optional[Callable[[],
 
     cleanup = None
     return work, cleanup
+
+
+#: 批量并行用例的规模：8 个任务、每批 2 个、最多 4 个 worker 并发。
+_PARALLEL_BATCH_ITEMS = list(range(8))
+_PARALLEL_BATCH_SIZE = 2
+_PARALLEL_MAX_WORKERS = 4
+#: 每个任务（item）的模拟耗时；8 项串行约 80ms，4 批并行约 20ms。
+_PARALLEL_TASK_DELAY_SEC = 0.01
+
+
+def _parallel_batch_worker(batch: List[Any]) -> List[int]:
+    """逐项 sleep 后返回派生值（模拟批量下发/查询中的单任务处理）。"""
+    values: List[int] = []
+    for item in batch:
+        time.sleep(_PARALLEL_TASK_DELAY_SEC)
+        values.append(int(item) * 10)
+    return values
+
+
+def _parallel_batch_expected() -> List[int]:
+    """worker 对全部 item 的派生值（用于校验结果数量/内容）。"""
+    return sorted(item * 10 for item in _PARALLEL_BATCH_ITEMS)
+
+
+def _run_parallel_batch(max_workers: int) -> Tuple[float, List[int], int]:
+    """执行一次批量并行，返回 ``(elapsed_s, 扁平结果, 批次数)``。"""
+    start = time.perf_counter()
+    results, errors = parallel_batch_execute(
+        list(_PARALLEL_BATCH_ITEMS),
+        _parallel_batch_worker,
+        batch_size=_PARALLEL_BATCH_SIZE,
+        max_workers=max_workers,
+        cancel_event=threading.Event(),
+    )
+    elapsed = time.perf_counter() - start
+    if errors:
+        raise AssertionError("批量并行出现异常: {!r}".format(errors))
+    flat = sorted(value for batch in results for value in batch)
+    return elapsed, flat, len(results)
+
+
+def _make_parallel_batch() -> Tuple[Callable[[], Any], Optional[Callable[[], None]]]:
+    """批量并行热路径：8 任务 / 每批 2 / 4 worker（每任务 sleep 10ms）。"""
+    expected = _parallel_batch_expected()
+
+    def work() -> None:
+        _, flat, batches = _run_parallel_batch(_PARALLEL_MAX_WORKERS)
+        if batches != len(_PARALLEL_BATCH_ITEMS) // _PARALLEL_BATCH_SIZE:
+            raise AssertionError("批次数不符: {} != 4".format(batches))
+        if flat != expected:
+            raise AssertionError("批量并行结果不符: {!r}".format(flat))
+
+    return work, None
 
 
 # ------------------------------------------------- gonghao / 报表 / CLI 热路径
@@ -505,6 +604,13 @@ CASES: List[Case] = [
         repeats=7,
     ),
     Case(
+        "parallel_batch_execute.8x10ms",
+        "批量并行：8 任务 / batch=2 / 4 worker（每任务 10ms）",
+        _make_parallel_batch,
+        warmup=2,
+        repeats=7,
+    ),
+    Case(
         "gonghao.analyze_realtime_20k",
         "gonghao 实时日志：2 万行单次扫描（计数 + 明细行偏移）",
         _make_gonghao_analyze,
@@ -533,6 +639,7 @@ CASES: List[Case] = [
         warmup=2,
         repeats=9,
         factor=4.0,  # 子进程启动受调度/页缓存影响，放宽一档
+        measure_memory=False,
     ),
     Case(
         "cli.startup.help",
@@ -541,6 +648,7 @@ CASES: List[Case] = [
         warmup=2,
         repeats=9,
         factor=4.0,
+        measure_memory=False,
     ),
 ]
 
@@ -702,6 +810,44 @@ def check_del_redis_parallel() -> str:
     )
 
 
+def check_parallel_batch_execute() -> str:
+    """批量并行确实生效，且结果数量/内容符合现有语义（不假设顺序）。"""
+    expected = _parallel_batch_expected()
+    expected_batches = len(_PARALLEL_BATCH_ITEMS) // _PARALLEL_BATCH_SIZE
+    serial_times: List[float] = []
+    parallel_times: List[float] = []
+    # 各取 3 次中位数，抵消 sleep 调度与线程池启动抖动。
+    for _ in range(3):
+        serial_elapsed, serial_flat, serial_batches = _run_parallel_batch(1)
+        parallel_elapsed, parallel_flat, parallel_batches = _run_parallel_batch(
+            _PARALLEL_MAX_WORKERS
+        )
+        if serial_flat != expected or parallel_flat != expected:
+            raise AssertionError(
+                "结果内容不符: serial={!r} parallel={!r}".format(serial_flat, parallel_flat)
+            )
+        if serial_batches != expected_batches or parallel_batches != expected_batches:
+            raise AssertionError(
+                "批次数不符: serial={} parallel={}（期望 {}）".format(
+                    serial_batches, parallel_batches, expected_batches
+                )
+            )
+        serial_times.append(serial_elapsed)
+        parallel_times.append(parallel_elapsed)
+    serial = statistics.median(serial_times)
+    parallel = statistics.median(parallel_times)
+    speedup = serial / parallel if parallel > 0 else 0.0
+    if speedup < 2.0 or parallel >= serial * 0.6:
+        raise AssertionError(
+            "并行加速不足: serial={:.1f}ms parallel={:.1f}ms（加速 {:.2f}x，期望 ≥2x）".format(
+                serial * 1000.0, parallel * 1000.0, speedup
+            )
+        )
+    return "8 任务：serial={:.1f}ms → parallel={:.1f}ms（加速 {:.2f}x），4 批结果内容正确".format(
+        serial * 1000.0, parallel * 1000.0, speedup
+    )
+
+
 def check_command_catalog_alias() -> str:
     """命令名与别名解析到同一条登记项，未知命令返回 None。"""
     by_alias = command_catalog.get_command_spec("sql")
@@ -854,6 +1000,7 @@ CHECKS: List[Tuple[str, Callable[[], str]]] = [
     ("lazy_module 二次加载命中缓存", check_lazy_module_cache),
     ("mysql 流式解析结果正确", check_mysql_stream_parse),
     ("del_redis 多节点并行生效", check_del_redis_parallel),
+    ("parallel_batch_execute 批量并行生效", check_parallel_batch_execute),
     ("command_catalog 别名解析正确", check_command_catalog_alias),
     ("gonghao 单次扫描语义一致", check_gonghao_single_scan),
     ("report 格式一/二内容正确", check_report_generation),

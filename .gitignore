@@ -121,8 +121,9 @@ id_ed25519*
 .coverage.*
 htmlcov/
 
-# 性能基准运行产物（CI/本地 --json 生成，不入库）
+# 性能基准运行产物（CI/本地 --json / cProfile 生成，不入库）
 benchmarks/results.json
+benchmarks/profiles/
 # OCR 批次二十八：删除重复的 .pytest_cache/（文件顶部 Python 段已声明）
 
 # Open Code Review 全量扫描产物（本地查阅，不入库）

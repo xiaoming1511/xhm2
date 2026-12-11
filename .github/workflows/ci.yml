@@ -113,11 +113,12 @@ jobs:
         run: python3 -m mypy --check-untyped-defs common modules menus xhm --ignore-missing-imports
 
       # 覆盖率只在 3.12 跑一次：3.8 已由 lint-and-test 覆盖，避免重复耗时。
-      # 阈值 56：当前实测 57.31%（Python 3.12 本地口径），留约 1 点余量抗抖动。
+      # 阈值 95：当前 CI 实测 96.17%（Python 3.12，eb04941：TOTAL 12598 中 483 未覆盖），
+      # 留约 1.2 点余量抗抖动；未来新增未测代码把覆盖率拉到 95 以下会被门禁拦住。
       - name: Coverage gate
         run: |
           coverage run --source=common,menus,modules,xhm -m unittest discover -s tests
-          coverage report --fail-under=56
+          coverage report --fail-under=95
 
       # 最小 inventory + dummy vars：
       # - manage_jar/manage_service 的第二个 play 用

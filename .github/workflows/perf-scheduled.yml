@@ -1,0 +1,92 @@
+# 定期性能基准与剖析（不阻塞 PR）
+#
+# 与 ci.yml 的 benchmark job 互补：
+#   - ci.yml 在每次 push/PR 上做「阈值门禁」，只回答「有没有数量级回退」；
+#   - 本 workflow 每周（以及手动 workflow_dispatch）跑一次完整基准 + cProfile，
+#     把剖析产物与 job summary 留存下来，用于观察长期趋势和定位热点。
+#
+# 触发方式只有 schedule / workflow_dispatch，因此不会出现在 PR 的必需检查里；
+# 但 job 失败仍会在 Actions 中可见（并可在仓库通知里看到）。
+#
+# 注意：基线对比仍读取 benchmarks/baseline.json；若基线缺失则自动降级为
+# report-only，与 ci.yml 的行为保持一致。
+name: Scheduled performance benchmark & profile
+
+on:
+  schedule:
+    # 每周一 03:17 UTC（避开整点高峰）；cron 使用 UTC。
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-scheduled-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark-and-profile:
+    name: benchmark + cProfile (Python 3.12)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r requirements.lock
+
+      # 与 ci.yml 的 benchmark job 同一套判定规则：median > baseline × factor
+      # 且绝对增量 > 1ms 才失败；算法性断言始终参与判定。
+      - name: Run performance benchmarks
+        run: |
+          set -euo pipefail
+          echo "### Scheduled benchmark run" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- commit: \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f benchmarks/baseline.json ]; then
+            python3 -m benchmarks.run \
+              --json benchmarks/results.json \
+              --summary "$GITHUB_STEP_SUMMARY" \
+              --baseline benchmarks/baseline.json
+          else
+            echo "未发现 benchmarks/baseline.json，按 report-only 运行"
+            python3 -m benchmarks.run \
+              --json benchmarks/results.json \
+              --summary "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # 剖析代表性用例：配置缓存 / 任务调度 / 报表生成 / gonghao 扫描。
+      # CLI 启动类用例走子进程，cProfile 捕获不到子进程内部，故不纳入剖析。
+      # 基准回归时仍继续剖析，便于结合耗时表定位热点。
+      - name: Profile representative cases
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 -m benchmarks.profile \
+            --output-dir benchmarks/profiles \
+            --top 20 \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark and profile artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-scheduled-${{ github.run_id }}
+          path: |
+            benchmarks/results.json
+            benchmarks/profiles/
+          if-no-files-found: ignore
+          retention-days: 90

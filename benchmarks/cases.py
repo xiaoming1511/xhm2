@@ -36,8 +36,11 @@ from unittest import mock  # noqa: E402
 from common import command_catalog, framework_config  # noqa: E402
 from common.importer import lazy_module  # noqa: E402
 from common.mysql_client import _stream_output_to_file  # noqa: E402
+from modules.monitor.gonghao import gonghao as gonghao_monitor  # noqa: E402
+from modules.report.dpzs_data import dpzs as dpzs_report  # noqa: E402
 from modules.sql.execute_sql import task_scheduler  # noqa: E402
 from modules.tools import del_redis  # noqa: E402
+from xhm import version as xhm_version  # noqa: E402
 
 
 def _sample(work: Callable[[], Any], warmup: int, repeats: int) -> List[float]:
@@ -273,6 +276,180 @@ def _make_del_redis_parallel() -> Tuple[Callable[[], Any], Optional[Callable[[],
     return work, cleanup
 
 
+# ------------------------------------------------- gonghao / 报表 / CLI 热路径
+
+#: gonghao 实时日志样本行数（2 万行，接近一次巡检的量级）。
+_GONGHAO_ROWS = 20000
+
+
+def _gonghao_log_line(jiekou: str, gonghao: str, timestamp: str = "20261111120300") -> str:
+    """构造一行 12 字段的 mpaasEnd 日志（第 6 列接口、第 10 列工号）。"""
+    fields = ["v"] * 12
+    fields[5] = jiekou
+    fields[9] = gonghao
+    fields[11] = timestamp
+    return "|".join(fields)
+
+
+def _build_gonghao_log(rows: int) -> str:
+    """构造确定性的 gonghao 日志：接口/工号按固定步长轮转，避免随机源。"""
+    return "\n".join(
+        _gonghao_log_line("/api/{}/{}".format(index % 50, index % 7), "A{}".format(index % 200))
+        for index in range(rows)
+    )
+
+
+_GONGHAO_LOG = _build_gonghao_log(_GONGHAO_ROWS)
+
+
+def _make_gonghao_analyze() -> Tuple[Callable[[], Any], Optional[Callable[[], None]]]:
+    """gonghao 实时热路径：单次扫描同时计数并记录明细行偏移。"""
+
+    def work() -> None:
+        results, spans = gonghao_monitor.analyze_realtime_logs(_GONGHAO_LOG, 4)
+        if not results or not spans:
+            raise AssertionError("gonghao 单次扫描结果为空")
+
+    return work, None
+
+
+#: 报表样本行数（3 列大类汇总与 4 列地市明细各半）。
+_REPORT_ROWS = 5000
+_REPORT_CAT_MAP = {"b{}".format(i): "大类{}".format(i % 10) for i in range(100)}
+_REPORT_CITY_MAP = {"c{}".format(i): "城市{}".format(i) for i in range(20)}
+_REPORT_BIZ_MAP = {"b{}".format(i): "业务{}".format(i) for i in range(100)}
+_REPORT_PREFIX_MAP = {"大类{}".format(i): "P{}".format(i) for i in range(10)}
+_REPORT_SUFFIX_MAP = {"b{}".format(i): "S{}".format(i % 10) for i in range(100)}
+
+
+def _build_report_lines(rows: int) -> List[str]:
+    """构造确定性的 ``*_result.txt`` 行：3 列大类汇总与 4 列地市明细交替。"""
+    lines = []
+    for index in range(rows):
+        if index % 2 == 0:
+            lines.append("B{}|SUCCESS|3".format(index % 100))
+        else:
+            lines.append("c{}|B{}|FAIL|2".format(index % 20, index % 100))
+    return lines
+
+
+_REPORT_LINES = _build_report_lines(_REPORT_ROWS)
+
+
+def _make_report_generate() -> Tuple[Callable[[], Any], Callable[[], None]]:
+    """报表热路径：解析 5000 行后生成格式一（地市明细）与格式二（指标）。
+
+    落盘到独立临时目录；``write_report_file`` 会打印「已生成…」，基准里
+    把共享层 ``safe_print`` 静音，避免每轮输出污染计时。
+    """
+    work_dir = tempfile.mkdtemp(prefix="xhm_bench_report_")
+    # dpzs 通过 import_sibling 加载了独立的 dpzs_common 模块实例，
+    # 必须 patch 该实例的 safe_print，而不是包内导入的那份。
+    quiet = mock.patch.object(dpzs_report._common, "safe_print", lambda *a, **k: None)
+    quiet.start()
+
+    def work() -> None:
+        stats_city: Dict[str, Any] = {}
+        stats_category: Dict[str, Any] = {}
+        for line in _REPORT_LINES:
+            dpzs_report._parse_line(line, _REPORT_CAT_MAP, stats_city, stats_category)
+        output_dir = os.path.join(work_dir, "out")
+        files_v1 = dpzs_report._write_format_v1(
+            stats_city,
+            _REPORT_CITY_MAP,
+            _REPORT_CAT_MAP,
+            _REPORT_BIZ_MAP,
+            "202612111200",
+            output_dir=output_dir,
+        )
+        file_v2 = dpzs_report._write_format_v2(
+            stats_category,
+            _REPORT_CAT_MAP,
+            _REPORT_SUFFIX_MAP,
+            _REPORT_PREFIX_MAP,
+            "202612111200",
+            "20261211120000",
+            "bench",
+            "127.0.0.1",
+            output_dir=output_dir,
+        )
+        if not files_v1 or not os.path.getsize(file_v2):
+            raise AssertionError("报表生成结果为空")
+
+    def cleanup() -> None:
+        quiet.stop()
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    return work, cleanup
+
+
+#: 调度状态文件里的任务数（模拟长期运行后累积的任务表）。
+_SCHED_SELECT_TASKS = 200
+
+
+def _make_scheduler_select() -> Tuple[Callable[[], Any], Callable[[], None]]:
+    """任务调度热路径：200 任务状态下做任务选择/状态推进（3 次查询）。
+
+    覆盖 ``should_run_task`` 的稳态读路径：读取并解析 200 条状态，判断
+    刚执行过的任务、未知任务与 ``cron_minutes=0`` 三种分支。
+    """
+    work_dir = tempfile.mkdtemp(prefix="xhm_bench_sched_select_")
+    config_path = os.path.join(work_dir, "tasks.json")
+    task_scheduler.mark_tasks_run(
+        config_path, ["task-{}".format(index) for index in range(_SCHED_SELECT_TASKS)]
+    )
+    task_scheduler._load_state(config_path)  # 合并 journal，进入稳态（无 journal）
+
+    def work() -> None:
+        for _ in range(3):
+            if task_scheduler.should_run_task(config_path, "task-0", 5):
+                raise AssertionError("刚执行过的任务不应到期")
+            if not task_scheduler.should_run_task(config_path, "unknown", 5):
+                raise AssertionError("未知任务应到期")
+            if not task_scheduler.should_run_task(config_path, "task-0", 0):
+                raise AssertionError("cron_minutes=0 应始终执行")
+
+    def cleanup() -> None:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    return work, cleanup
+
+
+def _run_cli(args: List[str]) -> "subprocess.CompletedProcess[bytes]":
+    """以子进程方式运行 ``python -m xhm <args>``（测量端到端启动耗时）。"""
+    return subprocess.run(
+        [sys.executable, "-m", "xhm", *args],
+        cwd=_ROOT,
+        capture_output=True,
+    )
+
+
+def _make_cli_version() -> Tuple[Callable[[], Any], Optional[Callable[[], None]]]:
+    """CLI 最小启动路径：``python -m xhm version``（不导入业务模块）。"""
+
+    def work() -> None:
+        proc = _run_cli(["version"])
+        if proc.returncode != 0 or not proc.stdout.strip():
+            raise AssertionError(
+                "CLI version 启动失败: rc={} stderr={!r}".format(proc.returncode, proc.stderr[:200])
+            )
+
+    return work, None
+
+
+def _make_cli_help() -> Tuple[Callable[[], Any], Optional[Callable[[], None]]]:
+    """CLI 帮助渲染路径：``python -m xhm help``（命令目录 + 分组表格）。"""
+
+    def work() -> None:
+        proc = _run_cli(["help"])
+        if proc.returncode != 0 or b"xhm" not in proc.stdout:
+            raise AssertionError(
+                "CLI help 启动失败: rc={} stderr={!r}".format(proc.returncode, proc.stderr[:200])
+            )
+
+    return work, None
+
+
 #: 全部基准用例（名称即基线键）。
 CASES: List[Case] = [
     Case(
@@ -324,6 +501,43 @@ CASES: List[Case] = [
         _make_del_redis_parallel,
         warmup=2,
         repeats=7,
+    ),
+    Case(
+        "gonghao.analyze_realtime_20k",
+        "gonghao 实时日志：2 万行单次扫描（计数 + 明细行偏移）",
+        _make_gonghao_analyze,
+        warmup=2,
+        repeats=11,
+    ),
+    Case(
+        "report.dpzs_generate_5k",
+        "报表生成：5000 行解析 + 格式一/二写出（临时目录）",
+        _make_report_generate,
+        warmup=3,
+        repeats=15,
+    ),
+    Case(
+        "task_scheduler.should_run_task x3",
+        "任务调度状态推进：200 任务下 3 次任务选择",
+        _make_scheduler_select,
+        warmup=5,
+        repeats=21,
+    ),
+    Case(
+        "cli.startup.version",
+        "CLI 启动：python -m xhm version 端到端",
+        _make_cli_version,
+        warmup=2,
+        repeats=9,
+        factor=4.0,  # 子进程启动受调度/页缓存影响，放宽一档
+    ),
+    Case(
+        "cli.startup.help",
+        "CLI 启动：python -m xhm help 端到端（渲染命令目录）",
+        _make_cli_help,
+        warmup=2,
+        repeats=9,
+        factor=4.0,
     ),
 ]
 
@@ -502,6 +716,134 @@ def check_command_catalog_alias() -> str:
     return "别名 sql→sql-execute、doctor→env 命中同一条登记项；未知命令返回 None"
 
 
+def check_gonghao_single_scan() -> str:
+    """gonghao 单次扫描的计数与 parse_and_count 一致，明细偏移只留异常工号。"""
+    lines: List[str] = []
+    lines.extend(_gonghao_log_line("/api/x", "A") for _ in range(5))
+    lines.extend(_gonghao_log_line("/api/y", "A") for _ in range(2))
+    lines.extend(_gonghao_log_line("/api/x", "B") for _ in range(3))
+    lines.extend(_gonghao_log_line("/api/z", "C") for _ in range(4))
+    lines.append("too|few|fields")
+    lines.append("")
+    log = "\n".join(lines)
+
+    results, spans = gonghao_monitor.analyze_realtime_logs(log, 4)
+    if results != gonghao_monitor.parse_and_count(log, 4):
+        raise AssertionError("单次扫描计数与 parse_and_count 不一致: {!r}".format(results))
+    if set(results) != {(5, "/api/x", "A"), (4, "/api/z", "C")}:
+        raise AssertionError("计数结果不符: {!r}".format(results))
+    if set(spans) != {"A", "C"}:
+        raise AssertionError("明细偏移未剪除非异常工号: {!r}".format(sorted(spans)))
+    if len(spans["A"]) != 14 or len(spans["C"]) != 8:
+        raise AssertionError("明细偏移数量不符: A={} C={}".format(len(spans["A"]), len(spans["C"])))
+    for target, offsets in spans.items():
+        for pos in range(0, len(offsets), 2):
+            line = log[offsets[pos] : offsets[pos + 1]]
+            if line.split("|")[9] != target:
+                raise AssertionError("偏移回取到错误工号: {!r}".format(line))
+    return "计数与 parse_and_count 一致；A 7 行、C 4 行进入明细，未超阈值的 B 被剪除"
+
+
+def check_report_generation() -> str:
+    """报表格式一/二的内容逐字节正确（GBK、成功率与指标行格式）。"""
+    work_dir = tempfile.mkdtemp(prefix="xhm_check_report_")
+    quiet = mock.patch.object(dpzs_report._common, "safe_print", lambda *a, **k: None)
+    quiet.start()
+    try:
+        stats_city: Dict[str, Any] = {}
+        stats_category: Dict[str, Any] = {}
+        for line in ["B0|SUCCESS|10", "B0|FAIL|5", "c0|B0|SUCCESS|20", "c1|B0|FAIL|4"]:
+            dpzs_report._parse_line(line, {"b0": "大类0"}, stats_city, stats_category)
+        files = dpzs_report._write_format_v1(
+            stats_city,
+            {"c0": "城市0", "c1": "城市1"},
+            {"b0": "大类0"},
+            {"b0": "业务0"},
+            "202612111200",
+            output_dir=work_dir,
+        )
+        tok = dpzs_report._write_format_v2(
+            stats_category,
+            {"b0": "大类0"},
+            {"b0": "S0"},
+            {"大类0": "P0"},
+            "202612111200",
+            "20261211120000",
+            "bench",
+            "127.0.0.1",
+            output_dir=work_dir,
+        )
+        if len(files) != 1:
+            raise AssertionError("格式一应只生成 1 个文件: {!r}".format(files))
+        with open(files[0], encoding="gbk") as handle:
+            detail = handle.read()
+        with open(tok, encoding="gbk") as handle:
+            metric = handle.read()
+    finally:
+        quiet.stop()
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    expected_detail = (
+        "城市0|大类0|业务0|20|100.0|202612111200\n城市1|大类0|业务0|4|0.0|202612111200\n"
+    )
+    expected_metric = (
+        "YX*HSH*P0*S0|success_rate_table|66.67|20261211120000\n"
+        "YX*HSH*P0*S0|process_volume_table|15|20261211120000\n"
+    )
+    if detail != expected_detail:
+        raise AssertionError("格式一内容不符: {!r}".format(detail))
+    if metric != expected_metric:
+        raise AssertionError("格式二内容不符: {!r}".format(metric))
+    return "格式一 2 行地市明细（成功率 100.0/0.0）、格式二 2 行指标（66.67%、15）逐字节正确"
+
+
+def check_scheduler_task_selection() -> str:
+    """should_run_task 的任务选择语义：近期跳过、未知/过期/未来执行、cron=0 执行。"""
+    work_dir = tempfile.mkdtemp(prefix="xhm_check_sched_select_")
+    try:
+        config_path = os.path.join(work_dir, "tasks.json")
+        task_scheduler.mark_tasks_run(config_path, ["recent"])
+        if task_scheduler.should_run_task(config_path, "recent", 5):
+            raise AssertionError("刚执行过的任务被判定为到期")
+        if not task_scheduler.should_run_task(config_path, "unknown", 5):
+            raise AssertionError("未知任务被判定为未到期")
+        if not task_scheduler.should_run_task(config_path, "recent", 0):
+            raise AssertionError("cron_minutes=0 应始终执行")
+        # 状态推进：把 last_run 改为很久以前，应重新到期。
+        task_scheduler._save_state(config_path, {"recent": {"last_run": "2020-01-01 00:00:00"}})
+        if not task_scheduler.should_run_task(config_path, "recent", 5):
+            raise AssertionError("过期任务被判定为未到期")
+        # 未来时间戳（NTP 回拨/跨机拷贝）按到期处理。
+        task_scheduler._save_state(config_path, {"recent": {"last_run": "2999-01-01 00:00:00"}})
+        if not task_scheduler.should_run_task(config_path, "recent", 5):
+            raise AssertionError("未来时间戳应按到期处理")
+        return "近期任务跳过；未知/过期/未来时间戳执行；cron_minutes=0 始终执行"
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def check_cli_startup() -> str:
+    """CLI 子进程启动成功：version 输出等于包版本，help 渲染出命令目录。"""
+    version_proc = _run_cli(["version"])
+    if version_proc.returncode != 0:
+        raise AssertionError(
+            "CLI version 退出码 {}: {!r}".format(version_proc.returncode, version_proc.stderr[:200])
+        )
+    output = version_proc.stdout.decode("utf-8", "replace").strip()
+    expected = xhm_version.__version__
+    if output != expected:
+        raise AssertionError("CLI version 输出不符: {!r} != {!r}".format(output, expected))
+
+    help_proc = _run_cli(["help"])
+    if help_proc.returncode != 0:
+        raise AssertionError(
+            "CLI help 退出码 {}: {!r}".format(help_proc.returncode, help_proc.stderr[:200])
+        )
+    if b"version" not in help_proc.stdout or b"xhm" not in help_proc.stdout:
+        raise AssertionError("CLI help 输出缺少命令目录: {!r}".format(help_proc.stdout[:200]))
+    return "version={}，help 渲染出命令目录且退出码 0".format(output)
+
+
 #: 全部机器无关断言：名称 -> 检查函数（返回详情字符串，失败抛异常）。
 CHECKS: List[Tuple[str, Callable[[], str]]] = [
     ("framework_config 热缓存不重复读盘", check_config_hot_cache),
@@ -510,4 +852,8 @@ CHECKS: List[Tuple[str, Callable[[], str]]] = [
     ("mysql 流式解析结果正确", check_mysql_stream_parse),
     ("del_redis 多节点并行生效", check_del_redis_parallel),
     ("command_catalog 别名解析正确", check_command_catalog_alias),
+    ("gonghao 单次扫描语义一致", check_gonghao_single_scan),
+    ("report 格式一/二内容正确", check_report_generation),
+    ("task_scheduler 任务选择语义正确", check_scheduler_task_selection),
+    ("CLI 启动与命令目录渲染成功", check_cli_startup),
 ]

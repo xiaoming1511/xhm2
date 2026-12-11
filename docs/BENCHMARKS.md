@@ -28,9 +28,30 @@
 | `lazy_module.cached_attr x1000` | `common.importer.lazy_module` 缓存 | 二次加载命中缓存 |
 | `command_catalog.lookup x1000` | 命令名/别名查找 | 别名解析到同一条登记项 |
 | `del_redis.parallel_nodes` | 多节点并行删除（PR #38） | 并行加速比（serial→parallel） |
+| `gonghao.analyze_realtime_20k` | gonghao 实时日志单次扫描（2 万行） | 计数与 `parse_and_count` 一致、明细偏移只留异常工号 |
+| `report.dpzs_generate_5k` | 报表生成：解析 5000 行 + 格式一/二写出 | 输出内容逐字节正确（GBK/成功率/指标行） |
+| `task_scheduler.should_run_task x3` | 任务选择/状态推进（200 任务稳态） | 近期跳过、未知/过期/未来时间戳执行、`cron=0` 执行 |
+| `cli.startup.version` | `python -m xhm version` 端到端启动 | 退出码 0 且输出等于包版本 |
+| `cli.startup.help` | `python -m xhm help` 端到端启动 | 退出码 0 且渲染出命令目录 |
 
 算法性断言比绝对时间更稳：它们验证实现语义（有没有重复读盘、有没有退化成
 全量重写、并行是否真的生效），不随 runner 快慢漂移。
+
+### 新增用例与真实实现的对应关系
+
+仓库里没有名为 `gonghao_scheduler` 的模块，因此按真实实现选取了两个可测点：
+
+- **gonghao 热路径**：`modules/monitor/gonghao/gonghao.py` 的
+  `analyze_realtime_logs`——一次遍历同时完成计数与明细行偏移收集（实时巡检
+  每 10 分钟执行一次，是日志量增长后最敏感的部分）。
+- **任务选择/状态推进**：`modules/sql/execute_sql/task_scheduler.py` 的
+  `should_run_task`——稳态下读取 200 条状态并判断是否到期；配合已有的
+  `task_scheduler.append` 覆盖「读状态 → 选任务 → 成功追加」完整闭环。
+
+报表/导出选取 `dpzs` 的代表性操作：解析 `*_result.txt` 后生成格式一（地市
+明细）与格式二（指标文件），落盘到临时目录，覆盖解析、汇总、成功率计算、
+GBK 编码与文件写出。CLI 启动用子进程测量 `python -m xhm version/help` 的
+端到端耗时（含解释器启动与包导入），阈值按数十毫秒量级单独放宽到 `factor=4`。
 
 ## 本地运行
 
@@ -46,10 +67,44 @@ python3 -m benchmarks.run --json /tmp/results.json --summary /tmp/summary.md
 
 # 与基线比对（超阈值退出码 1）
 python3 -m benchmarks.run --baseline benchmarks/baseline.json
+
+# cProfile 剖析代表性用例（产物写入 benchmarks/profiles/，已 gitignore）
+python3 -m benchmarks.profile --output-dir benchmarks/profiles --top 20
 ```
 
 每项在 warmup 后重复多轮，表中给出 **中位数**、最小值、最大值与总体标准差。
-单次运行通常只需数秒。
+单次运行通常只需数秒（当前 12 条用例 + 10 条断言，本地约 2 秒）。
+
+## 定期负载与剖析任务
+
+`.github/workflows/perf-scheduled.yml` 与 PR 门禁解耦：
+
+- **触发**：每周一 03:17 UTC 的 `schedule`，以及手动 `workflow_dispatch`；
+  不监听 `pull_request`，因此不会阻塞任何 PR。
+- **环境**：`ubuntu-22.04` + Python 3.12，与 `ci.yml` 的 benchmark job 一致，
+  保证基线与定期任务可比。
+- **内容**：先按 `benchmarks/baseline.json` 跑完整基准（缺失基线时降级为
+  report-only），再用 `benchmarks/profile.py` 对配置缓存、任务调度、报表
+  生成、gonghao 扫描四条代表性用例做一次 cProfile。
+- **产物**：`benchmarks/results.json`、`benchmarks/profiles/<case>.prof`
+  与 `<case>.txt`（累计/自身耗时两张榜）作为 artifact 保留 90 天；Markdown
+  摘要写入 job summary。job 失败在 Actions 中直接可见。
+
+下载产物示例：
+
+```bash
+gh run list --workflow=perf-scheduled.yml --limit 5
+gh run download <run-id> --name perf-scheduled-<run-id> -D /tmp/perf
+```
+
+### 如何解读剖析结果
+
+- **cumtime（累计）**：函数自身 + 调用链的总耗时，用来找「哪条路径最贵」；
+- **tottime（自身）**：不含子调用的耗时，用来找真正的热点叶子；
+- 例如 gonghao 扫描的 cumtime 集中在 `analyze_realtime_logs`，其 tottime 主要
+  花在 `_iter_parsed_records`（逐行 `find`/`split`）——说明优化点在行解析，
+  而不是计数字典；
+- cProfile 本身有约 2 倍开销，剖析耗时只用于相对比较，不要当作基准绝对时间。
 
 ## 阈值方法（为什么不会因机器抖动误报）
 
@@ -63,6 +118,23 @@ python3 -m benchmarks.run --baseline benchmarks/baseline.json
    - 微基准（中位数远小于 1ms）因此不会因为绝对时间波动让 job 变红，它们
      由算法性断言守住。
 4. **算法性断言始终生效**：缓存/追加/并行语义退化会直接失败，不依赖时间。
+
+### 新用例是否纳入门禁
+
+新增的 5 条用例**全部纳入门禁**，与原有 7 条使用同一套判定规则；理由与
+阈值选择如下：
+
+| 用例 | 是否门禁 | `factor` | 说明 |
+| --- | --- | --- | --- |
+| `gonghao.analyze_realtime_20k` | 是 | 3 | 中位数约 10–20ms，绝对增量门槛可生效 |
+| `report.dpzs_generate_5k` | 是 | 3 | 中位数约 2–4ms，覆盖解析 + 落盘 |
+| `task_scheduler.should_run_task x3` | 是 | 3 | 中位数通常 < 1ms，主要由算法性断言兜底 |
+| `cli.startup.version` | 是 | 4 | 子进程启动受调度/页缓存影响，放宽一档 |
+| `cli.startup.help` | 是 | 4 | 同上，且额外渲染命令目录 |
+
+新用例先以 **report-only** 进入 PR：基线文件里没有对应条目时状态为 `new`，
+不参与失败判定；从该 PR 的 benchmark job 读取 ubuntu runner 实测中位数后，
+再把条目写入 `benchmarks/baseline.json` 并确认 CI 全绿。原有 7 条基线保持不变。
 
 ## 基线文件的产生与更新（两阶段）
 
@@ -114,4 +186,7 @@ job 实测值，不能在开发机（macOS/不同 CPU）上生成后直接提交
 - 依赖 `fsync`、线程调度的用例在不同 runner 上有一定离散度，已用较宽
   `factor` 与多轮中位数抑制；若 CI 长期在阈值边缘抖动，应改为固定 runner
   或进一步放宽该项 `factor`，而不是压缩测试轮数。
-- `benchmarks/results.json` 是 CI/本地运行产物，已在 `.gitignore` 中忽略。
+- CLI 启动用例走子进程，测量的是「解释器启动 + 包导入 + 命令分发」的整体
+  耗时；子进程无法被父进程的 cProfile 捕获，因此剖析集合不包含这两条用例。
+- `benchmarks/results.json` 与 `benchmarks/profiles/` 是 CI/本地运行产物，
+  已在 `.gitignore` 中忽略。

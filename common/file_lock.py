@@ -238,9 +238,9 @@ def acquire_lock(resource_path: str, lock_prefix: str = "xhm_") -> str | None:
     # 只用 basename 时，不同目录的同名配置文件（如各模块的 config.json）
     # 会互相排斥，导致本可并行的任务被判「正在被占用」。
     absolute_path = os.path.abspath(resource_path)
-    digest = hashlib.sha1(os.path.realpath(absolute_path).encode("utf-8", "replace")).hexdigest()[
-        :12
-    ]
+    digest = hashlib.sha1(  # nosec B324 # 锁键派生，非安全用途
+        os.path.realpath(absolute_path).encode("utf-8", "replace")
+    ).hexdigest()[:12]
     resource_name = sanitize_lock_name(os.path.basename(absolute_path))
     lock_file = os.path.join(lock_dir, "{}{}_{}.lock".format(lock_prefix, resource_name, digest))
 

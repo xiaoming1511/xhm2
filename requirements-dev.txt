@@ -29,3 +29,7 @@ ansible-core==2.21.5; python_version >= "3.12"
 # 显式安装后 mypy 能检查 yaml.safe_load 等调用，不再靠 ignore_missing_imports 掩盖。
 mypy==1.19.1; python_version >= "3.11"
 types-PyYAML==6.0.12.20250915; python_version >= "3.11"
+# SAST：与 .pre-commit-config.yaml 的 bandit hook rev（1.8.6）保持一致。
+# 1.9.x 起要求 Python >= 3.10；1.8.6 是最后一个支持 Python 3.9 的稳定版，
+# 用于本地跑完整（含 medium）报告，hook 本身有自己的隔离环境。
+bandit==1.8.6; python_version >= "3.11"

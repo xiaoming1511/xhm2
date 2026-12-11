@@ -171,7 +171,7 @@ def _beifen_lock_key(target_ips: list[str]) -> str:
     """
     return (
         "beifen:hosts:"
-        + hashlib.sha1(",".join(sorted(target_ips)).encode("utf-8")).hexdigest()[:12]
+        + hashlib.sha1(",".join(sorted(target_ips)).encode("utf-8")).hexdigest()[:12]  # nosec B324 # 进程锁键派生，非安全用途
     )
 
 

@@ -152,6 +152,44 @@ benchmarks` 跑 `mypy --strict` 共 **385 个既有错误 / 56 个文件**，集
 strict 的开关；`warn_redundant_casts` / `warn_unused_configs` 只支持全局
 配置，无法放进 per-module 段，严格范围内这两项不生效。
 
+### detect-secrets hook（secret 扫描）
+
+pre-commit 还接入了轻量 secret 扫描 [detect-secrets](https://github.com/Yelp/detect-secrets)，
+在提交前拦住误写入的凭据（密码、token、私钥、高熵字符串）：
+
+```yaml
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ['--baseline', '.secrets.baseline']
+```
+
+- **版本绑定**：hook `rev` 固定为 `v1.5.0`，必须与 `.secrets.baseline`
+  的 `"version"` 一致。升级 hook 时用同一版本重新生成并审计基线，
+  否则 hook 会因版本不一致改写基线并以退出码 3 失败。
+- **基线策略**：`.secrets.baseline` 收录仓库内已发生过的命中，且**逐条
+  人工审计**（`is_secret: false`）。当前 24 条全部确认是测试假密码、
+  CI 一次性 sshd/Nacos/MySQL 凭据或占位值，不是任何真实环境凭据；
+  基线只用于让这些历史行不再重复报警，**不是**对真实凭据的豁免。
+  新增 secret 不在基线内，hook 会直接失败。
+- **不要大范围豁免**：不使用 `--exclude-files tests/` 之类的目录级排除，
+  也不提交未审计的基线。确属测试假阳性时，优先在命中行加
+  `# pragma: allowlist secret` 并写明原因，再更新基线。
+- **常用命令**：
+
+  ```bash
+  # 交互式审计基线（逐条确认 true/false positive）
+  detect-secrets audit .secrets.baseline
+  # 新增/变更后重新生成基线（需要与 hook 相同版本）
+  detect-secrets scan > .secrets.baseline
+  # 只跑 secret 扫描
+  pre-commit run detect-secrets --all-files
+  ```
+
+- hook 环境首次运行需要网络下载依赖；CI 的 `quality` job 已经执行
+  `pre-commit run --all-files`，因此该扫描会自动生效，无需额外 job。
+
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 
 | 项 | 现状 | 计划 |

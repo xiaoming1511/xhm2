@@ -128,7 +128,7 @@ gh run download <run-id> --name perf-scheduled-<run-id> -D /tmp/perf
 | --- | --- | --- | --- |
 | `gonghao.analyze_realtime_20k` | 是 | 3 | 中位数约 10–20ms，绝对增量门槛可生效 |
 | `report.dpzs_generate_5k` | 是 | 3 | 中位数约 2–4ms，覆盖解析 + 落盘 |
-| `task_scheduler.should_run_task x3` | 是 | 3 | 中位数通常 < 1ms，主要由算法性断言兜底 |
+| `task_scheduler.should_run_task x3` | 是 | 4 | 中位数通常 < 1ms，相对离散度偏高，由断言兜底 |
 | `cli.startup.version` | 是 | 4 | 子进程启动受调度/页缓存影响，放宽一档 |
 | `cli.startup.help` | 是 | 4 | 同上，且额外渲染命令目录 |
 

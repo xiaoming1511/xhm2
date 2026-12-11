@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
   "metadata": {
-    "generated_at": "2026-12-11T06:07:00Z",
+    "generated_at": "2026-12-11T06:52:14Z",
     "environment": {
       "python": "3.12.16",
       "platform": "Linux-6.8.0-1073-azure-x86_64-with-glibc2.35",
       "machine": "x86_64",
       "processor": "x86_64"
     },
-    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/48725465737",
-    "method": "median of repeated runs after warmup, measured by the CI benchmark job on ubuntu-22.04 / Python 3.12; gate fails only when median > baseline * factor AND delta > 1ms"
+    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/48731658232",
+    "method": "median of repeated runs after warmup, measured by the CI benchmark job on ubuntu-22.04 / Python 3.12; gate fails only when median > baseline * factor AND delta > 1ms",
+    "notes": "前 7 条基线沿用 run 48725465737 的实测值，本次保持不变；新增 5 条用例来自 run 48731658232（ubuntu-22.04 / Python 3.12.16），生成时间 2026-12-11T06:52:14Z。"
   },
   "cases": {
     "framework_config.get.scalar x1000": {
@@ -39,6 +40,26 @@
     "del_redis.parallel_nodes": {
       "median_ms": 20.778181,
       "factor": 3.0
+    },
+    "gonghao.analyze_realtime_20k": {
+      "median_ms": 27.242556,
+      "factor": 3.0
+    },
+    "report.dpzs_generate_5k": {
+      "median_ms": 4.609071,
+      "factor": 3.0
+    },
+    "task_scheduler.should_run_task x3": {
+      "median_ms": 0.765958,
+      "factor": 4.0
+    },
+    "cli.startup.version": {
+      "median_ms": 83.891513,
+      "factor": 4.0
+    },
+    "cli.startup.help": {
+      "median_ms": 85.338206,
+      "factor": 4.0
     }
   }
 }

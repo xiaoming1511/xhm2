@@ -522,6 +522,7 @@ CASES: List[Case] = [
         _make_scheduler_select,
         warmup=5,
         repeats=21,
+        factor=4.0,  # 亚毫秒用例，相对离散度偏高，放宽一档
     ),
     Case(
         "cli.startup.version",

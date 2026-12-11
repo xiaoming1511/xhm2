@@ -17,10 +17,11 @@ import contextlib
 import json
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
-from typing import Any, Tuple, cast
+from typing import Any, cast
 
 
 def _bootstrap_repo_root() -> str:
@@ -72,7 +73,7 @@ from common.mysql_client import (  # noqa: E402  (sys.path 就绪后再导入)
     run_mysql_streaming_multi,
     run_mysqldump,
 )
-from common.output import create_formatter  # noqa: E402  (sys.path 就绪后再导入)
+from common.output import OutputFormatter, create_formatter  # noqa: E402  (sys.path 就绪后再导入)
 from common.utils import (  # noqa: E402  (sys.path 就绪后再导入)
     FileOperationError,
     ValidationError,
@@ -350,39 +351,37 @@ def _check_cron_skip(
 
 
 def _execute_task_by_type(
-    task_type: str, task: dict[str, Any], prepared: dict[str, Any], label: str, semaphore
+    task_type: str,
+    task: dict[str, Any],
+    prepared: dict[str, Any],
+    label: str,
+    semaphore: threading.Semaphore | None,
 ) -> tuple[bool, int, str]:
     """按任务类型分派执行（类型表见 task_types 注册表）。"""
     sem_ctx = semaphore if semaphore is not None else contextlib.nullcontext()
     with sem_ctx:
         spec = get_task_type(task_type)
-        return cast(Tuple[bool, int, str], spec.execute(task, prepared, label))
+        return spec.execute(task, prepared, label)
 
 
 def _execute_dump(
     task: dict[str, Any], prepared: dict[str, Any], label: str
 ) -> tuple[bool, int, str]:
     """dump 类型：调用 mysqldump。"""
-    return cast(
-        Tuple[bool, int, str],
-        run_mysqldump(task, prepared["output_path"], prepared["timeout"], label),
-    )
+    return run_mysqldump(task, prepared["output_path"], prepared["timeout"], label)
 
 
 def _execute_clickhouse(
     task: dict[str, Any], prepared: dict[str, Any], label: str
 ) -> tuple[bool, int, str]:
     """clickhouse 类型：走 ClickHouse 流式查询。"""
-    return cast(
-        Tuple[bool, int, str],
-        run_ch_streaming(
-            task,
-            prepared["final_sql"],
-            prepared["output_path"],
-            prepared["separator"],
-            prepared["timeout"],
-            label,
-        ),
+    return run_ch_streaming(
+        task,
+        prepared["final_sql"],
+        prepared["output_path"],
+        prepared["separator"],
+        prepared["timeout"],
+        label,
     )
 
 
@@ -392,27 +391,21 @@ def _execute_sqls(
     """默认类型（sql/sqls）：单条直跑，多条逐条追加写同一文件。"""
     statements = prepared.get("statements") or [prepared["final_sql"]]
     if len(statements) > 1:
-        return cast(
-            Tuple[bool, int, str],
-            run_mysql_streaming_multi(
-                task,
-                statements,
-                prepared["output_path"],
-                prepared["separator"],
-                prepared["timeout"],
-                label,
-            ),
-        )
-    return cast(
-        Tuple[bool, int, str],
-        run_mysql_streaming(
+        return run_mysql_streaming_multi(
             task,
-            statements[0],
+            statements,
             prepared["output_path"],
             prepared["separator"],
             prepared["timeout"],
             label,
-        ),
+        )
+    return run_mysql_streaming(
+        task,
+        statements[0],
+        prepared["output_path"],
+        prepared["separator"],
+        prepared["timeout"],
+        label,
     )
 
 
@@ -421,7 +414,7 @@ def _process_task(
     task: dict[str, Any],
     time_params: dict[str, str],
     auto_hint: bool = False,
-    semaphore=None,
+    semaphore: threading.Semaphore | None = None,
     config_path: str | None = None,
 ) -> dict[str, Any]:
     """执行一个 SQL 导出任务。
@@ -534,8 +527,12 @@ def _build_result_entry(task_num: int, result: dict[str, Any]) -> dict[str, Any]
 
 
 def _run_single_task(
-    task: dict[str, Any], time_params: dict[str, str], auto_hint: bool, semaphore, config_path: str
-) -> tuple[list[dict], list[int]]:
+    task: dict[str, Any],
+    time_params: dict[str, str],
+    auto_hint: bool,
+    semaphore: threading.Semaphore | None,
+    config_path: str,
+) -> tuple[list[dict[str, Any]], list[int]]:
     """执行单个任务，返回 (results, failed_indices)。"""
     result = _process_task(
         0, task, time_params, auto_hint=auto_hint, semaphore=semaphore, config_path=config_path
@@ -549,12 +546,12 @@ def _run_parallel_tasks(
     tasks: list[dict[str, Any]],
     time_params: dict[str, str],
     auto_hint: bool,
-    semaphore,
+    semaphore: threading.Semaphore | None,
     max_workers: int,
     config_path: str,
-) -> tuple[list[dict], list[int]]:
+) -> tuple[list[dict[str, Any]], list[int]]:
     """并行执行多个任务，返回 (results, failed_indices)。"""
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     failed_indices: list[int] = []
     safe_print("[i] 共 {} 个任务，并行执行（max_workers={}）".format(len(tasks), max_workers))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -593,7 +590,9 @@ def _run_parallel_tasks(
     return results, failed_indices
 
 
-def _guard_export_run(lock_file, file_path, max_workers, target_date) -> tuple:
+def _guard_export_run(
+    lock_file: str | None, file_path: str, max_workers: int, target_date: str | None
+) -> tuple[list[dict[str, Any]], dict[str, str], threading.Semaphore]:
     """执行前守卫检查：锁/任务加载/任务数上限（run_mysql_export 辅助）。
 
     OCR 批次二十七：删除从未使用的 ``fmt`` 形参（本函数所有输出走
@@ -629,7 +628,7 @@ def _guard_export_run(lock_file, file_path, max_workers, target_date) -> tuple:
 
 def run_mysql_export(
     file_path: str,
-    fmt=None,
+    fmt: OutputFormatter | None = None,
     max_workers: int | None = None,
     auto_hint: bool = False,
     target_date: str | None = None,

@@ -121,6 +121,11 @@ docstring-code-format = false
 #   共 4 个源文件，纳入前实测 52 个 strict 错误，修复后全仓 strict 由
 #   169 errors / 10 files 降至 117 / 6。
 #
+# 第五批（2026-12，SQL 执行核心）：common.mysql_client /
+#   modules.sql.execute_sql.execute_sql。共 2 个源文件，纳入前实测 26 个
+#   strict 错误（mysql_client 11、execute_sql 15），修复后全仓 strict 由
+#   117 errors / 6 files 降至 91 / 4。
+#
 # 新增模块纳入方式：
 #   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
 #      （只看该模块自身的错误，被导入模块的错误另行处理）；
@@ -183,6 +188,9 @@ module = [
     "menus.menu_registry",
     "common.terminal_ui",
     "modules.sql.sql_dml.dml_runner",
+    # 第五批（SQL 执行核心）
+    "common.mysql_client",
+    "modules.sql.execute_sql.execute_sql",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

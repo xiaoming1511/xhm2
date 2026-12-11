@@ -160,6 +160,8 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 | `menus.menu_registry` | 菜单引擎扩展点注册表（`menus/menu_registry.py`） |
 | `common.terminal_ui` | 终端 UI 工具（`common/terminal_ui.py`） |
 | `modules.sql.sql_dml.dml_runner` | SQL DML 执行器（`modules/sql/sql_dml/dml_runner.py`） |
+| `common.mysql_client` | MySQL 流式执行（`common/mysql_client.py`） |
+| `modules.sql.execute_sql.execute_sql` | SQL 批量执行入口（`modules/sql/execute_sql/execute_sql.py`） |
 
 第二批（2026-12）新增 10 个 pattern、共 20 个源文件（含 `__init__.py`）；
 纳入前按 per-module 口径实测 38 个 strict 错误，修复后为 0。
@@ -178,13 +180,20 @@ strict 错误，修复后全部归零。全仓 strict 由 **169 errors / 10 file
 `run_ansible`（25）、`gonghao`（21）、`dpzs`（19）、`execute_sql`（15）、
 `mysql_client`（11），留待后续批次。
 
+第五批（2026-12，SQL 执行核心）新增 2 个 pattern：
+`common.mysql_client`（11）、`modules.sql.execute_sql.execute_sql`（15），共 26
+个 strict 错误，修复后全部归零。全仓 strict 由 **117 errors / 6 files** 降至
+**91 errors / 4 files**，剩余 4 个文件为 `process_monitor`（26）、
+`run_ansible`（25）、`gonghao`（21）、`dpzs`（19），留待后续批次。
+
 **为什么不全仓 strict**：在 `6259ee0` 上对 `common modules menus xhm
 benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集中在历史
 业务模块（`process_monitor` 44、`run_ansible` 35、`gonghao` 23、`dpzs` 20、
 `execute_sql` 18 等）。第二批纳入并给 `common.utils` 补 `__all__` 后，同一
 命令降至 **223 个错误 / 32 个文件**（其中 `attr-defined` 再导出错误由 82 降
-到 0）。第三批低错误文件纳入后再降至 **169 个错误 / 10 个文件**，剩余均为
-尚未收敛的大文件。一次性打开仍会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增
+到 0）。第三批低错误文件纳入后再降至 **169 个错误 / 10 个文件**，第四批
+四个中型文件降至 **117 个错误 / 6 个文件**，第五批 SQL 执行核心两个文件降
+至 **91 个错误 / 4 个文件**，剩余均为尚未收敛的大文件。一次性打开仍会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增
 代码立即受严格约束，存量目录再逐个收敛。
 
 **如何把新模块纳入**：

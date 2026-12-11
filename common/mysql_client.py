@@ -335,7 +335,7 @@ def get_db_semaphore(max_workers: int) -> threading.Semaphore:
     return _db_semaphore
 
 
-def _read_stream_to_bytes(stream: BinaryIO, buffer: dict, key: str) -> None:
+def _read_stream_to_bytes(stream: BinaryIO, buffer: dict[str, bytes], key: str) -> None:
     """在独立线程中读取完整字节流，写入 buffer[key]。
 
     用于并发读取子进程 stderr，防止 stderr 管道缓冲写满导致死锁
@@ -353,7 +353,7 @@ def _read_stream_to_bytes(stream: BinaryIO, buffer: dict, key: str) -> None:
             stream.close()
 
 
-def _make_timeout_handler(proc: subprocess.Popen, timeout: int) -> threading.Timer | None:
+def _make_timeout_handler(proc: subprocess.Popen[bytes], timeout: int) -> threading.Timer | None:
     """创建子进程超时终止处理器。"""
     if not timeout or timeout <= 0:
         return None
@@ -375,7 +375,12 @@ def _start_proc(
     timeout: int,
     stdin_data: bytes | None = None,
     extra_env: dict[str, str] | None = None,
-) -> tuple[subprocess.Popen, threading.Timer | None, threading.Thread, dict]:
+) -> tuple[
+    subprocess.Popen[bytes],
+    threading.Timer | None,
+    threading.Thread,
+    dict[str, bytes],
+]:
     """启动子进程，返回 (proc, timer, stderr_thread, stderr_buffer)。
 
     严格控制子进程环境变量，仅保留 PATH 和 HOME（mysql --login-path 依赖 ~/.mylogin.cnf）。
@@ -410,7 +415,7 @@ def _start_proc(
     # 大 SQL（超过管道容量 64KB）写 stdin 时，若子进程先往 stderr 输出
     # （解析报错、连接告警），stderr 管道填满后子进程阻塞、不再读 stdin，
     # 父进程又阻塞在 write —— 双向死锁；timeout=0 时连计时器都没有，永久挂死。
-    stderr_buffer: dict = {}
+    stderr_buffer: dict[str, bytes] = {}
     stderr_thread = threading.Thread(
         target=_read_stream_to_bytes,
         args=(proc.stderr, stderr_buffer, "data"),
@@ -452,7 +457,7 @@ def _detect_stream_codec(data: bytes) -> str:
 
 
 def _stream_output_to_file(
-    proc: subprocess.Popen, out_f: BinaryIO, separator: str, label: str
+    proc: subprocess.Popen[bytes], out_f: BinaryIO, separator: str, label: str
 ) -> int:
     """流式读取 proc.stdout 并写入 out_f，返回写入行数。
 
@@ -544,7 +549,7 @@ def _stream_output_to_file(
     return rows
 
 
-def _stream_raw_to_file(proc: subprocess.Popen, out_f: BinaryIO, label: str) -> int:
+def _stream_raw_to_file(proc: subprocess.Popen[bytes], out_f: BinaryIO, label: str) -> int:
     """流式读取 proc.stdout 并原始写入 out_f（不做转换），返回写入行数。"""
     rows = 0
     progress_interval = 10
@@ -571,10 +576,10 @@ _FINALIZE_WAIT_SECONDS = 30
 
 
 def _finalize_mysql_proc(
-    proc: subprocess.Popen,
+    proc: subprocess.Popen[bytes],
     timer: threading.Timer | None,
     stderr_thread: threading.Thread,
-    stderr_buffer: dict,
+    stderr_buffer: dict[str, bytes],
 ) -> tuple[int, str]:
     """收尾：取消计时器、关闭 stdout、等待 stderr 线程、注销子进程。
 
@@ -611,7 +616,7 @@ def _remove_tmp_file(tmp_path: str) -> None:
         pass
 
 
-def _cleanup_on_exception(proc: subprocess.Popen | None, tmp_path: str) -> None:
+def _cleanup_on_exception(proc: subprocess.Popen[bytes] | None, tmp_path: str) -> None:
     """异常时清理子进程和临时文件。"""
     if proc and proc.poll() is None:
         try:
@@ -715,7 +720,7 @@ def run_mysql_streaming_multi(
     """
     ensure_dir(os.path.dirname(output_path))
 
-    proc: subprocess.Popen | None = None
+    proc: subprocess.Popen[bytes] | None = None
     rows = 0
     tmp_path = ""
     total = len(statements)

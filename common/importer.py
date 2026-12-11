@@ -131,7 +131,10 @@ def _import_with_dir(module_name: str, base_dir: str) -> Any:
             sys.modules[module_name] = module
             try:
                 spec.loader.exec_module(module)
-            # 执行的是任意模块代码，异常类型不可预知；清理 sys.modules 后原样上抛。
+            # 保留宽捕获（模块加载边界）：exec_module 执行的是任意业务模块
+            # 顶层代码，异常类型不可预知，无法枚举；这里只负责清理半初始化的
+            # sys.modules 缓存后原样上抛。仍用 Exception 而非 BaseException，
+            # 以免拦截 KeyboardInterrupt/SystemExit（与正常导入语义一致）。
             except Exception:
                 sys.modules.pop(module_name, None)
                 raise

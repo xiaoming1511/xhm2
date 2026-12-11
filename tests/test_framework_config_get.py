@@ -58,6 +58,45 @@ class GetCopySemanticsTest(unittest.TestCase):
         config["defaults"]["ssh_user"] = "MUTATED"
         self.assertEqual(framework_config.load_config()["defaults"]["ssh_user"], "u")
 
+    def test_repeated_reads_return_distinct_containers(self):
+        first = framework_config.get("monitor", "services")
+        second = framework_config.get("monitor", "services")
+        self.assertIsNot(first, second)
+        self.assertIsNot(first["jar"], second["jar"])
+
+    def test_missing_key_default_container_is_copied(self):
+        default = {"nested": [1, 2]}
+        got = framework_config.get("defaults", "missing", default)
+        got["nested"].append(3)
+        self.assertEqual(default, {"nested": [1, 2]})
+        self.assertEqual(framework_config.get("defaults", "missing", default), {"nested": [1, 2]})
+
+    def test_section_list_is_copy(self):
+        framework_config._cache["lists"] = {"items": ["a"]}
+        section = framework_config.get("lists")
+        section["items"].append("b")
+        self.assertEqual(framework_config.get("lists"), {"items": ["a"]})
+
+    def test_scalar_types_are_preserved(self):
+        framework_config._cache["typed"] = {"count": 5, "flag": False, "nothing": None}
+        self.assertEqual(framework_config.get("typed", "count"), 5)
+        self.assertIsInstance(framework_config.get("typed", "count"), int)
+        self.assertIs(framework_config.get("typed", "flag"), False)
+        self.assertIsNone(framework_config.get("typed", "nothing"))
+        self.assertEqual(
+            framework_config.get("typed"), {"count": 5, "flag": False, "nothing": None}
+        )
+
+    def test_exotic_container_falls_back_to_deepcopy(self):
+        # 配置正常只有 dict/list/标量；tuple 等少见类型应走 deepcopy 兜底，
+        # 同样保证修改返回值不影响缓存。
+        framework_config._cache["typed"] = {"pair": (1, [2])}
+        value = framework_config.get("typed", "pair")
+        self.assertEqual(value, (1, [2]))
+        value[1].append(3)
+        self.assertEqual(framework_config.get("typed", "pair"), (1, [2]))
+        self.assertEqual(framework_config.get("typed")["pair"], (1, [2]))
+
 
 class ReloadConfigTest(unittest.TestCase):
     def setUp(self):

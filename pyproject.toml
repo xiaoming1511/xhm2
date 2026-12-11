@@ -104,6 +104,18 @@ docstring-code-format = false
 #   modules.monitor.check_nacos.*        Nacos 一致性巡检
 #   modules.report.dpzs_data.dpzs_common dpzs 报表共享基础层
 #
+# 第三批（2026-12，低错误文件）：common.utils / common.paths / common.config /
+#   common.audit / common.file_lock / common.push / common.text /
+#   common.ssh_utils / common.parallel_utils / common.mysql_charset /
+#   common.inventory_parser / common.framework_config；
+#   modules.tools.manage_service / modules.report.dpzs_data.dpzs_collect /
+#   modules.deploy.beifen.beifen_deploy / modules.deploy.beifen.beifen_rollback /
+#   modules.sql.execute_sql.task_preparer / modules.sql.queryAndUpdate_sql /
+#   modules.sql.yuan.queryAndUpdate_sql / modules.sql.sql_dml.__main__ /
+#   menus.hshsz.hshsz / menus.hshyj.hshyj。共 22 个源文件，纳入前实测 54 个
+#   strict 错误，修复后全仓 strict 由 223 errors / 32 files 降至 169 / 10，
+#   剩余为 10 个大文件（本批不纳入）。
+#
 # 新增模块纳入方式：
 #   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
 #      （只看该模块自身的错误，被导入模块的错误另行处理）；
@@ -138,6 +150,29 @@ module = [
     "modules.monitor.dispatch_monitor.*",
     "modules.monitor.check_nacos.*",
     "modules.report.dpzs_data.dpzs_common",
+    # 第三批（低错误文件）
+    "common.utils",
+    "common.paths",
+    "common.config",
+    "common.audit",
+    "common.file_lock",
+    "common.push",
+    "common.text",
+    "common.ssh_utils",
+    "common.parallel_utils",
+    "common.mysql_charset",
+    "common.inventory_parser",
+    "common.framework_config",
+    "modules.tools.manage_service",
+    "modules.report.dpzs_data.dpzs_collect",
+    "modules.deploy.beifen.beifen_deploy",
+    "modules.deploy.beifen.beifen_rollback",
+    "modules.sql.execute_sql.task_preparer",
+    "modules.sql.queryAndUpdate_sql",
+    "modules.sql.yuan.queryAndUpdate_sql",
+    "modules.sql.sql_dml.__main__",
+    "menus.hshsz.hshsz",
+    "menus.hshyj.hshyj",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

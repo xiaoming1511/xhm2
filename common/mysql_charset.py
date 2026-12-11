@@ -88,7 +88,7 @@ def _mysql_charset_to_codec(charset: str) -> str:
     return codec
 
 
-def _terminate_process_tree(proc: subprocess.Popen) -> None:
+def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
     """升级式终止整棵探测子进程并收割（OCR 批次七）。
 
     communicate(timeout)/kill() 只作用于直接子进程；探测命令经过 ssh 时，

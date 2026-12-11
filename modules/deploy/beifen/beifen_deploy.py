@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import shlex
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
+from typing import Any, Tuple, cast
 
 from common.importer import lazy_module
 from common.utils import (
@@ -28,14 +28,14 @@ def _get_default_deploy_base() -> str:
     """惰性读取默认部署基目录（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import DEFAULT_DEPLOY_BASE
 
-    return DEFAULT_DEPLOY_BASE
+    return cast(str, DEFAULT_DEPLOY_BASE)
 
 
 def _get_parallel_max_workers() -> int:
     """惰性读取并行部署最大工作数（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import PARALLEL_MAX_WORKERS
 
-    return PARALLEL_MAX_WORKERS
+    return cast(int, PARALLEL_MAX_WORKERS)
 
 
 # ---------------------------------------------------------------------------
@@ -61,8 +61,11 @@ def deploy_jar_to_remote(
         jar_filename (Any): jar_filename 参数
         remote_user (Any): remote_user 参数
     """
-    return _get_checksum().deploy_jar_to_remote(
-        host_ip, remote_dir, local_jar_path, jar_filename, remote_user
+    return cast(
+        Tuple[bool, str],
+        _get_checksum().deploy_jar_to_remote(
+            host_ip, remote_dir, local_jar_path, jar_filename, remote_user
+        ),
     )
 
 
@@ -84,8 +87,11 @@ def process_backup_and_md5_check(
         remote_user (Any): remote_user 参数
         timestamp (Any): timestamp 参数
     """
-    return _get_checksum().process_backup_and_md5_check(
-        host_ip, remote_dir, jar_filename, local_path, remote_user, timestamp
+    return cast(
+        str,
+        _get_checksum().process_backup_and_md5_check(
+            host_ip, remote_dir, jar_filename, local_path, remote_user, timestamp
+        ),
     )
 
 

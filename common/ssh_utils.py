@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from typing import Tuple, cast
 
 from common.framework_config import get_ssh_user
 from common.utils import run_command, safe_print
@@ -320,7 +319,7 @@ def run_scp_command(
         # 批量推 N 个文件就是 2N 次完整 SSH 握手。
         cmd.extend(control_master_options(quiet=True))
     cmd.extend([local_path, remote_target])
-    return cast(Tuple[bool, str, str], run_command(cmd, timeout=timeout))
+    return run_command(cmd, timeout=timeout)
 
 
 def shell_quote(s: str) -> str:

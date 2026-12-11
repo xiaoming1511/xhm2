@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Callable
+from typing import Any, Callable
 
 import common.utils as utils
 from common.paths import get_repo_root
@@ -53,7 +53,7 @@ REDIS_NODE_LABELS = _redis_node_labels()
 # ================== 辅助函数 ==================
 
 
-def _load_config() -> list[dict]:
+def _load_config() -> list[dict[str, Any]]:
     """从 JSON 文件加载菜单配置。"""
     if not os.path.exists(CONFIG_FILE):
         safe_print(f"\033[33m警告：配置文件 {CONFIG_FILE} 不存在，将使用空配置。\033[0m")
@@ -71,7 +71,7 @@ def _load_config() -> list[dict]:
         safe_print(f"\033[33m配置格式错误：期望数组，实际为 {type(data).__name__}，已忽略。\033[0m")
         return []
     required = ("key", "code", "title")
-    valid: list[dict] = []
+    valid: list[dict[str, Any]] = []
     for it in data:
         if isinstance(it, dict) and all(k in it for k in required):
             valid.append(it)
@@ -80,7 +80,7 @@ def _load_config() -> list[dict]:
     return valid
 
 
-def _run_python_file(py_path: str, *args) -> None:
+def _run_python_file(py_path: str, *args: object) -> None:
     """执行指定的 Python 脚本。"""
     py_path = os.path.expanduser(py_path)
     if not os.path.isfile(py_path):
@@ -94,10 +94,10 @@ def _run_python_file(py_path: str, *args) -> None:
         safe_print(f"\033[31m命令执行失败，returncode={rc}\033[0m")
 
 
-def _make_py_runner(py_path: str, *prefix_args) -> Callable:
+def _make_py_runner(py_path: str, *prefix_args: object) -> Callable[..., None]:
     """闭包：固定前缀参数，生成 handler callable。"""
 
-    def _runner(*args, **kwargs) -> None:
+    def _runner(*args: object, **kwargs: object) -> None:
         """runner"""
         _run_python_file(py_path, *prefix_args + tuple(str(x) for x in args))
 
@@ -154,7 +154,7 @@ def _ask_redis_node() -> tuple[str] | None:
 # ================== 菜单构建 ==================
 
 
-def _make_menu_item(it: dict, script: str, action: str = "") -> MenuItem:
+def _make_menu_item(it: dict[str, Any], script: str, action: str = "") -> MenuItem:
     """根据配置项创建菜单项。"""
     label = f"[{it['code']}] {it['title']}"
     prefix_args = (action,) if action else ()
@@ -176,7 +176,9 @@ def build_menus() -> list[MenuItem]:
     for it in switch_items:
         query_menu.append(_make_menu_item(it, HSHYJ_SCRIPT, "q"))
 
-        def _make_update_provider(example_val: str | None = it.get("example")) -> Callable:
+        def _make_update_provider(
+            example_val: str | None = it.get("example"),
+        ) -> Callable[[], tuple[str] | None]:
             """make update provider"""
 
             def _provider() -> tuple[str] | None:

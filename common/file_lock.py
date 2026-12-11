@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+from typing import Callable
 
 from common.framework_config import get as get_config
 from common.utils import ensure_dir, safe_print
@@ -127,7 +128,7 @@ def _lock_payload() -> str:
 # 回调与 lock_file 字符串会无限累积，shutdown 时还会对早已删除的路径重跑删除。
 # 存回调对象是为了 release_lock 时能精确 unregister（atexit.unregister 只按
 # 函数对象匹配，release_lock 直接注册会连其他锁的回调一起摘掉）。
-_atexit_registered: dict = {}
+_atexit_registered: dict[str, Callable[[], None]] = {}
 
 
 def _remove_stale_lock(lock_file: str) -> bool:

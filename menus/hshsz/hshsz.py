@@ -73,7 +73,7 @@ def _build_menu_def() -> list[dict[str, Any]]:
 
 
 @safe_main
-def main():
+def main() -> None:
     """main"""
     import argparse
 

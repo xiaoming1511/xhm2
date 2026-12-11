@@ -129,7 +129,7 @@ def open_file_with_encoding(
     path: str,
     mode: str = "r",
     encodings: Sequence[str] | None = None,
-) -> tuple[IO, str]:
+) -> tuple[IO[str], str]:
     """
     尝试多种编码打开文件，返回 (file_object, encoding)
 

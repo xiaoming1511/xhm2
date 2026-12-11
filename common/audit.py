@@ -140,7 +140,7 @@ def query_audit(
     Returns:
         审计记录列表（按写入顺序）
     """
-    records: "collections.deque" = collections.deque(maxlen=max(int(limit), 0))
+    records: collections.deque[dict[str, Any]] = collections.deque(maxlen=max(int(limit), 0))
     # OCR 批次二十五：deque(maxlen=limit) 只保留尾部 limit 条——审计文件
     # 一天可涨到数十万行，limit=10 的查询没必要全量物化
     # OCR：查询走纯路径计算（不建目录、不 chmod），log_dir 配置错误时

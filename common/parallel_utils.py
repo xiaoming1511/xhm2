@@ -72,7 +72,7 @@ def _create_batches(items: list[Any], batch_size: int) -> list[list[Any]]:
     return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
 
-def _process_future(future: Future, results: list[Any], errors: list[Exception]) -> None:
+def _process_future(future: Future[Any], results: list[Any], errors: list[Exception]) -> None:
     """处理单个 future 的结果。
 
     OCR 批次七：只按 ``if result`` 过滤会把合法的假值结果（0 / False / ""
@@ -317,7 +317,10 @@ def _sync_one(
     return None
 
 
-def _collect_dispatch_results(futures: dict, failed: list[tuple[str, str]]) -> None:
+def _collect_dispatch_results(
+    futures: dict[Future[tuple[str, str] | None], tuple[str, str]],
+    failed: list[tuple[str, str]],
+) -> None:
     """消费已完成的分发任务，打印逐项进度并累积失败项。"""
     total = len(futures)
     for done, future in enumerate(as_completed(futures), 1):

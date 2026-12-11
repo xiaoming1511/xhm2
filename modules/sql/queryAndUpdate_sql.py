@@ -13,6 +13,8 @@
 ``query_and_update`` 节），不必动本文件。
 """
 
+from __future__ import annotations
+
 import sys
 
 from common.terminal_ui import print_table
@@ -64,7 +66,7 @@ def build_update_sql(paramname: str, value_raw: str) -> str:
     return param_core.build_update_sql(paramname, value_raw, table=TABLE, sep=SEP)
 
 
-def parse_rows(out: str):
+def parse_rows(out: str) -> list[list[str]]:
     """解析 mysql 输出（分隔符来自 ``modules.sql.config``）。"""
     from modules.sql.config import SEP
 

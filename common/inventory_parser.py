@@ -13,7 +13,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple, TypedDict
 
 import yaml
 
@@ -206,7 +206,17 @@ def resolve_inventory_file(base_dir: str) -> str:
 # 登记顺序即匹配优先级；``ini`` 作为兜底（match 恒真）排在最后。
 InventorySectionsReader = Callable[[str], Tuple[HostGroups, Dict[str, List[str]], Dict[str, str]]]
 InventoryEnabledReader = Callable[[str], Dict[str, bool]]
-_FORMATS: dict[str, dict[str, Any]] = {}
+
+
+class _FormatEntry(TypedDict):
+    """一种清单格式的三回调登记项。"""
+
+    match: Callable[[str], bool]
+    read_sections: InventorySectionsReader
+    read_enabled: InventoryEnabledReader
+
+
+_FORMATS: dict[str, _FormatEntry] = {}
 _DEFAULT_FORMAT = "ini"
 
 
@@ -263,7 +273,7 @@ def detect_inventory_format(file_path: str) -> str:
     return _DEFAULT_FORMAT
 
 
-def _format_entry(file_path: str) -> dict[str, Any]:
+def _format_entry(file_path: str) -> _FormatEntry:
     """取该文件对应的格式登记项（含兜底默认格式）。"""
     return _FORMATS[detect_inventory_format(file_path)]
 

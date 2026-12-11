@@ -8,7 +8,7 @@ import argparse
 import json
 import os as _os
 import sys as _sys
-from typing import Any
+from typing import Any, Dict, cast
 
 _sys.path.insert(
     0,
@@ -27,7 +27,7 @@ def _get_playbook_path() -> str:
     """惰性读取统一服务管理 playbook 路径（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import SERVICE_PLAYBOOK
 
-    return SERVICE_PLAYBOOK
+    return cast(str, SERVICE_PLAYBOOK)
 
 
 def get_inventory_data() -> dict[str, Any]:
@@ -42,13 +42,13 @@ def get_inventory_data() -> dict[str, Any]:
             env=get_ansible_env(),
         )
         if success:
-            return json.loads(stdout)
+            return cast(Dict[str, Any], json.loads(stdout))
     except (ImportError, OSError, ValueError) as exc:
         safe_print("[!] 获取 Ansible 资产清单失败: {}".format(exc))
     return {}
 
 
-def parse_target_input(target_input: str, inventory_data: dict) -> str:
+def parse_target_input(target_input: str, inventory_data: dict[str, Any]) -> str:
     """Normalize target input into aliases that Ansible can resolve."""
     target = target_input.strip()
     if not target:
@@ -203,7 +203,9 @@ def _validate_batch_request(
     return None
 
 
-def _run_batch_mode(args: argparse.Namespace, formatter: Any, inventory_data: dict) -> None:
+def _run_batch_mode(
+    args: argparse.Namespace, formatter: Any, inventory_data: dict[str, Any]
+) -> None:
     """Run one batch management request and print formatted output."""
     target = None
     if args.target:
@@ -265,7 +267,7 @@ def _run_batch_mode(args: argparse.Namespace, formatter: Any, inventory_data: di
         _sys.exit(exit_code)
 
 
-def _run_interactive_mode(inventory_data: dict) -> None:
+def _run_interactive_mode(inventory_data: dict[str, Any]) -> None:
     """Run the interactive service management loop."""
     while True:
         try:

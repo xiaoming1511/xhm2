@@ -13,7 +13,7 @@ import os
 import sys
 import time
 import uuid
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from common.file_lock import acquire_lock, release_lock
 
@@ -49,7 +49,7 @@ def _get_dml_ui() -> Any:
 
 def _get_risk_high() -> str:
     """惰性读取高风险级别常量（兼容脚本模式，评审 P2-14，避免重复定义漂移）。"""
-    return _get_dml_safety().RISK_HIGH
+    return cast(str, _get_dml_safety().RISK_HIGH)
 
 
 def ensure_audit_writable(log_path: str) -> Any:
@@ -181,37 +181,37 @@ def write_audit_log(
     )
 
 
-def print_header(*args, **kwargs) -> Any:
+def print_header(*args: Any, **kwargs: Any) -> Any:
     """print header"""
     return _get_dml_ui().print_header(*args, **kwargs)
 
 
-def print_file_start(*args, **kwargs) -> Any:
+def print_file_start(*args: Any, **kwargs: Any) -> Any:
     """print file start"""
     return _get_dml_ui().print_file_start(*args, **kwargs)
 
 
-def print_step(*args, **kwargs) -> Any:
+def print_step(*args: Any, **kwargs: Any) -> Any:
     """print step"""
     return _get_dml_ui().print_step(*args, **kwargs)
 
 
-def print_verbose(*args, **kwargs) -> Any:
+def print_verbose(*args: Any, **kwargs: Any) -> Any:
     """print verbose"""
     return _get_dml_ui().print_verbose(*args, **kwargs)
 
 
-def confirm_high_risk(*args, **kwargs) -> Any:
+def confirm_high_risk(*args: Any, **kwargs: Any) -> Any:
     """confirm high risk"""
     return _get_dml_ui().confirm_high_risk(*args, **kwargs)
 
 
-def print_result(*args, **kwargs) -> Any:
+def print_result(*args: Any, **kwargs: Any) -> Any:
     """print result"""
     return _get_dml_ui().print_result(*args, **kwargs)
 
 
-def print_summary(*args, **kwargs) -> Any:
+def print_summary(*args: Any, **kwargs: Any) -> Any:
     """print summary"""
     return _get_dml_ui().print_summary(*args, **kwargs)
 
@@ -219,7 +219,7 @@ def print_summary(*args, **kwargs) -> Any:
 def collect_sql_files(args: argparse.Namespace) -> list[str]:
     """收集 SQL 文件列表，按文件名排序。"""
     files: list[str] = []
-    seen: set = set()
+    seen: set[str] = set()
     for path in args.paths:
         # OCR 批次八：规范化 + 去重——同一路径传两次、或目录与目录内文件
         # 混传时，同一 DML 文件会被重复执行（对生产数据是双重变更）。

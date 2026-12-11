@@ -374,7 +374,7 @@ class PushManager:
         """Register initial channels and an optional audit log file."""
         self._channels: list[PushChannel] = []
         self.log_file = log_file
-        self._index: dict = {}
+        self._index: dict[str, PushChannel] = {}
         for channel in channels or []:
             self.add_channel(channel)
 

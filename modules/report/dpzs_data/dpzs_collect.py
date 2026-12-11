@@ -70,13 +70,13 @@ from common.utils import read_text_auto, safe_print
 _common = import_sibling("dpzs_common")
 load_config = _common.load_config
 get_host_info = _common.get_host_info
-_strip_quotes = _common.strip_quotes
+_strip_quotes: Callable[[str], str] = _common.strip_quotes
 _build_push_manager = _common.build_push_manager
 _push_report_files = _common.push_report_files
 resolve_path = _common.resolve_path
 locate_config = _common.locate_config
-_get_output_dir = _common.get_output_dir
-_output_file_path = _common.output_file_path
+_get_output_dir: Callable[[configparser.ConfigParser], str] = _common.get_output_dir
+_output_file_path: Callable[[str, str], str] = _common.output_file_path
 _now_timestamps = _common.now_timestamps
 _metric_line = _common.metric_line
 _write_report_file = _common.write_report_file

@@ -174,7 +174,7 @@ def build_query_sql(paramname: str, *, table: str, sep: str) -> str:
     Returns:
         单条 SELECT 语句
     """
-    return "SELECT {concat} FROM {table} WHERE PARAMNAME = {pn};".format(
+    return "SELECT {concat} FROM {table} WHERE PARAMNAME = {pn};".format(  # nosec B608 # table 来自受信配置，paramname/sep 经 sql_quote 转义
         concat=_select_concat(sql_quote(sep)),
         table=table,
         pn=sql_quote(paramname),
@@ -202,7 +202,7 @@ def build_update_sql(
     """
     value_norm = normalize_paramvalue(value_raw, uppercase_codes=uppercase_codes)[0]
     return (
-        "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "
+        "UPDATE {table} SET PARAMVALUE = {value} WHERE PARAMNAME = {param}; "  # nosec B608 # table 来自受信配置，value/param 经校验与 sql_quote 转义
         "COMMIT; "
         "SELECT {concat} FROM {table} WHERE PARAMNAME = {param};"
     ).format(

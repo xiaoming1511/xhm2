@@ -193,15 +193,16 @@ pre-commit 还接入了轻量 secret 扫描 [detect-secrets](https://github.com/
 ### bandit hook（轻量 SAST）
 
 pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静态安全
-扫描（SAST），与 detect-secrets（凭据扫描）并列。门禁**只阻断 high/high
-问题**，中低危只用于本地排查，避免噪音淹没合并门禁：
+扫描（SAST），与 detect-secrets（凭据扫描）并列。门禁**阻断 medium/medium
+及以上问题**（high/high 曾长期为 0；中危项已完成逐项数据流审计，见下方
+「当前基线」）：
 
 ```yaml
   - repo: https://github.com/PyCQA/bandit
     rev: 1.8.6
     hooks:
       - id: bandit
-        args: [--recursive, --severity-level=high, --confidence-level=high, common, modules, menus, xhm, benchmarks]
+        args: [--recursive, --severity-level=medium, --confidence-level=medium, common, modules, menus, xhm, benchmarks]
         pass_filenames: false
         types: [python]
 ```
@@ -215,8 +216,10 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
   （历史归档脚本）。这是扫描范围决策，不是逐行豁免，也不用文件/目录级
   `--exclude` 掩盖单个命中。`pass_filenames: false` 与 mypy hook 一致：每次
   全量扫描五个目录，而不是只看本次改动文件。
-- **门禁级别**：`--severity-level=high --confidence-level=high`。完整报告
-  （含 medium/low）只在本地 triage 时跑。
+- **门禁级别**：`--severity-level=medium --confidence-level=medium`。该级别下
+  当前**零未处理命中**。注意 bandit 的 B608（SQL 字符串拼接）是
+  **MEDIUM/LOW**：置信度为 LOW，误报多，暂不纳入阻断；需要时按下方命令
+  查看完整报告并逐条 triage。
 - **本地完整报告**：
 
   ```bash
@@ -224,16 +227,22 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
   python3 -m pip install bandit==1.8.6
   # 完整报告（所有级别）
   python3 -m bandit -r common modules menus xhm benchmarks
-  # 与门禁完全一致（只有 high/high 会阻断）
-  python3 -m bandit -r --severity-level=high --confidence-level=high common modules menus xhm benchmarks
+  # 与门禁完全一致（只有 medium/medium 及以上会阻断）
+  python3 -m bandit -r --severity-level=medium --confidence-level=medium common modules menus xhm benchmarks
+  # 只看低置信度的 B608（SQL 拼接），逐条核对数据流
+  python3 -m bandit -r -t B608 common modules menus xhm benchmarks
   # 只跑 pre-commit 的 bandit hook
   pre-commit run bandit --all-files
   ```
 
-- **triage 原则**：先做**行为不变**的修复；确属误报时才在命中行用
-  **行级** `# nosec Bxxx # 原因`，并在 PR 中逐条列出。禁止用
-  `--exclude` / 目录级排除掩盖真实问题，也不写 `skips` 大名单。
-- **当前基线**：high/high 命中 6 处，均为误报，已逐行标注：
+- **triage 原则**：先做**行为不变**的修复（参数化 / 标识符白名单）；确属
+  误报时才在命中行用**行级** `# nosec Bxxx # 原因`，理由必须写清数据流
+  （值从哪来、上游已有哪些校验），并在 PR 中逐条列出。禁止用 `--exclude` /
+  目录级排除掩盖真实问题，也不写 `skips` 大名单。
+- **当前基线**：门禁级别（medium/medium 及以上）下 0 处未处理命中；所有
+  命中均为误报，已逐行标注：
+  - `B108` ×1（`common/remote_ops.py` 的 `DENY_EXACT_PATHS` 中 `"/tmp"`）：
+    这是删除/清理时**拒绝**的系统目录名单成员，不是写入临时文件；
   - `B324` ×3（`common/checksum.py`、`common/file_lock.py`、
     `modules/deploy/beifen/beifen.py`）：MD5/SHA1 仅用于文件校验和锁键
     派生，非密码学/安全用途；
@@ -241,11 +250,19 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
     `run_foreground_command`）：`shell` 是默认 `False` 的关键字参数，
     且 `shell=True` 只接受字符串命令（`_reject_shell_with_sequence`
     拒绝序列 + `True`），本仓调用点均未传 `shell=True`。
-- **负向对照**：临时在 `xhm/` 下放入含 `os.system(user_input)` 的文件，
-  `pre-commit run bandit --all-files` 会以 B605（High/High）失败；删除后
-  恢复全绿。
-- **回退方式**：删除 `.pre-commit-config.yaml` 里的 bandit 条目即可，不影响
-  其他 hook 与 CI。
+- **低置信度 B608（MEDIUM/LOW，不在门禁内）**：`common/mysql_charset.py`、
+  `modules/sql/execute_sql/hint_analyzer.py`、`modules/sql/param_core.py`
+  共 5 处已逐条审计并加行级 nosec，理由分别是：库名先经
+  `_DB_IDENT_PATTERN.fullmatch` 白名单校验、表名先经 `_resolve_table_key`
+  白名单校验且字面量经 `_sql_literal_escape` 转义、表名来自受信配置且
+  `paramname`/`value`/`sep` 经 `sql_quote` 转义。B608 置信度为 LOW，误报多，
+  暂不纳入阻断；新增拼接仍应在评审中按上述数据流核对。
+- **负向对照**：临时在 `xhm/` 下放入含硬编码 `/tmp` 路径（如
+  `TMP_DIR = "/tmp/x"`）的文件，`pre-commit run bandit --all-files` 会以
+  B108（Medium/Medium）失败；删除后恢复全绿。
+- **回退方式**：把 `.pre-commit-config.yaml` 的 bandit `args` 改回
+  `--severity-level=high --confidence-level=high` 即可（或删除该条目），
+  不影响其他 hook 与 CI。
 
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 

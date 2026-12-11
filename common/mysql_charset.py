@@ -188,7 +188,7 @@ def _probe_db_charset(task: dict[str, Any], default_charset: str) -> tuple[str, 
         return default_charset, False
 
     probe_sql = (
-        "SELECT DEFAULT_CHARACTER_SET_NAME FROM "
+        "SELECT DEFAULT_CHARACTER_SET_NAME FROM "  # nosec B608 # database 已由上方 _DB_IDENT_PATTERN.fullmatch 限定为 [A-Za-z0-9_$]+，不含引号/注释符
         "information_schema.SCHEMATA WHERE SCHEMA_NAME='{}' LIMIT 1"
     ).format(database)
     sql_bytes = (probe_sql + "\n").encode("ascii")

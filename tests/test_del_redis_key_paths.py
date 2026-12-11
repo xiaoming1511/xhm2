@@ -146,6 +146,31 @@ class RedisConfigTest(unittest.TestCase):
             self.assertEqual(dr._get_redis_config(), ("redis-cli", ["-c", "--raw"]))
 
 
+class LazyExportTest(unittest.TestCase):
+    """节点发现/配置常量经模块 __getattr__ 惰性导出，且不吞掉 dunder 访问。"""
+
+    def test_redis_constants_are_exported_from_tools_config(self):
+        from modules.tools import config
+
+        self.assertEqual(dr.IP_MAP, config.IP_MAP)
+        self.assertEqual(dr.IP_LABELS, config.IP_LABELS)
+        self.assertEqual(dr._REDIS_KEY_PREFIX, config.KEY_PREFIX)
+        self.assertEqual(dr._DEFAULT_IP_NUM, config.DEFAULT_IP_NUM)
+        self.assertEqual(dr._DEFAULT_REDIS_PORT, config.DEFAULT_REDIS_PORT)
+        self.assertEqual(dr._DEFAULT_REDIS_CLI_PATH, config.DEFAULT_REDIS_CLI_PATH)
+        self.assertEqual(dr._RELOAD_WAIT_SEC, config.RELOAD_WAIT_SEC)
+        self.assertEqual(dr._RELOAD_MAX_RETRIES, config.RELOAD_MAX_RETRIES)
+        self.assertEqual(dr._DECRYPT_TOOL, config.DECRYPT_TOOL)
+
+    def test_unknown_and_dunder_attributes_raise_attribute_error(self):
+        with self.assertRaises(AttributeError):
+            _ = dr._definitely_not_a_redis_constant
+        # unittest/pytest 会遍历 sys.modules 取 dunder 属性；这里必须直接
+        # AttributeError，不能触发 modules.tools.config 导入。
+        with self.assertRaises(AttributeError):
+            _ = dr.__warningregistry__
+
+
 class RemoteRedisTest(unittest.TestCase):
     def test_command_shape_includes_identity_and_rc(self):
         with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
@@ -479,6 +504,23 @@ class DebugHelperTest(unittest.TestCase):
         self.assertIn("REDISCLI_AUTH", text)
 
 
+class CliScriptMaskTest(unittest.TestCase):
+    """调试模式读取 wrapper 内容时，口令类参数必须先打码再输出。"""
+
+    def test_wrapper_content_masks_password_like_values(self):
+        script = '#!/bin/sh\nexec redis-cli -p 7006 -a topsecret "$@"\n'
+        with mock.patch.object(
+            dr, "_remote_exec", return_value=(True, "__XHM_SCRIPT__\n" + script)
+        ), mock.patch.object(dr, "_resolve_host", side_effect=lambda host: host), mock.patch.object(
+            dr, "_dbg"
+        ) as dbg:
+            dr._dbg_cli_script("10.0.0.1", "/home/wasadmin/bin/rediscli")
+
+        rendered = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
+        self.assertIn("****", rendered)
+        self.assertNotIn("topsecret", rendered)
+
+
 class DebugNodeProbeTest(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch.object(dr, "safe_print")
@@ -578,6 +620,50 @@ class DebugNodeProbeTest(unittest.TestCase):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "OK")
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
         self.assertIn("HOST=hostA USER=wasadmin", text)
+
+
+class RunDebugTest(unittest.TestCase):
+    """--debug 只读模式：只做分层探测，绝不走删除/重载链路。"""
+
+    def test_read_only_debug_probes_nodes_without_any_delete(self):
+        argv = ["del_redis.py", "--debug", "cache-key"]
+        with mock.patch.object(dr, "_assert_local_modules"), mock.patch.object(
+            dr, "_get_redis_config", return_value=("rediscli", [])
+        ), mock.patch.object(
+            dr, "_debug_targets", return_value=[("1", "redisa1")]
+        ), mock.patch.object(dr, "_debug_cache_key", return_value="cache-key"), mock.patch.object(
+            dr, "_dbg_local"
+        ) as local, mock.patch.object(dr, "_dbg_env") as env, mock.patch.object(
+            dr, "_dbg_node_probe", return_value="OK"
+        ) as probe, mock.patch.object(
+            dr, "_process_single_node", side_effect=AssertionError("debug 模式不得删除")
+        ), mock.patch.object(dr, "safe_print"):
+            dr.run_debug(argv)
+
+        local.assert_called_once_with("rediscli", [], False)
+        env.assert_called_once_with(False)
+        probe.assert_called_once_with("redisa1", "rediscli", [], "", "cache-key")
+
+    def test_debug_auth_failure_is_reported_and_other_nodes_still_probed(self):
+        argv = ["del_redis.py", "--debug", "--with-auth", "cache-key"]
+        with mock.patch.object(dr, "_assert_local_modules"), mock.patch.object(
+            dr, "_get_redis_config", return_value=("rediscli", [])
+        ), mock.patch.object(
+            dr, "_debug_targets", return_value=[("1", "redisa1"), ("2", "redisb1")]
+        ), mock.patch.object(dr, "_debug_cache_key", return_value="cache-key"), mock.patch.object(
+            dr, "_dbg_local"
+        ), mock.patch.object(dr, "_dbg_env"), mock.patch.object(
+            dr, "get_password", side_effect=[dr.XhmError("no password"), "pw-2"]
+        ), mock.patch.object(dr, "_dbg_node_probe", return_value="OK") as probe, mock.patch.object(
+            dr, "_dbg"
+        ) as dbg, mock.patch.object(dr, "safe_print"):
+            dr.run_debug(argv)
+
+        # 节点 1 取口令失败只跳过该节点，节点 2 继续探测。
+        probe.assert_called_once_with("redisb1", "rediscli", [], "pw-2", "cache-key")
+        text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
+        self.assertIn("取口令失败", text)
+        self.assertIn("节点要求认证", text)
 
 
 class AssertLocalModulesTest(unittest.TestCase):

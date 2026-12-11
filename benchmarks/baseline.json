@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "metadata": {
+    "generated_at": "2026-12-11T06:07:00Z",
+    "environment": {
+      "python": "3.12.16",
+      "platform": "Linux-6.8.0-1073-azure-x86_64-with-glibc2.35",
+      "machine": "x86_64",
+      "processor": "x86_64"
+    },
+    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/48725465737",
+    "method": "median of repeated runs after warmup, measured by the CI benchmark job on ubuntu-22.04 / Python 3.12; gate fails only when median > baseline * factor AND delta > 1ms"
+  },
+  "cases": {
+    "framework_config.get.scalar x1000": {
+      "median_ms": 0.365113,
+      "factor": 3.0
+    },
+    "framework_config.get.section x100": {
+      "median_ms": 0.403002,
+      "factor": 3.0
+    },
+    "task_scheduler.append": {
+      "median_ms": 0.473655,
+      "factor": 4.0
+    },
+    "mysql_stream.parse_20k_rows": {
+      "median_ms": 14.499965,
+      "factor": 3.0
+    },
+    "lazy_module.cached_attr x1000": {
+      "median_ms": 0.133705,
+      "factor": 3.0
+    },
+    "command_catalog.lookup x1000": {
+      "median_ms": 0.111101,
+      "factor": 3.0
+    },
+    "del_redis.parallel_nodes": {
+      "median_ms": 20.778181,
+      "factor": 3.0
+    }
+  }
+}

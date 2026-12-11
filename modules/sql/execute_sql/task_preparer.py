@@ -80,7 +80,7 @@ def to_int_setting(value: Any, default: int, field: str, label: str) -> int:
         return default
 
 
-def _get_hint_analyzer():
+def _get_hint_analyzer() -> Any:
     """延迟加载 hint_analyzer 模块，避免不必要的导入"""
     return _hint_analyzer_module.load()
 

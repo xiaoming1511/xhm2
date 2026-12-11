@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from typing import Any
+from typing import Any, cast
 
 from common.importer import lazy_module
 from common.utils import run_remote_command, safe_print
@@ -28,7 +28,7 @@ def _get_default_deploy_base() -> str:
     """惰性读取默认部署基目录（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import DEFAULT_DEPLOY_BASE
 
-    return DEFAULT_DEPLOY_BASE
+    return cast(str, DEFAULT_DEPLOY_BASE)
 
 
 def _list_backups(

@@ -134,16 +134,45 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 | `modules.monitor.dispatch_monitor.*` | 并发监控调度（`modules/monitor/dispatch_monitor/`） |
 | `modules.monitor.check_nacos.*` | Nacos 实例/配置一致性巡检（`modules/monitor/check_nacos/`） |
 | `modules.report.dpzs_data.dpzs_common` | dpzs 报表共享基础层（`modules/report/dpzs_data/dpzs_common.py`） |
+| `common.utils` | 核心工具函数库（`common/utils.py`） |
+| `common.paths` | 统一路径解析（`common/paths.py`） |
+| `common.config` | 框架级配置常量惰性读取（`common/config.py`） |
+| `common.audit` | 统一操作审计（`common/audit.py`） |
+| `common.file_lock` | 跨进程锁文件（`common/file_lock.py`） |
+| `common.push` | 推送渠道管理（`common/push.py`） |
+| `common.text` | 文本编码/读取工具（`common/text.py`） |
+| `common.ssh_utils` | SSH/SCP 命令构造（`common/ssh_utils.py`） |
+| `common.parallel_utils` | 并行执行与分发（`common/parallel_utils.py`） |
+| `common.mysql_charset` | MySQL 字符集探测（`common/mysql_charset.py`） |
+| `common.inventory_parser` | 清单格式解析注册表（`common/inventory_parser.py`） |
+| `common.framework_config` | framework.yaml 加载器（`common/framework_config.py`） |
+| `modules.tools.manage_service` | 统一服务管理工具（`modules/tools/manage_service.py`） |
+| `modules.report.dpzs_data.dpzs_collect` | dpzs 报表采集（`modules/report/dpzs_data/dpzs_collect.py`） |
+| `modules.deploy.beifen.beifen_deploy` | JAR 备份部署（`modules/deploy/beifen/beifen_deploy.py`） |
+| `modules.deploy.beifen.beifen_rollback` | JAR 回滚（`modules/deploy/beifen/beifen_rollback.py`） |
+| `modules.sql.execute_sql.task_preparer` | SQL 任务准备（`modules/sql/execute_sql/task_preparer.py`） |
+| `modules.sql.queryAndUpdate_sql` | 业务参数查询/修改（生产入口） |
+| `modules.sql.yuan.queryAndUpdate_sql` | 业务参数查询/修改（演练副本） |
+| `modules.sql.sql_dml.__main__` | SQL DML 批量执行入口 |
+| `menus.hshsz.hshsz` | 应用上载菜单（`menus/hshsz/hshsz.py`） |
+| `menus.hshyj.hshyj` | 和商汇应急菜单（`menus/hshyj/hshyj.py`） |
 
 第二批（2026-12）新增 10 个 pattern、共 20 个源文件（含 `__init__.py`）；
 纳入前按 per-module 口径实测 38 个 strict 错误，修复后为 0。
+
+第三批（2026-12，低错误文件）新增 22 个 pattern、共 22 个源文件；纳入前按
+per-module 口径实测 54 个 strict 错误，修复后为 0。全仓 strict 由
+**223 errors / 32 files** 降至 **169 errors / 10 files**，剩余 10 个均为大
+文件（`process_monitor`、`run_ansible`、`gonghao`、`dpzs`、`execute_sql`、
+`menu_registry`、`terminal_ui`、`dml_runner`、`mysql_client` 等），留待后续批次。
 
 **为什么不全仓 strict**：在 `6259ee0` 上对 `common modules menus xhm
 benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集中在历史
 业务模块（`process_monitor` 44、`run_ansible` 35、`gonghao` 23、`dpzs` 20、
 `execute_sql` 18 等）。第二批纳入并给 `common.utils` 补 `__all__` 后，同一
 命令降至 **223 个错误 / 32 个文件**（其中 `attr-defined` 再导出错误由 82 降
-到 0）。一次性打开仍会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增
+到 0）。第三批低错误文件纳入后再降至 **169 个错误 / 10 个文件**，剩余均为
+尚未收敛的大文件。一次性打开仍会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增
 代码立即受严格约束，存量目录再逐个收敛。
 
 **如何把新模块纳入**：
@@ -290,7 +319,7 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
 | PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1722 处注解（含 #9 重构新增注解）；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
-| 全仓 mypy `--strict` | **未完成**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后降至 223 / 32 | 已完成两批 per-module strict（首批 `benchmarks` / `xhm` / `menus.ch_query` / `modules.monitor.file_check_monitor`，第二批 `common.cli` / `common.entrypoint` / `common.inventory_utils` / `common.inventory_monitoring` / `modules.alert.sendsms.*` / `modules.deploy.deploy_sync.*` / `modules.monitor.check_nginx.*` / `modules.monitor.dispatch_monitor.*` / `modules.monitor.check_nacos.*` / `modules.report.dpzs_data.dpzs_common`），后续按模块清零并加入 `[tool.mypy.overrides]`，存量目录不全仓一次性打开 |
+| 全仓 mypy `--strict` | **未完成**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后降至 223 / 32；第三批后降至 169 / 10 | 已完成三批 per-module strict（首批 `benchmarks` / `xhm` / `menus.ch_query` / `modules.monitor.file_check_monitor`，第二批 `common.cli` / `common.entrypoint` / `common.inventory_utils` / `common.inventory_monitoring` / `modules.alert.sendsms.*` / `modules.deploy.deploy_sync.*` / `modules.monitor.check_nginx.*` / `modules.monitor.dispatch_monitor.*` / `modules.monitor.check_nacos.*` / `modules.report.dpzs_data.dpzs_common`，第三批 22 个低错误文件，详见第 4 节覆盖表），后续按模块清零并加入 `[tool.mypy.overrides]`，存量目录不全仓一次性打开 |
 
 ## 6. 与既有评审结论的关系
 

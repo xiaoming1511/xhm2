@@ -41,7 +41,7 @@ from common.exceptions import (  # noqa: E402  门面再导出，勿删
 )
 
 
-def safe_main(func: Callable) -> Callable:
+def safe_main(func: Callable[..., Any]) -> Callable[..., Any]:
     """统一入口装饰器：捕获异常并格式化输出，设置退出码。
 
     装饰 ``def main():`` 后，异常处理自动生效：
@@ -122,7 +122,7 @@ from common.text import (  # noqa: E402  门面再导出，勿删
 # 发现被替换/删除就重开——间隔 2s，比每行 stat 便宜，又能保证轮转后及时切换。
 _log_file_handle: Any | None = None
 _log_file_path: str | None = None
-_log_file_ident: tuple | None = None
+_log_file_ident: tuple[int, int] | None = None
 _log_file_checked: float = 0.0
 _LOG_REOPEN_INTERVAL = 2.0
 _log_file_lock = threading.Lock()
@@ -215,11 +215,11 @@ def safe_print(message: Any = "") -> None:
 
 # --- 信号处理：子进程清理机制 ---
 # 全局活跃子进程集合，用于 SIGINT/SIGTERM 时清理
-_active_procs: set = set()
+_active_procs: set[subprocess.Popen[Any]] = set()
 _active_procs_lock = threading.Lock()
 
 
-def register_proc(proc: subprocess.Popen) -> None:
+def register_proc(proc: subprocess.Popen[Any]) -> None:
     """注册活跃子进程，便于信号到来时统一清理。
 
     用法::
@@ -235,7 +235,7 @@ def register_proc(proc: subprocess.Popen) -> None:
         _active_procs.add(proc)
 
 
-def unregister_proc(proc: subprocess.Popen) -> None:
+def unregister_proc(proc: subprocess.Popen[Any]) -> None:
     """注销子进程（正常结束时调用）"""
     with _active_procs_lock:
         _active_procs.discard(proc)
@@ -270,7 +270,7 @@ def install_signal_handlers() -> None:
         install_signal_handlers()
     """
 
-    def _handler(signum, frame):
+    def _handler(signum: int, frame: Any) -> None:
         """handler
 
         Args:

@@ -467,7 +467,7 @@ def _resolve_env_placeholder(value: str, key_path: str = "config", strict: bool 
     unresolved: list[str] = []
     seen: list[str] = []  # 同一变量只报一次
 
-    def _replace(match: Any) -> str:
+    def _replace(match: re.Match[str]) -> str:
         """Replace one environment placeholder."""
         var = match.group(1)
         env_val = os.environ.get(var)

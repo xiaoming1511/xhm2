@@ -6,6 +6,8 @@
 （评审 P2-8 配置收敛）：每次属性访问实时读取，支持配置热重载。
 """
 
+from __future__ import annotations
+
 from typing import Any
 
 from common.framework_config import get_encodings, get_ssh_user
@@ -28,7 +30,7 @@ _DYNAMIC = {
 }
 
 
-def __dir__() -> list:
+def __dir__() -> list[str]:
     """OCR 批次二十八：暴露惰性属性名，保证 dir() / import * / IDE 补全可见。"""
     return sorted(set(globals()) | set(_SPEC) | set(_DYNAMIC))
 

@@ -47,7 +47,7 @@ sql_quote = param_core.sql_quote
 sanitize_col = param_core.sanitize_col
 
 
-def normalize_paramvalue(value: str):
+def normalize_paramvalue(value: str) -> tuple[str, str]:
     """规整并判定 PARAMVALUE 类型（副本沿用「CODE 大写」的历史口径）。"""
     return param_core.normalize_paramvalue(value, uppercase_codes=True)
 

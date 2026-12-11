@@ -36,9 +36,9 @@ repos:
     hooks:
       - id: mypy
         # 与 CI 的 Mypy type check 命令逐字对齐；pass_filenames: false 让本 hook
-        # 全量检查 common/modules/menus/xhm 四个目录，而不是只看改动文件，
+        # 全量检查 common/modules/menus/xhm/benchmarks 五个目录，而不是只看改动文件，
         # 避免漏掉跨模块的类型错误。
-        args: [--check-untyped-defs, --ignore-missing-imports, common, modules, menus, xhm]
+        args: [--check-untyped-defs, --ignore-missing-imports, common, modules, menus, xhm, benchmarks]
         additional_dependencies: [types-PyYAML==6.0.12.20250915]
         pass_filenames: false
         types: [python]

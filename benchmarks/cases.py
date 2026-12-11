@@ -8,7 +8,7 @@
 - 除绝对耗时外，每个用例尽量配一条「算法性断言」（缓存命中、追加而非
   全量重写、并行加速比等），这类断言不随机器快慢漂移，比时间阈值更稳。
 
-本模块不进入 mypy 检查范围（CI 只检查 ``common modules menus xhm``）。
+本模块与 ``common modules menus xhm`` 一样纳入 mypy 检查范围。
 """
 
 from __future__ import annotations
@@ -20,11 +20,12 @@ import json
 import os
 import shutil
 import statistics
+import subprocess
 import sys
 import tempfile
 import time
 import types
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -179,7 +180,9 @@ def _make_mysql_stream_parse() -> Tuple[Callable[[], Any], Callable[[], None]]:
     def work() -> None:
         out.seek(0)
         out.truncate(0)
-        proc = types.SimpleNamespace(stdout=io.BytesIO(_STREAM_PAYLOAD))
+        # 只 mock stdout，_stream_output_to_file 也只读 proc.stdout；
+        # 按 Popen 做纯类型收窄，运行时仍是 SimpleNamespace，行为不变。
+        proc = cast(subprocess.Popen, types.SimpleNamespace(stdout=io.BytesIO(_STREAM_PAYLOAD)))
         rows = _stream_output_to_file(proc, out, "|~|", "bench")
         if rows != _STREAM_ROWS:
             raise AssertionError("流式解析行数不符: {} != {}".format(rows, _STREAM_ROWS))
@@ -227,7 +230,7 @@ def _make_lazy_module_cached() -> Tuple[Callable[[], Any], Callable[[], None]]:
     return work, cleanup
 
 
-def _make_command_catalog_lookup() -> Tuple[Callable[[], Any], Callable[[], None]]:
+def _make_command_catalog_lookup() -> Tuple[Callable[[], Any], Optional[Callable[[], None]]]:
     """命令目录按命令名/别名查找（1000 次混合查找）。"""
     keys = list(itertools.islice(itertools.cycle(command_catalog.all_command_names()), 1000))
 
@@ -243,7 +246,7 @@ _DEL_REDIS_NODES = ["1", "2", "3", "4"]
 _DEL_REDIS_DELAY_SEC = 0.02
 
 
-def _make_del_redis_parallel() -> Tuple[Callable[[], Any], Callable[[], None]]:
+def _make_del_redis_parallel() -> Tuple[Callable[[], Any], Optional[Callable[[], None]]]:
     """redis 多节点并行处理（mock 掉真实 SSH/redis，仅保留并发结构）。"""
 
     def fake_single(*args: Any, **kwargs: Any) -> bool:
@@ -429,7 +432,10 @@ def check_mysql_stream_parse() -> str:
     out = tempfile.TemporaryFile()  # noqa: SIM115 (跨多轮复用，cleanup 中关闭)
     try:
         rows = _stream_output_to_file(
-            types.SimpleNamespace(stdout=io.BytesIO(payload)), out, "|~|", "check"
+            cast(subprocess.Popen, types.SimpleNamespace(stdout=io.BytesIO(payload))),
+            out,
+            "|~|",
+            "check",
         )
         out.seek(0)
         text = out.read().decode("utf-8")

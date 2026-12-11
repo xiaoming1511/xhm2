@@ -19,7 +19,7 @@ def _get_remote_cmd_prefix() -> str:
     """惰性读取远程短信命令前缀（兼容脚本模式，评审 P2-14）。"""
     from modules.alert.sendsms.config import REMOTE_CMD_PREFIX
 
-    return REMOTE_CMD_PREFIX
+    return str(REMOTE_CMD_PREFIX)
 
 
 def read_file_content(file_path: str) -> str:

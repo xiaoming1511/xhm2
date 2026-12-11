@@ -82,17 +82,27 @@ docstring-code-format = false
 # =============================================================================
 # mypy 类型检查配置（strict 严格化试点）
 #
-# 为什么不做全仓 strict：在 f799fa7 上对 common modules menus xhm benchmarks
-# 跑 `mypy --strict` 共 385 个既有错误（56 个文件），集中在历史业务模块
-# （process_monitor 44、run_ansible 35、execute_sql 60 等）。一次性打开会让
-# 类型门禁长期红灯，实际失去约束力。改为「按模块纳入」：只对当前已零错误的
-# 包开 strict，新增代码立刻受约束，存量目录随后逐个收敛。
+# 为什么不做全仓 strict：在 6259ee0 上对 common modules menus xhm benchmarks
+# 跑 `mypy --strict` 共 344 个既有错误（50 个文件），集中在历史业务模块
+# （process_monitor 44、run_ansible 35、gonghao 23、dpzs 20、execute_sql 18 等）。
+# 一次性打开会让类型门禁长期红灯，实际失去约束力。改为「按模块纳入」：只对
+# 当前已零错误的包开 strict，新增代码立刻受约束，存量目录随后逐个收敛。
 #
 # 纳入范围（均由 `mypy --strict` 实测为 0 错误，见 PR 统计）：
 #   benchmarks.*                         性能基准套件
 #   xhm.*                                CLI 入口/内置命令
 #   menus.ch_query.*                     ClickHouse 查询菜单
 #   modules.monitor.file_check_monitor.* 文件存在性监控
+#   common.cli                           命令注册与路由
+#   common.entrypoint                    业务模块入口自注册
+#   common.inventory_utils               Ansible 清单解析工具
+#   common.inventory_monitoring          分层监控配置与探测
+#   modules.alert.sendsms.*              短信告警编排/发送/配置
+#   modules.deploy.deploy_sync.*         多主机并行文件同步
+#   modules.monitor.check_nginx.*        Nginx 运行状态巡检
+#   modules.monitor.dispatch_monitor.*   并发监控调度
+#   modules.monitor.check_nacos.*        Nacos 一致性巡检
+#   modules.report.dpzs_data.dpzs_common dpzs 报表共享基础层
 #
 # 新增模块纳入方式：
 #   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
@@ -118,6 +128,16 @@ module = [
     "xhm.*",
     "menus.ch_query.*",
     "modules.monitor.file_check_monitor.*",
+    "common.cli",
+    "common.entrypoint",
+    "common.inventory_utils",
+    "common.inventory_monitoring",
+    "modules.alert.sendsms.*",
+    "modules.deploy.deploy_sync.*",
+    "modules.monitor.check_nginx.*",
+    "modules.monitor.dispatch_monitor.*",
+    "modules.monitor.check_nacos.*",
+    "modules.report.dpzs_data.dpzs_common",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

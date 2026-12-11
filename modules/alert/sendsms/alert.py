@@ -56,8 +56,8 @@ _state_path_cache: str | None = None
 _cycle_token: float = 0.0  # 本轮监控周期号 = 最新鲜监控文件的 mtime
 # 评审 P2-4：记录本进程「判定过的键」与「prune 掉的键」，落盘时据此与磁盘
 # 合并 —— 只覆盖自己碰过的键，不回滚同分钟其他规则进程刚写入的状态。
-_dirty_keys: set = set()
-_dropped_keys: set = set()
+_dirty_keys: set[str] = set()
+_dropped_keys: set[str] = set()
 # 本轮「本该发但没发出去」的条目：通道返回失败、模板渲染失败。
 # 原实现只在控制台打一行，退出码仍为 0 —— 短信通道挂了之后整条告警链
 # 末端静默失效，cron 显示正常，与「没有告警」完全无法区分。

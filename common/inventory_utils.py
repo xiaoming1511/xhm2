@@ -16,7 +16,7 @@ import common.inventory_helpers as inventory_helpers
 from common.inventory_parser import resolve_inventory_file
 
 
-def _lazy_import_utils():
+def _lazy_import_utils() -> Any:
     """Import ``common.utils`` lazily to avoid circular imports."""
     from common import utils
 
@@ -151,7 +151,7 @@ def _resolve_user(user: str | None) -> str:
     return user or DEFAULT_USER
 
 
-def _yaml_load(path: str) -> dict:
+def _yaml_load(path: str) -> dict[str, Any]:
     """Read YAML safely and return an empty dict on error."""
     utils = _lazy_import_utils()
     if not os.path.exists(path):
@@ -159,7 +159,7 @@ def _yaml_load(path: str) -> dict:
         return {}
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            return yaml.safe_load(handle) or {}
+            return cast("dict[str, Any]", yaml.safe_load(handle) or {})
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         utils.safe_print("[!] YAML 解析失败 ({}): {}".format(path, exc))
         return {}

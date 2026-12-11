@@ -2,8 +2,11 @@
 # -*- coding: utf-8 -*-
 """文件同步分发：多主机并行 rsync 同步。"""
 
+from __future__ import annotations
+
 import glob
 import sys
+from typing import Any
 
 from common.audit import log_audit
 from common.exit_codes import EXIT_CONFIG, EXIT_RUNTIME
@@ -11,7 +14,7 @@ from common.utils import dispatch_files, parallel_sync, parse_ips, safe_main
 
 
 def _audit_sync(
-    src_host: str, src_path: str, target_input: str, dest_path: str, data: dict
+    src_host: str, src_path: str, target_input: str, dest_path: str, data: dict[str, Any]
 ) -> None:
     """写入审计日志（成败均写，失败口径由调用方处理并输出）。
 

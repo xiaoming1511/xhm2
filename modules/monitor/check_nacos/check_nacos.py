@@ -39,10 +39,10 @@ def _load_httpx() -> Any:
 _httpx: Any = _load_httpx()
 
 _HTTP_TIMEOUT = 30.0
-_http_client = None
+_http_client: Any = None
 
 
-def _get_http_client():
+def _get_http_client() -> Any:
     """惰性创建并复用 httpx.Client（跨线程共享，连接池自动复用连接）。"""
     global _http_client
     if _http_client is None:
@@ -197,7 +197,7 @@ def _get_nacos_group() -> str:
     """惰性读取 Nacos 分组名（兼容脚本模式，评审 P2-14）。"""
     from modules.monitor.check_nacos.config import NACOS_GROUP
 
-    return NACOS_GROUP
+    return str(NACOS_GROUP)
 
 
 def _nacos_scheme() -> str:

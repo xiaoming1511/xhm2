@@ -249,12 +249,5 @@ def run(argv: list[str]) -> int:
     return 0 if total else 1
 
 
-def revision_hint(symbol: str) -> str | None:
-    """给 ``symbol`` 附带一条「怎么改才不用动调用方」的提示（供其它命令复用）。"""
-    if "." not in symbol:
-        return None
-    return "改 {} 时只加关键字参数（带默认值），调用点无需修改".format(symbol)
-
-
 if __name__ == "__main__":
     sys.exit(run(sys.argv[1:]))

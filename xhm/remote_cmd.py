@@ -41,9 +41,6 @@ from common.remote_ops import (
 # 真表在 ``common/remote_ops.py``（新增操作只在那里登记，本文件不用改）。
 _REMOTE_OPS = remote_ops_table()
 
-# 兼容旧引用：本入口认的子命令集合
-_REMOTE_PLAYBOOKS = _REMOTE_OPS
-
 # 本入口自己的选项（由 guard 从 argv 读取），不进入载荷
 _OWN_FLAGS = frozenset({"--yes", "-y"})
 

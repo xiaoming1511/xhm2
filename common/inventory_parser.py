@@ -268,11 +268,6 @@ def _format_entry(file_path: str) -> dict[str, Any]:
     return _FORMATS[detect_inventory_format(file_path)]
 
 
-def _is_yaml_inventory(file_path: str) -> bool:
-    """按扩展名判断清单是否为 YAML 格式（兼容保留，内部走格式注册表）。"""
-    return detect_inventory_format(file_path) == "yaml"
-
-
 def _as_dict(value: Any) -> dict[str, Any]:
     """把 None / 非字典值统一成空字典，减少调用方的分支判断。"""
     return value if isinstance(value, dict) else {}

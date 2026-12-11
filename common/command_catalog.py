@@ -202,11 +202,6 @@ def alias_map() -> dict[str, str]:
     return dict(_ALIAS_INDEX)
 
 
-def module_map() -> dict[str, str]:
-    """返回 命令名 -> 模块导入路径（仅业务命令）。"""
-    return {spec.name: spec.module for spec in _SPECS if spec.module}
-
-
 # --------------------------------------------------------------- 命令登记
 # 分组/说明/模块路径与业务模块自注册同源：模块底部只需
 # register_module_entry("<命令名>")，别名与说明从这里补齐，不再各写一份。

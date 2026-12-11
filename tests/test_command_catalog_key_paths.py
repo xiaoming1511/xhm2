@@ -4,7 +4,7 @@
 
 与 ``tests/test_command_catalog.py`` 互补：那份测试关注「目录与业务模块一致」，
 这里补齐 ``CommandSpec`` 的值语义、登记错误分支的中文报错文案，以及命令名 /
-别名 / 分组 / 模块映射的查询行为。
+别名 / 分组 / 别名映射的查询行为。
 
 所有会写模块级索引（``_SPECS`` / ``_NAME_INDEX`` / ``_ALIAS_INDEX``）的用例都在
 ``setUp`` 保存、``tearDown`` 恢复，避免污染同进程内的其他测试。
@@ -224,18 +224,6 @@ class LookupAndIndexTest(_CatalogIsolatedTest):
         self.assertEqual(alias_map.get("nacos"), "check-nacos")
         alias_map["zz-injected"] = "monitor"
         self.assertNotIn("zz-injected", command_catalog.alias_map())
-
-    def test_module_map_contains_only_business_commands(self):
-        module_map = command_catalog.module_map()
-        self.assertEqual(module_map["monitor"], "modules.monitor.process_monitor.monitor")
-        self.assertEqual(module_map["alert"], "modules.alert.sendsms.alert")
-        for builtin in ("help", "version", "remote", "search", "config"):
-            self.assertNotIn(builtin, module_map)
-        # 别名不是映射键；每个值的模块路径都与登记项一致
-        self.assertNotIn("nacos", module_map)
-        for name, module_path in module_map.items():
-            self.assertTrue(module_path)
-            self.assertEqual(command_catalog.get_command_spec(name).module, module_path)
 
     def test_group_order_is_stable(self):
         self.assertEqual(

@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
+from typing import Any, Sequence
 
 # 终端显示宽度：优先使用 wcwidth（正确处理组合字符/零宽字符/emoji），
 # 缺失时回退到下方手写的东亚宽度实现（评审 P2-*：可选依赖带 try/except）。
@@ -16,7 +17,7 @@ except ImportError:  # pragma: no cover - wcwidth 为可选依赖
     _wcswidth = None
 
 
-def _safe_print(message):
+def _safe_print(message: object) -> None:
     """terminal_ui 内部安全打印，避免循环依赖 utils.safe_print"""
     text = message if isinstance(message, str) else str(message)
     try:
@@ -50,7 +51,7 @@ def display_width(text: str) -> int:
     if _wcswidth is not None:
         width = _wcswidth(clean)
         if width >= 0:
-            return width
+            return int(width)
     width = 0
     for ch in clean:
         if unicodedata.combining(ch):
@@ -72,7 +73,11 @@ def pad_text(text: str, width: int) -> str:
     return str(text) + " " * max(0, width - display_width(str(text)))
 
 
-def print_table(rows, headers, empty_text: str = "(无数据)") -> None:
+def print_table(
+    rows: Sequence[Sequence[Any]],
+    headers: Sequence[Any],
+    empty_text: str = "(无数据)",
+) -> None:
     """打印 ASCII 表格（按显示宽度对齐，支持中文/ANSI 颜色）。
 
     统一各业务的表格输出，避免每个模块各写一套对齐逻辑（宽字符算错位）。

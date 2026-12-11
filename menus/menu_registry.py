@@ -42,7 +42,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, List
+from typing import Any, Callable, List, cast
 
 __all__ = [
     "ParamCollector",
@@ -161,34 +161,34 @@ def available_param_types() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _toolkit():
+def _toolkit() -> Any:
     from menus import menu_tools
 
     return menu_tools
 
 
-def _runner_python(task, dyn_args):
-    return _toolkit()._build_cmd_python(task, dyn_args)
+def _runner_python(task: Any, dyn_args: List[str]) -> List[str]:
+    return cast(List[str], _toolkit()._build_cmd_python(task, dyn_args))
 
 
-def _runner_cmd(task, dyn_args):
-    return _toolkit()._build_cmd_command(task, dyn_args)
+def _runner_cmd(task: Any, dyn_args: List[str]) -> List[str]:
+    return cast(List[str], _toolkit()._build_cmd_command(task, dyn_args))
 
 
-def _collect_str(prompt, out):
-    return _toolkit()._collect_str(prompt, out)
+def _collect_str(prompt: Any, out: List[str]) -> bool:
+    return cast(bool, _toolkit()._collect_str(prompt, out))
 
 
-def _collect_int(prompt, out):
-    return _toolkit()._collect_int(prompt, out)
+def _collect_int(prompt: Any, out: List[str]) -> bool:
+    return cast(bool, _toolkit()._collect_int(prompt, out))
 
 
-def _collect_choice(prompt, out):
-    return _toolkit()._collect_choice(prompt, out)
+def _collect_choice(prompt: Any, out: List[str]) -> bool:
+    return cast(bool, _toolkit()._collect_choice(prompt, out))
 
 
-def _collect_line(prompt, out):
-    return _toolkit()._collect_line(prompt, out)
+def _collect_line(prompt: Any, out: List[str]) -> bool:
+    return cast(bool, _toolkit()._collect_line(prompt, out))
 
 
 register_task_runner("python", _runner_python)

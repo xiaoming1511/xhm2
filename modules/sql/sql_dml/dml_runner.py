@@ -21,7 +21,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Any
+from typing import Any, List, Tuple, cast
 
 from common.importer import import_from_root, lazy_module
 from common.text import decode_bytes
@@ -33,7 +33,7 @@ from common.utils import safe_print
 _dml_safety_mod = lazy_module("dml_safety")
 
 
-def _get_dml_safety():
+def _get_dml_safety() -> Any:
     """懒加载 dml_safety 模块（兼容脚本模式）。"""
     return _dml_safety_mod.load()
 
@@ -48,9 +48,9 @@ def has_implicit_commit(sql_content: str) -> bool:
     return bool(_get_dml_safety().has_implicit_commit(sql_content))
 
 
-def split_statements(sql_content: str):
+def split_statements(sql_content: str) -> list[str]:
     """切分 SQL 语句。"""
-    return _get_dml_safety().split_statements(sql_content)
+    return cast(List[str], _get_dml_safety().split_statements(sql_content))
 
 
 # ============================================================
@@ -58,11 +58,11 @@ def split_statements(sql_content: str):
 # ============================================================
 # [EXTENSION]: 新增数据源类型时，复用 _import_executor 获取底层执行器
 # 使用方式: executor, err = _import_executor(); executor._start_proc(...)
-_executor_mod = None
-_executor_err = None
+_executor_mod: Any = None
+_executor_err: str | None = None
 
 
-def _import_executor():
+def _import_executor() -> tuple[Any, str | None]:
     """懒加载 mysql_client 模块（兼容包模式和脚本模式）。"""
     global _executor_mod, _executor_err
     if _executor_mod is not None or _executor_err is not None:
@@ -117,7 +117,12 @@ def parse_affected_rows(stdout: str, stderr: str) -> int:
 # ============================================================
 
 
-def _prepare_sql_and_cmd(task, sql_content, use_transaction, verbose):
+def _prepare_sql_and_cmd(
+    task: dict[str, Any],
+    sql_content: str,
+    use_transaction: bool,
+    verbose: bool,
+) -> tuple[tuple[Any, list[str], str, str] | None, str | None]:
     """准备 SQL 和命令：字符集检测 + 事务包裹 + 命令构建。
 
     Returns:
@@ -148,7 +153,9 @@ def _prepare_sql_and_cmd(task, sql_content, use_transaction, verbose):
     return (executor, cmd, final_sql, codec), None
 
 
-def _run_mysql_subprocess(executor, cmd, sql_bytes, timeout):
+def _run_mysql_subprocess(
+    executor: Any, cmd: list[str], sql_bytes: bytes, timeout: int
+) -> tuple[bool, str, str, float]:
     """启动 mysql 子进程，返回 (ok, stdout_text, stderr_text, elapsed)。
 
     OCR 批次二十七：删除从未被读取的 ``verbose`` 形参——所有 verbose 输出
@@ -227,7 +234,7 @@ def execute_sql_file(
     result, err = _prepare_sql_and_cmd(task, sql_content, use_transaction, verbose)
     if err:
         return False, stmt_count, 0, err, False
-    executor, cmd, final_sql, codec = result
+    executor, cmd, final_sql, codec = cast(Tuple[Any, List[str], str, str], result)
 
     # 执行子进程
     # OCR 批次八：encode 必须兜底——SQL 含目标编码表示不了的字符

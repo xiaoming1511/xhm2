@@ -49,7 +49,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple, cast
 
 __all__ = [
     "DEFAULT_TASK_TYPE",
@@ -161,7 +161,7 @@ def available_task_types() -> list[str]:
     ]
 
 
-_WARNED: set = set()
+_WARNED: set[str] = set()
 
 
 def _warn_once(name: str) -> None:
@@ -184,40 +184,73 @@ def _warn_once(name: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _preparer():
+def _preparer() -> Any:
     from modules.sql.execute_sql import task_preparer
 
     return task_preparer
 
 
-def _executor():
+def _executor() -> Any:
     from modules.sql.execute_sql import execute_sql
 
     return execute_sql
 
 
-def _prepare_select(index, task, time_params, label, auto_hint=False):
-    return _preparer()._prepare_select(index, task, time_params, label, auto_hint)
+def _prepare_select(
+    index: int,
+    task: Dict[str, Any],
+    time_params: Dict[str, str],
+    label: str,
+    auto_hint: bool = False,
+) -> Optional[Dict[str, Any]]:
+    return cast(
+        Optional[Dict[str, Any]],
+        _preparer()._prepare_select(index, task, time_params, label, auto_hint),
+    )
 
 
-def _prepare_dump(index, task, time_params, label, auto_hint=False):
-    return _preparer()._prepare_dump(index, task, time_params, label, auto_hint)
+def _prepare_dump(
+    index: int,
+    task: Dict[str, Any],
+    time_params: Dict[str, str],
+    label: str,
+    auto_hint: bool = False,
+) -> Optional[Dict[str, Any]]:
+    return cast(
+        Optional[Dict[str, Any]],
+        _preparer()._prepare_dump(index, task, time_params, label, auto_hint),
+    )
 
 
-def _prepare_clickhouse(index, task, time_params, label, auto_hint=False):
-    return _preparer()._prepare_clickhouse(index, task, time_params, label, auto_hint)
+def _prepare_clickhouse(
+    index: int,
+    task: Dict[str, Any],
+    time_params: Dict[str, str],
+    label: str,
+    auto_hint: bool = False,
+) -> Optional[Dict[str, Any]]:
+    return cast(
+        Optional[Dict[str, Any]],
+        _preparer()._prepare_clickhouse(index, task, time_params, label, auto_hint),
+    )
 
 
-def _execute_sqls(task, prepared, label):
-    return _executor()._execute_sqls(task, prepared, label)
+def _execute_sqls(
+    task: Dict[str, Any], prepared: Dict[str, Any], label: str
+) -> Tuple[bool, int, str]:
+    return cast(Tuple[bool, int, str], _executor()._execute_sqls(task, prepared, label))
 
 
-def _execute_dump(task, prepared, label):
-    return _executor()._execute_dump(task, prepared, label)
+def _execute_dump(
+    task: Dict[str, Any], prepared: Dict[str, Any], label: str
+) -> Tuple[bool, int, str]:
+    return cast(Tuple[bool, int, str], _executor()._execute_dump(task, prepared, label))
 
 
-def _execute_clickhouse(task, prepared, label):
-    return _executor()._execute_clickhouse(task, prepared, label)
+def _execute_clickhouse(
+    task: Dict[str, Any], prepared: Dict[str, Any], label: str
+) -> Tuple[bool, int, str]:
+    return cast(Tuple[bool, int, str], _executor()._execute_clickhouse(task, prepared, label))
 
 
 register_task_type(

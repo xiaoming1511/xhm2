@@ -229,7 +229,7 @@ def _query_rows_batch(
     if not pairs:
         return True, {}
     sql = (
-        "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_ROWS "
+        "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_ROWS "  # nosec B608 # pairs 来自 _resolve_table_key 白名单校验 + _sql_literal_escape 转义
         "FROM information_schema.TABLES WHERE " + _or_conditions(pairs)
     )
     ok, out, err = run_mysql_query(task, sql, timeout=_METADATA_QUERY_TIMEOUT)
@@ -262,7 +262,7 @@ def _query_index_batch(
     if not pairs:
         return True, {}
     sql = (
-        "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, INDEX_NAME, SEQ_IN_INDEX "
+        "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, INDEX_NAME, SEQ_IN_INDEX "  # nosec B608 # pairs 来自 _resolve_table_key 白名单校验 + _sql_literal_escape 转义
         "FROM information_schema.STATISTICS WHERE " + _or_conditions(pairs)
     )
     ok, out, _err = run_mysql_query(task, sql, timeout=_METADATA_QUERY_TIMEOUT)

@@ -61,7 +61,14 @@ repos:
         args: ['--baseline', '.secrets.baseline']
 
   - repo: https://github.com/PyCQA/bandit
-    # 轻量 SAST：只阻断 high/high 问题，避免中低危噪音淹没门禁。
+    # 轻量 SAST：阻断 medium/medium 及以上问题。high/high 门禁曾长期为 0，
+    # 中危项已完成逐项数据流审计：6 处 medium 命中均为误报，已行级 nosec
+    # 并附理由（见 docs/CODE_STYLE.md 的 bandit 小节），故把门禁下调到
+    # medium/medium，避免中危回归悄悄溜过。
+    #
+    # 注意 B608（SQL 拼接）是 MEDIUM/LOW：置信度为 LOW，误报多，暂不纳入
+    # 阻断；需要时用完整报告在本地查看（见 docs/CODE_STYLE.md）。
+    #
     # rev 钉死 1.8.6：1.9.x 起 setup.py 声明 python_requires >= 3.10，而
     # pre-commit hook 的 language_version 默认取 PATH 上的 python3（开发机
     # 可能是 3.9），1.8.6 是最后一个支持 Python 3.9 的稳定版；版本与
@@ -74,7 +81,7 @@ repos:
     rev: 1.8.6
     hooks:
       - id: bandit
-        args: [--recursive, --severity-level=high, --confidence-level=high, common, modules, menus, xhm, benchmarks]
+        args: [--recursive, --severity-level=medium, --confidence-level=medium, common, modules, menus, xhm, benchmarks]
         pass_filenames: false
         types: [python]
 

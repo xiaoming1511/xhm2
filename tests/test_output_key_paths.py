@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""``common/output.py`` 关键路径测试（输出行为 / 格式注册 / 版本辅助）。
+"""``common/output.py`` 关键路径测试（输出行为 / 格式注册）。
 
 覆盖 ``OutputFormatter`` 的文本与 JSON 两种模式、``register_formatter`` /
-``create_formatter`` 的校验与工厂契约，以及 ``_version_module`` 的包内优先 /
-脚本回退两条路径。
+``create_formatter`` 的校验与工厂契约。
 
 所有会改模块级格式注册表的用例都在 ``setUp`` 保存、``tearDown`` 恢复；输出
 一律用 ``io.StringIO`` + ``redirect_stdout/redirect_stderr`` 捕获，不依赖终端。
@@ -16,13 +15,10 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from types import SimpleNamespace
-from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from common import output
-from xhm import version as package_version
 
 
 class OutputFormatterBehaviourTest(unittest.TestCase):
@@ -182,41 +178,6 @@ class FormatterRegistryTest(unittest.TestCase):
         output.register_formatter("text", _factory, replace=True)
         output.create_formatter(command="plain", fmt="text")
         self.assertEqual(calls, [{"json_mode": False, "command": "plain", "json_indent": 2}])
-
-
-class VersionHelpersTest(unittest.TestCase):
-    """``_version_module`` / ``print_version`` / ``get_version_json``。"""
-
-    def test_version_module_prefers_package(self):
-        self.assertIs(output._version_module(), package_version)
-
-    def test_version_module_falls_back_to_top_level(self):
-        fake = SimpleNamespace(__version__="9.9.9", __author__="作者", __description__="描述")
-
-        def _import(name):
-            if name == "xhm.version":
-                raise ImportError("package not available")
-            self.assertEqual(name, "version")
-            return fake
-
-        with mock.patch("common.output.importlib.import_module", side_effect=_import):
-            self.assertIs(output._version_module(), fake)
-
-    def test_print_version(self):
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            output.print_version()
-        self.assertEqual(buf.getvalue(), "xhm v{}\n".format(package_version.__version__))
-
-    def test_get_version_json_maps_all_fields(self):
-        # 说明：真实 xhm.version 只暴露 __version__；这里用带全字段的模块桩
-        # 验证 get_version_json 的字段映射契约（生产代码未改）。
-        fake = SimpleNamespace(__version__="1.2.3", __author__="作者", __description__="描述")
-        with mock.patch.object(output, "_version_module", return_value=fake):
-            self.assertEqual(
-                output.get_version_json(),
-                {"version": "1.2.3", "author": "作者", "description": "描述"},
-            )
 
 
 if __name__ == "__main__":

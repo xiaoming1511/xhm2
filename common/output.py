@@ -18,7 +18,6 @@ output.py - 统一输出格式化器
 
 from __future__ import annotations
 
-import importlib
 import json
 import sys
 from datetime import datetime
@@ -234,30 +233,3 @@ def create_formatter(
 
 register_formatter(OutputFormatter.name, OutputFormatter)
 register_formatter(JsonOutputFormatter.name, JsonOutputFormatter)
-
-
-def _version_module() -> Any:
-    """加载版本元数据模块：包内优先，脚本模式回退顶层 ``version``。
-
-    用 importlib 而非 try/except 双导入，既保留原有的回退行为，又避免同一
-    名字在两条分支重复绑定（mypy no-redef）。
-    """
-    try:
-        return importlib.import_module("xhm.version")
-    except ImportError:
-        return importlib.import_module("version")
-
-
-def print_version() -> None:
-    """打印版本信息"""
-    print("xhm v{}".format(_version_module().__version__))
-
-
-def get_version_json() -> dict[str, str]:
-    """获取版本信息（JSON 格式）"""
-    mod = _version_module()
-    return {
-        "version": mod.__version__,
-        "author": mod.__author__,
-        "description": mod.__description__,
-    }

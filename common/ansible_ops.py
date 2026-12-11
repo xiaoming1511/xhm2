@@ -123,10 +123,6 @@ def is_executable(name: str) -> bool:
     return shutil.which(name) is not None
 
 
-# 兼容内部旧引用
-_is_executable = is_executable
-
-
 def get_ansible_bin(kind: str = "playbook") -> str:
     """返回 ansible 可执行文件（``playbook`` 或 ``inventory``）。
 
@@ -198,10 +194,6 @@ def get_inventory_file() -> str:
     from common.paths import get_inventory_base
 
     return resolve_inventory_file(get_inventory_base())
-
-
-# 兼容旧名（内部既有调用）
-_inventory_path = get_inventory_file
 
 
 def _allow_missing_inventory() -> bool:

@@ -257,8 +257,8 @@ class InventoryParserTest(unittest.TestCase):
         self.assertIn(name, inventory_parser.available_inventory_formats())
         self.assertEqual(inventory_parser.detect_inventory_format("hosts.yml"), "yaml")
         self.assertEqual(inventory_parser.detect_inventory_format("hosts.ini"), "ini")
-        self.assertTrue(inventory_parser._is_yaml_inventory("x.YAML"))
-        self.assertFalse(inventory_parser._is_yaml_inventory("x.ini"))
+        self.assertEqual(inventory_parser.detect_inventory_format("x.YAML"), "yaml")
+        self.assertEqual(inventory_parser.detect_inventory_format("x.ini"), "ini")
 
     def test_yaml_inventory_parsing(self):
         path = self._write(

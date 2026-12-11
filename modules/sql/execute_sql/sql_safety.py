@@ -47,26 +47,6 @@ def mask_sql(sql: str) -> str:
     return _SQL_LITERAL_PATTERN.sub("?", sql)
 
 
-def normalize_sql_for_validation(sql: str) -> str:
-    """规范化 SQL 用于安全校验：剥离字符串字面量和所有注释。
-
-    校验专用，不影响实际执行。通过先替换字符串字面量再剥离注释，
-    避免字符串中的 /* */ 或 -- 被误判为注释边界，同时防止注释绕过攻击
-    （如 INTO/**/OUTFILE、load_/**/file() 等）。
-
-    字面量按 MySQL 默认 sql_mode 的边界遮蔽；需要同时兼容
-    NO_BACKSLASH_ESCAPES 的调用方应使用 :func:`_normalized_variants`
-    对两种解释分别校验。
-
-    处理顺序：
-    1. 替换字符串字面量为 '?'（复用 _SQL_LITERAL_PATTERN）
-    2. 剥离块注释 /* ... */（含 optimizer hint /*+ ... */）
-    3. 剥离行注释 -- ... 和 # ...（到行尾）
-    4. 折叠多余空白，便于 \\b 边界匹配
-    """
-    return _normalize_sql(sql, _SQL_LITERAL_PATTERN)
-
-
 def _normalize_sql(sql: str, literal_pattern: "re.Pattern[str]") -> str:
     """按指定的字面量边界正则遮蔽字符串，再剥离注释并折叠空白。"""
     # 1. 替换字符串字面量，避免字符串内容干扰注释剥离
@@ -402,11 +382,6 @@ _SQL_DANGEROUS_PATTERNS = [
 #               两边解析口径不一致本身即绕过面，故一律拒绝。
 _MYSQL_EXECUTABLE_COMMENT = re.compile(r"/\*!")
 _SQL_COMMENT_MARKERS = re.compile(r"--|#")
-
-
-def _mask_literals(sql: str) -> str:
-    """把字符串字面量替换为 ``?``（保留注释与关键字原文）。"""
-    return _SQL_LITERAL_PATTERN.sub("?", sql)
 
 
 def _strip_trailing_semicolon(sql: str) -> str:

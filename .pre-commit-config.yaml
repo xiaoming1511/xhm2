@@ -29,8 +29,8 @@ repos:
     # mypy 版本必须与 requirements-dev.txt 的 mypy 版本同步（当前 1.19.1，
     # 对应 mirrors-mypy 的 v1.19.1 标签），升级时两处一起改，避免本地
     # pre-commit 与 CI quality job 的类型检查结果漂移。
-    # 注意：mypy 1.19.1 要求 Python >= 3.9；本机与 CI 的 quality job（3.12）
-    # 满足，CI 矩阵中 Python 3.8 的 lint job 不跑 pre-commit，不受影响。
+    # 注意：mypy 1.19.1 要求 Python >= 3.9；本机与 CI 的 quality job（3.13.17）
+    # 满足；lint-and-test 矩阵 3.13.17/3.14 也满足。
     # hook 环境首次运行会下载 mirrors-mypy 镜像并安装 types-PyYAML，需要网络。
     rev: v1.19.1
     hooks:

@@ -382,7 +382,7 @@ def _collect_remote(
         # 单台主机无需线程开销
         for target, items in remote_groups.items():
             results = _run_one(target, items)
-            for (index, (files, err)), (_idx, context) in zip(results, items):
+            for (index, (files, err)), (_idx, context) in zip(results, items, strict=False):
                 _store(index, files, err, context)
         return
 
@@ -406,7 +406,7 @@ def _collect_remote(
             # 单主机采集异常不能中断整轮，转为该主机的失败结果。
             except Exception as exc:
                 results = [(index, ([], "执行异常: {}".format(exc))) for index, _ in items]
-            for (index, (files, err)), (_idx, context) in zip(results, items):
+            for (index, (files, err)), (_idx, context) in zip(results, items, strict=False):
                 _store(index, files, err, context)
 
 

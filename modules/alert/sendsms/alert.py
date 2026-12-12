@@ -372,7 +372,7 @@ def _parse_json_or_delim(line: str, config: dict[str, Any], rule: dict[str, Any]
     if parsed is None:
         fields = config.get("fields", [])
         sep = rule.get("separator", "|")
-        return dict(zip(fields, line.split(sep)))
+        return dict(zip(fields, line.split(sep), strict=False))
     return parsed
 
 
@@ -432,7 +432,7 @@ def _parse_tok_line(line: str, config: dict[str, Any], rule: dict[str, Any]) -> 
 _LINE_FORMATS: dict[str, LineFormatParser] = {
     "json": _parse_json_or_delim,
     "delim": lambda line, config, rule: dict(
-        zip(config.get("fields", []), line.split(rule.get("separator", "|")))
+        zip(config.get("fields", []), line.split(rule.get("separator", "|")), strict=False)
     ),
     "tok": _parse_tok_line,
 }

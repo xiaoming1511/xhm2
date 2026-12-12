@@ -7,7 +7,7 @@
 | 真实 Nacos 兼容性 | `.github/workflows/nacos-compat.yml`、`tests/smoke/test_nacos_real_smoke.py` | 手动 `workflow_dispatch` / 每周 schedule | 否，只连一次性测试容器 |
 | 生产只读 smoke | `tests/smoke/prod_smoke_readonly.py` | 人工手动执行 | 是，需主人授权并显式提供目标 |
 
-PR 门禁仍由 `.github/workflows/ci.yml` 的 `lint-and-test`（Python 3.8/3.12/3.14
+PR 门禁仍由 `.github/workflows/ci.yml` 的 `lint-and-test`（Python 3.13.17/3.14
 矩阵，具体见 `ci.yml`）/ `quality` / `benchmark` / `smoke` 四个 job 负责；上面的
 真实 Nacos job 刻意不监听 `pull_request` / `push`，避免每个 PR 都花 1–2 分钟
 拉 Nacos 容器。

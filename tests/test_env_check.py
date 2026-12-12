@@ -58,20 +58,32 @@ class CheckRepoTest(unittest.TestCase):
 
 
 class CheckPythonTest(unittest.TestCase):
-    def test_current_interpreter_ok(self):
-        ok, name, detail = ec._check_python()
+    # 全部用例显式 mock sys.version_info，不依赖宿主解释器真实版本：
+    # 本机 python3 可能是 3.9，CI 上是 3.13.17/3.14，边界判定必须与宿主解耦。
+
+    def test_minimum_version_ok(self):
+        with mock.patch.object(sys, "version_info", (3, 13, 17)):
+            ok, name, detail = ec._check_python()
         self.assertTrue(ok)
         self.assertEqual(name, "解释器")
         self.assertIn(sys.executable, detail)
 
+    def test_newer_version_ok(self):
+        with mock.patch.object(sys, "version_info", (3, 14, 0)):
+            ok, _, detail = ec._check_python()
+        self.assertTrue(ok)
+        self.assertIn(sys.executable, detail)
+
     def test_old_interpreter(self):
-        with mock.patch.object(sys, "version_info", (3, 7, 0)):
+        with mock.patch.object(sys, "version_info", (3, 13, 16)):
             ok, _, detail = ec._check_python()
         self.assertFalse(ok)
-        self.assertIn("需要 3.8+", detail)
+        self.assertIn("需要 3.13.17+", detail)
 
     def test_yaml_missing(self):
-        with mock.patch.dict(sys.modules, {"yaml": None}):
+        with mock.patch.object(sys, "version_info", (3, 13, 17)), mock.patch.dict(
+            sys.modules, {"yaml": None}
+        ):
             ok, _, detail = ec._check_python()
         self.assertFalse(ok)
         self.assertIn("缺少 PyYAML", detail)

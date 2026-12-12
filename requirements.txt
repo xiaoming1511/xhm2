@@ -1,4 +1,4 @@
-# xhm 运行时依赖（Python 3.8+）
+# xhm 运行时依赖（Python 3.13.17+）
 #
 # 安装：pip install -r requirements.txt
 # 可复现安装（CI / 生产）：pip install --require-hashes -r requirements.lock

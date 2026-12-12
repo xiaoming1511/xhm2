@@ -9,17 +9,20 @@
 # 版本策略：
 # - ruff 与 .pre-commit-config.yaml 的 ruff-pre-commit `rev` 保持一致（v0.17.5），
 #   否则本地 pre-commit / CI / 直接调用 ruff 会给出不同结果。
-# - httpx 用于 check_nacos 的 httpx 路径测试：0.29.0 起要求 Python >= 3.10，
-#   而 CI 矩阵包含 3.8，故锁 0.28.1（最后一个支持 3.8 的版本）。
-# - 带 python_version 标记的工具只在 quality job（Python 3.12）安装，
-#   避免 3.8 的 lint-and-test job 为装不上的工具失败。
+# - httpx 用于 check_nacos 的 httpx 路径测试：0.29.0 起要求 Python >= 3.10。
+#   0.28.1 是最后一个支持 3.8 的版本，当初因 CI 矩阵含 3.8 而锁在此处；最低
+#   版本上调到 3.13.17 后该约束已解除，升级到 0.29+ 另行评估（需同步修正/
+#   锁定并复跑测试，不在本次上调的 PR 内）。
+# - 带 python_version 标记的工具只在 quality job（Python 3.13.17）安装；
+#   该 marker 保留为「安装环境最低版本」声明，当前所有 job 均 >= 3.13.17，
+#   marker 全部满足；benchmark job 不安装 dev 依赖。
 # =============================================================================
 
 # 所有 job 都需要：静态检查与 httpx 路径测试
 ruff==0.17.5
 httpx==0.28.1
 
-# quality job（Python 3.12）专用
+# quality job（Python 3.13.17）专用
 coverage==7.18.0; python_version >= "3.11"
 pre-commit==4.7.0; python_version >= "3.11"
 pip-audit==2.10.1; python_version >= "3.11"
@@ -31,10 +34,10 @@ ansible-lint==26.11.1; python_version >= "3.12"
 # GitHub Actions workflow 语义检查：actionlint 的 Python 包装，安装时下载对应
 # 平台的 actionlint 二进制。1.7.12.25 内置 actionlint 1.7.12，固定版本避免
 # 规则集随升级漂移（与 ansible-lint 同理）。
-# 该包 PyPI 声明 Requires-Python >= 3.7，但只随 quality job（Python 3.12）
+# 该包 PyPI 声明 Requires-Python >= 3.7，但只随 quality job（Python 3.13.17）
 # 安装：其 sdist 使用 PEP 621 元数据，本地 python3 若为 3.9 且 pip 较旧
 # （如 macOS 自带 pip 21.2.4），解析元数据会得到 UNKNOWN 包名并报
-# "No matching distribution"；quality job 固定 3.12 + 新版 pip，安装可靠。
+# "No matching distribution"；quality job 固定 3.13.17 + 新版 pip，安装可靠。
 actionlint-py==1.7.12.25; python_version >= "3.12"
 # shellcheck 0.11.0：供 quality job 的 actionlint 检查 workflow `run:` 内嵌脚本。
 # actionlint 在 PATH 上找不到 shellcheck 时会静默跳过该集成，因此必须显式安装；
@@ -43,7 +46,7 @@ actionlint-py==1.7.12.25; python_version >= "3.12"
 # 一份给 actionlint 用。
 shellcheck-py==0.11.0.1; python_version >= "3.12"
 # GitHub Actions workflow 安全审计：检查 unpinned-uses（tag 引用被上游移动）、
-# artipacked（checkout 凭证被打包）等供应链风险。只随 quality job（Python 3.12）
+# artipacked（checkout 凭证被打包）等供应链风险。只随 quality job（Python 3.13.17）
 # 安装；PyPI 有 manylinux_2_28_x86_64 wheel，ubuntu-22.04（glibc 2.35）可直接装。
 # 版本仅此一处固定，无需与其它文件同步（无 pre-commit hook，也无 CI 内重复声明）。
 zizmor==1.33.1; python_version >= "3.12"

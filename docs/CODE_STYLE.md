@@ -421,6 +421,45 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
   `requirements-dev.txt` 的 `ansible-lint` 行与根目录 `.ansible-lint` 即可；
   不影响 `ansible-playbook --syntax-check` 与其它门禁。
 
+### actionlint（GitHub Actions workflow lint）
+
+CI 的 `quality` job 在 Ansible lint 之后执行
+[actionlint](https://github.com/rhysd/actionlint)，对
+`.github/workflows/*.yml` 做语义检查。`check-yaml` 只保证 YAML 语法正确，
+发现不了表达式语法错误、runner label 拼写错误、`run:` 脚本问题、action
+输入/输出不匹配等；actionlint 补上这一层。
+
+- **扫描范围**：`.github/workflows/*.yml`（当前 3 个：`ci.yml`、
+  `nacos-compat.yml`、`perf-scheduled.yml`），使用 actionlint 默认规则集，
+  不做额外配置或规则豁免。
+- **版本**：`actionlint-py==1.7.12.25`，固定写在 `requirements-dev.txt`
+  （marker `python_version >= "3.12"`，只随 quality job 安装）。该版本内置
+  actionlint 1.7.12；不要改成 `latest`，规则集会随版本漂移。
+- **Python 标记原因**：该包在 PyPI 上声明 `Requires-Python >= 3.7`，并不
+  要求 3.12；这里的 marker 是「只在 quality job 安装」的作用域标记。其
+  sdist 使用 PEP 621 元数据，本地 `python3` 若为 3.9 且 pip 较旧（如 macOS
+  自带的 pip 21.2.4），解析元数据会得到 UNKNOWN 包名并报
+  `No matching distribution`；quality job 固定 Python 3.12 + 新版 pip，
+  安装可靠。
+- **本地运行**：
+
+  ```bash
+  pip install actionlint-py==1.7.12.25
+  actionlint -shellcheck=   # 在 git 仓库根执行，与 CI 完全一致
+  ```
+
+  必须在 git 仓库内运行（actionlint 通过 git 定位仓库）。`-shellcheck=`
+  显式关闭可选的 shellcheck 集成：ubuntu-22.04 runner 自带 shellcheck
+  0.8.0，会对 `run:` 脚本追加 SC2155/SC2129 等风格告警，导致本地（未装
+  shellcheck）与 CI 结果不一致；本门禁只做 workflow 语义检查，脚本风格
+  不在范围内。actionlint 规则集仍为默认，未做任何规则豁免。
+- **为什么不加 pre-commit hook**：hook 的 `language: python` 环境取 PATH 上的
+  `python3`（开发机可能是 3.9，且自带 pip 可能较旧），能否安装/解析该包
+  取决于本机环境；quality job 已固定 3.12 环境并执行 actionlint，无需再引入
+  hook。
+- **回退方式**：删除 `.github/workflows/ci.yml` 中的 `Workflow lint` 步骤与
+  `requirements-dev.txt` 的 `actionlint-py` 行即可，不影响其它门禁。
+
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 
 | 项 | 现状 | 计划 |

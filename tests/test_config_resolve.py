@@ -36,7 +36,9 @@ class FakeTree(object):
 
     def __init__(self):
         self._cwd = os.getcwd()
-        self.base = tempfile.mkdtemp(prefix="xhm_cfg_")
+        # macOS 的 /var（以及 /tmp）是指向 /private/var 的符号链接：mkdtemp 返回的
+        # /var/... 与 os.getcwd() 规范化后的 /private/var/... 不同，realpath 统一两者。
+        self.base = os.path.realpath(tempfile.mkdtemp(prefix="xhm_cfg_"))
         self.root = os.path.join(self.base, "repo")
         self.module_dir = os.path.join(self.root, "modules", "demo")
         self.cwd = os.path.join(self.base, "work")
@@ -165,7 +167,9 @@ class ExecuteSqlEntryTest(unittest.TestCase):
 
     def setUp(self):
         self._cwd = os.getcwd()
-        self.cwd = tempfile.mkdtemp(prefix="xhm_cfg_sql_")
+        # 同 FakeTree：realpath 消除 macOS /var → /private/var 符号链接带来的差异，
+        # 使 mkdtemp 路径与 os.getcwd() 可比较。
+        self.cwd = os.path.realpath(tempfile.mkdtemp(prefix="xhm_cfg_sql_"))
         os.chdir(self.cwd)
         import modules.sql.execute_sql.execute_sql as execute_sql
 

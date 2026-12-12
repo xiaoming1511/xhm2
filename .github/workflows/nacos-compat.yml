@@ -36,7 +36,9 @@ jobs:
     timeout-minutes: 15
     services:
       nacos:
-        image: nacos/nacos-server:v2.3.2
+        # digest 于 2026-12-12 解析；tag 仅作可读版本，实际拉取内容由 digest 固定。
+        # 刷新方式见 docs/CODE_STYLE.md 的 zizmor 小节；该容器仅用于一次性 CI 测试（无生产数据与真实凭据）。
+        image: nacos/nacos-server:v2.3.2@sha256:d70b20546fe59aeb86add0754db1dbc3a3067363e18599329c5163d0d8cd9cd8
         env:
           # 单机模式，测试结束随 runner 销毁
           MODE: standalone

@@ -89,7 +89,7 @@ python -m xhm impact push_file --all                       # 连 archive/ 一起
 - lint-and-test（Python 3.8/3.12/3.14）：ruff check + format check + 单元测试；
 - quality（Python 3.12）：pre-commit 全仓检查、mypy strict、覆盖率（**分支口径**，
   阈值 98）、Ansible playbook 语法检查、清单应用矩阵自检（E1-E7 阻断）、Ansible lint、
-  actionlint（workflow 语义）、zizmor（workflow 供应链安全）、pip-audit；
+  actionlint（workflow 语义）、zizmor（workflow 供应链安全，auditor 档）、pip-audit；
 - benchmark：性能基准回归；smoke：真实 MySQL/Redis/SSH 最小集成。
 
 覆盖率步骤同时开启「弃用警告即错误」，本地可用同口径复现：
@@ -634,10 +634,12 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
 审计 `.github/workflows/`。actionlint 回答「workflow 写法对不对」，zizmor 回答
 「引用的第三方代码是否可信」，两者互补。
 
-- **门禁命令**：`zizmor --no-progress .github/workflows`。默认使用 regular
-  persona（无需额外 `--persona`），覆盖 `unpinned-uses`、`artipacked`、
-  `template-injection` 等规则；有 finding 即非 0 退出（实测 unpinned-uses
-  exit 14、artipacked exit 13），0 findings 时 exit 0（实测）。
+- **门禁命令**：`zizmor --no-progress --persona auditor .github/workflows`。
+  `auditor` 是 `regular` 的超集：除 regular 覆盖的 `unpinned-uses`、
+  `artipacked`、`template-injection` 外，额外启用 `unpinned-images` 等规则，
+  因此门禁从此也覆盖 service 容器镜像。有 finding 即非 0 退出（实测 clean
+  exit 0、`unpinned-images` exit 14、`artipacked` exit 13）；当前 auditor
+  实测 0 findings、exit 0。
 - **版本**：`zizmor==1.33.1` 固定在 `requirements-dev.txt`（marker
   `python_version >= "3.12"`，只随 quality job 安装）。PyPI 提供
   manylinux_2_28_x86_64 wheel，ubuntu-22.04（glibc 2.35）可直接安装；
@@ -659,10 +661,42 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
     `docker logs "${{ job.services.nacos.id }}"` 直接在 `run:` 中展开表达式。
     容器 ID 虽由 GitHub 生成、并非用户可控，仍按推荐方式改为经 `env:
     NACOS_CONTAINER_ID` 传入、脚本内用 `$NACOS_CONTAINER_ID`，行为不变。
-- **不在门禁内的项**：`--persona auditor` 会额外把 service 容器镜像
-  （`mysql:8.0`、`redis:7`、`nacos/nacos-server:v2.3.2`）报为
-  `unpinned-images`（high）；regular persona 默认抑制。镜像 tag 的固定策略
-  另有考量（跟随发行方补丁），本门禁不改，保持 regular persona。
+- **service 容器镜像固定（`unpinned-images`）**：auditor persona 会把 workflow
+  中未按 digest 固定的 service 容器镜像报为 `unpinned-images`（high）。本仓共
+  三处，均已改为「保留 tag + 追加 digest」的写法（tag 仅作可读版本，实际拉取
+  内容由 digest 固定）：
+
+  | 位置 | 镜像 | digest | 平台 | 解析日期 |
+  |---|---|---|---|---|
+  | `ci.yml` smoke job | `mysql:8.0` | `sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b` | linux/amd64、linux/arm64（OCI index） | 2026-12-12 |
+  | `ci.yml` smoke job | `redis:7` | `sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738` | amd64 / arm64 / 386 / arm / ppc64le（OCI index） | 2026-12-12 |
+  | `nacos-compat.yml` | `nacos/nacos-server:v2.3.2` | `sha256:d70b20546fe59aeb86add0754db1dbc3a3067363e18599329c5163d0d8cd9cd8` | linux/amd64（OCI index） | 2026-12-12 |
+
+  - **为什么固定**：镜像 tag 可被上游移动（同一 tag 在不同时间可能指向不同
+    内容），digest 不可变。这些容器只跑一次性 CI 测试，不接生产数据、不含
+    真实凭据，固定后每次拉取的内容可复现，避免供应链侧静默换包。
+  - **代价**：不再自动获得上游补丁。升级 tag 时要重新解析 digest；即使不升级
+    tag，也至少每季度刷新一次 digest，并同步更新 workflow 中的注释日期。
+    `.github/dependabot.yml` 只覆盖 `github-actions` 生态，不管理 workflow 的
+    service 镜像，因此这是手工流程。
+  - **刷新命令**（可直接复制运行；把 `repo` / `tag` 换成目标镜像即可）：
+
+    ```bash
+    repo=library/mysql tag=8.0
+    token=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
+      | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+    curl -sS -D - -o /dev/null \
+      -H "Authorization: Bearer $token" \
+      -H 'Accept: application/vnd.oci.image.index.v1+json' \
+      -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+      "https://registry-1.docker.io/v2/${repo}/manifests/${tag}" \
+      | grep -i '^docker-content-digest:'
+    ```
+
+    返回的是 manifest list / OCI index 的 `Docker-Content-Digest`（Docker
+    拉取时会按平台解析，故一个 digest 覆盖表中所列各架构）。`redis` 用
+    `repo=library/redis tag=7`；`nacos/nacos-server` 同理，`repo=nacos/nacos-server`、
+    `tag=v2.3.2`。
 - **本地运行**：
 
   ```bash
@@ -671,7 +705,9 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
   ```
 
   负向验证可临时把任一 `uses:` 改回 `@v7`（应报 `unpinned-uses`、exit 14），
-  或删掉某处 `persist-credentials: false`（应报 `artipacked`），改完记得还原。
+  或删掉某处 `persist-credentials: false`（应报 `artipacked`），或去掉任一
+  `image:` 的 `@sha256:…`（auditor 必须报 `unpinned-images`、exit 14），
+  改完记得还原。
 - **依赖更新**：SHA 固定后不再自动跟随上游，`.github/dependabot.yml` 只对
   `github-actions` 生态做每周分组更新（一个 PR 覆盖所有 action，上限 5 个
   open PR）。注意该配置**需要先在仓库 Settings → Code security and analysis →
@@ -684,7 +720,8 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
   已固定 3.12 环境并执行，无需再引入 hook。
 - **回退方式**：删除 `ci.yml` 的 `Workflow security audit (zizmor)` 步骤与
   `requirements-dev.txt` 的 `zizmor` 行、`.github/dependabot.yml` 即可；
-  SHA 固定与 `persist-credentials: false` 可保留（本身是有效加固）。
+  去掉 `--persona auditor` 即回到 regular，SHA 固定、`persist-credentials:
+  false` 与 digest 固定均可保留（本身是有效加固）。
 
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 

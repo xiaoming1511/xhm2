@@ -62,7 +62,7 @@
     # OCR 批次二十九：dest 不得位于 src 之内——归档模块会把 tarball 写进
     # 自身正在遍历的树（不稳定/自包含归档）；remove_source=true 时新归档
     # 会随源目录一起被删，结果静默丢失。
-    - name: "dest 不允许位于 src 内部"
+    - name: "Dest 不允许位于 src 内部"
       ansible.builtin.assert:
         that:
           - dest is defined and dest | string | trim | length > 0

@@ -395,12 +395,19 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
   （marker `python_version >= "3.12"`，只随 quality job 安装），与同 job 的
   `ansible-core==2.21.5` 配套；该版本要求 `ansible-core >= 2.16.19`（且排除
   2.17.*），2.21.5 满足。不要改成 `latest`，规则集会随版本漂移。
-- **profile**：`basic`（规则集见 `ansible-lint -P`）。入门门槛低、误报少，
-  目标是把 basic 清零后长期保持；`moderate` / `production` 的剩余项见 PR
-  的「未修复清单」，暂不阻断。
+- **profile**：`moderate`（规则集见 `ansible-lint -P`）。从 `basic` 升级时
+  实测 `moderate` 共 13 项告警，全部是命名类、纯展示、可行为不变修复：
+  12 × `name[template]`（Jinja 表达式不在任务名末尾，位于
+  `ansible/playbook/manage_service.yml`）与 1 × `name[casing]`（任务名首字母
+  小写，位于 `ansible/playbook/remote_archive.yml`）。已通过把 Jinja 表达式
+  挪到任务名末尾、区分成对任务名（端口型 / 进程型）与首字母大写修复，修复
+  后 `moderate` 为 0；未改动任何任务结构、参数、`when`/`loop`、`notify` 与
+  handler 名。`production` profile 在修复前实测 32 项，修复上述 13 项命名
+  后剩 19 项（4 × `risky-file-permissions`、9 × `risky-shell-pipe`、
+  5 × `no-changed-when`、1 × `fqcn`），暂不接入、不阻断。
 - **扫描范围**：`ansible/` 整目录（当前 27 个文件，ansible-lint 实际处理
   26 个 YAML/playbook 文件）。配置在仓库根 `.ansible-lint`：
-  - `profile: basic` 与 CI 的 `--profile basic` 一致；
+  - `profile: moderate` 与 CI 的 `--profile moderate` 一致；
   - `extra_vars` 提供 `target` / `service` / `hostvars` 等 dummy 值。playbook
     的 `hosts:` / `name:` 引用运行期由 `-e` 传入的变量，ansible-lint 内部
     执行 `ansible-playbook --syntax-check` 时没有 CLI 变量，会误判 undefined；
@@ -414,10 +421,12 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
 
   ```bash
   # 与 CI 完全一致（在仓库根执行，自动读取 .ansible-lint）
+  ansible-lint --profile moderate ansible/
+
+  # 更宽松的档位，仅作对照
   ansible-lint --profile basic ansible/
 
-  # 查看更严格的档位，仅作审计、不阻断
-  ansible-lint --profile moderate ansible/
+  # 查看更严格的 production 档位，仅作审计、不阻断（修复命名后仍有 19 项）
   ansible-lint --profile production ansible/
   ```
 

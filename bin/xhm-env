@@ -18,12 +18,12 @@
 # 2) 解析失败（cd 失败得到空串）显式报错——原实现静默让 XHM_ROOT=""，
 #    PYTHONPATH 首段变空串、XHM_PKG 变 /xhm，全部无声失效。
 _XHM_SELF="${BASH_SOURCE[0]:-$0}"
-if command -v readlink >/dev/null 2>&1; then
-  _XHM_SELF="$(readlink -f "$_XHM_SELF" 2>/dev/null || printf '%s' "$_XHM_SELF")"
+if command -v readlink > /dev/null 2>&1; then
+    _XHM_SELF="$(readlink -f "$_XHM_SELF" 2> /dev/null || printf '%s' "$_XHM_SELF")"
 fi
-XHM_ROOT="$(cd "$(dirname "$_XHM_SELF")/.." 2>/dev/null && pwd -P)"
+XHM_ROOT="$(cd "$(dirname "$_XHM_SELF")/.." 2> /dev/null && pwd -P)"
 if [ -z "$XHM_ROOT" ] || [ ! -d "$XHM_ROOT/xhm" ]; then
-  echo "xhm-env: 无法从 $_XHM_SELF 解析仓库根目录（未找到 <root>/xhm）" >&2
+    echo "xhm-env: 无法从 $_XHM_SELF 解析仓库根目录（未找到 <root>/xhm）" >&2
 fi
 unset _XHM_SELF
 XHM_PKG="$XHM_ROOT/xhm"
@@ -34,30 +34,30 @@ XHM_PKG="$XHM_ROOT/xhm"
 # 版本可能不兼容的 python3。现在：预置的 XHM_PY 优先被采纳；生产固定路径
 # 移入可覆盖变量 XHM_PYTHON_FALLBACK（默认值保持不变）。
 _pick_python() {
-  local candidate
-  for candidate in \
-    "${XHM_PY:-}" \
-    "$XHM_ROOT/venv/bin/python" \
-    "${XHM_PYTHON_FALLBACK:-/projects/python3.13.17/bin/python3.13}" \
-    "$(command -v python3 2>/dev/null)" \
-    "$(command -v python 2>/dev/null)"
-  do
-    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-  return 1
+    local candidate
+    for candidate in \
+        "${XHM_PY:-}" \
+        "$XHM_ROOT/venv/bin/python" \
+        "${XHM_PYTHON_FALLBACK:-/projects/python3.13.17/bin/python3.13}" \
+        "$(command -v python3 2> /dev/null)" \
+        "$(command -v python 2> /dev/null)"
+    do
+        if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
 }
 
 # OCR 批次二十九：探测全部失败时不再静默导出裸字符串 "python3"——
 # _pick_python 已经证明 command -v python3 失败，这个值对所有消费方都是
 # 「看似合法、必然不可用」。显式在 stderr 报错，错误在加载时即可见。
 if XHM_PY="$(_pick_python)"; then
-  :
+    :
 else
-  echo "xhm-env: 未找到可用的 Python 解释器（venv / python3 on PATH）" >&2
-  XHM_PY="${XHM_PY:-python3}"
+    echo "xhm-env: 未找到可用的 Python 解释器（venv / python3 on PATH）" >&2
+    XHM_PY="${XHM_PY:-python3}"
 fi
 unset -f _pick_python
 export XHM_ROOT XHM_PKG XHM_PY
@@ -67,8 +67,8 @@ export XHM_ROOT XHM_PKG XHM_PY
 # 再次前插；不同顺序下反复 source 会让 PYTHONPATH 无限累积重复条目并传染给
 # 子进程。改用全列表成员测试（顺序无关，重复 source 幂等）。
 case ":${PYTHONPATH:-}:" in
-  *":$XHM_ROOT:"*) ;;
-  *) export PYTHONPATH="$XHM_ROOT${PYTHONPATH:+:$PYTHONPATH}" ;;
+    *":$XHM_ROOT:"*) ;;
+    *) export PYTHONPATH="$XHM_ROOT${PYTHONPATH:+:$PYTHONPATH}" ;;
 esac
 
 # --- 输出编码：生产终端为 GBK，Python 输出统一 GBK ---------------------------
@@ -83,8 +83,8 @@ export XHM_PYTHONIO_ENCODING
 
 # --- ansible.cfg 固定指向项目内配置，避免 cwd 变化导致读错清单 --------------
 if [ -f "$XHM_ROOT/ansible/ansible.cfg" ] && [ -z "${ANSIBLE_CONFIG:-}" ]; then
-  export ANSIBLE_CONFIG="$XHM_ROOT/ansible/ansible.cfg"
+    export ANSIBLE_CONFIG="$XHM_ROOT/ansible/ansible.cfg"
 fi
 
 # 被 source 时正常返回；被直接执行时也不报错
-return 0 2>/dev/null || true
+return 0 2> /dev/null || true

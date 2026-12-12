@@ -38,13 +38,16 @@ fi
 case "${OUTPUT_FILE}" in
     *"'"*)
         echo "[!] XHM_CH_OUTPUT 含非法字符（单引号）: ${OUTPUT_FILE}" >&2
-        exit 2 ;;
+        exit 2
+        ;;
     *"\\"*)
         echo "[!] XHM_CH_OUTPUT 含非法字符（反斜杠）: ${OUTPUT_FILE}" >&2
-        exit 2 ;;
+        exit 2
+        ;;
     *[[:cntrl:]]*)
         echo "[!] XHM_CH_OUTPUT 含控制字符（换行/回车等），已拒绝" >&2
-        exit 2 ;;
+        exit 2
+        ;;
 esac
 
 mkdir -p "$(dirname "${OUTPUT_FILE}")" || exit 1
@@ -55,12 +58,12 @@ TMP_OUT="${OUTPUT_FILE}.tmp.$$"
 trap 'rm -f "${TMP_OUT}"' EXIT
 
 CLICKHOUSE_PASSWORD="${CH_PASSWORD}" "${CLICKHOUSE_CLIENT}" \
-  -h "${CH_HOST}" \
-  --port "${CH_PORT}" \
-  -u "${CH_USER}" \
-  --database=nginx_logs \
-  --multiquery \
-  --query="
+    -h "${CH_HOST}" \
+    --port "${CH_PORT}" \
+    -u "${CH_USER}" \
+    --database=nginx_logs \
+    --multiquery \
+    --query="
 SELECT
     toStartOfFiveMinute(start_time) + INTERVAL 5 MINUTE AS time_bucket_end,
     capability_code,
@@ -96,12 +99,12 @@ if [ "${rc}" -ne 0 ]; then
 fi
 
 CLICKHOUSE_PASSWORD="${CH_PASSWORD}" "${CLICKHOUSE_CLIENT}" \
-  -h "${CH_HOST}" \
-  --port "${CH_PORT}" \
-  -u "${CH_USER}" \
-  --database=nginx_logs \
-  --multiquery \
-  --query="
+    -h "${CH_HOST}" \
+    --port "${CH_PORT}" \
+    -u "${CH_USER}" \
+    --database=nginx_logs \
+    --multiquery \
+    --query="
 SELECT
     -- 与第一条 SQL 对齐：完整的上一个 5 分钟桶 + INTERVAL 5 MINUTE（桶结束时间）。
     -- 评审：原实现用滚动窗口 now()-5min（含当前未走完的桶）且 time_bucket_end

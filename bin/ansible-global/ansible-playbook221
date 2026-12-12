@@ -29,89 +29,89 @@ FALLBACK_ROOT=/projects/xhm-current
 # OCR 批次二十九：候选根的 ansible/ 目录必须属主为当前用户（或无法判定时
 # 接受，如无 stat 的环境），防止他人可写目录里的 ansible.cfg 被静默采用。
 _ansible_dir_trusted() {
-  local d="$1"
-  [ -d "$d" ] || return 1
-  local owner
-  owner="$(stat -c %u "$d" 2>/dev/null || true)"
-  if [ -n "$owner" ] && [ "$owner" != "$(id -u)" ]; then
-    return 1
-  fi
-  return 0
+    local d="$1"
+    [ -d "$d" ] || return 1
+    local owner
+    owner="$(stat -c %u "$d" 2> /dev/null || true)"
+    if [ -n "$owner" ] && [ "$owner" != "$(id -u)" ]; then
+        return 1
+    fi
+    return 0
 }
 
 resolve_root() {
-  if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ] \
-     && _ansible_dir_trusted "$XHM_ROOT/ansible"; then
-    printf '%s\n' "$XHM_ROOT"
-    return 0
-  fi
-  local dir="$PWD"
-  while [ "$dir" != "/" ]; do
-    if [ -f "$dir/framework.yaml" ] && _ansible_dir_trusted "$dir/ansible"; then
-      printf '%s\n' "$dir"
-      return 0
+    if [ -n "${XHM_ROOT:-}" ] && [ -f "$XHM_ROOT/framework.yaml" ] &&
+        _ansible_dir_trusted "$XHM_ROOT/ansible"; then
+        printf '%s\n' "$XHM_ROOT"
+        return 0
     fi
-    dir="$(dirname "$dir")"
-  done
-  if [ -d "$FALLBACK_ROOT/ansible" ]; then
-    printf '%s\n' "$FALLBACK_ROOT"
-    return 0
-  fi
-  return 1
+    local dir="$PWD"
+    while [ "$dir" != "/" ]; do
+        if [ -f "$dir/framework.yaml" ] && _ansible_dir_trusted "$dir/ansible"; then
+            printf '%s\n' "$dir"
+            return 0
+        fi
+        dir="$(dirname "$dir")"
+    done
+    if [ -d "$FALLBACK_ROOT/ansible" ]; then
+        printf '%s\n' "$FALLBACK_ROOT"
+        return 0
+    fi
+    return 1
 }
 
 # OCR 批次二十九：仅在当前 locale 非 UTF-8 时注入，且优先验证可用性
 case "${LC_ALL:-${LANG:-}}" in
-  *[Uu][Tt][Ff]-*8*|*[Uu][Tt][Ff]8*) ;;
-  *)
-    if locale -a 2>/dev/null | grep -qi '^c\.utf8$'; then
-      export LC_ALL=C.UTF-8
-      export LANG=C.UTF-8
-    else
-      _u="$(locale -a 2>/dev/null | grep -i 'utf-8\|utf8' | head -n 1)"
-      if [ -n "$_u" ]; then
-        export LC_ALL="$_u"
-        export LANG="$_u"
-      fi
-      unset _u
-    fi
-    ;;
+    *[Uu][Tt][Ff]-*8* | *[Uu][Tt][Ff]8*) ;;
+    *)
+        if locale -a 2> /dev/null | grep -qi '^c\.utf8$'; then
+            export LC_ALL=C.UTF-8
+            export LANG=C.UTF-8
+        else
+            _u="$(locale -a 2> /dev/null | grep -i 'utf-8\|utf8' | head -n 1)"
+            if [ -n "$_u" ]; then
+                export LC_ALL="$_u"
+                export LANG="$_u"
+            fi
+            unset _u
+        fi
+        ;;
 esac
 
 ROOT="$(resolve_root || true)"
 if [ -n "$ROOT" ]; then
-  # OCR 批次二十九：cfg 不存在时不导出 ANSIBLE_CONFIG，交还 Ansible 自身的
-  # 配置发现链路（否则 "Unable to find config file" 反而更难排查）
-  cfg="${XHM_ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}"
-  [ -f "$cfg" ] && export ANSIBLE_CONFIG="$cfg"
-  unset cfg
+    # OCR 批次二十九：cfg 不存在时不导出 ANSIBLE_CONFIG，交还 Ansible 自身的
+    # 配置发现链路（否则 "Unable to find config file" 反而更难排查）
+    cfg="${XHM_ANSIBLE_CONFIG:-$ROOT/ansible/ansible.cfg}"
+    [ -f "$cfg" ] && export ANSIBLE_CONFIG="$cfg"
+    unset cfg
 fi
 
 if [ ! -x "$BIN" ]; then
-  echo "[!] 找不到 $BIN（检查 /projects/venvs/ansible-current 是否存在，或用 XHM_ANSIBLE_BIN 覆盖）" >&2
-  exit 127
+    echo "[!] 找不到 $BIN（检查 /projects/venvs/ansible-current 是否存在，或用 XHM_ANSIBLE_BIN 覆盖）" >&2
+    exit 127
 fi
 
 INV="${ROOT:+$ROOT/ansible/inventory/hosts.yml}"
 has_inv=0
 for arg in "$@"; do
-  case "$arg" in
-    # OCR 批次二十九：补 --inventory-file=* 长选项形式，否则该变体下包装
-    # 仍会注入默认 -i（-i 是 action='append'，两份清单会被合并出重复组/主机）
-    -i|--inventory|--inventory-file|-i*|--inventory=*|--inventory-file=*) has_inv=1 ;;
-  esac
+    case "$arg" in
+        # OCR 批次二十九：补 --inventory-file=* 长选项形式，否则该变体下包装
+        # 仍会注入默认 -i（-i 是 action='append'，两份清单会被合并出重复组/主机）
+        -i | --inventory | --inventory-file | -i* | --inventory=* | --inventory-file=*) has_inv=1 ;;
+    esac
 done
 
 args=("$@")
 if [ "$has_inv" -eq 0 ] && [ -n "$INV" ] && [ -f "$INV" ]; then
-  args=(-i "$INV" "$@")
+    args=(-i "$INV" "$@")
 fi
 
 # 终端下经 zm 转 GBK 方便查看；OCR 批次二十九：仅 stdout 为 tty 时启用——
 # cron/CI/管道场景输出会被重编码破坏，下游消费方拿到的是乱码字节
-if [ "${XHM_ANSIBLE_RAW:-0}" != "1" ] && [ -t 1 ] && command -v zm >/dev/null 2>&1; then
-  "$BIN" ${args[@]+"${args[@]}"} 2>&1 | zm
-  exit ${PIPESTATUS[0]}
+if [ "${XHM_ANSIBLE_RAW:-0}" != "1" ] && [ -t 1 ] && command -v zm > /dev/null 2>&1; then
+    "$BIN" ${args[@]+"${args[@]}"} 2>&1 | zm
+    exit ${PIPESTATUS[0]}
 fi
 
 # OCR 批次二十九：${args[@]+...} 安全展开——bash < 4.4（CentOS 7 自带 4.2）

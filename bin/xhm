@@ -14,9 +14,9 @@ XHM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 set -uo pipefail
 
 if [ ! -x "$XHM_PY" ]; then
-  echo "解释器不可用或不存在：$XHM_PY" >&2
-  echo "      安装 /projects/python3.13.17，或在 $XHM_ROOT/venv 建立 venv" >&2
-  exit 1
+    echo "解释器不可用或不存在：$XHM_PY" >&2
+    echo "      安装 /projects/python3.13.17，或在 $XHM_ROOT/venv 建立 venv" >&2
+    exit 1
 fi
 
 # OCR 批次二十九：不再 cd 到仓库根——bin/xhm-env 已 export

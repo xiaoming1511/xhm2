@@ -28,7 +28,7 @@ _xhm_completions() {
     first="${COMP_WORDS[1]:-}"
 
     # 命令列表：现取目录（失败时只留 help/version，宁可少补全也不要错补全）
-    commands="$(xhm help --commands 2>/dev/null)"
+    commands="$(xhm help --commands 2> /dev/null)"
     if [ -z "${commands}" ]; then
         commands="help version"
     fi
@@ -40,8 +40,8 @@ _xhm_completions() {
                 _xhm_compreply "cmd cfg fetch copy clean archive" "${cur}"
             else
                 case "${COMP_WORDS[2]}" in
-                    clean)    _xhm_compreply "--yes -y" "${cur}" ;;
-                    search)   _xhm_compreply "--recent --json" "${cur}" ;;
+                    clean) _xhm_compreply "--yes -y" "${cur}" ;;
+                    search) _xhm_compreply "--recent --json" "${cur}" ;;
                 esac
             fi
             return 0
@@ -54,15 +54,15 @@ _xhm_completions() {
             _xhm_compreply "--all --no-console --with-log --json -jar -nginx -redis -nacos" "${cur}"
             return 0
             ;;
-        beifen|sync)
+        beifen | sync)
             _xhm_compreply "--json" "${cur}"
             return 0
             ;;
-        query|sql)
+        query | sql)
             _xhm_compreply "--json --help" "${cur}"
             return 0
             ;;
-        help|version|config|env|doctor|services|code_quality)
+        help | version | config | env | doctor | services | code_quality)
             _xhm_compreply "--help --json" "${cur}"
             return 0
             ;;

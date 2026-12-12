@@ -296,10 +296,21 @@ def release_lock(lock_file: str) -> None:
             try:
                 with open(lock_file, "r", encoding="utf-8", errors="replace") as f:
                     data = json.loads(f.read())
+                # OCR：解析结果不一定是对象——旧版裸 PID 锁（如 ``1234``）、外部
+                # 工具/截断写成的 JSON 数组、字符串或 null 都能被 json.loads 接受，
+                # 随后的 data.get 会抛 AttributeError。release_lock 是在调用方的
+                # finally/atexit 里执行的，异常会覆盖真实业务异常并污染进程退出，
+                # 故这里必须把非对象内容当作"不是本进程的锁"处理。
+                # 取舍：非对象锁一律静默放弃（不删除、不接管）。旧格式裸 PID 锁
+                # 可能仍属于存活的其他进程，无法用 pid+start 校验归属，删除或
+                # 接管都有误删活锁、破坏互斥的风险，宁可留下由 acquire_lock 的
+                # 陈旧锁逻辑处理。
+                if not isinstance(data, dict):
+                    return
                 mine = data.get("pid") == os.getpid() and data.get("start") == _proc_starttime(
                     os.getpid()
                 )
-            except (ValueError, OSError):
+            except (ValueError, TypeError, AttributeError, OSError):
                 mine = False
             if not mine:
                 return

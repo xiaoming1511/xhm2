@@ -105,7 +105,7 @@ python3 -m benchmarks.profile --output-dir benchmarks/profiles --top 20
 
 - **触发**：每周一 03:17 UTC 的 `schedule`，以及手动 `workflow_dispatch`；
   不监听 `pull_request`，因此不会阻塞任何 PR。
-- **环境**：`ubuntu-22.04` + Python 3.12，与 `ci.yml` 的 benchmark job 一致，
+- **环境**：`ubuntu-22.04` + Python 3.13.17，与 `ci.yml` 的 benchmark job 一致，
   保证基线与定期任务可比。
 - **内容**：先按 `benchmarks/baseline.json` 跑完整基准（缺失基线时降级为
   report-only），再用 `benchmarks/profile.py` 对配置缓存、任务调度、报表
@@ -164,7 +164,7 @@ gh run download <run-id> --name perf-scheduled-<run-id> -D /tmp/perf
 
 ## 基线文件的产生与更新（两阶段）
 
-基线必须来自 **GitHub Actions `ubuntu-22.04` + Python 3.12** 的 benchmark
+基线必须来自 **GitHub Actions `ubuntu-22.04` + Python 3.13.17** 的 benchmark
 job 实测值，不能在开发机（macOS/不同 CPU）上生成后直接提交。
 
 1. 先合并/推送 benchmark 代码但不提交 `benchmarks/baseline.json`。此时
@@ -185,7 +185,7 @@ job 实测值，不能在开发机（macOS/不同 CPU）上生成后直接提交
      "schema_version": 1,
      "metadata": {
        "generated_at": "2026-...",
-       "environment": {"python": "3.12.x", "platform": "Linux-...-x86_64"},
+       "environment": {"python": "3.13.17", "platform": "Linux-...-x86_64"},
        "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/<id>"
      },
      "cases": {
@@ -207,8 +207,8 @@ job 实测值，不能在开发机（macOS/不同 CPU）上生成后直接提交
 优化之后）时，按以下步骤执行：
 
 1. **只在目标 CI 上生成**：`--write-baseline` 必须运行在
-   `ubuntu-22.04` / Python 3.12 的 GitHub Actions 环境中（`ci.yml` 的
-   `performance benchmark (Python 3.12)` job 或 `perf-scheduled.yml`）。
+   `ubuntu-22.04` / Python 3.13.17 的 GitHub Actions 环境中（`ci.yml` 的
+   `performance benchmark (Python 3.13.17)` job 或 `perf-scheduled.yml`）。
    禁止在开发机（macOS / 不同 CPU）上生成后直接提交——阈值会按本地机器速度
    漂移，导致 CI 反复误报。
 2. **记录来源**：把本次运行的完整链接写入 `metadata.source_run`，并记录

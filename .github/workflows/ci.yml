@@ -5,7 +5,7 @@
 #                    守住最低支持版本与较新运行时。
 #   quality       —— Python 3.13.17：mypy 类型检查、覆盖率阈值、pre-commit 全仓检查、
 #                    Ansible playbook 语法检查、依赖漏洞扫描。
-#   benchmark     —— Python 3.12：性能基准回归（benchmarks/），输出表格到 job
+#   benchmark     —— Python 3.13.17：性能基准回归（benchmarks/），输出表格到 job
 #                    summary；存在基线文件时按「中位数超基线倍数且增量 > 1ms」判失败。
 #   smoke         —— Python 3.13.17：MySQL/Redis service 容器 + 本机 sshd，跑真实依赖的
 #                    最小集成 smoke（tests/smoke），默认单测不连任何外部服务。
@@ -240,14 +240,14 @@ jobs:
           pip-audit -r requirements-dev.txt
 
   # 性能基准回归：独立于默认单测（benchmarks/ 不被 unittest discover 收集）。
-  # 固定 ubuntu-22.04 + Python 3.12，测量热路径并输出表格到 job summary。
-  # 基准基线 benchmarks/baseline.json 在 3.12.16 测得，为保持基准口径一致
-  # 暂不迁移到 3.13.17；待基线在 3.13.17 重新生成后再改（后续项）。
+  # 固定 ubuntu-22.04 + Python 3.13.17（与 lint/quality/smoke 的最低支持版本
+  # 一致），测量热路径并输出表格到 job summary。
+  # 基准基线 benchmarks/baseline.json 已在 3.13.17 重新生成，与 job 环境口径一致。
   # benchmarks/baseline.json 存在时启用阈值门禁：median > baseline × factor
   # 且绝对增量 > 1ms 才失败（避免微基准噪声与机器抖动误报）；机器无关的
   # 算法性断言（缓存命中/追加式写入/并行加速比）始终参与判定。
   benchmark:
-    name: performance benchmark (Python 3.12)
+    name: performance benchmark (Python 3.13.17)
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
@@ -256,10 +256,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python 3.12
+      - name: Set up Python 3.13.17
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.12"
+          python-version: "3.13.17"
           cache: pip
           cache-dependency-path: requirements.lock
 

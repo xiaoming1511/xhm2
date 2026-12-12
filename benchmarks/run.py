@@ -274,7 +274,7 @@ def _write_json(
 def _write_baseline(path: str, env: Dict[str, str], results: List[Dict[str, Any]]) -> None:
     """把当前运行结果写成基线文件。
 
-    注意：基线必须来自目标 CI runner（ubuntu-22.04 / Python 3.12）的实测值，
+    注意：基线必须来自目标 CI runner（ubuntu-22.04 / Python 3.13.17）的实测值，
     不要在开发机上生成后直接提交，否则阈值会按本地机器速度漂移。
 
     ``peak_kib`` 可选写入（仅作参考，不参与门禁）；测量失败的用例不写该字段。
@@ -296,7 +296,7 @@ def _write_baseline(path: str, env: Dict[str, str], results: List[Dict[str, Any]
             "environment": env,
             "method": (
                 "median of repeated runs after warmup; generated from a GitHub Actions "
-                "ubuntu-22.04 / Python 3.12 benchmark job"
+                "ubuntu-22.04 / Python 3.13.17 benchmark job"
             ),
         },
         "cases": cases,

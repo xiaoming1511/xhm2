@@ -86,7 +86,7 @@ python -m xhm impact push_file --all                       # 连 archive/ 一起
 
 `.github/workflows/ci.yml` 在 push/PR 上执行：
 
-- lint-and-test（Python 3.8/3.12）：ruff check + format check + 单元测试；
+- lint-and-test（Python 3.8/3.12/3.14）：ruff check + format check + 单元测试；
 - quality（Python 3.12）：pre-commit 全仓检查、mypy strict、覆盖率（**分支口径**，
   阈值 98）、Ansible playbook 语法检查、清单应用矩阵自检（E1-E7 阻断）、Ansible lint、
   actionlint（workflow 语义）、zizmor（workflow 供应链安全）、pip-audit；

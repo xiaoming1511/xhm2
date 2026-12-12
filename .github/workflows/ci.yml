@@ -1,7 +1,7 @@
 # GitHub Actions 质量门禁
 #
 # 四个 job：
-#   lint-and-test —— Python 3.8/3.12 矩阵：ruff 静态检查 + 格式检查 + 单元测试，
+#   lint-and-test —— Python 3.8/3.12/3.14 矩阵：ruff 静态检查 + 格式检查 + 单元测试，
 #                    守住最低支持版本与较新运行时。
 #   quality       —— Python 3.12：mypy 类型检查、覆盖率阈值、pre-commit 全仓检查、
 #                    Ansible playbook 语法检查、依赖漏洞扫描。
@@ -50,9 +50,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # pyproject.toml 的 target-version = "py38"，必须守住最低支持版本；
-        # 3.12 覆盖较新的运行时。ubuntu-22.04 提供 3.8 的预编译包。
-        python-version: ["3.8", "3.12"]
+        # pyproject.toml 的 target-version = "py38"，3.8 守住最低支持版本；
+        # 3.12 为现有基准；3.14 是当前固定工具链声明支持的最新稳定版
+        # （ansible-core 2.21.5 的 classifiers 到 3.14）。3.15 虽已发布，
+        # 待 ansible-core 等依赖跟进后再加入。ubuntu-22.04 提供 3.8 的预编译包，
+        # actions/python-versions 清单中 3.14.11 也有 linux-22.04-x64 预编译包。
+        python-version: ["3.8", "3.12", "3.14"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

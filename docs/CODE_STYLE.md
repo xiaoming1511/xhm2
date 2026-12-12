@@ -95,7 +95,8 @@ python -m xhm impact push_file --all                       # 连 archive/ 一起
 覆盖率步骤同时开启「弃用警告即错误」，本地可用同口径复现：
 
 ```bash
-coverage run --branch --source=common,menus,modules,xhm -m unittest discover -s tests
+PYTHONWARNINGS="error::DeprecationWarning,error::PendingDeprecationWarning" \
+  coverage run --branch --source=common,menus,modules,xhm -m unittest discover -s tests
 coverage report --fail-under=98
 ```
 

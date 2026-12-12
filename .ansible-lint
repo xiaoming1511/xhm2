@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# ansible-lint 配置（ansible/ 目录专用）
+#
+# 门禁：CI quality job 执行 `ansible-lint --profile basic ansible/`。
+# 版本固定在 requirements-dev.txt（ansible-lint==26.11.1），与 ansible-core
+# 2.21.5 同 job 安装，避免规则集随版本漂移。
+#
+# extra_vars 只服务于 ansible-lint 的语法检查：playbook 的 hosts/name 等
+# 字段引用运行期才由 -e 传入的变量（target/service/hostvars 等），
+# ansible-lint 内部执行 `ansible-playbook --syntax-check` 时无法拿到 CLI
+# 变量，会把它们判成 undefined。这里提供与 CI 语法检查完全相同的 dummy
+# 值，仅用于解析 YAML/任务结构，不参与任何实际执行。
+# =============================================================================
+profile: basic
+
+extra_vars:
+  target: localhost
+  svc_action: status
+  service: nacos
+  action: status
+  src: local
+  src_path: /tmp/x
+  dest_host: localhost
+  dest_path: /tmp/
+  cmd: whoami
+  config_path: /tmp/x
+  clean_path: /tmp/x
+  hostvars:
+    localhost:
+      _target_host: localhost
+      _resolved_host: localhost

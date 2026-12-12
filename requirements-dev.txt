@@ -24,6 +24,10 @@ coverage==7.18.0; python_version >= "3.11"
 pre-commit==4.7.0; python_version >= "3.11"
 pip-audit==2.10.1; python_version >= "3.11"
 ansible-core==2.21.5; python_version >= "3.12"
+# Ansible 静态检查：与 ansible-core 2.21.5 同 job 安装。26.11.1 要求
+# ansible-core >= 2.16.19（排除 2.17.*），2.21.5 满足；固定版本避免规则集
+# 随升级漂移。CI 以 --profile basic 对 ansible/ 整目录做门禁。
+ansible-lint==26.11.1; python_version >= "3.12"
 # 类型门禁：mypy 固定版本，避免不同版本的类型推断差异让 CI 结果漂移。
 # types-PyYAML 与 requirements.lock 里的 PyYAML 6.0.3 对应（6.0.12 系列 stub），
 # 显式安装后 mypy 能检查 yaml.safe_load 等调用，不再靠 ignore_missing_imports 掩盖。

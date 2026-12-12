@@ -75,7 +75,10 @@
           # OCR 批次二十九：port 缺键（非 null，是整个键不存在）时
           # map(attribute='port') 会抛 "dict object has no attribute port"，
           # 加 default=none 与上方 `app.port | default('', true)` 口径一致
-          known_ports="{{ apps_sel | selectattr('jar', 'equalto', app.jar) | map(attribute='port', default=none) | reject('equalto', none) | unique | sort | list | join(',') }}"
+          known_ports="{{ apps_sel
+            | selectattr('jar', 'equalto', app.jar)
+            | map(attribute='port', default=none)
+            | reject('equalto', none) | unique | sort | list | join(',') }}"
           port_count=$(echo "$known_ports" | tr ',' '\n' | sed '/^$/d' | wc -l)
           if [ "$port_count" -le 1 ]; then
             ps_line=$(echo "$ps_snapshot" | grep -F "$jar_file" | head -n 1)

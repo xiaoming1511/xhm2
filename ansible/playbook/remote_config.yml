@@ -12,13 +12,20 @@
 #
 # 用法：
 #   # 修改单行配置（替换）
-#   ansible-playbook remote_config.yml -e "target=nginx_a config_path=/app/nginx/conf/nginx.conf config_line='worker_processes 4;' config_regexp='^worker_processes'"
+#   ansible-playbook remote_config.yml -e "target=nginx_a \
+#     config_path=/app/nginx/conf/nginx.conf config_line='worker_processes 4;' \
+#     config_regexp='^worker_processes'"
 #
 #   # 在文件末尾追加内容
-#   ansible-playbook remote_config.yml -e "target=jar_a config_path=/projects/mpass/bin/startup_cluster.sh config_block='export JAVA_OPTS=\"$JAVA_OPTS -Xmx2g\"' config_mode=append"
+#   ansible-playbook remote_config.yml -e "target=jar_a \
+#     config_path=/projects/mpass/bin/startup_cluster.sh \
+#     config_block='export JAVA_OPTS=\"$JAVA_OPTS -Xmx2g\"' config_mode=append"
 #
 #   # 在指定标记前插入内容
-#   ansible-playbook remote_config.yml -e "target=jar_a config_path=/projects/mpass/bin/startup_cluster.sh config_block='--new-param=value' config_marker='# === CUSTOM PARAMS ===' config_mode=insertbefore"
+#   ansible-playbook remote_config.yml -e "target=jar_a \
+#     config_path=/projects/mpass/bin/startup_cluster.sh \
+#     config_block='--new-param=value' config_marker='# === CUSTOM PARAMS ===' \
+#     config_mode=insertbefore"
 #
 #   # 删除匹配行
 #   ansible-playbook remote_config.yml -e "target=jar_a config_path=/projects/mpass/bin/startup_cluster.sh config_regexp='^OLD_PARAM' config_mode=absent"
@@ -65,7 +72,9 @@
           - _mode in ['replace', 'append', 'insertbefore', 'insertafter', 'absent']
           - (_mode != 'replace') or (config_line is defined)
           - (_mode != 'append') or (config_block is defined)
-          - (_mode not in ['insertbefore', 'insertafter']) or (config_block is defined and config_regexp is defined and config_regexp | string | trim | length > 0)
+          - (_mode not in ['insertbefore', 'insertafter'])
+            or (config_block is defined and config_regexp is defined
+                and config_regexp | string | trim | length > 0)
           - (_mode != 'absent') or (config_regexp is defined and config_regexp | string | trim | length > 0)
         fail_msg: >-
           config_mode={{ _mode }} 非法或缺少必要参数

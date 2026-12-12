@@ -6,15 +6,11 @@ start_script_name: startup_cluster.sh
 emergency_enabled: false
 
 emergency_apps:
-  - {
-      name: hsh-mini-common-service,
-      jar: hsh-mini-common-service.jar,
-      port: 9001,
-    }
-  - {
-      name: hsh-mini-openapi-service,
-      jar: hsh-mini-openapi-service.jar,
-      port: 9003,
-    }
+  - name: hsh-mini-common-service
+    jar: hsh-mini-common-service.jar
+    port: 9001
+  - name: hsh-mini-openapi-service
+    jar: hsh-mini-openapi-service.jar
+    port: 9003
 
 apps_extra: "{{ emergency_apps if emergency_enabled else [] }}"

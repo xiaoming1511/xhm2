@@ -194,7 +194,7 @@
         # OCR：start 对端口型服务不幂等——每次 action=start 都无条件执行
         # start_cmd，实例已在运行时 startup.sh/redis_allstart.sh 常以非零
         # 退出中止整个 play，且 handler 被无谓通知。先短超时探测端口。
-        - name: "预检 {{ svc.name_field }} 端口是否已监听"
+        - name: "预检端口是否已监听 {{ svc.name_field }}"
           ansible.builtin.wait_for:
             host: 127.0.0.1
             port: "{{ item }}"
@@ -205,7 +205,7 @@
           loop: "{{ svc.ports }}"
           when: svc.ports | length > 0
 
-        - name: "启动 {{ svc.name_field }} 服务"
+        - name: "启动服务（端口型） {{ svc.name_field }}"
           ansible.builtin.command:
             cmd: "{{ svc.start_cmd }}"
             chdir: "{{ svc.bin_path }}"
@@ -215,14 +215,14 @@
             - port_precheck.results | selectattr('failed', 'defined')
               | selectattr('failed') | list | length > 0
 
-        - name: "检查 {{ svc.name_field }} 是否已运行"
+        - name: "检查服务是否已运行 {{ svc.name_field }}"
           ansible.builtin.raw: "LANG=C pgrep -f '{{ svc.pgrep_pattern }}' || true"
           register: pre_check
           changed_when: false
           failed_when: false
           when: svc.ports | length == 0
 
-        - name: "启动 {{ svc.name_field }} 服务"
+        - name: "启动服务（进程型） {{ svc.name_field }}"
           ansible.builtin.shell:
             cmd: |
               cd {{ svc.bin_path }}
@@ -232,7 +232,7 @@
             - svc.ports | length == 0
             - pre_check.stdout | default('') | trim == ''
 
-        - name: "验证 {{ svc.name_field }} 启动成功"
+        - name: "验证服务启动成功 {{ svc.name_field }}"
           ansible.builtin.raw: "LANG=C pgrep -f '{{ svc.pgrep_pattern }}' || true"
           register: start_check
           changed_when: false
@@ -246,7 +246,7 @@
             - svc.ports | length == 0
             - pre_check.stdout | default('') | trim == ''
 
-        - name: "{{ svc.name_field }} 已在运行"
+        - name: "服务已在运行 {{ svc.name_field }}"
           ansible.builtin.debug:
             msg: "{{ svc.name_field }} 已在 {{ inventory_hostname }} 上运行，跳过启动"
           when:
@@ -259,7 +259,7 @@
     - name: 停止流程
       when: action | default('') | string == 'stop'
       block:
-        - name: "停止 {{ svc.name_field }} 服务"
+        - name: "停止服务（端口型） {{ svc.name_field }}"
           ansible.builtin.command:
             cmd: "{{ svc.stop_cmd }}"
             chdir: "{{ svc.bin_path }}"
@@ -267,13 +267,13 @@
           failed_when: false
           when: svc.ports | length > 0
 
-        - name: "停止 {{ svc.name_field }} 服务"
+        - name: "停止服务（进程型） {{ svc.name_field }}"
           ansible.builtin.raw: "LANG=C {{ svc.stop_cmd }}"
           failed_when: false
           changed_when: true
           when: svc.ports | length == 0
 
-        - name: "验证 {{ svc.name_field }} 已停止"
+        - name: "验证服务已停止 {{ svc.name_field }}"
           ansible.builtin.raw: "LANG=C pgrep -f '{{ svc.pgrep_pattern }}' || true"
           register: stop_check
           changed_when: false
@@ -302,7 +302,7 @@
     - name: 状态查询流程
       when: action | default('') | string == 'status'
       block:
-        - name: "检查 {{ svc.name_field }} 运行状态"
+        - name: "检查运行状态（端口型） {{ svc.name_field }}"
           ansible.builtin.shell:
             cmd: |
               format_time() {
@@ -356,7 +356,7 @@
           changed_when: false
           when: svc.ports | length > 0
 
-        - name: "检查 {{ svc.name_field }} 运行状态"
+        - name: "检查运行状态（进程型） {{ svc.name_field }}"
           ansible.builtin.shell:
             cmd: |
               format_time() {
@@ -386,7 +386,7 @@
           changed_when: false
           when: svc.ports | length == 0
 
-        - name: "显示 {{ svc.name_field }} 状态"
+        - name: "显示服务状态 {{ svc.name_field }}"
           ansible.builtin.debug:
             msg: "{{ svc_status_ports.stdout_lines | default(svc_status_process.stdout_lines | default(['无输出'])) }}"
 

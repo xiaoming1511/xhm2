@@ -16,6 +16,14 @@
 #   两处都与 .pre-commit-config.yaml 的 ruff rev 对齐，避免本地与 CI 漂移。
 #
 # 无 secrets、无部署/发布步骤，仅做只读校验。
+#
+# 供应链加固：
+#   - 所有 `uses:` 固定到 40 位 commit SHA（行尾保留 `# v7` 可读版本），
+#     避免上游移动 tag 后 CI 静默执行非预期代码；升级由 Dependabot 开 PR。
+#   - 所有 actions/checkout 显式 `persist-credentials: false`：默认会把
+#     GITHUB_TOKEN 写进 .git/config，可能随工作目录被打包进 artifact；
+#     本 workflow 各 job 都只读仓库，不需要该 token 推送。
+#   - zizmor 在 quality job 中审计上述两点，详见 docs/CODE_STYLE.md。
 name: CI
 
 on:
@@ -47,10 +55,12 @@ jobs:
         python-version: ["3.8", "3.12"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -83,10 +93,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -188,6 +200,15 @@ jobs:
           shellcheck --version
           actionlint
 
+      # 供应链审计：zizmor 默认 regular persona，覆盖 unpinned-uses（tag 引用）、
+      # artipacked（checkout 凭证持久化）等 workflow 安全风险。发现即非 0 退出
+      # （实测 clean 时 exit 0；unpinned-uses exit 14、artipacked exit 13）。当前
+      # 14 处 uses 全部固定 40 位 commit SHA、6 处 checkout 均关闭凭证持久化，
+      # 须保持 0 findings。版本固定在 requirements-dev.txt（zizmor==1.33.1，
+      # 只随 quality job 安装）。
+      - name: Workflow security audit (zizmor)
+        run: zizmor --no-progress .github/workflows
+
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.lock
@@ -203,10 +224,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -235,7 +258,7 @@ jobs:
       # 便于从 CI 精确读取实测值（生成基线时使用）；失败也保留现场。
       - name: Upload benchmark results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: benchmark-results
           path: benchmarks/results.json
@@ -275,10 +298,12 @@ jobs:
           --health-retries=20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip

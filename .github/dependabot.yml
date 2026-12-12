@@ -1,0 +1,27 @@
+# Dependabot 依赖更新（只覆盖 GitHub Actions）
+#
+# 为什么需要：workflow 的 `uses:` 已固定到 40 位 commit SHA（不可变），代价是
+# 不会自动跟随上游新版本。交给 Dependabot 定期把 SHA 与行尾 `# v7` 注释一起
+# 更新，既保留供应链安全性，又不至于长期停在旧版本。
+#
+# 为什么只加 github-actions：pip 依赖固定写在 requirements-dev.txt，且
+# tests/test_tooling_sync.py 强制它与 .pre-commit-config.yaml / .secrets.baseline
+# 的版本一致（ruff、mypy、bandit、shellcheck-py、types-PyYAML 等）。Dependabot
+# 只改 requirements-dev.txt 会让该测试与 pre-commit hook 直接红灯，因此 pip
+# 生态仍按注释手工同步，不纳入自动更新。
+#
+# 注意：本文件只是配置，Dependabot version updates 还需要在仓库
+# Settings → Code security and analysis → Dependabot version updates 中启用后
+# 才会真正开 PR；未启用时本文件不产生任何行为。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    # 所有 action 的更新合并进一个 PR，避免每周多条独立 PR 淹没评审队列。
+    groups:
+      github-actions:
+        patterns:
+          - "*"

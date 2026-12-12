@@ -89,7 +89,7 @@ python -m xhm impact push_file --all                       # 连 archive/ 一起
 - lint-and-test（Python 3.8/3.12）：ruff check + format check + 单元测试；
 - quality（Python 3.12）：pre-commit 全仓检查、mypy strict、覆盖率（**分支口径**，
   阈值 98）、Ansible playbook 语法检查、清单应用矩阵自检（E1-E7 阻断）、Ansible lint、
-  actionlint（workflow 语义）、pip-audit；
+  actionlint（workflow 语义）、zizmor（workflow 供应链安全）、pip-audit；
 - benchmark：性能基准回归；smoke：真实 MySQL/Redis/SSH 最小集成。
 
 覆盖率步骤同时开启「弃用警告即错误」，本地可用同口径复现：
@@ -598,6 +598,65 @@ actionlint 补上这一层。
   hook。
 - **回退方式**：删除 `.github/workflows/ci.yml` 中的 `Workflow lint` 步骤与
   `requirements-dev.txt` 的 `actionlint-py` 行即可，不影响其它门禁。
+
+### zizmor（GitHub Actions workflow 安全审计）
+
+CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audit`
+之前执行 [zizmor](https://github.com/woodruffw/zizmor)，从**供应链安全**角度
+审计 `.github/workflows/`。actionlint 回答「workflow 写法对不对」，zizmor 回答
+「引用的第三方代码是否可信」，两者互补。
+
+- **门禁命令**：`zizmor --no-progress .github/workflows`。默认使用 regular
+  persona（无需额外 `--persona`），覆盖 `unpinned-uses`、`artipacked`、
+  `template-injection` 等规则；有 finding 即非 0 退出（实测 unpinned-uses
+  exit 14、artipacked exit 13），0 findings 时 exit 0（实测）。
+- **版本**：`zizmor==1.33.1` 固定在 `requirements-dev.txt`（marker
+  `python_version >= "3.12"`，只随 quality job 安装）。PyPI 提供
+  manylinux_2_28_x86_64 wheel，ubuntu-22.04（glibc 2.35）可直接安装；
+  该版本只在这一处固定，无其它文件需要同步。
+- **已修复的 finding**（接入前实测：14 × `unpinned-uses`、6 × `artipacked`、
+  2 × `template-injection`（informational），现为 0）：
+  - **14 × `unpinned-uses`**：三个 workflow 的 `uses:` 原为 tag 引用
+    （`actions/checkout@v7`、`actions/setup-python@v7`、
+    `actions/upload-artifact@v7`）。tag 可被上游移动，故全部改为 40 位
+    commit SHA，并在行尾保留 `# v7` 作为可读版本：
+    `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7`、
+    `actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7`、
+    `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7`；
+  - **6 × `artipacked`**：所有 `actions/checkout` 均显式
+    `persist-credentials: false`。默认行为会把 `GITHUB_TOKEN` 写进
+    `.git/config`，并可能随工作目录被打包进 artifact；本仓所有 job 都只读
+    仓库、不需要推送，显式关闭零成本；
+  - **2 × `template-injection`**（`nacos-compat.yml`，informational/low）：
+    `docker logs "${{ job.services.nacos.id }}"` 直接在 `run:` 中展开表达式。
+    容器 ID 虽由 GitHub 生成、并非用户可控，仍按推荐方式改为经 `env:
+    NACOS_CONTAINER_ID` 传入、脚本内用 `$NACOS_CONTAINER_ID`，行为不变。
+- **不在门禁内的项**：`--persona auditor` 会额外把 service 容器镜像
+  （`mysql:8.0`、`redis:7`、`nacos/nacos-server:v2.3.2`）报为
+  `unpinned-images`（high）；regular persona 默认抑制。镜像 tag 的固定策略
+  另有考量（跟随发行方补丁），本门禁不改，保持 regular persona。
+- **本地运行**：
+
+  ```bash
+  pip install zizmor==1.33.1
+  zizmor .github/workflows    # 在 git 仓库根执行；0 findings 时静默且 exit 0
+  ```
+
+  负向验证可临时把任一 `uses:` 改回 `@v7`（应报 `unpinned-uses`、exit 14），
+  或删掉某处 `persist-credentials: false`（应报 `artipacked`），改完记得还原。
+- **依赖更新**：SHA 固定后不再自动跟随上游，`.github/dependabot.yml` 只对
+  `github-actions` 生态做每周分组更新（一个 PR 覆盖所有 action，上限 5 个
+  open PR）。注意该配置**需要先在仓库 Settings → Code security and analysis →
+  Dependabot version updates 启用**才会真正开 PR，未启用时配置不产生行为。
+  pip 依赖仍按 `requirements-dev.txt` 手工同步：`tests/test_tooling_sync.py`
+  强制它与 `.pre-commit-config.yaml`、`.secrets.baseline` 的版本一致，若让
+  Dependabot 单独改 requirements 会直接让该测试与 hook 红灯，故不纳入。
+- **为什么不加 pre-commit hook**：与 actionlint 同理，hook 的 `language: python`
+  环境取 PATH 上的 `python3`（可能是 3.9，而 zizmor 要求 3.12+）；quality job
+  已固定 3.12 环境并执行，无需再引入 hook。
+- **回退方式**：删除 `ci.yml` 的 `Workflow security audit (zizmor)` 步骤与
+  `requirements-dev.txt` 的 `zizmor` 行、`.github/dependabot.yml` 即可；
+  SHA 固定与 `persist-credentials: false` 可保留（本身是有效加固）。
 
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 

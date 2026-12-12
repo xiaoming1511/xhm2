@@ -42,6 +42,11 @@ actionlint-py==1.7.12.25; python_version >= "3.12"
 # 升级时两处一起改。pre-commit hook 使用独立环境、不共享 PATH，故这里需单独装
 # 一份给 actionlint 用。
 shellcheck-py==0.11.0.1; python_version >= "3.12"
+# GitHub Actions workflow 安全审计：检查 unpinned-uses（tag 引用被上游移动）、
+# artipacked（checkout 凭证被打包）等供应链风险。只随 quality job（Python 3.12）
+# 安装；PyPI 有 manylinux_2_28_x86_64 wheel，ubuntu-22.04（glibc 2.35）可直接装。
+# 版本仅此一处固定，无需与其它文件同步（无 pre-commit hook，也无 CI 内重复声明）。
+zizmor==1.33.1; python_version >= "3.12"
 # 类型门禁：mypy 固定版本，避免不同版本的类型推断差异让 CI 结果漂移。
 # types-PyYAML 与 requirements.lock 里的 PyYAML 6.0.3 对应（6.0.12 系列 stub），
 # 显式安装后 mypy 能检查 yaml.safe_load 等调用，不再靠 ignore_missing_imports 掩盖。

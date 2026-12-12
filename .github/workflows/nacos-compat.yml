@@ -55,11 +55,15 @@ jobs:
           - 8848:8848
 
     steps:
+      # 供应链：action 固定 commit SHA（行尾 `# v7` 为可读版本）；checkout 关闭
+      # 凭证持久化，避免 GITHUB_TOKEN 留在 .git/config（本 job 不需要推送）。
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -75,7 +79,12 @@ jobs:
 
       # 不裸 sleep：带 deadline 的轮询 readiness，超时输出容器日志后失败。
       # readiness 端点在 Nacos 鉴权白名单内，无需 token。
+      # 容器 ID 经 env 传入、不在 run 块里直接展开表达式：zizmor 的
+      # template-injection 审计会把 `${{ job.services... }}` 出现在 run 中
+      # 判为可注入（info/low），改走 env 后语义不变且审计为 0。
       - name: Wait for Nacos readiness
+        env:
+          NACOS_CONTAINER_ID: ${{ job.services.nacos.id }}
         run: |
           set -euo pipefail
           deadline=$((SECONDS + 300))
@@ -83,7 +92,7 @@ jobs:
               http://127.0.0.1:8848/nacos/v1/console/health/readiness; do
             if (( SECONDS >= deadline )); then
               echo "::error::Nacos 未在 300s 内就绪"
-              docker logs "${{ job.services.nacos.id }}" || true
+              docker logs "$NACOS_CONTAINER_ID" || true
               exit 1
             fi
             sleep 3
@@ -104,6 +113,9 @@ jobs:
           python -m unittest tests.smoke.test_nacos_real_smoke -v
 
       # 失败时保留现场：容器日志是排查鉴权/版本差异的第一手材料。
+      # 同 readiness 步骤：容器 ID 走 env，避免 run 块内直接展开表达式。
       - name: Dump Nacos container logs on failure
         if: failure()
-        run: docker logs "${{ job.services.nacos.id }}" || true
+        env:
+          NACOS_CONTAINER_ID: ${{ job.services.nacos.id }}
+        run: docker logs "$NACOS_CONTAINER_ID" || true

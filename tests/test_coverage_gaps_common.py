@@ -130,7 +130,7 @@ class ChecksumBoundaryTest(unittest.TestCase):
         """边界内侧：正常分块仍算出真实 MD5。"""
         self.assertEqual(
             checksum.compute_md5(self.path, chunk_size=2),
-            "5d41402abc4b2a76b9719d911017c592",
+            "5d41402abc4b2a76b9719d911017c592",  # pragma: allowlist secret - hello 的公开 MD5
         )
 
     def test_legacy_wrapper_only_returns_md5_on_ok(self):

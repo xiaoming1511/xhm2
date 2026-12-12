@@ -382,8 +382,11 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
   - `cpLog4week.sh:19` **SC1091**：`source ~/.bashrc` 是运行时可选行为，
     shellcheck 不跟随外部文件，属预期；
   - `bin/xhm-env:90` **SC2317**：该文件被 `source`，`return 0 2>/dev/null`
-    之后的路径在静态分析看来不可达，属预期提示；
-  - `bin/xhm` 的 **SC2317** ×3：`exec` 之后的兜底语句在静态分析看来不可达；
+    之后的路径在静态分析看来不可达，属预期提示（默认级别只有这一条）；
+  - `bin/xhm` 默认级别**无任何输出**。只有手动执行 `shellcheck -x bin/xhm`
+    跟随 source 到 `bin/xhm-env` 时，才会在 `bin/xhm` 内额外报 3 条
+    **SC2317**（`exec` 之后的兜底语句在静态分析看来不可达）；hook 不带 `-x`，
+    因此这 3 条不进入门禁；
   - `bin/ansible-global/ansible{,-playbook,-inventory}221` 的 **SC2086** ×3：
     `exit ${PIPESTATUS[0]}` 的引号 info 建议（`PIPESTATUS` 是数字，warning 级
     不报，暂不改动）。

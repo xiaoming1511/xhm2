@@ -103,9 +103,10 @@ repos:
     # 门禁取 --severity=warning：warning+error 阻断，info/style 不阻断。当前
     # 11 个脚本 warning 级为 0。默认级别只剩预期 info：cpLog4week.sh 的 SC1091
     # （不跟随 source ~/.bashrc）、nginx_max.sh 的 SC2029（有意客户端展开）、
-    # bin/xhm-env 与 bin/xhm 的 SC2317（source-only / exec 之后的不可达提示）、
-    # 3 个 ansible 包装脚本的 SC2086（exit ${PIPESTATUS[0]} 的引号建议），
-    # 均不阻断。
+    # bin/xhm-env 的 SC2317（source-only 的不可达提示；hook 不带 -x，bin/xhm
+    # 默认级别无输出，只有手动 `shellcheck -x bin/xhm` 跟随 source 时才会在
+    # bin/xhm 内额外报 3 条 SC2317）、3 个 ansible 包装脚本的 SC2086
+    # （exit ${PIPESTATUS[0]} 的引号建议），均不阻断。
     #
     # files 正则同时覆盖独立脚本、bash 补全片段与 5 个无扩展名入口。
     #

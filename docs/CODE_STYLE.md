@@ -10,7 +10,7 @@
 |---|---|
 | 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，已迁移，见第 5 节） |
 | 检查/格式化工具 | **ruff**（Lint + Format 一体，当前 Python 生态事实标准） |
-| 类型检查工具 | **mypy**（固定 1.19.1，命令行全局 `--strict --ignore-missing-imports` 是门禁，另在 `pyproject.toml` 用通配 pattern 覆盖五个包与 `ansible/inventory` 两个脚本的全部源文件，见第 4 节；需 Python ≥ 3.9） |
+| 类型检查工具 | **mypy**（固定 2.4.1，命令行全局 `--strict --ignore-missing-imports` 是门禁，另在 `pyproject.toml` 用通配 pattern 覆盖五个包与 `ansible/inventory` 两个脚本的全部源文件，见第 4 节；需 Python ≥ 3.10） |
 | 行宽 | 100（现有代码 99.9% 的行不超过 100，取此值避免大规模重排） |
 | 目标 Python | 3.13.17+（与 `requirements.txt` 声明一致） |
 | 编码/换行 | UTF-8 / LF |
@@ -114,7 +114,8 @@ CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断�
 
 `pre-commit-hooks` 块补充了四个文件卫生检查，全部只校验、不修改文件。
 该 repo 当前钉在 **v6.0.0**（2025-08-09），要求 hook 环境运行在 **Python ≥ 3.9**：
-本机与 CI 的 quality job（3.13.17）满足，与 mirrors-mypy 的要求一致，本仓不新增约束。
+本机与 CI 的 quality job（3.13.17）满足，也满足 mirrors-mypy 的 ≥ 3.10 要求，
+本仓不新增约束。
 
 | hook | 拦截内容 |
 | --- | --- |
@@ -150,9 +151,9 @@ python3 -m mypy --strict --ignore-missing-imports common modules menus xhm bench
 ```
 
 - **版本同步**：`.pre-commit-config.yaml` 的 mirrors-mypy `rev` 必须与
-  `requirements-dev.txt` 的 `mypy==1.19.1` 一致（`additional_dependencies`
-  里的 `types-PyYAML==6.0.12.20250915` 同样如此），升级时三处一起改。
-- **Python 版本要求**：mypy 1.19.1 要求 **Python ≥ 3.9**。本机与 CI 的
+  `requirements-dev.txt` 的 `mypy==2.4.1` 一致（`additional_dependencies`
+  里的 `types-PyYAML==6.0.12.20261206` 同样如此），升级时三处一起改。
+- **Python 版本要求**：mypy 2.4.1 要求 **Python ≥ 3.10**。本机与 CI 的
   quality job（3.13.17）满足；lint-and-test 矩阵 3.13.17/3.14 也满足。
 - hook 使用 `pass_filenames: false` 全量检查六个目录，避免只看改动文件而漏掉
   跨模块错误；hook 环境首次运行会下载 mirrors-mypy 镜像并安装类型 stub，需要网络。
@@ -251,10 +252,10 @@ benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集
 `pyproject.toml` 的 per-module override 现在只影响本地裸跑 mypy（不带参数），
 删除它不会撤销命令行的全局 `--strict`。
 
-**配置写法注意**：mypy 1.19.1 会把 per-module override 里的 `strict = true`
-当成全局开关（实测会给未列出的模块也套用 strict），因此配置里逐项展开
-strict 的开关；`warn_redundant_casts` / `warn_unused_configs` 只支持全局
-配置，无法放进 per-module 段，严格范围内这两项不生效。
+**配置写法注意**：mypy 2.4.1 仍会把 per-module override 里的 `strict = true`
+当成全局开关（2026-12-12 用 2.4.1 复测：只给一个模块开 strict，未列出的模块
+也会被按 strict 报错），因此配置里逐项展开 strict 的开关；`warn_redundant_casts` /
+`warn_unused_configs` 只支持全局配置，无法放进 per-module 段，严格范围内这两项不生效。
 
 ### detect-secrets hook（secret 扫描）
 
@@ -303,7 +304,7 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
 
 ```yaml
   - repo: https://github.com/PyCQA/bandit
-    rev: 1.8.6
+    rev: 1.9.4
     hooks:
       - id: bandit
         args: [--recursive, --severity-level=medium, --confidence-level=medium, common, modules, menus, xhm, benchmarks]
@@ -311,10 +312,10 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
         types: [python]
 ```
 
-- **版本绑定**：hook `rev` 固定为 `1.8.6`，`requirements-dev.txt` 里的
-  `bandit==1.8.6` 必须与之同步。bandit 1.9.x 起 `python_requires >= 3.10`，
-  而 pre-commit hook 的 `language_version` 默认取 PATH 上的 `python3`
-  （开发机可能是 3.9），故选择最后一个支持 Python 3.9 的稳定版 1.8.6。
+- **版本绑定**：hook `rev` 固定为 `1.9.4`，`requirements-dev.txt` 里的
+  `bandit==1.9.4` 必须与之同步。bandit 1.9.x 起 `python_requires >= 3.10`；
+  本仓最低 Python 已上调到 3.13.17，满足该要求，hook 环境需用受支持的解释器
+  运行（本机可用 3.12.16 venv，CI quality 用 3.13.17），不再以 3.9 为理由钉旧版。
 - **扫描范围**：只扫生产包 `common`、`modules`、`menus`、`xhm`、`benchmarks`；
   **不扫** `tests/`（测试夹具里故意的不安全写法不是生产告警）和 `archive/`
   （历史归档脚本）。这是扫描范围决策，不是逐行豁免，也不用文件/目录级
@@ -328,7 +329,7 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
 
   ```bash
   # 3.11+ 环境由 requirements-dev.txt 安装；其他版本手动装同版本
-  python3 -m pip install bandit==1.8.6
+  python3 -m pip install bandit==1.9.4
   # 完整报告（所有级别）
   python3 -m bandit -r common modules menus xhm benchmarks
   # 与门禁完全一致（只有 medium/medium 及以上会阻断）

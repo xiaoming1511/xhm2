@@ -673,6 +673,14 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
   因此门禁从此也覆盖 service 容器镜像。有 finding 即非 0 退出（实测 clean
   exit 0、`unpinned-images` exit 14、`artipacked` exit 13）；当前 auditor
   实测 0 findings、exit 0。
+- **在线审计（CI）**：`ci.yml` 在该步骤传入 `env: GH_TOKEN: ${{ github.token }}`，
+  以启用需要访问 GitHub API 的在线审计——其中最重要的是 `impostor-commit`：
+  校验 `uses:` 里固定的 40 位 commit SHA 是否**真的属于该 action 指向的上游
+  仓库**，防止伪造/不属于该仓库的 commit（离线模式完全不执行该规则）。
+  作用域：`github.token` 由 GitHub 自动注入，配合 workflow 顶部
+  `permissions: contents: read` 仅为只读，随 job 销毁、不落盘，无需新增 secret。
+  不设置 token 的本地运行仍然可用，但 zizmor 默认离线并打印
+  `running in offline mode by default` 警告，跳过上述在线审计。
 - **版本**：`zizmor==1.33.1` 固定在 `requirements-dev.txt`（marker
   `python_version >= "3.12"`，只随 quality job 安装）。PyPI 提供
   manylinux_2_28_x86_64 wheel，ubuntu-22.04（glibc 2.35）可直接安装；
@@ -735,12 +743,28 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
   ```bash
   pip install zizmor==1.33.1
   zizmor .github/workflows    # 在 git 仓库根执行；0 findings 时静默且 exit 0
+  # 需要复现在线审计（如 impostor-commit）时带上 token：
+  GH_TOKEN=$(gh auth token) zizmor --persona auditor --no-progress .github/workflows
+  # 不带 token 时可用 --offline 显式声明离线（也避免依赖本机环境变量）
+  zizmor --offline .github/workflows
   ```
+
+  带 token 时离线警告消失、在线审计实际执行（实测 master 上 0 findings、
+  exit 0，连跑 2 次）；不带 token 时 exit 0 但会打印
+  `running in offline mode by default` 警告。在线审计依赖 GitHub API，token
+  权限不足、限流或网络失败会直接让步骤失败（fail-closed）；CI 中不要用
+  `|| true` 之类的手段掩盖，应排查 token 权限或 API 状态。
 
   负向验证可临时把任一 `uses:` 改回 `@v7`（应报 `unpinned-uses`、exit 14），
   或删掉某处 `persist-credentials: false`（应报 `artipacked`），或去掉任一
   `image:` 的 `@sha256:…`（auditor 必须报 `unpinned-images`、exit 14），
-  改完记得还原。
+  改完记得还原。要验证在线审计，可把任一 `uses:` 的 40 位 SHA 改成
+  不存在/不属于该仓库的值（如全 `1`）：带 token 时 `impostor-commit` 实际
+  执行并报 `commit with no history in referenced repository`（high），步骤
+  失败（实测 exit 14；若 GitHub API 对不存在的 SHA 返回 422，也可能表现为
+  exit 1、`no audit was performed`）——两种表现都会阻断；**同一改动在离线
+  模式下不会报出该问题**，会静默通过（exit 0），这正是 CI 必须传 token 的
+  原因。改完记得还原并确认 `git status` 干净。
 - **依赖更新**：SHA 固定后不再自动跟随上游，`.github/dependabot.yml` 只对
   `github-actions` 生态做每周分组更新（一个 PR 覆盖所有 action，上限 5 个
   open PR）。注意该配置**需要先在仓库 Settings → Code security and analysis →
@@ -751,8 +775,10 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
 - **为什么不加 pre-commit hook**：与 actionlint 同理，hook 的 `language: python`
   环境取 PATH 上的 `python3`（可能是 3.9，而 zizmor 要求 3.12+）；quality job
   已固定 3.13.17 环境并执行，无需再引入 hook。
-- **回退方式**：删除 `ci.yml` 的 `Workflow security audit (zizmor)` 步骤与
-  `requirements-dev.txt` 的 `zizmor` 行、`.github/dependabot.yml` 即可；
+- **回退方式**：只需在线审计回退时，删除 `Workflow security audit (zizmor)`
+  步骤的 `env` 两行即可回到离线模式，命令与其余门禁不变；整体移除则删除
+  `ci.yml` 的该步骤与 `requirements-dev.txt` 的 `zizmor` 行、
+  `.github/dependabot.yml` 即可；
   去掉 `--persona auditor` 即回到 regular，SHA 固定、`persist-credentials:
   false` 与 digest 固定均可保留（本身是有效加固）。
 

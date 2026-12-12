@@ -216,7 +216,17 @@ jobs:
       # exit 14（实测）。当前 14 处 uses 全部固定 40 位 commit SHA、6 处 checkout
       # 均关闭凭证持久化，须保持 0 findings。版本固定在 requirements-dev.txt
       # （zizmor==1.33.1，只随 quality job 安装）。
+      # 下面的 GH_TOKEN 启用在线审计：不提供 token 时 zizmor 默认离线，会跳过需要
+      # 访问 GitHub API 的审计（其中最重要的是 impostor-commit：校验 40 位 SHA 是否
+      # 真的属于 `uses:` 指向的上游仓库）；提供后这些在线审计实际执行。github.token
+      # 由 GitHub 自动注入，配合顶部 `permissions: contents: read` 只读，随 job 销毁、
+      # 不落盘，无需新增 secret。在线审计依赖 GitHub API，token 权限不足、限流或网络
+      # 失败时按 fail-closed 处理（步骤失败即阻断），不得用 `|| true` 掩盖。实测
+      # master 上 0 findings、exit 0（连跑 2 次）；把任一 uses 的 SHA 改成假值后
+      # impostor-commit 报错并使步骤失败，而同一输入在离线模式下静默通过（exit 0）。
       - name: Workflow security audit (zizmor)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: zizmor --no-progress --persona auditor .github/workflows
 
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。

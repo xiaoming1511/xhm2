@@ -31,7 +31,10 @@ mkdir -p "${BASE_DIR}"
 # 文件；两个并发实例（cron + 手工）也会互相覆盖同一路径。
 tmp_file="$(mktemp "${output_file}.XXXXXX")"
 trap 'rm -f "${tmp_file}"' EXIT
-> "${tmp_file}"
+# 截断/创建临时文件：裸 `> file` 会触发 shellcheck SC2188（重定向没有命令，
+# 写法可疑），加 `:` no-op 命令后行为完全一致（mktemp 已建空文件，这里只是
+# 显式清空），同时让 `shellcheck -S warning` 门禁保持 0 告警。
+: > "${tmp_file}"
 
 missing=0
 empty_days=0

@@ -355,6 +355,56 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
   `--severity-level=high --confidence-level=high` 即可（或删除该条目），
   不影响其他 hook 与 CI。
 
+### shellcheck hook（shell 脚本 lint）
+
+pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
+[shellcheck-py](https://github.com/shellcheck-py/shellcheck-py) 提供跨平台
+二进制 wheel），对仓库内的 shell 脚本做静态检查：
+
+```yaml
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        args: [--severity=warning]
+        files: '\.sh$'
+```
+
+- **扫描范围**：用 `files: '\.sh$'` 只扫 `.sh` 脚本，当前 5 个：
+  `bin/ansible-global/install.sh`、`modules/sql/execute_sql/temp.sh`、
+  `modules/monitor/nginx_max/nginx_max.sh`、
+  `modules/monitor/gonghao/cpLog4week.sh`、`modules/monitor/gonghao/cpftp.sh`；
+  `archive/` 下没有 `.sh`。`completions/xhm.bash` 是 bash 补全片段（非独立
+  脚本），且带有既有的 SC2034/SC2207 告警，不在本门禁范围内，另行处理。
+- **门禁级别**：`--severity=warning`，即 **warning + error 阻断，info/style
+  不阻断**。加入门禁时 warning 级只有 1 条 SC2188（见下），修复后为 0。
+- **忽略的 info（预期行为，不阻断，也不加 disable）**：
+  - `nginx_max.sh:118` **SC2029**：`ssh ... "n=$(grep -c '${keyword}' ...)"`
+    里的 `${keyword}`/`${LOG_PATH}` **有意在客户端展开**后再发到远端，属于
+    脚本设计，不是漏转义；
+  - `cpLog4week.sh:19` **SC1091**：`source ~/.bashrc` 是运行时可选行为，
+    shellcheck 不跟随外部文件，属预期。
+- **SC2188 修复**：`cpLog4week.sh` 原用裸 `> "${tmp_file}"` 截断临时文件，
+  shellcheck 报「重定向没有命令」（语义正确但写法可疑）。改为
+  `: > "${tmp_file}"`，`:` 是 no-op 命令，截断/创建行为完全一致。
+- **版本绑定**：hook `rev` 固定为 `v0.11.0.1`（对应 shellcheck-py 0.11.0.1 /
+  shellcheck 0.11.0），不要写 `latest`；shellcheck-py 自带 mac/Linux 二进制
+  wheel，无需系统预装 shellcheck，首次运行会下载 hook 环境（需网络）。
+- **本地运行**：
+
+  ```bash
+  # 只跑 shellcheck hook（全仓）
+  pre-commit run shellcheck --all-files
+  # 或直接对单个脚本扫描（需系统 shellcheck 0.11.0，或 pip 安装 shellcheck-py）
+  shellcheck -S warning modules/monitor/gonghao/cpLog4week.sh
+  # 查看默认级别（含 info），核对上面两条预期 info
+  shellcheck modules/monitor/gonghao/cpLog4week.sh
+  ```
+
+- CI 的 `quality` job 已执行 `pre-commit run --all-files`，该 hook 自动生效，
+  无需新增 CI job。**回退方式**：删除 `.pre-commit-config.yaml` 中的
+  shellcheck 条目（或把 `args` 放宽到默认级别），不影响其他 hook 与 CI。
+
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 
 | 项 | 现状 | 计划 |

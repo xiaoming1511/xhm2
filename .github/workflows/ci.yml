@@ -229,15 +229,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: zizmor --no-progress --persona auditor .github/workflows
 
-      # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
-      # dev 工具（pre-commit/mypy/ansible-lint 等）同样在 CI 中执行，也属于
-      # 供应链面，一并审计。两份清单分别执行，不合并成一次调用；marker 按
-      # quality job 的 Python 3.13.17 解析（3.11+ 专用工具才会被纳入）。
-      # 当前 requirements.lock 与 requirements-dev.txt 均为 clean。
+      # 依赖漏洞审计分三道，顺序 lock → dev → env，各自独立执行，不合并成一行：
+      # 1) requirements.lock：锁定后的运行时依赖；
+      # 2) requirements-dev.txt：dev 工具（pre-commit/mypy/ansible-lint 等）
+      #    同样在 CI 中执行，也属于供应链面，一并审计；
+      # 3) 无参数的 pip-audit：审计 quality job 已安装的全部发行包（含传递
+      #    依赖）——ansible-core 带入的 cryptography/jinja2、mypy 带入的
+      #    typing_extensions 等前两条 `-r` 看不到，这一道专门补该盲区。
+      # 三道互补，环境审计不替代前两条清单审计。marker 按 quality job 的
+      # Python 3.13.17 解析（3.11+ 专用工具才会被纳入）；环境模式会跳过
+      # 本地项目（本仓未安装为包），无需额外排除参数。
+      # 当前 quality 口径（3.12.16 venv 实测 77 个包）三道均 clean。
+      # 发现漏洞即失败（fail-closed），不做 `|| true`；若传递依赖出漏洞且无
+      # 直接 pin 可改，按错误信息升级或显式约束后再合入。
       - name: Dependency vulnerability audit
         run: |
           pip-audit -r requirements.lock
           pip-audit -r requirements-dev.txt
+          pip-audit
 
   # 性能基准回归：独立于默认单测（benchmarks/ 不被 unittest discover 收集）。
   # 固定 ubuntu-22.04 + Python 3.13.17（与 lint/quality/smoke 的最低支持版本

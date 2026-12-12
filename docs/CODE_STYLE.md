@@ -89,7 +89,8 @@ python -m xhm impact push_file --all                       # 连 archive/ 一起
 - lint-and-test（Python 3.13.17/3.14）：ruff check + format check + 单元测试；
 - quality（Python 3.13.17）：pre-commit 全仓检查、mypy strict、覆盖率（**分支口径**，
   阈值 98）、Ansible playbook 语法检查、清单应用矩阵自检（E1-E7 阻断）、Ansible lint、
-  actionlint（workflow 语义）、zizmor（workflow 供应链安全，auditor 档）、pip-audit；
+  actionlint（workflow 语义）、zizmor（workflow 供应链安全，auditor 档）、
+  pip-audit（依赖漏洞：运行时 lock + dev 直接清单 + 已安装环境）；
 - benchmark：性能基准回归；smoke：真实 MySQL/Redis/SSH 最小集成。
 
 覆盖率步骤同时开启「弃用警告即错误」，本地可用同口径复现：
@@ -782,6 +783,41 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
   `.github/dependabot.yml` 即可；
   去掉 `--persona auditor` 即回到 regular，SHA 固定、`persist-credentials:
   false` 与 digest 固定均可保留（本身是有效加固）。
+
+### pip-audit（依赖漏洞审计）
+
+CI 的 `quality` job 在 `Dependency vulnerability audit` 步骤执行三道审计，
+顺序固定为运行时 lock → dev 直接清单 → 已安装环境，三者独立执行、不合并：
+
+```bash
+pip-audit -r requirements.lock     # 运行时依赖（锁定 + hash 校验安装）
+pip-audit -r requirements-dev.txt  # dev 工具直接清单
+pip-audit                         # 已安装环境（含传递依赖）
+```
+
+- **为什么加第三道（环境审计）**：前两条 `-r` 只解析各自清单里列出的顶层
+  pin，**看不到传递依赖**。quality job 实际安装的环境里还有 ansible-core 带入
+  的 `cryptography`/`jinja2`/`resolvelib`、mypy 带入的
+  `typing_extensions`/`ast-serialize`、pre-commit 带入的
+  `virtualenv`/`platformdirs` 等（实测共 77 个包）。无参数的 `pip-audit`
+  审计的就是这套已安装环境，正好补上这块盲区；它与两条清单审计**互补**，
+  不替代它们。
+- **实测 clean**：在 quality 口径的 3.12.16 venv（`--require-hashes -r
+  requirements.lock` + `-r requirements-dev.txt`）上运行无参数 `pip-audit`，
+  输出 `No known vulnerabilities found`、exit 0；两条 `-r` 同为 clean。故并入
+  门禁不会产生新的红灯。负向对照：另建临时 venv 安装 `PyYAML==5.3.1`，无参数
+  `pip-audit` 报 `PYSEC-2021-142`（fix version 5.4）、exit 1，证明环境模式确实
+  能发现已安装包的漏洞。
+- **本地项目不参与**：环境模式会跳过未作为发行包安装的项目；本仓未以包形式
+  `pip install`，无需 `--skip-editable` 或额外排除参数。
+- **失败处理（fail-closed）**：任一道发现漏洞即非 0 退出、job 阻断，不加
+  `|| true`。若漏洞出在传递依赖且没有可直接修改的 pin，按报错给出的
+  advisory/fix version 升级上游 pin，或在 requirements 中显式加带注释的约束，
+  再合入；不要用忽略/跳过掩盖。这是预期行为——宁可阻断，也不让已知漏洞随
+  传递依赖进入 CI。
+- **回退方式**：删除 `ci.yml` 该步骤最后一行 `pip-audit` 即回到「两条清单
+  审计」，其余不变；三道都不需要时再删除整个步骤与 `requirements-dev.txt`
+  的 `pip-audit` 行。
 
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 

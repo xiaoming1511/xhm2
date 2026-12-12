@@ -110,10 +110,12 @@ jobs:
       # 类型门禁：mypy 与 types-PyYAML 版本固定在 requirements-dev.txt，
       # 任何类型错误都会让本 job 失败。yaml 的 stub 由 types-PyYAML 提供，
       # --ignore-missing-imports 只用于第三方无 stub 的库，不掩盖 yaml。
-      # --check-untyped-defs 让无注解的函数体也参与检查，堵住默认模式下的类型盲区。
-      # per-module strict 范围在 pyproject.toml 的 [tool.mypy] 段，命令不变、配置自动生效。
+      # --strict 是命令行全局门禁：未注解的函数体、隐式 Any 等都会报错，
+      # 不再依赖 pyproject.toml 的 per-module override 兜底。
+      # pyproject.toml 的 [[tool.mypy.overrides]] 保留，供本地裸跑 mypy（不带参数）
+      # 时沿用同一套开关，并作为 strict 覆盖清单的记录。
       - name: Mypy type check
-        run: python3 -m mypy --check-untyped-defs common modules menus xhm benchmarks --ignore-missing-imports
+        run: python3 -m mypy --strict common modules menus xhm benchmarks --ignore-missing-imports
 
       # 覆盖率只在 3.12 跑一次：3.8 已由 lint-and-test 覆盖，避免重复耗时。
       # 阈值 97：当前 CI 实测 98.25%（Python 3.12，a8274d7：TOTAL 12602 中 221 未覆盖），

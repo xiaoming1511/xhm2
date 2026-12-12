@@ -78,15 +78,19 @@ class FetchRemoteLogsTest(unittest.TestCase):
 
     def test_ssh_failure_returns_empty_and_warns(self):
         buffer = io.StringIO()
-        with mock.patch.object(
-            gonghao, "run_remote_command", return_value=(False, "connection refused")
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(
+                gonghao, "run_remote_command", return_value=(False, "connection refused")
+            ),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             self.assertEqual(gonghao.fetch_remote_logs("host", "1", "2"), "")
         self.assertIn("SSH 执行失败 host=host", buffer.getvalue())
 
     def test_parallel_collects_each_host(self):
-        with mock.patch.object(gonghao, "fetch_remote_logs", side_effect=["a", "b"]), mock.patch(
-            "common.framework_config.get", return_value=2
+        with (
+            mock.patch.object(gonghao, "fetch_remote_logs", side_effect=["a", "b"]),
+            mock.patch("common.framework_config.get", return_value=2),
         ):
             self.assertEqual(gonghao._fetch_all_parallel(["h1", "h2"], "1", "2"), ["a", "b"])
 
@@ -98,9 +102,11 @@ class FetchRemoteLogsTest(unittest.TestCase):
                 raise RuntimeError("ssh boom")
             return "ok"
 
-        with mock.patch.object(gonghao, "fetch_remote_logs", side_effect=flaky), mock.patch(
-            "common.framework_config.get", return_value=2
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(gonghao, "fetch_remote_logs", side_effect=flaky),
+            mock.patch("common.framework_config.get", return_value=2),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             result = gonghao._fetch_all_parallel(["good", "bad"], "1", "2")
 
         self.assertEqual(result, ["ok", ""])
@@ -112,8 +118,9 @@ class FetchRemoteLogsTest(unittest.TestCase):
         fetch.assert_not_called()
 
     def test_invalid_parallel_workers_falls_back(self):
-        with mock.patch.object(gonghao, "fetch_remote_logs", return_value="x"), mock.patch(
-            "common.framework_config.get", side_effect=TypeError("bad")
+        with (
+            mock.patch.object(gonghao, "fetch_remote_logs", return_value="x"),
+            mock.patch("common.framework_config.get", side_effect=TypeError("bad")),
         ):
             self.assertEqual(gonghao._fetch_all_parallel(["h1"], "1", "2"), ["x"])
 
@@ -272,26 +279,30 @@ class HistoricalHelperTest(unittest.TestCase):
 
     def test_get_log_backup_hosts(self):
         buffer = io.StringIO()
-        with mock.patch(
-            "common.inventory_utils.get_raw_inventory", return_value={"raw": 1}
-        ), mock.patch(
-            "common.inventory_utils.expand_target_hosts", return_value=["h1", "h2"]
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value={"raw": 1}),
+            mock.patch("common.inventory_utils.expand_target_hosts", return_value=["h1", "h2"]),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             self.assertEqual(gonghao.get_log_backup_hosts(), ["h1", "h2"])
         self.assertIn("日志备份主机: 2 台", buffer.getvalue())
 
     def test_get_log_backup_hosts_empty_raises(self):
-        with mock.patch("common.inventory_utils.get_raw_inventory", return_value={}), mock.patch(
-            "common.inventory_utils.expand_target_hosts", return_value=[]
+        with (
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value={}),
+            mock.patch("common.inventory_utils.expand_target_hosts", return_value=[]),
         ):
             with self.assertRaises(ValueError) as ctx:
                 gonghao.get_log_backup_hosts()
         self.assertIn("无可用主机", str(ctx.exception))
 
     def test_build_patterns_per_hour_for_date_range(self):
-        with mock.patch.object(
-            gonghao_config, "LOG_BACKUP_MPAASEND_PATTERN", "/base/{date}/{hour:02d}"
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(
+                gonghao_config, "LOG_BACKUP_MPAASEND_PATTERN", "/base/{date}/{hour:02d}"
+            ),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             patterns = gonghao.build_mpaasend_file_patterns("20261111", "20261112")
         self.assertEqual(len(patterns), 48)
         self.assertEqual(patterns[0], "/base/2026-11-11/00")
@@ -312,8 +323,9 @@ class HistoricalHelperTest(unittest.TestCase):
         self.assertEqual(gonghao._extract_date_patterns(None), [])
 
     def test_build_historical_find_command(self):
-        with mock.patch.object(gonghao_config, "LOG_BACKUP_BASE_DIR", "/base"), mock.patch.object(
-            gonghao_config, "LOG_BACKUP_FILE_PREFIX", "pre"
+        with (
+            mock.patch.object(gonghao_config, "LOG_BACKUP_BASE_DIR", "/base"),
+            mock.patch.object(gonghao_config, "LOG_BACKUP_FILE_PREFIX", "pre"),
         ):
             self.assertEqual(
                 gonghao._build_historical_find_command([]),
@@ -326,9 +338,11 @@ class HistoricalHelperTest(unittest.TestCase):
             )
 
     def test_read_file_batch_uses_posix_case_and_remote_user(self):
-        with mock.patch.object(gonghao_config, "LOG_BACKUP_USER", "wasadmin"), mock.patch.object(
-            gonghao_config, "READ_BATCH_TIMEOUT", 300
-        ), mock.patch.object(gonghao, "run_remote_command", return_value=(True, "data")) as run:
+        with (
+            mock.patch.object(gonghao_config, "LOG_BACKUP_USER", "wasadmin"),
+            mock.patch.object(gonghao_config, "READ_BATCH_TIMEOUT", 300),
+            mock.patch.object(gonghao, "run_remote_command", return_value=(True, "data")) as run,
+        ):
             result = gonghao._read_file_batch("host", ["/a.log", "/b.gz"])
 
         self.assertEqual(result, "data")
@@ -344,48 +358,53 @@ class HistoricalHelperTest(unittest.TestCase):
 
     def test_read_historical_batches_counts_lines_and_skips_empty(self):
         batches = ["a\nb", "", "c"]
-        with mock.patch.object(gonghao_config, "BATCH_SIZE", 1), mock.patch.object(
-            gonghao, "_read_file_batch", side_effect=batches
-        ) as read:
+        with (
+            mock.patch.object(gonghao_config, "BATCH_SIZE", 1),
+            mock.patch.object(gonghao, "_read_file_batch", side_effect=batches) as read,
+        ):
             results, total = gonghao._read_historical_batches("host", ["f1", "f2", "f3"])
         self.assertEqual(results, ["a\nb", "c"])
         self.assertEqual(total, 3)
         self.assertEqual(read.call_count, 3)
 
     def test_fetch_historical_logs_success(self):
-        with mock.patch.object(
-            gonghao, "run_remote_command", return_value=(True, "/log/a\n/log/b\n")
-        ), mock.patch.object(
-            gonghao, "_read_file_batch", side_effect=["line1", "line2"]
-        ) as read, mock.patch.object(sys, "stdout", io.StringIO()), mock.patch.object(
-            gonghao_config, "FIND_TIMEOUT", 180
-        ), mock.patch.object(gonghao_config, "BATCH_SIZE", 1):
+        with (
+            mock.patch.object(
+                gonghao, "run_remote_command", return_value=(True, "/log/a\n/log/b\n")
+            ),
+            mock.patch.object(gonghao, "_read_file_batch", side_effect=["line1", "line2"]) as read,
+            mock.patch.object(sys, "stdout", io.StringIO()),
+            mock.patch.object(gonghao_config, "FIND_TIMEOUT", 180),
+            mock.patch.object(gonghao_config, "BATCH_SIZE", 1),
+        ):
             output = gonghao.fetch_historical_logs("host", ["/p/2026-11-11_00"])
         self.assertEqual(output, "line1\nline2")
         self.assertEqual(read.call_count, 2)
 
     def test_fetch_historical_logs_find_failure(self):
         buffer = io.StringIO()
-        with mock.patch.object(
-            gonghao, "run_remote_command", return_value=(False, "denied")
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(gonghao, "run_remote_command", return_value=(False, "denied")),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             self.assertEqual(gonghao.fetch_historical_logs("host", []), "")
         self.assertIn("[ERROR] [host] 无法查找日志文件", buffer.getvalue())
 
     def test_fetch_historical_logs_no_files(self):
         buffer = io.StringIO()
-        with mock.patch.object(
-            gonghao, "run_remote_command", return_value=(True, "  \n")
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(gonghao, "run_remote_command", return_value=(True, "  \n")),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             self.assertEqual(gonghao.fetch_historical_logs("host", []), "")
         self.assertIn("未找到任何匹配的日志文件", buffer.getvalue())
 
     def test_fetch_historical_logs_all_reads_failed(self):
         buffer = io.StringIO()
-        with mock.patch.object(
-            gonghao, "run_remote_command", return_value=(True, "/log/a\n")
-        ), mock.patch.object(gonghao, "_read_file_batch", return_value=""), mock.patch.object(
-            sys, "stdout", buffer
+        with (
+            mock.patch.object(gonghao, "run_remote_command", return_value=(True, "/log/a\n")),
+            mock.patch.object(gonghao, "_read_file_batch", return_value=""),
+            mock.patch.object(sys, "stdout", buffer),
         ):
             self.assertEqual(gonghao.fetch_historical_logs("host", []), "")
         self.assertIn("所有文件读取失败", buffer.getvalue())
@@ -409,35 +428,43 @@ class HistoricalStepTest(unittest.TestCase):
         return output.getvalue()
 
     def test_step_get_hosts_success_and_failure(self):
-        with mock.patch.object(
-            gonghao, "get_log_backup_hosts", return_value=["h"]
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(gonghao, "get_log_backup_hosts", return_value=["h"]),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             self.assertEqual(gonghao._step_get_hosts(), ["h"])
-        with mock.patch.object(
-            gonghao, "get_log_backup_hosts", side_effect=ValueError("no group")
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(gonghao, "get_log_backup_hosts", side_effect=ValueError("no group")),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             self.assertIsNone(gonghao._step_get_hosts())
 
     def test_step_build_patterns_failure(self):
-        with mock.patch.object(
-            gonghao, "build_mpaasend_file_patterns", side_effect=ValueError("bad date")
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(
+                gonghao, "build_mpaasend_file_patterns", side_effect=ValueError("bad date")
+            ),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             self.assertIsNone(gonghao._step_build_patterns("20261111", "20261111"))
 
     def test_step_fetch_logs_partial_and_empty(self):
-        with mock.patch.object(
-            gonghao, "fetch_historical_logs", side_effect=["a", ""]
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(gonghao, "fetch_historical_logs", side_effect=["a", ""]),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             self.assertEqual(gonghao._step_fetch_logs(["h1", "h2"], []), "a")
-        with mock.patch.object(
-            gonghao, "fetch_historical_logs", return_value=""
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(gonghao, "fetch_historical_logs", return_value=""),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             self.assertIsNone(gonghao._step_fetch_logs(["h"], []))
 
     def test_step_analyze_failure(self):
-        with mock.patch.object(
-            gonghao, "parse_and_count_by_window", side_effect=ValueError("bad")
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(gonghao, "parse_and_count_by_window", side_effect=ValueError("bad")),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             self.assertIsNone(gonghao._step_analyze("log"))
 
     def test_step_write_results_filters_special_rules(self):
@@ -445,17 +472,20 @@ class HistoricalStepTest(unittest.TestCase):
             (10, "/carry/reApply", "A", "202611111200"),
             (5, "/api/x", "B", "202611111200"),
         ]
-        with mock.patch.object(gonghao_config, "BASE_DIR", self.work), mock.patch.object(
-            sys, "stdout", io.StringIO()
+        with (
+            mock.patch.object(gonghao_config, "BASE_DIR", self.work),
+            mock.patch.object(sys, "stdout", io.StringIO()),
         ):
             self.assertTrue(gonghao._step_write_results(results, "20261111", "20261111"))
         output = os.path.join(self.work, "gaopin_20261111_20261111.txt")
         self.assertEqual(_read(output), "5|/api/x|B|202611111200\n")
 
     def test_step_write_results_oserror_returns_false(self):
-        with mock.patch.object(gonghao_config, "BASE_DIR", self.work), mock.patch(
-            "builtins.open", side_effect=OSError("disk full")
-        ), mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(gonghao_config, "BASE_DIR", self.work),
+            mock.patch("builtins.open", side_effect=OSError("disk full")),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             self.assertFalse(gonghao._step_write_results([(1, "/x", "A", "p")], "a", "b"))
 
     def test_run_stops_when_no_hosts(self):
@@ -562,12 +592,13 @@ class SummaryTest(unittest.TestCase):
                 return cls(2026, 11, 11, 12, 3, 45)
 
         buffer = io.StringIO()
-        with mock.patch.object(gonghao, "datetime", FixedNow), mock.patch.object(
-            gonghao, "get_active_cluster_jar_hosts", return_value=[]
-        ), mock.patch.object(gonghao, "_fetch_all_parallel", return_value=[]), mock.patch.object(
-            gonghao_config, "BASE_DIR", self.work
-        ), mock.patch.object(gonghao_config, "THRESHOLD", 4), mock.patch.object(
-            sys, "stdout", buffer
+        with (
+            mock.patch.object(gonghao, "datetime", FixedNow),
+            mock.patch.object(gonghao, "get_active_cluster_jar_hosts", return_value=[]),
+            mock.patch.object(gonghao, "_fetch_all_parallel", return_value=[]),
+            mock.patch.object(gonghao_config, "BASE_DIR", self.work),
+            mock.patch.object(gonghao_config, "THRESHOLD", 4),
+            mock.patch.object(sys, "stdout", buffer),
         ):
             gonghao.main()
 

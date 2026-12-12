@@ -207,15 +207,14 @@ class ProcessTaskTest(unittest.TestCase):
 
     def _process(self, task, prepared=_UNSET, execute=(True, 3, ""), config_path="/c.json"):
         prepared_value = self.prepared if prepared is _UNSET else prepared
-        with mock.patch.object(entry, "_check_cron_skip", return_value=None), mock.patch.object(
-            entry, "_prepare_task", return_value=prepared_value
-        ), mock.patch.object(
-            entry, "_execute_task_by_type", return_value=execute
-        ) as execute_mock, mock.patch.object(
-            entry, "_report_task_result"
-        ) as report_mock, mock.patch.object(
-            entry, "_log_task_to_file"
-        ) as log_mock, mock.patch.object(entry, "mark_task_run") as mark_mock:
+        with (
+            mock.patch.object(entry, "_check_cron_skip", return_value=None),
+            mock.patch.object(entry, "_prepare_task", return_value=prepared_value),
+            mock.patch.object(entry, "_execute_task_by_type", return_value=execute) as execute_mock,
+            mock.patch.object(entry, "_report_task_result") as report_mock,
+            mock.patch.object(entry, "_log_task_to_file") as log_mock,
+            mock.patch.object(entry, "mark_task_run") as mark_mock,
+        ):
             result = entry._process_task(0, task, {}, config_path=config_path)
         return result, execute_mock, report_mock, log_mock, mark_mock
 
@@ -328,18 +327,19 @@ class GuardExportRunTest(unittest.TestCase):
         self.assertIn("任务配置为空", str(ctx.exception))
 
     def test_too_many_tasks_raises(self):
-        with mock.patch.object(entry, "_load_tasks", return_value=[{}, {}, {}]), mock.patch(
-            "modules.sql.execute_sql.config.MAX_TASKS", 2
+        with (
+            mock.patch.object(entry, "_load_tasks", return_value=[{}, {}, {}]),
+            mock.patch("modules.sql.execute_sql.config.MAX_TASKS", 2),
         ):
             with self.assertRaises(ValidationError) as ctx:
                 entry._guard_export_run("lock", "/tmp/x.json", 2, None)
         self.assertIn("超过上限", str(ctx.exception))
 
     def test_returns_tasks_params_and_semaphore(self):
-        with mock.patch.object(
-            entry, "_load_tasks", return_value=[{"sql": "SELECT 1"}]
-        ), mock.patch("modules.sql.execute_sql.config.MAX_TASKS", 10), mock.patch.object(
-            entry, "get_db_semaphore", return_value="SEM"
+        with (
+            mock.patch.object(entry, "_load_tasks", return_value=[{"sql": "SELECT 1"}]),
+            mock.patch("modules.sql.execute_sql.config.MAX_TASKS", 10),
+            mock.patch.object(entry, "get_db_semaphore", return_value="SEM"),
         ):
             tasks, params, semaphore = entry._guard_export_run(
                 "lock", "/tmp/x.json", 2, "2026-01-02"
@@ -357,13 +357,16 @@ class RunMysqlExportTest(unittest.TestCase):
         self.entry_result = {"task": 1, "status": "completed"}
 
     def _run(self, tasks, single=(None, None), parallel=(None, None), auto_hint=False):
-        with mock.patch.object(entry, "acquire_lock", return_value="lock"), mock.patch.object(
-            entry, "_guard_export_run", return_value=(tasks, {"today": "t", "tomorrow": "m"}, "sem")
-        ), mock.patch.object(
-            entry, "_run_single_task", return_value=single
-        ) as single_mock, mock.patch.object(
-            entry, "_run_parallel_tasks", return_value=parallel
-        ) as parallel_mock:
+        with (
+            mock.patch.object(entry, "acquire_lock", return_value="lock"),
+            mock.patch.object(
+                entry,
+                "_guard_export_run",
+                return_value=(tasks, {"today": "t", "tomorrow": "m"}, "sem"),
+            ),
+            mock.patch.object(entry, "_run_single_task", return_value=single) as single_mock,
+            mock.patch.object(entry, "_run_parallel_tasks", return_value=parallel) as parallel_mock,
+        ):
             entry.run_mysql_export(
                 "/tmp/tasks.json", fmt=self.fmt, max_workers=2, auto_hint=auto_hint
             )
@@ -402,11 +405,15 @@ class MainArgTest(unittest.TestCase):
     """main() 的命令行解析：未知参数 / --date 缺值 / 正常流程。"""
 
     def _main(self, argv):
-        with mock.patch.object(entry.sys, "argv", argv), mock.patch.object(
-            entry, "install_signal_handlers"
-        ), mock.patch.object(entry, "create_formatter", return_value="FMT"), mock.patch.object(
-            entry, "resolve_config_path", return_value="/abs/tasks.json"
-        ) as resolve_mock, mock.patch.object(entry, "run_mysql_export") as run_mock:
+        with (
+            mock.patch.object(entry.sys, "argv", argv),
+            mock.patch.object(entry, "install_signal_handlers"),
+            mock.patch.object(entry, "create_formatter", return_value="FMT"),
+            mock.patch.object(
+                entry, "resolve_config_path", return_value="/abs/tasks.json"
+            ) as resolve_mock,
+            mock.patch.object(entry, "run_mysql_export") as run_mock,
+        ):
             entry.main()
         return resolve_mock, run_mock
 
@@ -430,10 +437,12 @@ class MainArgTest(unittest.TestCase):
         )
 
     def test_no_config_argument_is_config_error(self):
-        with mock.patch.object(entry.sys, "argv", ["execute_sql.py"]), mock.patch.object(
-            entry, "install_signal_handlers"
-        ), mock.patch.object(
-            entry, "resolve_config_path", side_effect=ValidationError("未指定配置文件")
+        with (
+            mock.patch.object(entry.sys, "argv", ["execute_sql.py"]),
+            mock.patch.object(entry, "install_signal_handlers"),
+            mock.patch.object(
+                entry, "resolve_config_path", side_effect=ValidationError("未指定配置文件")
+            ),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 entry.main()
@@ -450,8 +459,9 @@ class ParallelExceptionTest(unittest.TestCase):
             return {"ok": True, "label": task.get("_comment", ""), "rows": 1, "elapsed": 0}
 
         tasks = [{"_comment": "ok"}, {"_comment": "bad"}]
-        with mock.patch.object(entry, "_process_task", side_effect=fake_process), mock.patch.object(
-            entry, "safe_print"
+        with (
+            mock.patch.object(entry, "_process_task", side_effect=fake_process),
+            mock.patch.object(entry, "safe_print"),
         ):
             results, failed = entry._run_parallel_tasks(tasks, {}, False, None, 2, "/c.json")
         self.assertEqual(failed, [2])

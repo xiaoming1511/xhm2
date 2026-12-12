@@ -419,7 +419,7 @@ def monitor_jar_cluster(
         cluster_name,
         executor=executor,
     )
-    for (ip, _item), probe in zip(pending, probes):
+    for (ip, _item), probe in zip(pending, probes, strict=False):
         _monitor_jar_node(
             cluster_name, ip, jar_clusters, logger, default_user, module_type, probe=probe
         )
@@ -531,7 +531,7 @@ def monitor_generic_cluster(
         cluster_name,
         executor=executor,
     )
-    for (ip, item), probe in zip(pending, probes):
+    for (ip, item), probe in zip(pending, probes, strict=False):
         _monitor_generic_node(module_type, cluster_name, ip, item, default_user, probe=probe)
         if skip_ips is not None:
             skip_ips.add(ip)

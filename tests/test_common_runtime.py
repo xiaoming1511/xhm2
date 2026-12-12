@@ -180,8 +180,9 @@ class CommandExecutionTest(unittest.TestCase):
         self.assertTrue(proc.stdout.close.called)
 
     def test_dynamic_parallel_count(self):
-        with mock.patch.object(utils.os, "cpu_count", return_value=8), mock.patch.object(
-            utils.os, "getloadavg", return_value=(1.0, 0, 0)
+        with (
+            mock.patch.object(utils.os, "cpu_count", return_value=8),
+            mock.patch.object(utils.os, "getloadavg", return_value=(1.0, 0, 0)),
         ):
             self.assertEqual(utils.get_dynamic_parallel_count(), 7)
         with mock.patch.object(utils.os, "getloadavg", side_effect=OSError("no")):
@@ -346,29 +347,35 @@ class FileLockTest(unittest.TestCase):
         self.assertIn("锁文件损坏", out.getvalue())
 
         non_object = self._write("non_object", "123")
-        with mock.patch.object(file_lock, "pid_alive", return_value=False), redirect_stdout(
-            io.StringIO()
+        with (
+            mock.patch.object(file_lock, "pid_alive", return_value=False),
+            redirect_stdout(io.StringIO()),
         ):
             self.assertTrue(file_lock._handle_existing_lock(non_object, "res"))
 
     def test_handle_live_lock_and_pid_reuse(self):
         live = self._write("live", json.dumps({"pid": os.getpid(), "start": 5}))
-        with mock.patch.object(file_lock, "pid_alive", return_value=True), mock.patch.object(
-            file_lock, "_proc_starttime", return_value=5
-        ), redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(file_lock, "pid_alive", return_value=True),
+            mock.patch.object(file_lock, "_proc_starttime", return_value=5),
+            redirect_stdout(io.StringIO()),
+        ):
             self.assertFalse(file_lock._handle_existing_lock(live, "res"))
 
         reused = self._write("reused", json.dumps({"pid": os.getpid(), "start": 5}))
         out = io.StringIO()
-        with mock.patch.object(file_lock, "pid_alive", return_value=True), mock.patch.object(
-            file_lock, "_proc_starttime", return_value=6
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(file_lock, "pid_alive", return_value=True),
+            mock.patch.object(file_lock, "_proc_starttime", return_value=6),
+            redirect_stdout(out),
+        ):
             self.assertTrue(file_lock._handle_existing_lock(reused, "res"))
         self.assertIn("已被系统复用", out.getvalue())
 
         no_start = self._write("no_start", json.dumps({"pid": os.getpid()}))
-        with mock.patch.object(file_lock, "pid_alive", return_value=True), redirect_stdout(
-            io.StringIO()
+        with (
+            mock.patch.object(file_lock, "pid_alive", return_value=True),
+            redirect_stdout(io.StringIO()),
         ):
             self.assertFalse(file_lock._handle_existing_lock(no_start, "res"))
 
@@ -384,42 +391,43 @@ class FileLockTest(unittest.TestCase):
 
     def test_acquire_failure_paths(self):
         target = "/config/app.yml"
-        with mock.patch.object(
-            file_lock, "get_lock_dir", return_value=self.work
-        ), mock.patch.object(file_lock, "ensure_dir", side_effect=OSError("deny")), redirect_stdout(
-            io.StringIO()
+        with (
+            mock.patch.object(file_lock, "get_lock_dir", return_value=self.work),
+            mock.patch.object(file_lock, "ensure_dir", side_effect=OSError("deny")),
+            redirect_stdout(io.StringIO()),
         ):
             self.assertIsNone(file_lock.acquire_lock(target))
 
-        with mock.patch.object(
-            file_lock, "get_lock_dir", return_value=self.work
-        ), mock.patch.object(
-            file_lock, "_lock_dir_owned_by_user", return_value=False
-        ), redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(file_lock, "get_lock_dir", return_value=self.work),
+            mock.patch.object(file_lock, "_lock_dir_owned_by_user", return_value=False),
+            redirect_stdout(io.StringIO()),
+        ):
             self.assertIsNone(file_lock.acquire_lock(target))
 
-        with mock.patch.object(
-            file_lock, "get_lock_dir", return_value=self.work
-        ), mock.patch.object(file_lock.os, "open", side_effect=OSError("nope")), redirect_stdout(
-            io.StringIO()
+        with (
+            mock.patch.object(file_lock, "get_lock_dir", return_value=self.work),
+            mock.patch.object(file_lock.os, "open", side_effect=OSError("nope")),
+            redirect_stdout(io.StringIO()),
         ):
             self.assertIsNone(file_lock.acquire_lock(target))
 
     def test_acquire_write_failure_rolls_back(self):
-        with mock.patch.object(
-            file_lock, "get_lock_dir", return_value=self.work
-        ), mock.patch.object(file_lock.os, "write", side_effect=OSError("full")), redirect_stdout(
-            io.StringIO()
+        with (
+            mock.patch.object(file_lock, "get_lock_dir", return_value=self.work),
+            mock.patch.object(file_lock.os, "write", side_effect=OSError("full")),
+            redirect_stdout(io.StringIO()),
         ):
             self.assertIsNone(file_lock.acquire_lock("/config/app.yml"))
         self.assertEqual([n for n in os.listdir(self.work) if n.endswith(".lock")], [])
 
     def test_acquire_competition_gives_up(self):
-        with mock.patch.object(
-            file_lock, "get_lock_dir", return_value=self.work
-        ), mock.patch.object(file_lock.os.path, "exists", return_value=False), mock.patch.object(
-            file_lock.os, "open", side_effect=FileExistsError
-        ), redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(file_lock, "get_lock_dir", return_value=self.work),
+            mock.patch.object(file_lock.os.path, "exists", return_value=False),
+            mock.patch.object(file_lock.os, "open", side_effect=FileExistsError),
+            redirect_stdout(io.StringIO()),
+        ):
             self.assertIsNone(file_lock.acquire_lock("/config/app.yml"))
 
     def test_acquire_respects_live_lock(self):

@@ -341,7 +341,7 @@ def format_vertical(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> li
     for index, row in enumerate(rows, 1):
         cells = list(row) + [""] * (column_count - len(row))
         lines.append("---- 第 {} 条 ----".format(index))
-        for name, value in zip(names, cells):
+        for name, value in zip(names, cells, strict=False):
             lines.append("{} : {}".format(tui.pad_text(name, name_width), value))
         lines.append("")
     return lines or ["(无数据)"]

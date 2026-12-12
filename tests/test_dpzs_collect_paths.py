@@ -317,12 +317,11 @@ class ProcessDataByCollectTest(unittest.TestCase):
 
     def test_no_push_false_pushes(self):
         self._standard_profiles()
-        with mock.patch.object(
-            collect, "get_host_info", return_value=("host", "1.1.1.1")
-        ), mock.patch.object(
-            collect, "_build_push_manager", return_value=mock.Mock()
-        ) as build, mock.patch.object(collect, "_push_report_files") as push_files, redirect_stdout(
-            io.StringIO()
+        with (
+            mock.patch.object(collect, "get_host_info", return_value=("host", "1.1.1.1")),
+            mock.patch.object(collect, "_build_push_manager", return_value=mock.Mock()) as build,
+            mock.patch.object(collect, "_push_report_files") as push_files,
+            redirect_stdout(io.StringIO()),
         ):
             collect.process_data_by_collect(self._args(no_push=False), self.config_path)
         build.assert_called_once()

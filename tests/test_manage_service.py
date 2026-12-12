@@ -31,15 +31,16 @@ class PlaybookAndInventoryTest(unittest.TestCase):
 
     def test_inventory_data_success(self):
         payload = {"jar_a": {"hosts": ["a1"]}}
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"
-        ) as bin_, mock.patch(
-            "common.ansible_ops.get_inventory_file", return_value="/opt/hosts"
-        ), mock.patch(
-            "common.ansible_ops.get_ansible_env", return_value={"A": "1"}
-        ), mock.patch.object(
-            ms.utils, "run_command", return_value=(True, json.dumps(payload), "")
-        ) as runner:
+        with (
+            mock.patch(
+                "common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"
+            ) as bin_,
+            mock.patch("common.ansible_ops.get_inventory_file", return_value="/opt/hosts"),
+            mock.patch("common.ansible_ops.get_ansible_env", return_value={"A": "1"}),
+            mock.patch.object(
+                ms.utils, "run_command", return_value=(True, json.dumps(payload), "")
+            ) as runner,
+        ):
             self.assertEqual(ms.get_inventory_data(), payload)
         bin_.assert_called_once_with("inventory")
         cmd = runner.call_args.args[0]
@@ -47,23 +48,22 @@ class PlaybookAndInventoryTest(unittest.TestCase):
         self.assertEqual(runner.call_args.kwargs["timeout"], 30)
 
     def test_inventory_failure_returns_empty(self):
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"
-        ), mock.patch(
-            "common.ansible_ops.get_inventory_file", return_value="/opt/hosts"
-        ), mock.patch("common.ansible_ops.get_ansible_env", return_value={}), mock.patch.object(
-            ms.utils, "run_command", return_value=(False, "", "inventory boom")
+        with (
+            mock.patch("common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"),
+            mock.patch("common.ansible_ops.get_inventory_file", return_value="/opt/hosts"),
+            mock.patch("common.ansible_ops.get_ansible_env", return_value={}),
+            mock.patch.object(ms.utils, "run_command", return_value=(False, "", "inventory boom")),
         ):
             self.assertEqual(ms.get_inventory_data(), {})
 
     def test_inventory_bad_json_returns_empty(self):
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"
-        ), mock.patch(
-            "common.ansible_ops.get_inventory_file", return_value="/opt/hosts"
-        ), mock.patch("common.ansible_ops.get_ansible_env", return_value={}), mock.patch.object(
-            ms.utils, "run_command", return_value=(True, "not-json", "")
-        ), mock.patch.object(ms, "safe_print"):
+        with (
+            mock.patch("common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"),
+            mock.patch("common.ansible_ops.get_inventory_file", return_value="/opt/hosts"),
+            mock.patch("common.ansible_ops.get_ansible_env", return_value={}),
+            mock.patch.object(ms.utils, "run_command", return_value=(True, "not-json", "")),
+            mock.patch.object(ms, "safe_print"),
+        ):
             self.assertEqual(ms.get_inventory_data(), {})
 
 
@@ -108,9 +108,10 @@ class ExecuteAnsibleTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_batch_command_contains_extra_vars_and_timeout(self):
-        with mock.patch.object(
-            ms.utils, "run_command", return_value=(True, "ok-out", "")
-        ) as runner, mock.patch.object(ms, "log_audit") as audit:
+        with (
+            mock.patch.object(ms.utils, "run_command", return_value=(True, "ok-out", "")) as runner,
+            mock.patch.object(ms, "log_audit") as audit,
+        ):
             ok, output = ms._execute_ansible("nacos", "status", target="a", batch_mode=True)
 
         self.assertTrue(ok)
@@ -126,17 +127,20 @@ class ExecuteAnsibleTest(unittest.TestCase):
         audit.assert_called_once()
 
     def test_cluster_takes_precedence_over_target(self):
-        with mock.patch.object(
-            ms.utils, "run_command", return_value=(True, "", "")
-        ) as runner, mock.patch.object(ms, "log_audit"):
+        with (
+            mock.patch.object(ms.utils, "run_command", return_value=(True, "", "")) as runner,
+            mock.patch.object(ms, "log_audit"),
+        ):
             ms._execute_ansible("redis", "start", target="a", cluster="b", batch_mode=True)
         extra = json.loads(runner.call_args.args[0][5])
         self.assertEqual(extra, {"service": "redis", "action": "start", "cluster": "b"})
 
     def test_interactive_cancel_skips_execution(self):
-        with mock.patch("builtins.input", return_value="n") as ask, mock.patch.object(
-            ms.utils, "run_command"
-        ) as runner, mock.patch.object(ms, "safe_print"):
+        with (
+            mock.patch("builtins.input", return_value="n") as ask,
+            mock.patch.object(ms.utils, "run_command") as runner,
+            mock.patch.object(ms, "safe_print"),
+        ):
             ok, output = ms._execute_ansible("nginx", "stop", target="a")
         self.assertFalse(ok)
         self.assertEqual(output, "用户取消")
@@ -144,26 +148,33 @@ class ExecuteAnsibleTest(unittest.TestCase):
         runner.assert_not_called()
 
     def test_interactive_confirmation_runs(self):
-        with mock.patch("builtins.input", return_value=""), mock.patch.object(
-            ms.utils, "run_command", return_value=(True, "done", "")
-        ) as runner, mock.patch.object(ms, "log_audit"), mock.patch.object(ms, "safe_print"):
+        with (
+            mock.patch("builtins.input", return_value=""),
+            mock.patch.object(ms.utils, "run_command", return_value=(True, "done", "")) as runner,
+            mock.patch.object(ms, "log_audit"),
+            mock.patch.object(ms, "safe_print"),
+        ):
             ok, output = ms._execute_ansible("nginx", "start", target="a")
         self.assertTrue(ok)
         self.assertEqual(output, "done")
         runner.assert_called_once()
 
     def test_failure_prefers_stderr(self):
-        with mock.patch.object(
-            ms.utils, "run_command", return_value=(False, "stdout-text", "stderr-text")
-        ), mock.patch.object(ms, "log_audit"):
+        with (
+            mock.patch.object(
+                ms.utils, "run_command", return_value=(False, "stdout-text", "stderr-text")
+            ),
+            mock.patch.object(ms, "log_audit"),
+        ):
             ok, output = ms._execute_ansible("nacos", "start", cluster="a", batch_mode=True)
         self.assertFalse(ok)
         self.assertEqual(output, "stderr-text")
 
     def test_failure_without_stderr_returns_stdout(self):
-        with mock.patch.object(
-            ms.utils, "run_command", return_value=(False, "stdout-text", "")
-        ), mock.patch.object(ms, "log_audit"):
+        with (
+            mock.patch.object(ms.utils, "run_command", return_value=(False, "stdout-text", "")),
+            mock.patch.object(ms, "log_audit"),
+        ):
             ok, output = ms._execute_ansible("nacos", "start", cluster="a", batch_mode=True)
         self.assertFalse(ok)
         self.assertEqual(output, "stdout-text")
@@ -171,26 +182,30 @@ class ExecuteAnsibleTest(unittest.TestCase):
 
 class PromptTest(unittest.TestCase):
     def test_user_choice_retries_invalid_then_maps_action(self):
-        with mock.patch("builtins.input", side_effect=["5", "1"]), mock.patch.object(
-            ms, "safe_print"
-        ) as printer:
+        with (
+            mock.patch("builtins.input", side_effect=["5", "1"]),
+            mock.patch.object(ms, "safe_print") as printer,
+        ):
             self.assertEqual(ms._get_user_choice(), "start")
         self.assertTrue(any("无效选项" in call.args[0] for call in printer.call_args_list))
 
     def test_user_choice_exit_and_each_action(self):
         for answer, expected in (("4", None), ("2", "stop"), ("3", "status")):
-            with mock.patch("builtins.input", return_value=answer), mock.patch.object(
-                ms, "safe_print"
+            with (
+                mock.patch("builtins.input", return_value=answer),
+                mock.patch.object(ms, "safe_print"),
             ):
                 self.assertEqual(ms._get_user_choice(), expected)
 
     def test_service_and_target_inputs_are_stripped(self):
-        with mock.patch("builtins.input", return_value="  nacos  "), mock.patch.object(
-            ms, "safe_print"
+        with (
+            mock.patch("builtins.input", return_value="  nacos  "),
+            mock.patch.object(ms, "safe_print"),
         ):
             self.assertEqual(ms._get_service_input(), "nacos")
-        with mock.patch("builtins.input", return_value="  10.0.0.1  "), mock.patch.object(
-            ms, "safe_print"
+        with (
+            mock.patch("builtins.input", return_value="  10.0.0.1  "),
+            mock.patch.object(ms, "safe_print"),
         ):
             self.assertEqual(ms._get_target_input(), "10.0.0.1")
 
@@ -247,9 +262,11 @@ class BatchModeTest(unittest.TestCase):
         formatter.json_mode = False
         formatter.output_result.return_value = 1
         stderr = io.StringIO()
-        with mock.patch.object(ms, "parse_target_input", return_value=""), mock.patch.object(
-            ms, "_execute_ansible"
-        ) as execute, redirect_stderr(stderr):
+        with (
+            mock.patch.object(ms, "parse_target_input", return_value=""),
+            mock.patch.object(ms, "_execute_ansible") as execute,
+            redirect_stderr(stderr),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 ms._run_batch_mode(self._args(), formatter, {})
         self.assertEqual(ctx.exception.code, 1)
@@ -260,9 +277,10 @@ class BatchModeTest(unittest.TestCase):
         formatter = mock.MagicMock()
         formatter.json_mode = True
         formatter.output_result.return_value = 0
-        with mock.patch.object(ms, "parse_target_input", return_value=""), mock.patch.object(
-            ms, "_execute_ansible"
-        ) as execute:
+        with (
+            mock.patch.object(ms, "parse_target_input", return_value=""),
+            mock.patch.object(ms, "_execute_ansible") as execute,
+        ):
             ms._run_batch_mode(self._args(json_mode=True), formatter, {})
         execute.assert_not_called()
         self.assertTrue(formatter.add_error.called)
@@ -282,8 +300,9 @@ class BatchModeTest(unittest.TestCase):
         formatter = mock.MagicMock()
         formatter.json_mode = True
         formatter.output_result.return_value = 1
-        with mock.patch.object(ms, "parse_target_input", return_value="a"), mock.patch.object(
-            ms, "_execute_ansible", return_value=(False, "line1\nline2")
+        with (
+            mock.patch.object(ms, "parse_target_input", return_value="a"),
+            mock.patch.object(ms, "_execute_ansible", return_value=(False, "line1\nline2")),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 ms._run_batch_mode(self._args(json_mode=True), formatter, {})
@@ -296,15 +315,15 @@ class BatchModeTest(unittest.TestCase):
 
 class InteractiveModeTest(unittest.TestCase):
     def test_runs_one_action_and_quits(self):
-        with mock.patch.object(
-            ms, "_get_user_choice", side_effect=["status", None]
-        ), mock.patch.object(ms, "_get_service_input", return_value="nacos"), mock.patch.object(
-            ms, "_get_target_input", return_value="a"
-        ), mock.patch.object(ms, "parse_target_input", return_value="nacos_a"), mock.patch.object(
-            ms, "_execute_ansible", return_value=(True, "ok-output")
-        ) as execute, mock.patch("builtins.input", return_value="q"), mock.patch.object(
-            ms, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(ms, "_get_user_choice", side_effect=["status", None]),
+            mock.patch.object(ms, "_get_service_input", return_value="nacos"),
+            mock.patch.object(ms, "_get_target_input", return_value="a"),
+            mock.patch.object(ms, "parse_target_input", return_value="nacos_a"),
+            mock.patch.object(ms, "_execute_ansible", return_value=(True, "ok-output")) as execute,
+            mock.patch("builtins.input", return_value="q"),
+            mock.patch.object(ms, "safe_print") as printer,
+        ):
             ms._run_interactive_mode({})
 
         execute.assert_called_once_with("nacos", "status", "nacos_a")
@@ -312,13 +331,14 @@ class InteractiveModeTest(unittest.TestCase):
         self.assertIn("ok-output", printed)
 
     def test_failure_is_reported(self):
-        with mock.patch.object(
-            ms, "_get_user_choice", side_effect=["start", None]
-        ), mock.patch.object(ms, "_get_service_input", return_value="redis"), mock.patch.object(
-            ms, "_get_target_input", return_value=""
-        ), mock.patch.object(ms, "_execute_ansible", return_value=(False, "boom")), mock.patch(
-            "builtins.input", return_value="q"
-        ), mock.patch.object(ms, "safe_print") as printer:
+        with (
+            mock.patch.object(ms, "_get_user_choice", side_effect=["start", None]),
+            mock.patch.object(ms, "_get_service_input", return_value="redis"),
+            mock.patch.object(ms, "_get_target_input", return_value=""),
+            mock.patch.object(ms, "_execute_ansible", return_value=(False, "boom")),
+            mock.patch("builtins.input", return_value="q"),
+            mock.patch.object(ms, "safe_print") as printer,
+        ):
             ms._run_interactive_mode({})
         printed = "\n".join(call.args[0] for call in printer.call_args_list)
         self.assertIn("boom", printed)
@@ -327,23 +347,26 @@ class InteractiveModeTest(unittest.TestCase):
     def test_keyboard_interrupt_and_unexpected_exception_exit_loop(self):
         with mock.patch.object(ms, "_get_user_choice", side_effect=KeyboardInterrupt):
             ms._run_interactive_mode({})
-        with mock.patch.object(
-            ms, "_get_user_choice", side_effect=[RuntimeError("x"), KeyboardInterrupt]
-        ), mock.patch.object(ms, "safe_print") as printer:
+        with (
+            mock.patch.object(
+                ms, "_get_user_choice", side_effect=[RuntimeError("x"), KeyboardInterrupt]
+            ),
+            mock.patch.object(ms, "safe_print") as printer,
+        ):
             ms._run_interactive_mode({})
         self.assertIn("执行时异常", printer.call_args.args[0])
 
 
 class MainTest(unittest.TestCase):
     def _run(self, argv):
-        with mock.patch.object(sys, "argv", ["service", *argv]), mock.patch.object(
-            ms, "get_inventory_data", return_value={}
-        ), mock.patch.object(ms, "create_formatter") as formatter_factory, mock.patch.object(
-            ms, "_run_batch_mode"
-        ) as batch, mock.patch.object(
-            ms, "_run_interactive_mode"
-        ) as interactive, mock.patch.object(ms, "safe_print"), mock.patch(
-            "common.utils.safe_print"
+        with (
+            mock.patch.object(sys, "argv", ["service", *argv]),
+            mock.patch.object(ms, "get_inventory_data", return_value={}),
+            mock.patch.object(ms, "create_formatter") as formatter_factory,
+            mock.patch.object(ms, "_run_batch_mode") as batch,
+            mock.patch.object(ms, "_run_interactive_mode") as interactive,
+            mock.patch.object(ms, "safe_print"),
+            mock.patch("common.utils.safe_print"),
         ):
             formatter_factory.return_value.output_result.return_value = 0
             try:

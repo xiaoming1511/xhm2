@@ -53,9 +53,11 @@ class HostWarningTest(unittest.TestCase):
 
     def _build(self, task, config):
         buffer = io.StringIO()
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.get_ch_cmd", return_value="clickhouse-client"
-        ), redirect_stdout(buffer):
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.get_ch_cmd", return_value="clickhouse-client"),
+            redirect_stdout(buffer),
+        ):
             cmd = build_ch_cmd(task)
         return cmd, buffer.getvalue()
 
@@ -89,18 +91,22 @@ class QuietModeTest(unittest.TestCase):
 
     def test_build_cmd_silent_when_verbose_disabled(self):
         buffer = io.StringIO()
-        with patch(
-            "common.clickhouse_client.get_config", side_effect=_config("10.108.240.164")
-        ), patch("common.clickhouse_client._ch_cmd_cache", None), redirect_stdout(buffer):
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=_config("10.108.240.164")),
+            patch("common.clickhouse_client._ch_cmd_cache", None),
+            redirect_stdout(buffer),
+        ):
             cmd = build_ch_cmd({}, verbose=False)
         self.assertIn("--host=10.108.240.164", cmd)
         self.assertNotIn("使用 ClickHouse 客户端", buffer.getvalue())
 
     def test_build_cmd_prints_client_when_verbose(self):
         buffer = io.StringIO()
-        with patch(
-            "common.clickhouse_client.get_config", side_effect=_config("10.108.240.164")
-        ), patch("common.clickhouse_client._ch_cmd_cache", None), redirect_stdout(buffer):
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=_config("10.108.240.164")),
+            patch("common.clickhouse_client._ch_cmd_cache", None),
+            redirect_stdout(buffer),
+        ):
             build_ch_cmd({}, verbose=True)
         self.assertIn("使用 ClickHouse 客户端", buffer.getvalue())
 

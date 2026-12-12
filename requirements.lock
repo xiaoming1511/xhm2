@@ -1,15 +1,17 @@
 # =============================================================================
 # 运行时依赖锁定（与 requirements.txt 的区间配套，勿手工改版本）
 #
-# 本项目只有 PyYAML 一个必装第三方依赖。本文件把版本锁到与 Python 3.8+
-# 兼容的最新发行版，并记录该版本在 PyPI 上全部发行包（各平台 wheel 与
+# 本项目只有 PyYAML 一个必装第三方依赖。本文件把版本锁到与 Python 3.13.17+
+# 兼容的发行版，并记录该版本在 PyPI 上全部发行包（各平台 wheel 与
 # sdist）的 sha256，供 CI 用 hash 校验安装：
 #
 #   python -m pip install --require-hashes -r requirements.lock
 #
-# 为什么是 6.0.3：PyYAML 6.0.4 起要求 Python >= 3.10，与
-# requirements.txt 声明的最低版本 3.8 冲突；6.0.3 是最后一个支持 3.8
-# 的版本，且无已知漏洞（pip-audit 校验，见 CI quality job）。
+# 为什么仍锁 6.0.3：PyYAML 6.0.4 起要求 Python >= 3.10，当初与
+# requirements.txt 声明的最低版本 3.8 冲突，故锁在 6.0.3（最后一个支持
+# 3.8 的版本，且无已知漏洞，pip-audit 校验，见 CI quality job）。最低版本
+# 已上调到 3.13.17，6.0.4+ 的 3.10 限制不再相关，但本文件仍锁 6.0.3（其
+# 发行包含 cp313/cp314 wheel 哈希），升级另行评估。
 #
 # 升级流程：更新 requirements.txt 的区间后，用同样的方式重新生成
 # 本文件（版本 + 全部 sha256），不要只改版本号。

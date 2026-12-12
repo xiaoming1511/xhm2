@@ -303,18 +303,20 @@ class ValidateSyntaxTest(unittest.TestCase):
 
     def test_executor_missing_skips(self):
         module = _FakeRunnerModule(None)
-        with mock.patch.object(
-            dml_safety, "import_sibling", return_value=module
-        ), mock.patch.object(dml_safety, "safe_print") as printer:
+        with (
+            mock.patch.object(dml_safety, "import_sibling", return_value=module),
+            mock.patch.object(dml_safety, "safe_print") as printer,
+        ):
             ok, msg = dml_safety.validate_syntax({}, "DELETE FROM t WHERE id=1;")
         self.assertTrue(ok)
         self.assertEqual(msg, "SKIP")
         self.assertIn("未集成 execute_sql", printer.call_args.args[0])
 
     def test_import_error_skips(self):
-        with mock.patch.object(
-            dml_safety, "import_sibling", side_effect=ImportError("missing")
-        ), mock.patch.object(dml_safety, "safe_print"):
+        with (
+            mock.patch.object(dml_safety, "import_sibling", side_effect=ImportError("missing")),
+            mock.patch.object(dml_safety, "safe_print"),
+        ):
             ok, msg = dml_safety.validate_syntax({}, "DELETE FROM t WHERE id=1;")
         self.assertTrue(ok)
         self.assertEqual(msg, "SKIP")

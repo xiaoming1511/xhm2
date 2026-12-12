@@ -47,11 +47,12 @@ class CollectHostsTest(unittest.TestCase):
         import common.utils as utils
 
         layered = {"process_name": "nginx", "ports": [80], "process_match": "exact"}
-        with mock.patch.object(
-            utils, "get_raw_inventory", return_value=self._raw()
-        ), mock.patch.object(
-            utils, "build_layered_service_config", return_value=layered
-        ) as layered_call:
+        with (
+            mock.patch.object(utils, "get_raw_inventory", return_value=self._raw()),
+            mock.patch.object(
+                utils, "build_layered_service_config", return_value=layered
+            ) as layered_call,
+        ):
             tasks = nginx._collect_nginx_hosts()
 
         ips = [task[2] for task in tasks]
@@ -93,9 +94,10 @@ class CheckHostTest(unittest.TestCase):
         self.assertEqual(port_results, [(80, False)])
 
     def test_ssh_unreachable_raises_instead_of_reporting_offline(self):
-        with mock.patch(
-            "common.inventory_monitoring.batch_probe_host", return_value={"ok": False}
-        ), mock.patch("common.ssh_utils.run_remote_command", return_value=(False, "timeout")):
+        with (
+            mock.patch("common.inventory_monitoring.batch_probe_host", return_value={"ok": False}),
+            mock.patch("common.ssh_utils.run_remote_command", return_value=(False, "timeout")),
+        ):
             with self.assertRaises(RuntimeError) as ctx:
                 nginx._check_host(_task())
         self.assertIn("10.0.0.1", str(ctx.exception))
@@ -103,13 +105,12 @@ class CheckHostTest(unittest.TestCase):
     def test_ssh_reachable_falls_back_to_per_item_checks(self):
         import common.utils as utils
 
-        with mock.patch(
-            "common.inventory_monitoring.batch_probe_host", return_value={"ok": False}
-        ), mock.patch(
-            "common.ssh_utils.run_remote_command", return_value=(True, "")
-        ), mock.patch.object(
-            utils, "check_remote_process", return_value=(True, ["42"])
-        ) as proc, mock.patch.object(utils, "check_remote_port", side_effect=[True, False]) as port:
+        with (
+            mock.patch("common.inventory_monitoring.batch_probe_host", return_value={"ok": False}),
+            mock.patch("common.ssh_utils.run_remote_command", return_value=(True, "")),
+            mock.patch.object(utils, "check_remote_process", return_value=(True, ["42"])) as proc,
+            mock.patch.object(utils, "check_remote_port", side_effect=[True, False]) as port,
+        ):
             *_, proc_ok, port_results = nginx._check_host(_task(ports=[80, 81]))
 
         self.assertTrue(proc_ok)
@@ -198,11 +199,12 @@ class MainTest(unittest.TestCase):
             return results[task[2]]
 
         out = io.StringIO()
-        with mock.patch.object(
-            nginx, "_collect_nginx_hosts", return_value=self.tasks
-        ), mock.patch.object(nginx, "_check_host", side_effect=fake_check), mock.patch.object(
-            sys, "argv", ["check_nginx.py"]
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(nginx, "_collect_nginx_hosts", return_value=self.tasks),
+            mock.patch.object(nginx, "_check_host", side_effect=fake_check),
+            mock.patch.object(sys, "argv", ["check_nginx.py"]),
+            redirect_stdout(out),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 nginx.main()
         text = out.getvalue()
@@ -218,11 +220,12 @@ class MainTest(unittest.TestCase):
             return results[task[2]]
 
         out = io.StringIO()
-        with mock.patch.object(
-            nginx, "_collect_nginx_hosts", return_value=self.tasks
-        ), mock.patch.object(nginx, "_check_host", side_effect=fake_check), mock.patch.object(
-            sys, "argv", ["check_nginx.py", "--json"]
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(nginx, "_collect_nginx_hosts", return_value=self.tasks),
+            mock.patch.object(nginx, "_check_host", side_effect=fake_check),
+            mock.patch.object(sys, "argv", ["check_nginx.py", "--json"]),
+            redirect_stdout(out),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 nginx.main()
 
@@ -239,11 +242,12 @@ class MainTest(unittest.TestCase):
             return self._results()["10.0.0.1"]
 
         out = io.StringIO()
-        with mock.patch.object(
-            nginx, "_collect_nginx_hosts", return_value=self.tasks
-        ), mock.patch.object(nginx, "_check_host", side_effect=fake_check), mock.patch.object(
-            sys, "argv", ["check_nginx.py", "--json"]
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(nginx, "_collect_nginx_hosts", return_value=self.tasks),
+            mock.patch.object(nginx, "_check_host", side_effect=fake_check),
+            mock.patch.object(sys, "argv", ["check_nginx.py", "--json"]),
+            redirect_stdout(out),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 nginx.main()
 
@@ -255,9 +259,12 @@ class MainTest(unittest.TestCase):
 
     def test_empty_inventory_exits_nonzero(self):
         err = io.StringIO()
-        with mock.patch.object(nginx, "_collect_nginx_hosts", return_value=[]), mock.patch.object(
-            sys, "argv", ["check_nginx.py"]
-        ), redirect_stdout(io.StringIO()), redirect_stderr(err):
+        with (
+            mock.patch.object(nginx, "_collect_nginx_hosts", return_value=[]),
+            mock.patch.object(sys, "argv", ["check_nginx.py"]),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(err),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 nginx.main()
         self.assertEqual(ctx.exception.code, 1)

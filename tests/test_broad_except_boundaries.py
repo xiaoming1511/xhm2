@@ -62,9 +62,10 @@ class ParallelSearchBoundaryTest(unittest.TestCase):
                 raise RuntimeError("boom-search")
             return True, "line"
 
-        with mock.patch.object(
-            log_search, "search_logs", side_effect=fake_search
-        ), mock.patch.object(log_search, "safe_print"):
+        with (
+            mock.patch.object(log_search, "search_logs", side_effect=fake_search),
+            mock.patch.object(log_search, "safe_print"),
+        ):
             results = log_search.search_logs_parallel(["bad", "good"], "kw")
         self.assertEqual(results["bad"], (False, "boom-search"))
         self.assertEqual(results["good"], (True, "line"))
@@ -152,9 +153,10 @@ class CleanupProcessesBoundaryTest(unittest.TestCase):
         good = mock.Mock()
         good.poll.return_value = None
 
-        with mock.patch.object(utils, "_active_procs", {bad, good}), mock.patch.object(
-            utils, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(utils, "_active_procs", {bad, good}),
+            mock.patch.object(utils, "safe_print") as printer,
+        ):
             utils.cleanup_active_procs()
 
         good.terminate.assert_called_once()
@@ -165,10 +167,10 @@ class AlertRuleBoundaryTest(unittest.TestCase):
     """alert._send_triggered_alert：单条规则异常记入失败清单后继续。"""
 
     def test_send_exception_is_recorded_not_raised(self):
-        with mock.patch.object(
-            alert, "call_send_sms", side_effect=RuntimeError("sms down")
-        ), mock.patch.object(alert, "_record_send_failure") as record, mock.patch.object(
-            alert, "safe_print"
+        with (
+            mock.patch.object(alert, "call_send_sms", side_effect=RuntimeError("sms down")),
+            mock.patch.object(alert, "_record_send_failure") as record,
+            mock.patch.object(alert, "safe_print"),
         ):
             alert._send_triggered_alert({}, "msg", {}, "rule", "dedup-key", "id", 1)
         record.assert_called_once()
@@ -184,9 +186,10 @@ class GonghaoFetchBoundaryTest(unittest.TestCase):
                 raise RuntimeError("collect boom")
             return "log-ok"
 
-        with mock.patch.object(
-            gonghao, "fetch_remote_logs", side_effect=fake_fetch
-        ), mock.patch.object(gonghao, "safe_print"):
+        with (
+            mock.patch.object(gonghao, "fetch_remote_logs", side_effect=fake_fetch),
+            mock.patch.object(gonghao, "safe_print"),
+        ):
             chunks = gonghao._fetch_all_parallel(["bad", "good"], "0", "1")
         self.assertEqual(chunks, ["", "log-ok"])
 
@@ -212,10 +215,10 @@ class CheckFilesRemoteBoundaryTest(unittest.TestCase):
                 return None
             return {2: (["f"], None)}
 
-        with mock.patch.object(
-            remote_batch, "check_remote_batch", side_effect=fake_batch
-        ), mock.patch("common.utils.get_dynamic_parallel_count", return_value=3), mock.patch.object(
-            check_files, "safe_print"
+        with (
+            mock.patch.object(remote_batch, "check_remote_batch", side_effect=fake_batch),
+            mock.patch("common.utils.get_dynamic_parallel_count", return_value=3),
+            mock.patch.object(check_files, "safe_print"),
         ):
             check_files._collect_remote(groups, collected, json_mode=True)
 
@@ -234,13 +237,12 @@ class DelRedisSequentialBoundaryTest(unittest.TestCase):
                 raise RuntimeError("boom-node")
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=1
-        ), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=1),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             results = del_redis._process_nodes(["1", "2"], "cache", "cli", [], want_auth=False)
 
         self.assertEqual(results, [False, True])
@@ -253,9 +255,10 @@ class RemoteAuditBoundaryTest(unittest.TestCase):
 
     def test_audit_failure_is_reported_but_not_raised(self):
         buffer = io.StringIO()
-        with mock.patch(
-            "common.audit.log_audit", side_effect=OSError("disk full")
-        ), mock.patch.object(sys, "stderr", buffer):
+        with (
+            mock.patch("common.audit.log_audit", side_effect=OSError("disk full")),
+            mock.patch.object(sys, "stderr", buffer),
+        ):
             remote_cmd._audit_remote("clean", {"target": "host1"}, 0)
         self.assertIn("审计写入失败", buffer.getvalue())
 

@@ -54,11 +54,14 @@ class LoggerTest(BaseMonitorTest):
         self.assertFalse(mon.OutputTypeFilter("file").filter(record))
 
     def test_load_output_config_uses_services_and_encoding(self):
-        with mock.patch(
-            "modules.monitor.process_monitor.config.SERVICES",
-            {"jar": {"prefix": "jar"}, "nginx": {}},
-        ), mock.patch(
-            "modules.monitor.process_monitor.monitor.get_output_encoding", return_value="utf-8"
+        with (
+            mock.patch(
+                "modules.monitor.process_monitor.config.SERVICES",
+                {"jar": {"prefix": "jar"}, "nginx": {}},
+            ),
+            mock.patch(
+                "modules.monitor.process_monitor.monitor.get_output_encoding", return_value="utf-8"
+            ),
         ):
             cfg = mon.load_output_config()
         self.assertEqual(cfg["encoding"], "utf-8")
@@ -130,9 +133,10 @@ class ProbeHelpersTest(BaseMonitorTest):
             return ip
 
         items = [("1.1.1.1", {}), ("1.1.1.2", {})]
-        with mock.patch.object(mon, "_probe_workers", return_value=1), mock.patch.object(
-            mon, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(mon, "_probe_workers", return_value=1),
+            mock.patch.object(mon, "safe_print") as printer,
+        ):
             result = mon._probe_hosts(items, probe, "jar_a")
         self.assertEqual(result, [None, "1.1.1.2"])
         self.assertIn("探测异常", printer.call_args.args[0])
@@ -161,11 +165,14 @@ class ProbeHelpersTest(BaseMonitorTest):
         self.assertEqual(kwargs["ports"], [80, 81, 82])
 
     def test_probe_generic_host(self):
-        with mock.patch.object(
-            mon.utils,
-            "build_layered_service_config",
-            return_value={"process_name": "nginx", "ports": [80], "process_match": "exact"},
-        ), mock.patch.object(mon.utils, "batch_probe_host", return_value={"ok": True}) as batch:
+        with (
+            mock.patch.object(
+                mon.utils,
+                "build_layered_service_config",
+                return_value={"process_name": "nginx", "ports": [80], "process_match": "exact"},
+            ),
+            mock.patch.object(mon.utils, "batch_probe_host", return_value={"ok": True}) as batch,
+        ):
             result = mon._probe_generic_host("1.1.1.1", {"name": "h1"}, "nginx", "nginx_a")
         self.assertEqual(result, {"ok": True})
         self.assertEqual(batch.call_args.kwargs["matches"], {"nginx": "exact"})
@@ -222,11 +229,11 @@ class JarServiceTest(BaseMonitorTest):
         self.assertIn("未配置（跳过）", log.call_args.args[7])
 
     def test_fallback_without_probe_checks_process_and_ports(self):
-        with mock.patch.object(
-            mon.utils, "check_remote_process", return_value=(True, ["9"])
-        ), mock.patch.object(
-            mon.utils, "check_remote_port", side_effect=[True, False]
-        ), mock.patch.object(mon, "log_cluster_status") as log:
+        with (
+            mock.patch.object(mon.utils, "check_remote_process", return_value=(True, ["9"])),
+            mock.patch.object(mon.utils, "check_remote_port", side_effect=[True, False]),
+            mock.patch.object(mon, "log_cluster_status") as log,
+        ):
             mon._monitor_jar_service("1.1.1.1", "app", [80, 81], "jar_a", None, "u")
         self.assertFalse(log.call_args.args[4])
         self.assertIn("80:监听", log.call_args.args[7])
@@ -247,9 +254,11 @@ class JarServiceTest(BaseMonitorTest):
         hosts = [{"name": "h1", "ansible_host": "1.1.1.1"}]
         clusters = {"1.1.1.1": {"service_port_map": {"app": 80}}}
         skip = set()
-        with mock.patch.object(mon, "setup_cluster_logger"), mock.patch.object(
-            mon, "_probe_hosts", return_value=[{"ok": True}]
-        ) as probes, mock.patch.object(mon, "_monitor_jar_node") as node:
+        with (
+            mock.patch.object(mon, "setup_cluster_logger"),
+            mock.patch.object(mon, "_probe_hosts", return_value=[{"ok": True}]) as probes,
+            mock.patch.object(mon, "_monitor_jar_node") as node,
+        ):
             mon.monitor_jar_cluster(
                 "jar_a", hosts, clusters, "u", {"x": 1}, False, False, skip_ips=skip
             )
@@ -275,9 +284,12 @@ class GenericNodeTest(BaseMonitorTest):
         return {"process_name": "nginx", "ports": ports, "process_match": "exact"}
 
     def test_process_missing_without_ports(self):
-        with mock.patch.object(
-            mon.utils, "build_layered_service_config", return_value=self._layered([])
-        ), mock.patch.object(mon, "log_cluster_status") as log:
+        with (
+            mock.patch.object(
+                mon.utils, "build_layered_service_config", return_value=self._layered([])
+            ),
+            mock.patch.object(mon, "log_cluster_status") as log,
+        ):
             mon._monitor_generic_node(
                 "nginx", "g", "1.1.1.1", {"name": "h"}, "u", probe={"processes": {}}
             )
@@ -286,9 +298,12 @@ class GenericNodeTest(BaseMonitorTest):
         self.assertEqual(log.call_args.args[7], "进程不存在")
 
     def test_process_missing_with_ports_logs_each_port(self):
-        with mock.patch.object(
-            mon.utils, "build_layered_service_config", return_value=self._layered([80, 81])
-        ), mock.patch.object(mon, "log_cluster_status") as log:
+        with (
+            mock.patch.object(
+                mon.utils, "build_layered_service_config", return_value=self._layered([80, 81])
+            ),
+            mock.patch.object(mon, "log_cluster_status") as log,
+        ):
             mon._monitor_generic_node(
                 "nginx", "g", "1.1.1.1", {"name": "h"}, "u", probe={"processes": {}}
             )
@@ -297,9 +312,12 @@ class GenericNodeTest(BaseMonitorTest):
         self.assertEqual(log.call_args_list[1].args[3], "nginx-81")
 
     def test_running_without_ports(self):
-        with mock.patch.object(
-            mon.utils, "build_layered_service_config", return_value=self._layered([])
-        ), mock.patch.object(mon, "log_cluster_status") as log:
+        with (
+            mock.patch.object(
+                mon.utils, "build_layered_service_config", return_value=self._layered([])
+            ),
+            mock.patch.object(mon, "log_cluster_status") as log,
+        ):
             mon._monitor_generic_node(
                 "nginx",
                 "g",
@@ -312,9 +330,12 @@ class GenericNodeTest(BaseMonitorTest):
         self.assertIn("不检测", log.call_args.args[7])
 
     def test_running_with_probe_listening_set(self):
-        with mock.patch.object(
-            mon.utils, "build_layered_service_config", return_value=self._layered([80, 81])
-        ), mock.patch.object(mon, "log_cluster_status") as log:
+        with (
+            mock.patch.object(
+                mon.utils, "build_layered_service_config", return_value=self._layered([80, 81])
+            ),
+            mock.patch.object(mon, "log_cluster_status") as log,
+        ):
             mon._monitor_generic_node(
                 "nginx",
                 "g",
@@ -327,22 +348,25 @@ class GenericNodeTest(BaseMonitorTest):
         self.assertFalse(log.call_args_list[1].args[4])
 
     def test_fallback_without_probe_uses_per_item_checks(self):
-        with mock.patch.object(
-            mon.utils, "build_layered_service_config", return_value=self._layered([80])
-        ), mock.patch.object(
-            mon.utils, "check_remote_process", return_value=(True, ["7"])
-        ), mock.patch.object(mon.utils, "check_remote_port", return_value=False), mock.patch.object(
-            mon, "log_cluster_status"
-        ) as log:
+        with (
+            mock.patch.object(
+                mon.utils, "build_layered_service_config", return_value=self._layered([80])
+            ),
+            mock.patch.object(mon.utils, "check_remote_process", return_value=(True, ["7"])),
+            mock.patch.object(mon.utils, "check_remote_port", return_value=False),
+            mock.patch.object(mon, "log_cluster_status") as log,
+        ):
             mon._monitor_generic_node("nginx", "g", "1.1.1.1", {"name": "h"}, "u")
         self.assertFalse(log.call_args.args[4])
         self.assertIn("未监听", log.call_args.args[7])
 
     def test_monitor_generic_cluster_flow_and_empty(self):
         hosts = [{"name": "h1", "ansible_host": "1.1.1.1"}]
-        with mock.patch.object(mon, "setup_cluster_logger"), mock.patch.object(
-            mon, "_probe_hosts", return_value=[{"ok": True}]
-        ), mock.patch.object(mon, "_monitor_generic_node") as node:
+        with (
+            mock.patch.object(mon, "setup_cluster_logger"),
+            mock.patch.object(mon, "_probe_hosts", return_value=[{"ok": True}]),
+            mock.patch.object(mon, "_monitor_generic_node") as node,
+        ):
             mon.monitor_generic_cluster(
                 "nginx", "nginx_a", hosts, "u", {"x": 1}, False, False, skip_ips=set()
             )
@@ -385,9 +409,10 @@ class StrategyTest(BaseMonitorTest):
     def test_unknown_strategy_falls_back_with_warning(self):
         context = {}
         handler = mock.MagicMock()
-        with mock.patch.dict(
-            mon._MONITOR_STRATEGIES, {mon.DEFAULT_STRATEGY: handler}
-        ), mock.patch.object(mon, "safe_print") as printer:
+        with (
+            mock.patch.dict(mon._MONITOR_STRATEGIES, {mon.DEFAULT_STRATEGY: handler}),
+            mock.patch.object(mon, "safe_print") as printer,
+        ):
             mon._run_cluster_strategy(context, "jar", "jar_a", [], strategy="nope")
         handler.assert_called_once_with(context, "jar", "jar_a", [], None)
         self.assertIn("未知监控策略", printer.call_args.args[0])
@@ -550,11 +575,15 @@ class OutputAndParserTest(BaseMonitorTest):
         args = argparse.Namespace(
             inventory="/tmp/inv", json_mode=True, console=True, with_log=False, all=False
         )
-        with mock.patch.object(mon.utils, "set_inventory_base") as set_base, mock.patch.object(
-            mon.utils, "get_monitoring_config", return_value=cfg
-        ), mock.patch.object(mon.utils, "validate_config", return_value=True), mock.patch.object(
-            mon.utils, "get_raw_inventory", return_value={"hosts_by_group": {"a": []}}
-        ), mock.patch.object(mon, "load_output_config", return_value={"x": 1}):
+        with (
+            mock.patch.object(mon.utils, "set_inventory_base") as set_base,
+            mock.patch.object(mon.utils, "get_monitoring_config", return_value=cfg),
+            mock.patch.object(mon.utils, "validate_config", return_value=True),
+            mock.patch.object(
+                mon.utils, "get_raw_inventory", return_value={"hosts_by_group": {"a": []}}
+            ),
+            mock.patch.object(mon, "load_output_config", return_value={"x": 1}),
+        ):
             result = mon._prepare_monitor_context(args)
         set_base.assert_called_once_with("/tmp/inv")
         self.assertEqual(result[2], "svc")
@@ -565,9 +594,10 @@ class OutputAndParserTest(BaseMonitorTest):
         args = argparse.Namespace(
             inventory=None, json_mode=False, console=True, with_log=False, all=False
         )
-        with mock.patch.object(
-            mon.utils, "get_monitoring_config", return_value={}
-        ), mock.patch.object(mon.utils, "validate_config", return_value=False):
+        with (
+            mock.patch.object(mon.utils, "get_monitoring_config", return_value={}),
+            mock.patch.object(mon.utils, "validate_config", return_value=False),
+        ):
             with self.assertRaises(mon.ConfigParseError):
                 mon._prepare_monitor_context(args)
 
@@ -578,19 +608,21 @@ class MainTest(BaseMonitorTest):
         fmt.output_result.return_value = 0
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with mock.patch.object(sys, "argv", ["monitor.py", *argv]), mock.patch(
-            "modules.monitor.process_monitor.config.SERVICES", services
-        ), mock.patch("common.output.create_formatter", return_value=fmt), mock.patch.object(
-            mon, "_prepare_monitor_context", return_value=({}, {}, "u", True, False, hosts)
-        ), mock.patch.object(
-            mon, "_resolve_requested_services", return_value=specified or {}
-        ), mock.patch.object(
-            mon, "_monitor_all_services", side_effect=all_services
-        ) as all_call, mock.patch.object(mon, "_write_temp_results") as write, mock.patch.object(
-            mon, "_close_cluster_loggers"
-        ) as close, mock.patch.object(
-            mon, "_collect_results", return_value=[{"x": 1}]
-        ), redirect_stdout(stdout), redirect_stderr(stderr):
+        with (
+            mock.patch.object(sys, "argv", ["monitor.py", *argv]),
+            mock.patch("modules.monitor.process_monitor.config.SERVICES", services),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(
+                mon, "_prepare_monitor_context", return_value=({}, {}, "u", True, False, hosts)
+            ),
+            mock.patch.object(mon, "_resolve_requested_services", return_value=specified or {}),
+            mock.patch.object(mon, "_monitor_all_services", side_effect=all_services) as all_call,
+            mock.patch.object(mon, "_write_temp_results") as write,
+            mock.patch.object(mon, "_close_cluster_loggers") as close,
+            mock.patch.object(mon, "_collect_results", return_value=[{"x": 1}]),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
             try:
                 mon.main()
                 code = 0
@@ -613,17 +645,18 @@ class MainTest(BaseMonitorTest):
         services = {"jar": {"prefix": "jar_", "strategy": "service_port_map"}}
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 0
-        with mock.patch.object(sys, "argv", ["monitor.py", "-jar", "nope"]), mock.patch(
-            "modules.monitor.process_monitor.config.SERVICES", services
-        ), mock.patch("common.output.create_formatter", return_value=fmt), mock.patch.object(
-            mon, "_prepare_monitor_context", return_value=({}, {}, "u", True, False, {})
-        ), mock.patch.object(
-            mon, "_resolve_requested_services", return_value={"jar": "jar_nope"}
-        ), mock.patch.object(
-            mon, "_monitor_specified_services", return_value=["jar:jar_nope"]
-        ), mock.patch.object(mon, "_write_temp_results") as write, mock.patch.object(
-            mon, "_close_cluster_loggers"
-        ) as close:
+        with (
+            mock.patch.object(sys, "argv", ["monitor.py", "-jar", "nope"]),
+            mock.patch("modules.monitor.process_monitor.config.SERVICES", services),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(
+                mon, "_prepare_monitor_context", return_value=({}, {}, "u", True, False, {})
+            ),
+            mock.patch.object(mon, "_resolve_requested_services", return_value={"jar": "jar_nope"}),
+            mock.patch.object(mon, "_monitor_specified_services", return_value=["jar:jar_nope"]),
+            mock.patch.object(mon, "_write_temp_results") as write,
+            mock.patch.object(mon, "_close_cluster_loggers") as close,
+        ):
             with self.assertRaises(mon.utils.ValidationError) as ctx:
                 mon.main.__wrapped__()
         self.assertIn("jar:jar_nope", str(ctx.exception))
@@ -634,16 +667,17 @@ class MainTest(BaseMonitorTest):
         services = {"jar": {"prefix": "jar_", "strategy": "service_port_map"}}
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 0
-        with mock.patch.object(sys, "argv", ["monitor.py"]), mock.patch(
-            "modules.monitor.process_monitor.config.SERVICES", services
-        ), mock.patch("common.output.create_formatter", return_value=fmt), mock.patch.object(
-            mon, "_prepare_monitor_context", return_value=({}, {}, "u", True, False, {})
-        ), mock.patch.object(
-            mon, "_resolve_requested_services", return_value={}
-        ), mock.patch.object(
-            mon, "_warn_nothing_selected", return_value="nothing"
-        ), mock.patch.object(mon, "_write_temp_results"), mock.patch.object(
-            mon, "_close_cluster_loggers"
+        with (
+            mock.patch.object(sys, "argv", ["monitor.py"]),
+            mock.patch("modules.monitor.process_monitor.config.SERVICES", services),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(
+                mon, "_prepare_monitor_context", return_value=({}, {}, "u", True, False, {})
+            ),
+            mock.patch.object(mon, "_resolve_requested_services", return_value={}),
+            mock.patch.object(mon, "_warn_nothing_selected", return_value="nothing"),
+            mock.patch.object(mon, "_write_temp_results"),
+            mock.patch.object(mon, "_close_cluster_loggers"),
         ):
             with self.assertRaises(mon.utils.ValidationError) as ctx:
                 mon.main.__wrapped__()

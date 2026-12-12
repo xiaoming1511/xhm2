@@ -29,9 +29,10 @@ class DefaultBaseTest(unittest.TestCase):
 
 class ListBackupsTest(unittest.TestCase):
     def test_invalid_timestamp_warns_and_returns_empty(self):
-        with mock.patch.object(rb, "run_remote_command") as remote, mock.patch.object(
-            rb, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(rb, "run_remote_command") as remote,
+            mock.patch.object(rb, "safe_print") as printer,
+        ):
             self.assertEqual(rb._list_backups("h", "/app", "u", "not-a-ts"), [])
         remote.assert_not_called()
         self.assertIn("非法的时间戳", printer.call_args.args[0])
@@ -76,14 +77,17 @@ class RestoreTest(unittest.TestCase):
             self.assertFalse(rb._restore_single("h", "/app", "a.jar", "bak", "u"))
 
     def test_list_only_prints_backups_per_host(self):
-        with mock.patch.object(
-            rb,
-            "_list_backups",
-            side_effect=[
-                [],
-                [{"file": "a.jar_20240101", "timestamp": "20240101", "jar": "a.jar"}],
-            ],
-        ), mock.patch.object(rb, "safe_print") as printer:
+        with (
+            mock.patch.object(
+                rb,
+                "_list_backups",
+                side_effect=[
+                    [],
+                    [{"file": "a.jar_20240101", "timestamp": "20240101", "jar": "a.jar"}],
+                ],
+            ),
+            mock.patch.object(rb, "safe_print") as printer,
+        ):
             rb._list_only(["1.1.1.1", "1.1.1.2"], {"1.1.1.1": "h1"}, "/app", "u")
         text = "\n".join(str(call.args[0]) for call in printer.call_args_list)
         self.assertIn("h1 (1.1.1.1)", text)
@@ -93,9 +97,10 @@ class RestoreTest(unittest.TestCase):
 
 class RestoreAllTest(unittest.TestCase):
     def test_no_backups_skips_host(self):
-        with mock.patch.object(rb, "_list_backups", return_value=[]), mock.patch.object(
-            rb, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(rb, "_list_backups", return_value=[]),
+            mock.patch.object(rb, "safe_print") as printer,
+        ):
             self.assertEqual(rb._restore_all(["1.1.1.1"], {}, "/app", "u"), (0, 0))
         self.assertIn("无可用备份", printer.call_args.args[0])
 
@@ -105,9 +110,11 @@ class RestoreAllTest(unittest.TestCase):
             {"jar": "a.jar", "timestamp": "20240102", "file": "a.jar_20240102"},
             {"jar": "b.jar", "timestamp": "20240101", "file": "b.jar_20240101"},
         ]
-        with mock.patch.object(rb, "_list_backups", return_value=backups), mock.patch.object(
-            rb, "_restore_single", return_value=True
-        ) as restore, mock.patch.object(rb, "safe_print"):
+        with (
+            mock.patch.object(rb, "_list_backups", return_value=backups),
+            mock.patch.object(rb, "_restore_single", return_value=True) as restore,
+            mock.patch.object(rb, "safe_print"),
+        ):
             restored, fail = rb._restore_all(["1.1.1.1"], {"1.1.1.1": "h1"}, "/app", "u")
 
         self.assertEqual((restored, fail), (2, 0))
@@ -116,9 +123,11 @@ class RestoreAllTest(unittest.TestCase):
 
     def test_failed_restore_is_counted(self):
         backups = [{"jar": "a.jar", "timestamp": "20240101", "file": "a.jar_20240101"}]
-        with mock.patch.object(rb, "_list_backups", return_value=backups), mock.patch.object(
-            rb, "_restore_single", return_value=False
-        ), mock.patch.object(rb, "safe_print"):
+        with (
+            mock.patch.object(rb, "_list_backups", return_value=backups),
+            mock.patch.object(rb, "_restore_single", return_value=False),
+            mock.patch.object(rb, "safe_print"),
+        ):
             self.assertEqual(rb._restore_all(["1.1.1.1"], {}, "/app", "u"), (0, 1))
 
 
@@ -132,18 +141,21 @@ class RollbackExecuteTest(unittest.TestCase):
     def test_no_reachable_hosts_returns_zero(self):
         deploy = mock.MagicMock()
         deploy._check_ssh_batch.return_value = {"1.1.1.1": False}
-        with mock.patch.object(rb, "_deploy_mod", deploy), mock.patch.object(
-            rb, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(rb, "_deploy_mod", deploy),
+            mock.patch.object(rb, "safe_print") as printer,
+        ):
             self.assertEqual(rb.rollback_execute(["1.1.1.1"], self._raw(), "u"), (0, 0))
         self.assertIn("SSH 全部不可达", printer.call_args.args[0])
 
     def test_list_only_uses_group_vars_base(self):
         deploy = mock.MagicMock()
         deploy._check_ssh_batch.return_value = {"1.1.1.1": True}
-        with mock.patch.object(rb, "_deploy_mod", deploy), mock.patch.object(
-            rb, "_list_only"
-        ) as list_only, mock.patch.object(rb, "safe_print"):
+        with (
+            mock.patch.object(rb, "_deploy_mod", deploy),
+            mock.patch.object(rb, "_list_only") as list_only,
+            mock.patch.object(rb, "safe_print"),
+        ):
             self.assertEqual(
                 rb.rollback_execute(["1.1.1.1"], self._raw(), "u", list_only=True), (0, 0)
             )
@@ -152,9 +164,11 @@ class RollbackExecuteTest(unittest.TestCase):
     def test_restore_counts_are_returned(self):
         deploy = mock.MagicMock()
         deploy._check_ssh_batch.return_value = {"1.1.1.1": True}
-        with mock.patch.object(rb, "_deploy_mod", deploy), mock.patch.object(
-            rb, "_restore_all", return_value=(3, 1)
-        ) as restore, mock.patch.object(rb, "safe_print"):
+        with (
+            mock.patch.object(rb, "_deploy_mod", deploy),
+            mock.patch.object(rb, "_restore_all", return_value=(3, 1)) as restore,
+            mock.patch.object(rb, "safe_print"),
+        ):
             self.assertEqual(rb.rollback_execute(["1.1.1.1"], self._raw(), "u"), (3, 1))
         restore.assert_called_once_with(["1.1.1.1"], {"1.1.1.1": "h1"}, "/opt/app", "u", None)
 
@@ -162,9 +176,12 @@ class RollbackExecuteTest(unittest.TestCase):
         deploy = mock.MagicMock()
         deploy._check_ssh_batch.return_value = {"1.1.1.1": True}
         raw = {"hosts_addr_map": {}, "group_vars": {}}
-        with mock.patch.object(rb, "_deploy_mod", deploy), mock.patch.object(
-            rb, "_get_default_deploy_base", return_value="/default"
-        ), mock.patch.object(rb, "_list_only") as list_only, mock.patch.object(rb, "safe_print"):
+        with (
+            mock.patch.object(rb, "_deploy_mod", deploy),
+            mock.patch.object(rb, "_get_default_deploy_base", return_value="/default"),
+            mock.patch.object(rb, "_list_only") as list_only,
+            mock.patch.object(rb, "safe_print"),
+        ):
             rb.rollback_execute(["1.1.1.1"], raw, "u", list_only=True)
         self.assertEqual(list_only.call_args.args[2], "/default")
 

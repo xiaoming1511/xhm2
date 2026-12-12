@@ -131,19 +131,21 @@ class MysqlCharsetTest(unittest.TestCase):
             )
 
     def test_probe_success_cached_failure_not(self):
-        with mock.patch.object(
-            mysql_charset, "get_config", side_effect=lambda s, k, d: d
-        ), mock.patch.object(
-            mysql_charset, "_probe_db_charset", return_value=("gbk", True)
-        ) as probe:
+        with (
+            mock.patch.object(mysql_charset, "get_config", side_effect=lambda s, k, d: d),
+            mock.patch.object(
+                mysql_charset, "_probe_db_charset", return_value=("gbk", True)
+            ) as probe,
+        ):
             self.assertEqual(mysql_charset._get_task_charset({"database": "d1"}), "gbk")
             self.assertEqual(mysql_charset._get_task_charset({"database": "d1"}), "gbk")
         self.assertEqual(probe.call_count, 1)
         self.assertEqual(mysql_charset._charset_cache[("default", "d1")], "gbk")
 
-        with mock.patch.object(
-            mysql_charset, "get_config", side_effect=lambda s, k, d: d
-        ), mock.patch.object(mysql_charset, "_probe_db_charset", return_value=("utf8mb4", False)):
+        with (
+            mock.patch.object(mysql_charset, "get_config", side_effect=lambda s, k, d: d),
+            mock.patch.object(mysql_charset, "_probe_db_charset", return_value=("utf8mb4", False)),
+        ):
             mysql_charset._get_task_charset({"database": "d2"})
         self.assertNotIn(("default", "d2"), mysql_charset._charset_cache)
 
@@ -156,9 +158,10 @@ class MysqlCharsetTest(unittest.TestCase):
 
     def test_terminate_process_tree(self):
         proc = _FakeProc()
-        with mock.patch.object(mysql_charset.os, "getpgid", return_value=9), mock.patch.object(
-            mysql_charset.os, "killpg"
-        ) as killpg:
+        with (
+            mock.patch.object(mysql_charset.os, "getpgid", return_value=9),
+            mock.patch.object(mysql_charset.os, "killpg") as killpg,
+        ):
             mysql_charset._terminate_process_tree(proc)
         killpg.assert_called_once()
 
@@ -179,9 +182,12 @@ class MysqlCharsetTest(unittest.TestCase):
 
     def test_execute_probe_nonzero_and_errors(self):
         out = io.StringIO()
-        with mock.patch.object(
-            mysql_charset.subprocess, "Popen", return_value=_FakeProc(b"", b"denied", rc=2)
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(
+                mysql_charset.subprocess, "Popen", return_value=_FakeProc(b"", b"denied", rc=2)
+            ),
+            redirect_stdout(out),
+        ):
             self.assertEqual(
                 mysql_charset._execute_charset_probe(["x"], b"sql", "utf8mb4"), ("utf8mb4", False)
             )
@@ -195,9 +201,10 @@ class MysqlCharsetTest(unittest.TestCase):
     def test_execute_probe_timeout_terminates_tree(self):
         proc = _FakeProc()
         proc.communicate = mock.Mock(side_effect=subprocess.TimeoutExpired("x", 1))
-        with mock.patch.object(
-            mysql_charset.subprocess, "Popen", return_value=proc
-        ), mock.patch.object(mysql_charset, "_terminate_process_tree") as terminate:
+        with (
+            mock.patch.object(mysql_charset.subprocess, "Popen", return_value=proc),
+            mock.patch.object(mysql_charset, "_terminate_process_tree") as terminate,
+        ):
             self.assertEqual(
                 mysql_charset._execute_charset_probe(["x"], b"sql", "utf8mb4"), ("utf8mb4", False)
             )
@@ -207,11 +214,11 @@ class MysqlCharsetTest(unittest.TestCase):
         proc = _FakeProc()
         proc.communicate = mock.Mock(side_effect=OSError("pipe"))
         proc.poll = mock.Mock(return_value=None)
-        with mock.patch.object(
-            mysql_charset.subprocess, "Popen", return_value=proc
-        ), mock.patch.object(
-            mysql_charset, "_terminate_process_tree"
-        ) as terminate, redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(mysql_charset.subprocess, "Popen", return_value=proc),
+            mock.patch.object(mysql_charset, "_terminate_process_tree") as terminate,
+            redirect_stdout(io.StringIO()),
+        ):
             self.assertEqual(
                 mysql_charset._execute_charset_probe(["x"], b"sql", "utf8mb4"), ("utf8mb4", False)
             )
@@ -231,11 +238,11 @@ class MysqlCharsetTest(unittest.TestCase):
             captured["cmd"] = cmd
             return default, True
 
-        with mock.patch(
-            "common.mysql_client.get_mysql_cmd", return_value="/bin/mysql"
-        ), mock.patch.object(
-            mysql_charset, "_execute_charset_probe", side_effect=fake_probe
-        ), mock.patch.object(mysql_charset, "get_config", side_effect=lambda s, k, d: d):
+        with (
+            mock.patch("common.mysql_client.get_mysql_cmd", return_value="/bin/mysql"),
+            mock.patch.object(mysql_charset, "_execute_charset_probe", side_effect=fake_probe),
+            mock.patch.object(mysql_charset, "get_config", side_effect=lambda s, k, d: d),
+        ):
             result, _ok = mysql_charset._probe_db_charset({"database": "hsh"}, "utf8mb4")
         self.assertTrue(_ok)
         self.assertEqual(result, "utf8mb4")
@@ -243,13 +250,12 @@ class MysqlCharsetTest(unittest.TestCase):
 
     def test_probe_db_charset_reports_change(self):
         out = io.StringIO()
-        with mock.patch(
-            "common.mysql_client.get_mysql_cmd", return_value="/bin/mysql"
-        ), mock.patch.object(
-            mysql_charset, "_execute_charset_probe", return_value=("gbk", True)
-        ), mock.patch.object(
-            mysql_charset, "get_config", side_effect=lambda s, k, d: d
-        ), redirect_stdout(out):
+        with (
+            mock.patch("common.mysql_client.get_mysql_cmd", return_value="/bin/mysql"),
+            mock.patch.object(mysql_charset, "_execute_charset_probe", return_value=("gbk", True)),
+            mock.patch.object(mysql_charset, "get_config", side_effect=lambda s, k, d: d),
+            redirect_stdout(out),
+        ):
             result, _ok = mysql_charset._probe_db_charset({"database": "hsh"}, "utf8mb4")
         self.assertEqual(result, "gbk")
         self.assertIn("自动探测数据库字符集", out.getvalue())
@@ -286,8 +292,9 @@ class PathsTest(unittest.TestCase):
 
     def test_inventory_base_prefers_existing_local(self):
         os.makedirs(os.path.join(self.work, "ansible", "inventory"))
-        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(
-            paths, "get_repo_root", return_value=self.work
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(paths, "get_repo_root", return_value=self.work),
         ):
             os.environ.pop("ANSIBLE_INVENTORY_BASE", None)
             self.assertEqual(
@@ -301,8 +308,9 @@ class PathsTest(unittest.TestCase):
             os.environ.pop("XHM_PLAYBOOK_DIR", None)
             self.assertEqual(paths.get_playbook_dir(), "/pb2")
         os.environ.pop("ANSIBLE_PLAYBOOK_DIR", None)
-        with mock.patch.object(paths, "get_repo_root", return_value=self.work), mock.patch.object(
-            paths, "_config_get", return_value="/configured/pb"
+        with (
+            mock.patch.object(paths, "get_repo_root", return_value=self.work),
+            mock.patch.object(paths, "_config_get", return_value="/configured/pb"),
         ):
             self.assertEqual(paths.get_playbook_dir(), "/configured/pb")
 
@@ -370,9 +378,10 @@ class EntrypointTest(unittest.TestCase):
             registered.update(name=name, aliases=aliases, help_text=help_text)
             return lambda handler: "decorated"
 
-        with mock.patch(
-            "common.command_catalog.get_command_spec", return_value=spec
-        ), mock.patch.object(entrypoint, "_register_command", side_effect=fake_register):
+        with (
+            mock.patch("common.command_catalog.get_command_spec", return_value=spec),
+            mock.patch.object(entrypoint, "_register_command", side_effect=fake_register),
+        ):
             self.assertEqual(entrypoint.register_module_entry("cmd"), "decorated")
         self.assertEqual(registered, {"name": "cmd", "aliases": ["al"], "help_text": "help"})
 
@@ -397,9 +406,10 @@ class EntrypointTest(unittest.TestCase):
             registered.update(name=name, aliases=aliases, help_text=help_text)
             return lambda handler: handler
 
-        with mock.patch(
-            "common.command_catalog.get_command_spec", return_value=None
-        ), mock.patch.object(entrypoint, "_register_command", side_effect=fake_register):
+        with (
+            mock.patch("common.command_catalog.get_command_spec", return_value=None),
+            mock.patch.object(entrypoint, "_register_command", side_effect=fake_register),
+        ):
             entrypoint.register_module_entry("cmd", module_import="m", aliases=[], help_text="hi")
         self.assertEqual(registered, {"name": "cmd", "aliases": [], "help_text": "hi"})
 

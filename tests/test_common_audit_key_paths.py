@@ -35,31 +35,37 @@ class CurrentUserTest(unittest.TestCase):
         if _pwd is None:
             self.skipTest("无 pwd 模块（非 POSIX）")
         fake_entry = types.SimpleNamespace(pw_name="kernel_user")
-        with mock.patch.object(_pwd, "getpwuid", return_value=fake_entry), mock.patch.dict(
-            os.environ, {"LOGNAME": "root", "USER": "root"}
+        with (
+            mock.patch.object(_pwd, "getpwuid", return_value=fake_entry),
+            mock.patch.dict(os.environ, {"LOGNAME": "root", "USER": "root"}),
         ):
             self.assertEqual(audit._current_user(), "kernel_user")
 
     def test_pwd_oserror_falls_back_to_getpass(self):
         if _pwd is None:
             self.skipTest("无 pwd 模块（非 POSIX）")
-        with mock.patch.object(
-            _pwd, "getpwuid", side_effect=OSError("no entry")
-        ), mock.patch.object(audit.getpass, "getuser", return_value="gp_user"):
+        with (
+            mock.patch.object(_pwd, "getpwuid", side_effect=OSError("no entry")),
+            mock.patch.object(audit.getpass, "getuser", return_value="gp_user"),
+        ):
             self.assertEqual(audit._current_user(), "gp_user")
 
     def test_import_error_and_getpass_error_use_username(self):
-        with mock.patch.dict(sys.modules, {"pwd": None}), mock.patch.object(
-            audit.getpass, "getuser", side_effect=OSError("no login")
-        ), mock.patch.dict(os.environ, {"USERNAME": "win_user"}):
+        with (
+            mock.patch.dict(sys.modules, {"pwd": None}),
+            mock.patch.object(audit.getpass, "getuser", side_effect=OSError("no login")),
+            mock.patch.dict(os.environ, {"USERNAME": "win_user"}),
+        ):
             self.assertEqual(audit._current_user(), "win_user")
 
     def test_all_lookups_failing_returns_unknown(self):
         fake_pwd = types.ModuleType("pwd")
         fake_pwd.getpwuid = mock.Mock(side_effect=KeyError(1234))
-        with mock.patch.dict(sys.modules, {"pwd": fake_pwd}), mock.patch.object(
-            audit.getpass, "getuser", side_effect=KeyError("no user")
-        ), mock.patch.dict(os.environ, {}, clear=True):
+        with (
+            mock.patch.dict(sys.modules, {"pwd": fake_pwd}),
+            mock.patch.object(audit.getpass, "getuser", side_effect=KeyError("no user")),
+            mock.patch.dict(os.environ, {}, clear=True),
+        ):
             self.assertEqual(audit._current_user(), "unknown")
 
 
@@ -160,9 +166,11 @@ class AuditMainBlockTest(unittest.TestCase):
             return default
 
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["common.audit", "1", "a"]), mock.patch.object(
-            framework_config, "get", side_effect=fake_get
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(sys, "argv", ["common.audit", "1", "a"]),
+            mock.patch.object(framework_config, "get", side_effect=fake_get),
+            redirect_stdout(out),
+        ):
             runpy.run_module("common.audit", run_name="__main__")
         lines = [line for line in out.getvalue().splitlines() if line.strip()]
         self.assertEqual(len(lines), 1)

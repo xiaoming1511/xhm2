@@ -87,9 +87,11 @@ class ProcessLineTest(unittest.TestCase):
             sent.append(message)
             return True, ""
 
-        with mock.patch.object(alert, "call_send_sms", side_effect=fake_send), mock.patch.object(
-            alert, "_edge_decision", return_value=(True, "")
-        ), mock.patch.object(alert, "_record_send_failure") as record_failure:
+        with (
+            mock.patch.object(alert, "call_send_sms", side_effect=fake_send),
+            mock.patch.object(alert, "_edge_decision", return_value=(True, "")),
+            mock.patch.object(alert, "_record_send_failure") as record_failure,
+        ):
             cached = alert._process_line(
                 self._line(event_time), self.CONFIG, self.RULE, "v={value}", "r", None, 3600, now
             )
@@ -101,8 +103,9 @@ class ProcessLineTest(unittest.TestCase):
     def test_suppressed_by_dedup(self):
         now = time.time()
         event_time = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S")
-        with mock.patch.object(alert, "call_send_sms") as send, mock.patch.object(
-            alert, "_edge_decision", return_value=(False, "同周期已发送")
+        with (
+            mock.patch.object(alert, "call_send_sms") as send,
+            mock.patch.object(alert, "_edge_decision", return_value=(False, "同周期已发送")),
         ):
             alert._process_line(
                 self._line(event_time), self.CONFIG, self.RULE, "v={value}", "r", None, 3600, now
@@ -121,9 +124,10 @@ class ProcessLineTest(unittest.TestCase):
     def test_render_failure_is_recorded(self):
         now = time.time()
         event_time = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S")
-        with mock.patch.object(alert, "_edge_decision", return_value=(True, "")), mock.patch.object(
-            alert, "_record_send_failure"
-        ) as record_failure:
+        with (
+            mock.patch.object(alert, "_edge_decision", return_value=(True, "")),
+            mock.patch.object(alert, "_record_send_failure") as record_failure,
+        ):
             alert._process_line(
                 self._line(event_time),
                 self.CONFIG,

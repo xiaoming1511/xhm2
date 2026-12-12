@@ -40,22 +40,22 @@ class InventoryTest(unittest.TestCase):
 
     def test_inventory_success(self):
         payload = {"_meta": {"hostvars": {}}}
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"
-        ), mock.patch(
-            "common.ansible_ops.get_inventory_file", return_value="/opt/hosts"
-        ), mock.patch(
-            "common.ansible_ops.get_ansible_env", return_value={"X": "1"}
-        ), mock.patch.object(ra.utils, "run_command", return_value=(True, json.dumps(payload), "")):
+        with (
+            mock.patch("common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"),
+            mock.patch("common.ansible_ops.get_inventory_file", return_value="/opt/hosts"),
+            mock.patch("common.ansible_ops.get_ansible_env", return_value={"X": "1"}),
+            mock.patch.object(
+                ra.utils, "run_command", return_value=(True, json.dumps(payload), "")
+            ),
+        ):
             self.assertEqual(ra.get_inventory_data(), payload)
 
     def test_inventory_command_failure_raises(self):
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"
-        ), mock.patch(
-            "common.ansible_ops.get_inventory_file", return_value="/opt/hosts"
-        ), mock.patch("common.ansible_ops.get_ansible_env", return_value={}), mock.patch.object(
-            ra.utils, "run_command", return_value=(False, "", "boom")
+        with (
+            mock.patch("common.ansible_ops.get_ansible_bin", return_value="ansible-inventory"),
+            mock.patch("common.ansible_ops.get_inventory_file", return_value="/opt/hosts"),
+            mock.patch("common.ansible_ops.get_ansible_env", return_value={}),
+            mock.patch.object(ra.utils, "run_command", return_value=(False, "", "boom")),
         ):
             with self.assertRaises(ra.utils.ValidationError) as ctx:
                 ra.get_inventory_data()
@@ -188,19 +188,21 @@ class JarInputTest(unittest.TestCase):
         ask.assert_not_called()
 
     def test_prompt_parses_space_separated_names(self):
-        with mock.patch.object(
-            ra, "_extract_available_jars", return_value=set()
-        ), mock.patch.object(ra, "_display_jars_list"), mock.patch.object(
-            ra, "safe_print"
-        ), mock.patch("builtins.input", return_value="a.jar b.jar"):
+        with (
+            mock.patch.object(ra, "_extract_available_jars", return_value=set()),
+            mock.patch.object(ra, "_display_jars_list"),
+            mock.patch.object(ra, "safe_print"),
+            mock.patch("builtins.input", return_value="a.jar b.jar"),
+        ):
             self.assertEqual(ra.get_jars_input("start", "h", {}), ["a.jar", "b.jar"])
 
     def test_empty_prompt_means_all(self):
-        with mock.patch.object(
-            ra, "_extract_available_jars", return_value=set()
-        ), mock.patch.object(ra, "_display_jars_list"), mock.patch.object(
-            ra, "safe_print"
-        ), mock.patch("builtins.input", return_value=""):
+        with (
+            mock.patch.object(ra, "_extract_available_jars", return_value=set()),
+            mock.patch.object(ra, "_display_jars_list"),
+            mock.patch.object(ra, "safe_print"),
+            mock.patch("builtins.input", return_value=""),
+        ):
             self.assertEqual(ra.get_jars_input("stop", "h", {}), [])
 
 
@@ -233,9 +235,12 @@ class ExecuteAnsibleTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_batch_command_and_extra_vars(self):
-        with mock.patch.object(
-            ra.utils, "run_command", return_value=(True, "raw-output", "")
-        ) as runner, mock.patch.object(ra, "extract_task_block", return_value="filtered"):
+        with (
+            mock.patch.object(
+                ra.utils, "run_command", return_value=(True, "raw-output", "")
+            ) as runner,
+            mock.patch.object(ra, "extract_task_block", return_value="filtered"),
+        ):
             ok, output = ra._execute_ansible("start", "cluster_a", ["a.jar"], batch_mode=True)
         self.assertTrue(ok)
         self.assertEqual(output, "filtered")
@@ -250,9 +255,10 @@ class ExecuteAnsibleTest(unittest.TestCase):
         self.assertEqual(runner.call_args.kwargs["timeout"], 90)
 
     def test_no_jars_omits_target_jars(self):
-        with mock.patch.object(
-            ra.utils, "run_command", return_value=(True, "", "")
-        ) as runner, mock.patch.object(ra, "extract_task_block", return_value="x"):
+        with (
+            mock.patch.object(ra.utils, "run_command", return_value=(True, "", "")) as runner,
+            mock.patch.object(ra, "extract_task_block", return_value="x"),
+        ):
             ra._execute_ansible("status", "a", [], batch_mode=True)
         extra = json.loads(runner.call_args.args[0][5])
         self.assertNotIn("target_jars", extra)
@@ -264,9 +270,11 @@ class ExecuteAnsibleTest(unittest.TestCase):
         runner.assert_not_called()
 
     def test_interactive_cancel(self):
-        with mock.patch("builtins.input", return_value="n"), mock.patch.object(
-            ra, "safe_print"
-        ) as printer, mock.patch.object(ra.utils, "run_command") as runner:
+        with (
+            mock.patch("builtins.input", return_value="n"),
+            mock.patch.object(ra, "safe_print") as printer,
+            mock.patch.object(ra.utils, "run_command") as runner,
+        ):
             ok, output = ra._execute_ansible("stop", "a", [])
         self.assertFalse(ok)
         self.assertEqual(output, "用户取消")
@@ -274,9 +282,10 @@ class ExecuteAnsibleTest(unittest.TestCase):
         self.assertIn("执行命令", printer.call_args.args[0])
 
     def test_failure_returns_stderr_without_filtering(self):
-        with mock.patch.object(
-            ra.utils, "run_command", return_value=(False, "stdout", "stderr")
-        ), mock.patch.object(ra, "extract_task_block") as extract:
+        with (
+            mock.patch.object(ra.utils, "run_command", return_value=(False, "stdout", "stderr")),
+            mock.patch.object(ra, "extract_task_block") as extract,
+        ):
             ok, output = ra._execute_ansible("stop", "a", [], batch_mode=True)
         self.assertFalse(ok)
         self.assertEqual(output, "stderr")
@@ -294,9 +303,10 @@ class BatchModeTest(unittest.TestCase):
         self.assertIn("目标解析失败", str(ctx.exception))
 
     def test_stop_requires_yes(self):
-        with mock.patch.object(ra, "parse_ip_input", return_value="a"), mock.patch.object(
-            ra, "_execute_ansible"
-        ) as execute:
+        with (
+            mock.patch.object(ra, "parse_ip_input", return_value="a"),
+            mock.patch.object(ra, "_execute_ansible") as execute,
+        ):
             with self.assertRaises(ra.utils.ValidationError) as ctx:
                 ra._run_batch_mode(self._args(action="stop"), {}, mock.MagicMock())
         self.assertIn("--yes", str(ctx.exception))
@@ -305,9 +315,11 @@ class BatchModeTest(unittest.TestCase):
     def test_success_payload(self):
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 0
-        with mock.patch.object(ra, "parse_ip_input", return_value="cluster_a"), mock.patch.object(
-            ra, "_execute_ansible", return_value=(True, "ok")
-        ), mock.patch.object(ra, "_validate_jars"):
+        with (
+            mock.patch.object(ra, "parse_ip_input", return_value="cluster_a"),
+            mock.patch.object(ra, "_execute_ansible", return_value=(True, "ok")),
+            mock.patch.object(ra, "_validate_jars"),
+        ):
             ra._run_batch_mode(self._args(), {}, fmt)
         payload = fmt.success.call_args.kwargs["data"]
         self.assertEqual(payload["target"], "cluster_a")
@@ -317,9 +329,11 @@ class BatchModeTest(unittest.TestCase):
     def test_failure_uses_last_output_line_and_exits(self):
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 1
-        with mock.patch.object(ra, "parse_ip_input", return_value="a"), mock.patch.object(
-            ra, "_execute_ansible", return_value=(False, "line1\nboom")
-        ), mock.patch.object(ra, "_validate_jars"):
+        with (
+            mock.patch.object(ra, "parse_ip_input", return_value="a"),
+            mock.patch.object(ra, "_execute_ansible", return_value=(False, "line1\nboom")),
+            mock.patch.object(ra, "_validate_jars"),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 ra._run_batch_mode(self._args(action="start"), {}, fmt)
         self.assertEqual(ctx.exception.code, 1)
@@ -331,15 +345,16 @@ class InteractiveModeTest(unittest.TestCase):
     def _run(
         self, choices, target="a", parse="a", jars=None, execute=(True, "ok"), stdin_isatty=True
     ):
-        with mock.patch.object(ra._sys, "stdin") as stdin, mock.patch.object(
-            ra, "_get_user_choice", side_effect=choices
-        ), mock.patch.object(ra, "_get_target_input", return_value=target), mock.patch.object(
-            ra, "parse_ip_input", return_value=parse
-        ), mock.patch.object(ra, "get_jars_input", return_value=jars or []), mock.patch.object(
-            ra, "_execute_ansible", return_value=execute
-        ) as execute_call, mock.patch("builtins.input", return_value="q"), mock.patch.object(
-            ra, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(ra._sys, "stdin") as stdin,
+            mock.patch.object(ra, "_get_user_choice", side_effect=choices),
+            mock.patch.object(ra, "_get_target_input", return_value=target),
+            mock.patch.object(ra, "parse_ip_input", return_value=parse),
+            mock.patch.object(ra, "get_jars_input", return_value=jars or []),
+            mock.patch.object(ra, "_execute_ansible", return_value=execute) as execute_call,
+            mock.patch("builtins.input", return_value="q"),
+            mock.patch.object(ra, "safe_print") as printer,
+        ):
             stdin.isatty.return_value = stdin_isatty
             ra._run_interactive_mode({})
         return execute_call, printer
@@ -380,14 +395,17 @@ class InteractiveModeTest(unittest.TestCase):
         self.assertIn("boom", text)
 
     def test_eof_and_runtime_exception_exit_loop(self):
-        with mock.patch.object(ra._sys, "stdin") as stdin, mock.patch.object(
-            ra, "_get_user_choice", side_effect=EOFError
+        with (
+            mock.patch.object(ra._sys, "stdin") as stdin,
+            mock.patch.object(ra, "_get_user_choice", side_effect=EOFError),
         ):
             stdin.isatty.return_value = True
             ra._run_interactive_mode({})
-        with mock.patch.object(ra._sys, "stdin") as stdin, mock.patch.object(
-            ra, "_get_user_choice", side_effect=[RuntimeError("x"), "quit"]
-        ), mock.patch.object(ra, "safe_print") as printer:
+        with (
+            mock.patch.object(ra._sys, "stdin") as stdin,
+            mock.patch.object(ra, "_get_user_choice", side_effect=[RuntimeError("x"), "quit"]),
+            mock.patch.object(ra, "safe_print") as printer,
+        ):
             stdin.isatty.return_value = True
             ra._run_interactive_mode({})
         self.assertIn("运行时异常", printer.call_args.args[0])
@@ -396,12 +414,13 @@ class InteractiveModeTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     def _run(self, argv):
         fmt = mock.MagicMock()
-        with mock.patch.object(sys, "argv", ["run_ansible.py", *argv]), mock.patch.object(
-            ra, "get_inventory_data", return_value={}
-        ), mock.patch("common.output.create_formatter", return_value=fmt), mock.patch.object(
-            ra, "_run_batch_mode"
-        ) as batch, mock.patch.object(ra, "_run_interactive_mode") as interactive, mock.patch(
-            "common.utils.safe_print"
+        with (
+            mock.patch.object(sys, "argv", ["run_ansible.py", *argv]),
+            mock.patch.object(ra, "get_inventory_data", return_value={}),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(ra, "_run_batch_mode") as batch,
+            mock.patch.object(ra, "_run_interactive_mode") as interactive,
+            mock.patch("common.utils.safe_print"),
         ):
             try:
                 ra.main()

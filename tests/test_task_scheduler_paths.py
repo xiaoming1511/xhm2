@@ -149,9 +149,10 @@ class SaveStateTest(_SchedulerTestBase):
         self.assertEqual(leftovers, [])
 
     def test_replace_failure_returns_false_and_cleans_temp(self):
-        with mock.patch.object(
-            ts.os, "replace", side_effect=OSError("disk full")
-        ), mock.patch.object(ts, "safe_print") as printed:
+        with (
+            mock.patch.object(ts.os, "replace", side_effect=OSError("disk full")),
+            mock.patch.object(ts, "safe_print") as printed,
+        ):
             self.assertFalse(ts._save_state(self.config, {"a": {"last_run": "x"}}))
         printed.assert_called_once()
         leftovers = [name for name in os.listdir(self.work) if name.endswith(".tmp")]
@@ -170,9 +171,10 @@ class AppendJournalFallbackTest(_SchedulerTestBase):
                 raise OSError("read-only filesystem")
             return real_open(path, mode, *args, **kwargs)
 
-        with mock.patch("builtins.open", side_effect=fake_open), mock.patch.object(
-            ts, "safe_print"
-        ) as printed:
+        with (
+            mock.patch("builtins.open", side_effect=fake_open),
+            mock.patch.object(ts, "safe_print") as printed,
+        ):
             ts.mark_task_run(self.config, "fallback")
 
         printed.assert_called_once()

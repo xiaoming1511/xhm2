@@ -76,9 +76,13 @@ def _run_main_guard(module_name: str) -> list[str]:
         return wrapper
 
     argv = [module_name.rsplit(".", 1)[-1]]
-    with mock.patch("common.utils.safe_main", fake_safe_main), mock.patch.object(
-        sys, "argv", argv
-    ), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), warnings.catch_warnings():
+    with (
+        mock.patch("common.utils.safe_main", fake_safe_main),
+        mock.patch.object(sys, "argv", argv),
+        redirect_stdout(io.StringIO()),
+        redirect_stderr(io.StringIO()),
+        warnings.catch_warnings(),
+    ):
         # runpy 对已导入的模块会发 RuntimeWarning，测试进程里这是正常的。
         warnings.simplefilter("ignore", RuntimeWarning)
         runpy.run_module(module_name, run_name="__main__")
@@ -161,8 +165,9 @@ class GonghaoMainBlockTest(unittest.TestCase):
 
     def test_history_without_dates_exits_two(self):
         """--history 缺少起止日期时以 2 退出。"""
-        with mock.patch.object(sys, "argv", ["gonghao", "--history"]), redirect_stdout(
-            io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["gonghao", "--history"]),
+            redirect_stdout(io.StringIO()),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 runpy.run_module("modules.monitor.gonghao.gonghao", run_name="__main__")
@@ -171,11 +176,12 @@ class GonghaoMainBlockTest(unittest.TestCase):
     def test_history_with_dates_invokes_run_historical(self):
         """--history 带日期时进入 run_historical；空清单使其在 STEP 1 返回。"""
         out = io.StringIO()
-        with mock.patch.object(
-            sys, "argv", ["gonghao", "--history", "20260101", "20260102"]
-        ), mock.patch("common.inventory_utils.get_raw_inventory", return_value={}), mock.patch(
-            "common.inventory_utils.expand_target_hosts", return_value=[]
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(sys, "argv", ["gonghao", "--history", "20260101", "20260102"]),
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value={}),
+            mock.patch("common.inventory_utils.expand_target_hosts", return_value=[]),
+            redirect_stdout(out),
+        ):
             runpy.run_module("modules.monitor.gonghao.gonghao", run_name="__main__")
         self.assertIn("历史高频分析", out.getvalue())
 
@@ -199,9 +205,10 @@ class ChQueryBranchTest(unittest.TestCase):
 
     def test_error_range_cancel_returns_without_execute(self):
         """时间范围收集取消时不执行命令。"""
-        with mock.patch.object(ch_query, "_ask_range", return_value=None), mock.patch.object(
-            ch_query, "execute_argv"
-        ) as execute:
+        with (
+            mock.patch.object(ch_query, "_ask_range", return_value=None),
+            mock.patch.object(ch_query, "execute_argv") as execute,
+        ):
             ch_query._menu_error_range()
         execute.assert_not_called()
 
@@ -209,9 +216,10 @@ class ChQueryBranchTest(unittest.TestCase):
         """模板状态带占位符时展示占位符清单。"""
         status = SimpleNamespace(ready=True, path="/tmp/x.sql", reason="", placeholders=["limit"])
         out = io.StringIO()
-        with mock.patch.object(
-            ch_query.ch_templates, "template_status", return_value=status
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(ch_query.ch_templates, "template_status", return_value=status),
+            redirect_stdout(out),
+        ):
             ch_query._menu_templates()
         self.assertIn("占位符", out.getvalue())
         self.assertIn("{{limit}}", out.getvalue())
@@ -292,16 +300,18 @@ class SimpleBranchTest(unittest.TestCase):
     def test_resolve_host_target_accepts_ip_listed_as_host(self):
         """清单用 IP 命名主机时，反查不到别名也允许直接返回该 IP。"""
         inventory = {"hosts": ["10.0.0.9"]}
-        with mock.patch.object(
-            host_target, "get_raw_inventory", return_value=inventory
-        ), mock.patch.object(host_target, "_single_ip", return_value="10.0.0.9"):
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value=inventory),
+            mock.patch.object(host_target, "_single_ip", return_value="10.0.0.9"),
+        ):
             self.assertEqual(host_target.resolve_host_target("mystery"), ("10.0.0.9", "10.0.0.9"))
 
     def test_normalize_host_token_falls_back_to_original(self):
         """单 IP 输入反查不到别名时返回原始文本（宽松模式不报错）。"""
-        with mock.patch.object(
-            host_target, "get_raw_inventory", return_value={}
-        ), mock.patch.object(host_target, "parse_ips", return_value=["10.0.0.9"]):
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value={}),
+            mock.patch.object(host_target, "parse_ips", return_value=["10.0.0.9"]),
+        ):
             self.assertEqual(host_target.normalize_host_token("junk"), "junk")
 
     def test_add_probe_names_skips_empty_name(self):
@@ -328,13 +338,13 @@ class SimpleBranchTest(unittest.TestCase):
 
     def test_build_playbook_cmd_missing_inventory_fails_closed(self):
         """清单缺失且未显式放行时拒绝执行并给出原因。"""
-        with mock.patch.object(
-            ansible_ops, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(ansible_ops, "is_executable", return_value=True), mock.patch.object(
-            ansible_ops, "get_inventory_file", return_value=""
-        ), mock.patch.object(
-            ansible_ops, "_allow_missing_inventory", return_value=False
-        ), mock.patch.object(ansible_ops, "safe_print"):
+        with (
+            mock.patch.object(ansible_ops, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ansible_ops, "is_executable", return_value=True),
+            mock.patch.object(ansible_ops, "get_inventory_file", return_value=""),
+            mock.patch.object(ansible_ops, "_allow_missing_inventory", return_value=False),
+            mock.patch.object(ansible_ops, "safe_print"),
+        ):
             cmd, message = ansible_ops._build_playbook_cmd(
                 "pb.yml", {}, check=False, diff=False, limit=None, quiet=False
             )
@@ -362,11 +372,12 @@ class SimpleBranchTest(unittest.TestCase):
         from modules.monitor.dispatch_monitor import dispatch_monitor
 
         out = io.StringIO()
-        with mock.patch.object(
-            dispatch_monitor, "get_active_suffixes", return_value=["a"]
-        ), mock.patch.object(
-            dispatch_monitor, "build_tasks_by_suffixes", return_value=[]
-        ), mock.patch.object(sys, "argv", ["dispatch"]), redirect_stdout(out):
+        with (
+            mock.patch.object(dispatch_monitor, "get_active_suffixes", return_value=["a"]),
+            mock.patch.object(dispatch_monitor, "build_tasks_by_suffixes", return_value=[]),
+            mock.patch.object(sys, "argv", ["dispatch"]),
+            redirect_stdout(out),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 dispatch_monitor.main()
         self.assertEqual(ctx.exception.code, 0)
@@ -412,8 +423,9 @@ class AlertFallbackImportTest(unittest.TestCase):
                 raise ImportError("simulated package import failure")
             return real_import(name, globals, locals, fromlist, level)
 
-        with mock.patch.object(builtins, "__import__", fake_import), mock.patch.dict(
-            sys.modules, {"dedup_state": fake_module}
+        with (
+            mock.patch.object(builtins, "__import__", fake_import),
+            mock.patch.dict(sys.modules, {"dedup_state": fake_module}),
         ):
             self.assertIs(alert._ds(), fake_module)
 

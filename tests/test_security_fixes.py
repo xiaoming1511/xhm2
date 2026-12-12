@@ -39,11 +39,12 @@ class MissingInventoryFailClosedTest(unittest.TestCase):
 
     def _build(self, inventory, allow_missing=False):
         """在受控环境里拼装命令行，返回 (cmd, error)。"""
-        with mock.patch.object(
-            ansible_ops, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(ansible_ops, "is_executable", return_value=True), mock.patch.object(
-            ansible_ops, "get_inventory_file", return_value=inventory
-        ), mock.patch.object(ansible_ops, "_allow_missing_inventory", return_value=allow_missing):
+        with (
+            mock.patch.object(ansible_ops, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ansible_ops, "is_executable", return_value=True),
+            mock.patch.object(ansible_ops, "get_inventory_file", return_value=inventory),
+            mock.patch.object(ansible_ops, "_allow_missing_inventory", return_value=allow_missing),
+        ):
             return ansible_ops._build_playbook_cmd(self.playbook, {}, False, False, None, True)
 
     def test_missing_inventory_refuses(self):
@@ -73,15 +74,16 @@ class MissingInventoryFailClosedTest(unittest.TestCase):
 
     def test_run_playbook_does_not_execute_without_inventory(self):
         """端到端确认：清单缺失时不会真正调用 ansible-playbook。"""
-        with mock.patch.object(
-            ansible_ops, "get_playbook_op_path", return_value=self.playbook
-        ), mock.patch.object(
-            ansible_ops, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(ansible_ops, "is_executable", return_value=True), mock.patch.object(
-            ansible_ops, "get_inventory_file", return_value="/nonexistent/xhm2-hosts.yml"
-        ), mock.patch.object(
-            ansible_ops, "_allow_missing_inventory", return_value=False
-        ), mock.patch.object(ansible_ops, "run_command_rc") as run:
+        with (
+            mock.patch.object(ansible_ops, "get_playbook_op_path", return_value=self.playbook),
+            mock.patch.object(ansible_ops, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ansible_ops, "is_executable", return_value=True),
+            mock.patch.object(
+                ansible_ops, "get_inventory_file", return_value="/nonexistent/xhm2-hosts.yml"
+            ),
+            mock.patch.object(ansible_ops, "_allow_missing_inventory", return_value=False),
+            mock.patch.object(ansible_ops, "run_command_rc") as run,
+        ):
             rc, _out, err = ansible_ops._run_playbook("command", {}, quiet=True)
         self.assertEqual(rc, -1)
         self.assertIn("清单", err)

@@ -27,8 +27,9 @@ from modules.monitor.dispatch_monitor import dispatch_monitor as dm
 class ComponentsTest(unittest.TestCase):
     def test_default_components_when_config_empty(self):
         with mock.patch.object(dm, "get_components", wraps=dm.get_components):
-            with mock.patch("modules.monitor.dispatch_monitor.config.COMPONENTS", []), mock.patch(
-                "modules.monitor.dispatch_monitor.config.PYTHON_BIN", ""
+            with (
+                mock.patch("modules.monitor.dispatch_monitor.config.COMPONENTS", []),
+                mock.patch("modules.monitor.dispatch_monitor.config.PYTHON_BIN", ""),
             ):
                 self.assertEqual(
                     dm.get_components(),
@@ -49,8 +50,9 @@ class ComponentsTest(unittest.TestCase):
             "string",
             {"flag": "-nginx", "prefix": "nginx"},
         ]
-        with mock.patch("modules.monitor.dispatch_monitor.config.COMPONENTS", raw), mock.patch(
-            "modules.monitor.dispatch_monitor.config.PYTHON_BIN", "/opt/py/bin/python3"
+        with (
+            mock.patch("modules.monitor.dispatch_monitor.config.COMPONENTS", raw),
+            mock.patch("modules.monitor.dispatch_monitor.config.PYTHON_BIN", "/opt/py/bin/python3"),
         ):
             self.assertEqual(dm.get_components(), [("-jar", "jar"), ("-nginx", "nginx")])
             self.assertEqual(dm.get_python_bin(), "/opt/py/bin/python3")
@@ -81,13 +83,16 @@ class ComponentsTest(unittest.TestCase):
 class RunMonitorTaskTest(unittest.TestCase):
     def test_success_prints_summary_and_output_file_line(self):
         stdout = io.StringIO()
-        with mock.patch.object(dm, "get_python_bin", return_value="python3"), mock.patch.object(
-            dm, "_get_monitor_script", return_value="/opt/monitor.py"
-        ), mock.patch.object(
-            dm.utils,
-            "run_command",
-            return_value=(True, "实时结果已写入 /tmp/a.txt\nother", ""),
-        ) as runner, redirect_stdout(stdout):
+        with (
+            mock.patch.object(dm, "get_python_bin", return_value="python3"),
+            mock.patch.object(dm, "_get_monitor_script", return_value="/opt/monitor.py"),
+            mock.patch.object(
+                dm.utils,
+                "run_command",
+                return_value=(True, "实时结果已写入 /tmp/a.txt\nother", ""),
+            ) as runner,
+            redirect_stdout(stdout),
+        ):
             ok, out = dm.run_monitor_task("-jar", "jar_a")
 
         self.assertTrue(ok)
@@ -100,11 +105,11 @@ class RunMonitorTaskTest(unittest.TestCase):
 
     def test_failure_returns_error_text_without_json_noise(self):
         stdout = io.StringIO()
-        with mock.patch.object(
-            dm, "_get_monitor_script", return_value="/opt/monitor.py"
-        ), mock.patch.object(
-            dm.utils, "run_command", return_value=(False, "partial", "boom")
-        ), redirect_stdout(stdout):
+        with (
+            mock.patch.object(dm, "_get_monitor_script", return_value="/opt/monitor.py"),
+            mock.patch.object(dm.utils, "run_command", return_value=(False, "partial", "boom")),
+            redirect_stdout(stdout),
+        ):
             ok, out = dm.run_monitor_task("-redis", "redis_a", json_mode=True)
 
         self.assertFalse(ok)
@@ -157,13 +162,16 @@ class MainTest(unittest.TestCase):
         def fake_task(flag, cluster, json_mode=False):
             return results.get(cluster, (True, "ok"))
 
-        with mock.patch.object(sys, "argv", ["dispatch.py", *argv]), mock.patch.object(
-            dm, "get_active_suffixes", return_value=suffixes or []
-        ), mock.patch.object(
-            dm, "run_monitor_task", side_effect=side_effect or fake_task
-        ), mock.patch.object(
-            dm, "get_components", return_value=[("-jar", "jar"), ("-nginx", "nginx")]
-        ), redirect_stdout(stdout), redirect_stderr(stderr):
+        with (
+            mock.patch.object(sys, "argv", ["dispatch.py", *argv]),
+            mock.patch.object(dm, "get_active_suffixes", return_value=suffixes or []),
+            mock.patch.object(dm, "run_monitor_task", side_effect=side_effect or fake_task),
+            mock.patch.object(
+                dm, "get_components", return_value=[("-jar", "jar"), ("-nginx", "nginx")]
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
             try:
                 dm.main()
                 code = 0

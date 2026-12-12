@@ -73,9 +73,11 @@ class CurlFallbackTest(unittest.TestCase):
         self.assertNotIn("tok", cmd[-1])
 
     def test_http_helpers_fall_back_when_httpx_missing(self):
-        with mock.patch.object(nacos, "_httpx", None), mock.patch.object(
-            nacos, "_curl_post_form", return_value=(True, "post")
-        ) as post, mock.patch.object(nacos, "_curl_get_json", return_value=(True, "get")) as get:
+        with (
+            mock.patch.object(nacos, "_httpx", None),
+            mock.patch.object(nacos, "_curl_post_form", return_value=(True, "post")) as post,
+            mock.patch.object(nacos, "_curl_get_json", return_value=(True, "get")) as get,
+        ):
             self.assertEqual(nacos._http_post_form("u", {"a": 1}), (True, "post"))
             self.assertEqual(nacos._http_get_json("u", "t"), (True, "get"))
         post.assert_called_once_with("u", {"a": 1}, 30)
@@ -84,23 +86,26 @@ class CurlFallbackTest(unittest.TestCase):
 
 class ConfigHelpersTest(unittest.TestCase):
     def test_env_overrides_config(self):
-        with mock.patch.dict(
-            os.environ,
-            {"NACOS_USER": "envuser", "NACOS_NAMESPACE": "envns"},
-            clear=False,
-        ), mock.patch("modules.monitor.check_nacos.config.USER", "cfguser"), mock.patch(
-            "modules.monitor.check_nacos.config.NAMESPACE", "cfgns"
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"NACOS_USER": "envuser", "NACOS_NAMESPACE": "envns"},
+                clear=False,
+            ),
+            mock.patch("modules.monitor.check_nacos.config.USER", "cfguser"),
+            mock.patch("modules.monitor.check_nacos.config.NAMESPACE", "cfgns"),
         ):
             self.assertEqual(nacos._nacos_user(), "envuser")
             self.assertEqual(nacos._nacos_namespace(), "envns")
 
     def test_config_defaults(self):
-        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
-            "modules.monitor.check_nacos.config.USER", "cfguser"
-        ), mock.patch("modules.monitor.check_nacos.config.NAMESPACE", "cfgns"), mock.patch(
-            "modules.monitor.check_nacos.config.NACOS_GROUP", "grp"
-        ), mock.patch("modules.monitor.check_nacos.config.SCHEME", ""), mock.patch(
-            "modules.monitor.check_nacos.config.PORT", "bad"
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch("modules.monitor.check_nacos.config.USER", "cfguser"),
+            mock.patch("modules.monitor.check_nacos.config.NAMESPACE", "cfgns"),
+            mock.patch("modules.monitor.check_nacos.config.NACOS_GROUP", "grp"),
+            mock.patch("modules.monitor.check_nacos.config.SCHEME", ""),
+            mock.patch("modules.monitor.check_nacos.config.PORT", "bad"),
         ):
             self.assertEqual(nacos._nacos_user(), "cfguser")
             self.assertEqual(nacos._nacos_namespace(), "cfgns")
@@ -140,19 +145,21 @@ class ExpectedMapTest(unittest.TestCase):
 
 class LoginTest(unittest.TestCase):
     def test_http_scheme_warns_once_and_returns_first_valid_token(self):
-        with mock.patch.object(nacos, "_nacos_scheme", return_value="http"), mock.patch.object(
-            nacos, "_nacos_port", return_value=8848
-        ), mock.patch.object(nacos, "_nacos_user", return_value="nacos"), mock.patch.object(
-            nacos, "_nacos_pass", return_value="pass"
+        with (
+            mock.patch.object(nacos, "_nacos_scheme", return_value="http"),
+            mock.patch.object(nacos, "_nacos_port", return_value=8848),
+            mock.patch.object(nacos, "_nacos_user", return_value="nacos"),
+            mock.patch.object(nacos, "_nacos_pass", return_value="pass"),
         ):
             replies = [
                 (True, "not-json"),
                 (True, json.dumps({"noToken": 1})),
                 (True, json.dumps({"accessToken": "tok"})),
             ]
-            with mock.patch.object(
-                nacos, "_http_post_form", side_effect=replies
-            ) as post, mock.patch.object(nacos, "safe_print") as printer:
+            with (
+                mock.patch.object(nacos, "_http_post_form", side_effect=replies) as post,
+                mock.patch.object(nacos, "safe_print") as printer,
+            ):
                 token, addr = nacos._login_nacos(["1.1.1.1", "1.1.1.2", "1.1.1.3"])
 
         self.assertEqual((token, addr), ("tok", "1.1.1.3:8848"))
@@ -160,21 +167,28 @@ class LoginTest(unittest.TestCase):
         self.assertIn("http 明文传输", printer.call_args_list[0].args[0])
 
     def test_all_nodes_failing_returns_none(self):
-        with mock.patch.object(nacos, "_nacos_scheme", return_value="https"), mock.patch.object(
-            nacos, "_nacos_port", return_value=8848
-        ), mock.patch.object(nacos, "_nacos_user", return_value="nacos"), mock.patch.object(
-            nacos, "_nacos_pass", return_value="pass"
-        ), mock.patch.object(nacos, "_http_post_form", return_value=(False, "")):
+        with (
+            mock.patch.object(nacos, "_nacos_scheme", return_value="https"),
+            mock.patch.object(nacos, "_nacos_port", return_value=8848),
+            mock.patch.object(nacos, "_nacos_user", return_value="nacos"),
+            mock.patch.object(nacos, "_nacos_pass", return_value="pass"),
+            mock.patch.object(nacos, "_http_post_form", return_value=(False, "")),
+        ):
             self.assertEqual(nacos._login_nacos(["1.1.1.1"]), (None, None))
 
 
 class QueryTest(unittest.TestCase):
     def test_query_one_app_success(self):
-        with mock.patch.object(nacos, "_nacos_scheme", return_value="https"), mock.patch.object(
-            nacos, "_get_nacos_group", return_value="hsh"
-        ), mock.patch.object(nacos, "_nacos_namespace", return_value="prod"), mock.patch.object(
-            nacos, "_http_get_json", return_value=(True, json.dumps({"hosts": [{"ip": "1.1.1.1"}]}))
-        ) as get:
+        with (
+            mock.patch.object(nacos, "_nacos_scheme", return_value="https"),
+            mock.patch.object(nacos, "_get_nacos_group", return_value="hsh"),
+            mock.patch.object(nacos, "_nacos_namespace", return_value="prod"),
+            mock.patch.object(
+                nacos,
+                "_http_get_json",
+                return_value=(True, json.dumps({"hosts": [{"ip": "1.1.1.1"}]})),
+            ) as get,
+        ):
             app, ips, failed = nacos._query_one_app("nacos:8848", "tok", "app1")
         self.assertEqual((app, ips, failed), ("app1", ["1.1.1.1"], False))
         url = get.call_args.args[0]
@@ -183,17 +197,21 @@ class QueryTest(unittest.TestCase):
         self.assertNotIn("tok", url)
 
     def test_query_one_app_request_failure_and_bad_json(self):
-        with mock.patch.object(nacos, "_nacos_scheme", return_value="https"), mock.patch.object(
-            nacos, "_get_nacos_group", return_value="hsh"
-        ), mock.patch.object(nacos, "_nacos_namespace", return_value="prod"), mock.patch.object(
-            nacos, "_http_get_json", return_value=(False, "")
-        ), mock.patch.object(nacos, "safe_print"):
+        with (
+            mock.patch.object(nacos, "_nacos_scheme", return_value="https"),
+            mock.patch.object(nacos, "_get_nacos_group", return_value="hsh"),
+            mock.patch.object(nacos, "_nacos_namespace", return_value="prod"),
+            mock.patch.object(nacos, "_http_get_json", return_value=(False, "")),
+            mock.patch.object(nacos, "safe_print"),
+        ):
             self.assertEqual(nacos._query_one_app("n", "t", "app"), ("app", [], True))
-        with mock.patch.object(nacos, "_nacos_scheme", return_value="https"), mock.patch.object(
-            nacos, "_get_nacos_group", return_value="hsh"
-        ), mock.patch.object(nacos, "_nacos_namespace", return_value="prod"), mock.patch.object(
-            nacos, "_http_get_json", return_value=(True, "bad-json")
-        ), mock.patch.object(nacos, "safe_print"):
+        with (
+            mock.patch.object(nacos, "_nacos_scheme", return_value="https"),
+            mock.patch.object(nacos, "_get_nacos_group", return_value="hsh"),
+            mock.patch.object(nacos, "_nacos_namespace", return_value="prod"),
+            mock.patch.object(nacos, "_http_get_json", return_value=(True, "bad-json")),
+            mock.patch.object(nacos, "safe_print"),
+        ):
             self.assertEqual(nacos._query_one_app("n", "t", "app"), ("app", [], True))
 
     def test_query_app_instances_collects_and_marks_exceptions(self):
@@ -202,9 +220,10 @@ class QueryTest(unittest.TestCase):
                 raise RuntimeError("x")
             return app, ["1.1.1.1"], app == "missing"
 
-        with mock.patch.object(nacos, "_query_one_app", side_effect=fake_query), mock.patch.object(
-            nacos, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(nacos, "_query_one_app", side_effect=fake_query),
+            mock.patch.object(nacos, "safe_print") as printer,
+        ):
             result = nacos._query_app_instances("n", "t", {"ok": [], "missing": [], "boom": []})
         self.assertEqual(result["ok"], (["1.1.1.1"], False))
         self.assertEqual(result["missing"], (["1.1.1.1"], True))
@@ -236,24 +255,26 @@ class MainTest(unittest.TestCase):
         fmt.error.side_effect = _on_error
         app_results = {"app1": (["1.1.1.1"], query_failed)}
         expected = {"app1": ["1.1.1.1"]}
-        with mock.patch.object(sys, "argv", ["check_nacos.py", *argv]), mock.patch.object(
-            nacos, "_nacos_pass", return_value="pass" if pass_set else None
-        ), mock.patch("common.output.create_formatter", return_value=fmt), mock.patch.object(
-            nacos, "detect_env", return_value=label
-        ), mock.patch.object(
-            nacos, "get_expected_map_for_env", return_value=expected
-        ), mock.patch.object(
-            nacos,
-            "get_raw_inventory",
-            return_value={"hosts_by_group": {"nacos_a": [{"ansible_host": "1.1.1.1"}]}},
-        ), mock.patch.object(
-            nacos, "_login_nacos", return_value=(token, "1.1.1.1:8848" if token else None)
-        ), mock.patch.object(
-            nacos, "_query_app_instances", return_value=app_results
-        ), mock.patch.object(nacos, "write_results", return_value=write), mock.patch.object(
-            nacos, "format_timestamp", return_value="now"
-        ), redirect_stdout(io.StringIO()), mock.patch.object(nacos, "safe_print"), mock.patch(
-            "common.utils.safe_print"
+        with (
+            mock.patch.object(sys, "argv", ["check_nacos.py", *argv]),
+            mock.patch.object(nacos, "_nacos_pass", return_value="pass" if pass_set else None),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(nacos, "detect_env", return_value=label),
+            mock.patch.object(nacos, "get_expected_map_for_env", return_value=expected),
+            mock.patch.object(
+                nacos,
+                "get_raw_inventory",
+                return_value={"hosts_by_group": {"nacos_a": [{"ansible_host": "1.1.1.1"}]}},
+            ),
+            mock.patch.object(
+                nacos, "_login_nacos", return_value=(token, "1.1.1.1:8848" if token else None)
+            ),
+            mock.patch.object(nacos, "_query_app_instances", return_value=app_results),
+            mock.patch.object(nacos, "write_results", return_value=write),
+            mock.patch.object(nacos, "format_timestamp", return_value="now"),
+            redirect_stdout(io.StringIO()),
+            mock.patch.object(nacos, "safe_print"),
+            mock.patch("common.utils.safe_print"),
         ):
             try:
                 nacos.main()

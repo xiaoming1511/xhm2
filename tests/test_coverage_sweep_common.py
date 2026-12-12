@@ -183,9 +183,11 @@ class SafePrintFallbackTest(unittest.TestCase):
         """GBK/ASCII 终端打印不可表示字符不得抛 UnicodeEncodeError。"""
         error = UnicodeEncodeError("ascii", "x", 0, 1, "bad")
         stdout = SimpleNamespace(encoding="ascii")
-        with mock.patch.dict(os.environ, {"XHM_LOG_FILE": ""}), mock.patch(
-            "builtins.print", side_effect=[error, None]
-        ) as fake_print, mock.patch.object(utils.sys, "stdout", stdout):
+        with (
+            mock.patch.dict(os.environ, {"XHM_LOG_FILE": ""}),
+            mock.patch("builtins.print", side_effect=[error, None]) as fake_print,
+            mock.patch.object(utils.sys, "stdout", stdout),
+        ):
             utils.safe_print("中文")
         self.assertEqual(fake_print.call_args_list[1].args[0], "??")
 
@@ -197,9 +199,10 @@ class AtomicWritePermissionRetryTest(unittest.TestCase):
         """Windows 读者占用目标文件时不能静默丢数据或残留 .tmp_atomic_* 文件。"""
         directory = tempfile.mkdtemp(prefix="xhm_atomic_")
         path = os.path.join(directory, "out.txt")
-        with mock.patch.object(
-            utils.os, "replace", side_effect=PermissionError("busy")
-        ), mock.patch.object(utils.time, "sleep"):
+        with (
+            mock.patch.object(utils.os, "replace", side_effect=PermissionError("busy")),
+            mock.patch.object(utils.time, "sleep"),
+        ):
             with self.assertRaises(PermissionError):
                 utils.atomic_write_lines(path, ["x\n"])
         self.assertEqual(
@@ -253,9 +256,11 @@ class StreamingInterruptTest(unittest.TestCase):
     def test_keyboard_interrupt_escalates_to_kill(self):
         """否则中断后子进程变僵尸/继续运行，pipe fd 也会泄漏。"""
         proc = _InterruptProc()
-        with mock.patch.object(utils.subprocess, "Popen", return_value=proc), mock.patch.object(
-            utils, "register_proc"
-        ), mock.patch.object(utils, "unregister_proc"):
+        with (
+            mock.patch.object(utils.subprocess, "Popen", return_value=proc),
+            mock.patch.object(utils, "register_proc"),
+            mock.patch.object(utils, "unregister_proc"),
+        ):
             self.assertEqual(utils.run_command_streaming(["demo"]), 130)
         self.assertTrue(proc.terminated)
         self.assertTrue(proc.killed)
@@ -324,11 +329,12 @@ class EntrypointPathAppendTest(unittest.TestCase):
         """insert(0) 会用仓库顶层名字遮蔽 stdlib；这里断言 append 语义。"""
         fake_root = os.path.join(tempfile.gettempdir(), "xhm_entrypoint_root")
         module = SimpleNamespace(main=lambda: None)
-        with mock.patch.object(entrypoint, "_XHM_ROOT", fake_root), mock.patch.object(
-            entrypoint, "_loaded", {}
-        ), mock.patch.object(
-            entrypoint.importlib, "import_module", return_value=module
-        ), mock.patch.object(sys, "path", [p for p in sys.path if p != fake_root]):
+        with (
+            mock.patch.object(entrypoint, "_XHM_ROOT", fake_root),
+            mock.patch.object(entrypoint, "_loaded", {}),
+            mock.patch.object(entrypoint.importlib, "import_module", return_value=module),
+            mock.patch.object(sys, "path", [p for p in sys.path if p != fake_root]),
+        ):
             self.assertIs(entrypoint._load_module("demo.module"), module)
             self.assertIn(fake_root, sys.path)
 
@@ -349,9 +355,11 @@ class ImpactEdgeTest(unittest.TestCase):
 
     def test_unloadable_source_is_skipped(self):
         """源码读取/解析失败（权限、语法错误）时跳过该文件继续扫描。"""
-        with mock.patch.object(impact, "_repo_root", return_value="/repo"), mock.patch.object(
-            impact, "_iter_py_files", return_value=["/repo/bad.py"]
-        ), mock.patch.object(impact, "_load_source", return_value=None):
+        with (
+            mock.patch.object(impact, "_repo_root", return_value="/repo"),
+            mock.patch.object(impact, "_iter_py_files", return_value=["/repo/bad.py"]),
+            mock.patch.object(impact, "_load_source", return_value=None),
+        ):
             report = impact.find_references("demo")
         self.assertEqual(report["definitions"], [])
         self.assertEqual(report["imports"], [])

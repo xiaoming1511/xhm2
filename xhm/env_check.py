@@ -52,8 +52,8 @@ def _check_repo() -> _Result:
 def _check_python() -> _Result:
     """检查解释器版本与 PyYAML 可用性。"""
     version = "{}.{}.{}".format(*sys.version_info[:3])
-    if sys.version_info < (3, 8):
-        return False, "解释器", "{}（需要 3.8+）".format(version)
+    if sys.version_info < (3, 13, 17):
+        return False, "解释器", "{}（需要 3.13.17+）".format(version)
     try:
         # 真的导入一次，才能发现「装了 PyYAML 但 C 扩展损坏」这类半坏环境；
         # importlib.util.find_spec 只查得到元数据，查不出加载失败。

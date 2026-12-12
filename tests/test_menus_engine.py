@@ -147,9 +147,10 @@ class ParamCollectTest(unittest.TestCase):
 
     def test_choice_rejects_out_of_list(self):
         out = []
-        with mock.patch.object(menu_tools, "ask_str", return_value="bad"), mock.patch.object(
-            menu_tools, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(menu_tools, "ask_str", return_value="bad"),
+            mock.patch.object(menu_tools, "safe_print") as printer,
+        ):
             self.assertFalse(menu_tools._collect_choice(Prompt(ptype="choice", choices=["a"]), out))
         self.assertIn("输入必须是", printer.call_args.args[0])
 
@@ -185,8 +186,9 @@ class ParamCollectTest(unittest.TestCase):
 
     def test_collect_task_args_chains_collectors(self):
         prompts = [Prompt(ptype="str", label="a"), Prompt(ptype="int", label="b")]
-        with mock.patch.object(menu_tools, "ask_str", return_value="x"), mock.patch.object(
-            menu_tools, "ask_int", return_value=2
+        with (
+            mock.patch.object(menu_tools, "ask_str", return_value="x"),
+            mock.patch.object(menu_tools, "ask_int", return_value=2),
         ):
             self.assertEqual(menu_tools.collect_task_args(prompts), ["x", "2"])
 
@@ -197,34 +199,38 @@ class ParamCollectTest(unittest.TestCase):
 
 class ExecuteTaskTest(unittest.TestCase):
     def test_cancel_when_args_none(self):
-        with mock.patch.object(
-            menu_tools, "collect_task_args", return_value=None
-        ), mock.patch.object(menu_tools, "run_command") as run:
+        with (
+            mock.patch.object(menu_tools, "collect_task_args", return_value=None),
+            mock.patch.object(menu_tools, "run_command") as run,
+        ):
             menu_tools.execute_task(Task())
         run.assert_not_called()
 
     def test_confirm_cancel(self):
-        with mock.patch.object(menu_tools, "collect_task_args", return_value=[]), mock.patch.object(
-            menu_tools, "confirm_yes", return_value=False
-        ), mock.patch.object(menu_tools, "run_command") as run:
+        with (
+            mock.patch.object(menu_tools, "collect_task_args", return_value=[]),
+            mock.patch.object(menu_tools, "confirm_yes", return_value=False),
+            mock.patch.object(menu_tools, "run_command") as run,
+        ):
             _, out = _capture(menu_tools.execute_task, Task(confirm="sure?"))
         run.assert_not_called()
         self.assertIn("已取消", out)
 
     def test_confirm_and_run(self):
         task = Task(ttype="cmd", cmd=["echo"], confirm="sure?")
-        with mock.patch.object(
-            menu_tools, "collect_task_args", return_value=["hi"]
-        ), mock.patch.object(menu_tools, "confirm_yes", return_value=True), mock.patch.object(
-            menu_tools, "run_command"
-        ) as run:
+        with (
+            mock.patch.object(menu_tools, "collect_task_args", return_value=["hi"]),
+            mock.patch.object(menu_tools, "confirm_yes", return_value=True),
+            mock.patch.object(menu_tools, "run_command") as run,
+        ):
             menu_tools.execute_task(task)
         run.assert_called_once_with(["echo", "hi"], check=True, cwd=None)
 
     def test_no_confirm_runs_directly(self):
-        with mock.patch.object(menu_tools, "collect_task_args", return_value=[]), mock.patch.object(
-            menu_tools, "run_command"
-        ) as run:
+        with (
+            mock.patch.object(menu_tools, "collect_task_args", return_value=[]),
+            mock.patch.object(menu_tools, "run_command") as run,
+        ):
             menu_tools.execute_task(Task(ttype="cmd", cmd=["echo"]))
         run.assert_called_once()
 
@@ -317,17 +323,20 @@ class SelectionTest(unittest.TestCase):
 
     def test_exec_picked_runs_task(self):
         item = MenuItem("1", "任务", task=Task(ttype="cmd", cmd=["ls"]))
-        with mock.patch.object(menu_tools, "clear_screen"), mock.patch.object(
-            menu_tools, "execute_task"
-        ) as execute, mock.patch.object(menu_tools, "safe_input"):
+        with (
+            mock.patch.object(menu_tools, "clear_screen"),
+            mock.patch.object(menu_tools, "execute_task") as execute,
+            mock.patch.object(menu_tools, "safe_input"),
+        ):
             menu_tools._exec_picked(item, [("root", [item])])
         execute.assert_called_once_with(item.task)
 
     def test_exec_picked_runs_handler_and_catches_error(self):
         handler = mock.Mock(side_effect=RuntimeError("boom"))
         item = MenuItem("1", "回调", handler=handler)
-        with mock.patch.object(menu_tools, "clear_screen"), mock.patch.object(
-            menu_tools, "safe_input"
+        with (
+            mock.patch.object(menu_tools, "clear_screen"),
+            mock.patch.object(menu_tools, "safe_input"),
         ):
             _, out = _capture(menu_tools._exec_picked, item, [("root", [item])])
         handler.assert_called_once()
@@ -352,26 +361,31 @@ class SelectionTest(unittest.TestCase):
 
     def test_handle_choice_delegates(self):
         item = MenuItem("1", "T")
-        with mock.patch.object(menu_tools, "_pick_item", return_value=item), mock.patch.object(
-            menu_tools, "_exec_picked", return_value=True
-        ) as execute:
+        with (
+            mock.patch.object(menu_tools, "_pick_item", return_value=item),
+            mock.patch.object(menu_tools, "_exec_picked", return_value=True) as execute,
+        ):
             self.assertTrue(menu_tools._handle_choice("1", [("root", [item])]))
         execute.assert_called_once()
 
 
 class MainLoopTest(unittest.TestCase):
     def test_empty_input_continues_then_quit(self):
-        with mock.patch.object(menu_tools, "clear_screen"), mock.patch.object(
-            menu_tools, "print_menu"
-        ), mock.patch.object(menu_tools, "safe_input", side_effect=["", "q"]) as read:
+        with (
+            mock.patch.object(menu_tools, "clear_screen"),
+            mock.patch.object(menu_tools, "print_menu"),
+            mock.patch.object(menu_tools, "safe_input", side_effect=["", "q"]) as read,
+        ):
             menu_tools.main_loop([MenuItem("1", "T")], title="主菜单")
         self.assertEqual(read.call_count, 2)
 
     def test_submenu_navigation_and_back(self):
         menu = [MenuItem("1", "子菜单", submenu=[MenuItem("2", "子项")])]
-        with mock.patch.object(menu_tools, "clear_screen"), mock.patch.object(
-            menu_tools, "print_menu"
-        ) as printer, mock.patch.object(menu_tools, "safe_input", side_effect=["1", "Q", "Q"]):
+        with (
+            mock.patch.object(menu_tools, "clear_screen"),
+            mock.patch.object(menu_tools, "print_menu") as printer,
+            mock.patch.object(menu_tools, "safe_input", side_effect=["1", "Q", "Q"]),
+        ):
             menu_tools.main_loop(menu, title="主菜单")
         self.assertEqual(printer.call_count, 3)
 

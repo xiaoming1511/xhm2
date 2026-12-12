@@ -71,8 +71,9 @@ class OpenSshDetectionTest(_ModuleStateMixin):
 
     def test_old_openssh_falls_back_to_strict_and_warns(self):
         printed = []
-        with _patch_version("OpenSSH_7.4p1, OpenSSL 1.0.2k"), mock.patch.object(
-            ssh_utils, "safe_print", side_effect=printed.append
+        with (
+            _patch_version("OpenSSH_7.4p1, OpenSSL 1.0.2k"),
+            mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append),
         ):
             self.assertFalse(ssh_utils._ssh_supports_accept_new())
         joined = "\n".join(printed)
@@ -82,8 +83,9 @@ class OpenSshDetectionTest(_ModuleStateMixin):
 
     def test_unparseable_probe_warns_and_stays_strict(self):
         printed = []
-        with _patch_version("bash: ssh: command not found", ok=False), mock.patch.object(
-            ssh_utils, "safe_print", side_effect=printed.append
+        with (
+            _patch_version("bash: ssh: command not found", ok=False),
+            mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append),
         ):
             self.assertFalse(ssh_utils._ssh_supports_accept_new())
         self.assertIn("无法探测本机 OpenSSH 版本", "\n".join(printed))
@@ -167,9 +169,10 @@ class ControlMasterOptionsTest(_ModuleStateMixin):
 
     def test_unavailable_directory_warns_and_disables_reuse(self):
         printed = []
-        with mock.patch.object(
-            ssh_utils, "_ensure_control_dir", return_value="disk full"
-        ), mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append):
+        with (
+            mock.patch.object(ssh_utils, "_ensure_control_dir", return_value="disk full"),
+            mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append),
+        ):
             options = ssh_utils.control_master_options("/tmp/x/sock")
         self.assertEqual(options, [])
         self.assertIn(
@@ -178,9 +181,10 @@ class ControlMasterOptionsTest(_ModuleStateMixin):
 
     def test_quiet_suppresses_warning(self):
         printed = []
-        with mock.patch.object(
-            ssh_utils, "_ensure_control_dir", return_value="disk full"
-        ), mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append):
+        with (
+            mock.patch.object(ssh_utils, "_ensure_control_dir", return_value="disk full"),
+            mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append),
+        ):
             options = ssh_utils.control_master_options("/tmp/x/sock", quiet=True)
         self.assertEqual(options, [])
         self.assertEqual(printed, [])
@@ -188,9 +192,10 @@ class ControlMasterOptionsTest(_ModuleStateMixin):
 
 class RsyncSshOptionTest(_ModuleStateMixin):
     def test_option_string_contains_reuse_and_check_mode(self):
-        with mock.patch.object(
-            ssh_utils, "_host_key_checking_mode", return_value="accept-new"
-        ), mock.patch.object(ssh_utils, "_ensure_control_dir", return_value=None):
+        with (
+            mock.patch.object(ssh_utils, "_host_key_checking_mode", return_value="accept-new"),
+            mock.patch.object(ssh_utils, "_ensure_control_dir", return_value=None),
+        ):
             opt = ssh_utils.build_rsync_ssh_e_option(connect_timeout=9)
         self.assertIn(
             "ssh -o BatchMode=yes -o ConnectTimeout=9 -o StrictHostKeyChecking=accept-new",
@@ -201,22 +206,22 @@ class RsyncSshOptionTest(_ModuleStateMixin):
 
     def test_control_path_with_space_is_quoted(self):
         path = os.path.join(tempfile.gettempdir(), "a b", "xhm_%h")
-        with mock.patch.object(
-            ssh_utils, "_host_key_checking_mode", return_value="accept-new"
-        ), mock.patch.object(
-            ssh_utils, "_ensure_control_dir", return_value=None
-        ), mock.patch.object(ssh_utils, "DEFAULT_CONTROL_PATH", path):
+        with (
+            mock.patch.object(ssh_utils, "_host_key_checking_mode", return_value="accept-new"),
+            mock.patch.object(ssh_utils, "_ensure_control_dir", return_value=None),
+            mock.patch.object(ssh_utils, "DEFAULT_CONTROL_PATH", path),
+        ):
             opt = ssh_utils.build_rsync_ssh_e_option()
         self.assertIn("ControlPath={}".format(ssh_utils.shlex.quote(path)), opt)
         self.assertIn("'", opt)
 
     def test_unavailable_directory_degrades_to_plain_ssh(self):
         printed = []
-        with mock.patch.object(
-            ssh_utils, "_host_key_checking_mode", return_value="yes"
-        ), mock.patch.object(
-            ssh_utils, "_ensure_control_dir", return_value="read-only"
-        ), mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append):
+        with (
+            mock.patch.object(ssh_utils, "_host_key_checking_mode", return_value="yes"),
+            mock.patch.object(ssh_utils, "_ensure_control_dir", return_value="read-only"),
+            mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append),
+        ):
             opt = ssh_utils.build_rsync_ssh_e_option()
         self.assertNotIn("ControlMaster", opt)
         self.assertIn("StrictHostKeyChecking=yes", opt)
@@ -331,10 +336,10 @@ class RunRemoteCommandTest(_ModuleStateMixin):
     def test_debug_env_prints_diagnostics(self):
         printed = []
         env = {"XHM_DEBUG": "1"}
-        with mock.patch.object(
-            ssh_utils, "run_command", return_value=(False, "OUT", "AUTH")
-        ), mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append), mock.patch.dict(
-            os.environ, env, clear=False
+        with (
+            mock.patch.object(ssh_utils, "run_command", return_value=(False, "OUT", "AUTH")),
+            mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append),
+            mock.patch.dict(os.environ, env, clear=False),
         ):
             self.assertEqual(ssh_utils.run_remote_command("h1", "x", user="u"), (False, "AUTH"))
         joined = "\n".join(printed)
@@ -342,10 +347,10 @@ class RunRemoteCommandTest(_ModuleStateMixin):
 
     def test_no_debug_output_without_env(self):
         printed = []
-        with mock.patch.object(
-            ssh_utils, "run_command", return_value=(False, "", "AUTH")
-        ), mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append), mock.patch.dict(
-            os.environ, {}, clear=True
+        with (
+            mock.patch.object(ssh_utils, "run_command", return_value=(False, "", "AUTH")),
+            mock.patch.object(ssh_utils, "safe_print", side_effect=printed.append),
+            mock.patch.dict(os.environ, {}, clear=True),
         ):
             ssh_utils.run_remote_command("h1", "x", user="u")
         self.assertEqual(printed, [])

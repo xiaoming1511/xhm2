@@ -56,9 +56,10 @@ class DelRedisRemoteExecTest(unittest.TestCase):
         def fake_remote(host, command, timeout=60, stdin_data=None, user=None):
             return True, stdin_data or command
 
-        with mock.patch(
-            "inspect.signature", side_effect=TypeError("no signature")
-        ), mock.patch.object(del_redis, "run_remote_command", fake_remote):
+        with (
+            mock.patch("inspect.signature", side_effect=TypeError("no signature")),
+            mock.patch.object(del_redis, "run_remote_command", fake_remote),
+        ):
             self.assertEqual(del_redis._remote_exec("h", "cmd", stdin_data="body"), (True, "body"))
 
     def test_typeerror_falls_back_to_heredoc(self):
@@ -93,57 +94,60 @@ class DelRedisDebugTest(unittest.TestCase):
 
     def test_local_self_read_failure_logged(self):
         """脚本自身不可读时记录告警并继续，不能让自检整体崩掉。"""
-        with mock.patch.object(
-            del_redis, "run_command", return_value=(True, "", "")
-        ), mock.patch.object(del_redis, "_dbg_section"), mock.patch.object(
-            del_redis, "_dbg"
-        ) as dbg, mock.patch("builtins.open", side_effect=OSError("denied")):
+        with (
+            mock.patch.object(del_redis, "run_command", return_value=(True, "", "")),
+            mock.patch.object(del_redis, "_dbg_section"),
+            mock.patch.object(del_redis, "_dbg") as dbg,
+            mock.patch("builtins.open", side_effect=OSError("denied")),
+        ):
             del_redis._dbg_local("rediscli", [], False)
         self.assertTrue(any("读取脚本自身失败" in str(call) for call in dbg.call_args_list))
 
     def test_wrapper_binary_skipped(self):
         """wrapper 是二进制/不可读时只提示并跳过内容查看。"""
-        with mock.patch.object(
-            del_redis, "_resolve_host", return_value="1.2.3.4"
-        ), mock.patch.object(
-            del_redis, "_remote_exec", return_value=(True, "__XHM_BINARY__")
-        ), mock.patch.object(del_redis, "_dbg") as dbg:
+        with (
+            mock.patch.object(del_redis, "_resolve_host", return_value="1.2.3.4"),
+            mock.patch.object(del_redis, "_remote_exec", return_value=(True, "__XHM_BINARY__")),
+            mock.patch.object(del_redis, "_dbg") as dbg,
+        ):
             del_redis._dbg_cli_script("h", "/usr/bin/rediscli")
         self.assertTrue(any("不是 shell 脚本" in str(call) for call in dbg.call_args_list))
 
     def test_wrapper_empty_body_skipped(self):
         """wrapper 输出只有标记行/空行时提示无内容可读。"""
-        with mock.patch.object(
-            del_redis, "_resolve_host", return_value="1.2.3.4"
-        ), mock.patch.object(
-            del_redis, "_remote_exec", return_value=(True, "__XHM_SCRIPT__\n\n")
-        ), mock.patch.object(del_redis, "_dbg") as dbg:
+        with (
+            mock.patch.object(del_redis, "_resolve_host", return_value="1.2.3.4"),
+            mock.patch.object(del_redis, "_remote_exec", return_value=(True, "__XHM_SCRIPT__\n\n")),
+            mock.patch.object(del_redis, "_dbg") as dbg,
+        ):
             del_redis._dbg_cli_script("h", "/usr/bin/rediscli")
         self.assertTrue(any("无内容可读" in str(call) for call in dbg.call_args_list))
 
     def test_ping_failure_without_body_prints_placeholder(self):
         """PING 失败且远端无任何输出时补一行占位，便于判断脚本没跑完。"""
-        with mock.patch.object(
-            del_redis, "_remote_redis", return_value=(False, "")
-        ), mock.patch.object(del_redis, "_dbg") as dbg:
+        with (
+            mock.patch.object(del_redis, "_remote_redis", return_value=(False, "")),
+            mock.patch.object(del_redis, "_dbg") as dbg,
+        ):
             self.assertEqual(del_redis._dbg_probe_ping("h", "cli", [], ""), "CONN")
         self.assertTrue(any("无任何输出" in str(call) for call in dbg.call_args_list))
 
     def _run_debug(self, node_marks):
         """执行 run_debug，所有外部探测替换为指定标记序列。"""
-        with mock.patch.object(del_redis, "_assert_local_modules"), mock.patch.object(
-            del_redis, "_debug_cache_key", return_value="k"
-        ), mock.patch.object(
-            del_redis, "_get_redis_config", return_value=("cli", [])
-        ), mock.patch.object(
-            del_redis, "_debug_targets", return_value=[("1", "10.0.0.1"), ("2", "10.0.0.2")]
-        ), mock.patch.object(del_redis, "_dbg_local"), mock.patch.object(
-            del_redis, "_dbg_env"
-        ), mock.patch.object(del_redis, "_dbg_section"), mock.patch.object(
-            del_redis, "_dbg"
-        ) as dbg, mock.patch.object(
-            del_redis, "_dbg_node_probe", side_effect=node_marks
-        ), mock.patch.object(del_redis, "safe_print"):
+        with (
+            mock.patch.object(del_redis, "_assert_local_modules"),
+            mock.patch.object(del_redis, "_debug_cache_key", return_value="k"),
+            mock.patch.object(del_redis, "_get_redis_config", return_value=("cli", [])),
+            mock.patch.object(
+                del_redis, "_debug_targets", return_value=[("1", "10.0.0.1"), ("2", "10.0.0.2")]
+            ),
+            mock.patch.object(del_redis, "_dbg_local"),
+            mock.patch.object(del_redis, "_dbg_env"),
+            mock.patch.object(del_redis, "_dbg_section"),
+            mock.patch.object(del_redis, "_dbg") as dbg,
+            mock.patch.object(del_redis, "_dbg_node_probe", side_effect=node_marks),
+            mock.patch.object(del_redis, "safe_print"),
+        ):
             del_redis.run_debug([])
         return dbg
 
@@ -190,10 +194,11 @@ class ProcessMonitorTest(unittest.TestCase):
     def test_jar_cluster_console_header_and_blank_line(self):
         """JAR 集群在 console 模式下打印集群标题与结尾空行。"""
         logger = mock.Mock()
-        with mock.patch.object(monitor, "setup_cluster_logger"), mock.patch.dict(
-            monitor._cluster_loggers, {"jar:c1": logger}
-        ), mock.patch.object(monitor, "_probe_hosts", return_value=[None]), mock.patch.object(
-            monitor, "_monitor_jar_node"
+        with (
+            mock.patch.object(monitor, "setup_cluster_logger"),
+            mock.patch.dict(monitor._cluster_loggers, {"jar:c1": logger}),
+            mock.patch.object(monitor, "_probe_hosts", return_value=[None]),
+            mock.patch.object(monitor, "_monitor_jar_node"),
         ):
             monitor.monitor_jar_cluster(
                 "c1", [{"name": "1.2.3.4"}], {}, "wasadmin", {}, True, False
@@ -204,10 +209,11 @@ class ProcessMonitorTest(unittest.TestCase):
     def test_generic_cluster_console_header_and_blank_line(self):
         """通用集群（nginx/redis/nacos）同样输出标题与结尾空行。"""
         logger = mock.Mock()
-        with mock.patch.object(monitor, "setup_cluster_logger"), mock.patch.dict(
-            monitor._cluster_loggers, {"nginx:c2": logger}
-        ), mock.patch.object(monitor, "_probe_hosts", return_value=[None]), mock.patch.object(
-            monitor, "_monitor_generic_node"
+        with (
+            mock.patch.object(monitor, "setup_cluster_logger"),
+            mock.patch.dict(monitor._cluster_loggers, {"nginx:c2": logger}),
+            mock.patch.object(monitor, "_probe_hosts", return_value=[None]),
+            mock.patch.object(monitor, "_monitor_generic_node"),
         ):
             monitor.monitor_generic_cluster(
                 "nginx", "c2", [{"name": "1.2.3.4"}], "wasadmin", {}, True, False
@@ -219,10 +225,10 @@ class ProcessMonitorTest(unittest.TestCase):
         """--all 时清单里与 service prefix 无关的分组必须跳过。"""
         services = {"jar": {"prefix": "jar"}}
         hosts = {"other": [{"name": "x"}], "jar_c1": [{"name": "1.2.3.4"}]}
-        with mock.patch.object(
-            monitor, "_build_monitor_context", return_value=object()
-        ), mock.patch.object(monitor, "_run_cluster_strategy") as run_strategy, mock.patch.object(
-            monitor, "_service_strategy", return_value="strategy"
+        with (
+            mock.patch.object(monitor, "_build_monitor_context", return_value=object()),
+            mock.patch.object(monitor, "_run_cluster_strategy") as run_strategy,
+            mock.patch.object(monitor, "_service_strategy", return_value="strategy"),
         ):
             monitor._monitor_all_services(services, hosts, {}, "u", {}, True, False)
         self.assertEqual(run_strategy.call_count, 1)
@@ -292,48 +298,39 @@ class TaskPreparerTest(unittest.TestCase):
 
     def test_clickhouse_zero_timeout_means_no_limit(self):
         """ClickHouse timeout=0 时必须提示「永不超时」并继续准备。"""
-        with mock.patch.object(
-            task_preparer, "_render_sql_statements", return_value=["SELECT 1"]
-        ), mock.patch.object(
-            task_preparer, "_render_output_path", return_value="/tmp/out"
-        ), mock.patch.object(
-            task_preparer, "validate_sql_safety", return_value=True
-        ), mock.patch.object(
-            task_preparer, "validate_ch_functions", return_value=True
-        ), mock.patch.object(
-            task_preparer, "_finish_select_prepare", return_value={"ok": True}
-        ), mock.patch.object(task_preparer, "safe_print"):
+        with (
+            mock.patch.object(task_preparer, "_render_sql_statements", return_value=["SELECT 1"]),
+            mock.patch.object(task_preparer, "_render_output_path", return_value="/tmp/out"),
+            mock.patch.object(task_preparer, "validate_sql_safety", return_value=True),
+            mock.patch.object(task_preparer, "validate_ch_functions", return_value=True),
+            mock.patch.object(task_preparer, "_finish_select_prepare", return_value={"ok": True}),
+            mock.patch.object(task_preparer, "safe_print"),
+        ):
             prepared = task_preparer._prepare_clickhouse(0, {"timeout": 0}, {}, "任务 #1")
         self.assertEqual(prepared, {"ok": True})
 
     def test_clickhouse_function_validation_rejects(self):
         """ClickHouse 专项函数校验失败时整体拒绝，不执行任何语句。"""
-        with mock.patch.object(
-            task_preparer, "_render_sql_statements", return_value=["SELECT 1"]
-        ), mock.patch.object(
-            task_preparer, "_render_output_path", return_value="/tmp/out"
-        ), mock.patch.object(
-            task_preparer, "validate_sql_safety", return_value=True
-        ), mock.patch.object(
-            task_preparer, "validate_ch_functions", return_value=False
-        ), mock.patch.object(task_preparer, "safe_print"):
+        with (
+            mock.patch.object(task_preparer, "_render_sql_statements", return_value=["SELECT 1"]),
+            mock.patch.object(task_preparer, "_render_output_path", return_value="/tmp/out"),
+            mock.patch.object(task_preparer, "validate_sql_safety", return_value=True),
+            mock.patch.object(task_preparer, "validate_ch_functions", return_value=False),
+            mock.patch.object(task_preparer, "safe_print"),
+        ):
             self.assertIsNone(task_preparer._prepare_clickhouse(0, {}, {}, "任务 #1"))
 
     def _prepare_select_with(self, safety, functions):
         """执行 _prepare_select，安全校验结果由参数注入。"""
-        with mock.patch.object(
-            task_preparer, "_render_sql_statements", return_value=["SELECT 1"]
-        ), mock.patch.object(
-            task_preparer, "_render_output_path", return_value="/tmp/out"
-        ), mock.patch.object(
-            task_preparer, "validate_sql_safety", side_effect=safety
-        ), mock.patch.object(
-            task_preparer, "validate_sql_functions", side_effect=functions
-        ), mock.patch.object(
-            task_preparer, "_inject_hint", return_value="SELECT 1 /*hint*/"
-        ), mock.patch.object(
-            task_preparer, "_finish_select_prepare", return_value={"ok": True}
-        ), mock.patch.object(task_preparer, "safe_print"):
+        with (
+            mock.patch.object(task_preparer, "_render_sql_statements", return_value=["SELECT 1"]),
+            mock.patch.object(task_preparer, "_render_output_path", return_value="/tmp/out"),
+            mock.patch.object(task_preparer, "validate_sql_safety", side_effect=safety),
+            mock.patch.object(task_preparer, "validate_sql_functions", side_effect=functions),
+            mock.patch.object(task_preparer, "_inject_hint", return_value="SELECT 1 /*hint*/"),
+            mock.patch.object(task_preparer, "_finish_select_prepare", return_value={"ok": True}),
+            mock.patch.object(task_preparer, "safe_print"),
+        ):
             return task_preparer._prepare_select(0, {"timeout": 0}, {}, "任务 #1")
 
     def test_mysql_zero_timeout_means_no_limit(self):
@@ -352,19 +349,15 @@ class TaskPreparerTest(unittest.TestCase):
 
     def test_finish_prepare_rejection_returns_none(self):
         """公共尾处理（路径白名单等）拒绝时整体返回 None，不执行。"""
-        with mock.patch.object(
-            task_preparer, "_render_sql_statements", return_value=["SELECT 1"]
-        ), mock.patch.object(
-            task_preparer, "_render_output_path", return_value="/tmp/out"
-        ), mock.patch.object(
-            task_preparer, "validate_sql_safety", return_value=True
-        ), mock.patch.object(
-            task_preparer, "validate_sql_functions", return_value=True
-        ), mock.patch.object(
-            task_preparer, "_inject_hint", return_value="SELECT 1"
-        ), mock.patch.object(
-            task_preparer, "_finish_select_prepare", return_value=None
-        ), mock.patch.object(task_preparer, "safe_print"):
+        with (
+            mock.patch.object(task_preparer, "_render_sql_statements", return_value=["SELECT 1"]),
+            mock.patch.object(task_preparer, "_render_output_path", return_value="/tmp/out"),
+            mock.patch.object(task_preparer, "validate_sql_safety", return_value=True),
+            mock.patch.object(task_preparer, "validate_sql_functions", return_value=True),
+            mock.patch.object(task_preparer, "_inject_hint", return_value="SELECT 1"),
+            mock.patch.object(task_preparer, "_finish_select_prepare", return_value=None),
+            mock.patch.object(task_preparer, "safe_print"),
+        ):
             self.assertIsNone(task_preparer._prepare_select(0, {"timeout": 0}, {}, "任务 #1"))
 
 
@@ -373,8 +366,9 @@ class ExecuteSqlBootstrapTest(unittest.TestCase):
 
     def test_walk_to_filesystem_root_uses_relative_fallback(self):
         """向上走到文件系统根仍找不到 common/modules 时退回固定层级。"""
-        with mock.patch.object(execute_sql, "__file__", os.sep), mock.patch.object(
-            execute_sql.os.path, "isdir", return_value=False
+        with (
+            mock.patch.object(execute_sql, "__file__", os.sep),
+            mock.patch.object(execute_sql.os.path, "isdir", return_value=False),
         ):
             self.assertEqual(execute_sql._bootstrap_repo_root(), os.sep)
 
@@ -424,15 +418,18 @@ class ExecuteSqlExportDefaultsTest(unittest.TestCase):
         )
         tasks = [{"name": "t"}]
         time_params = {"today": "2026-01-01", "tomorrow": "2026-01-02"}
-        with mock.patch.object(execute_sql, "create_formatter", return_value=formatter), mock.patch(
-            "common.config.PARALLEL_WORKERS", 4
-        ), mock.patch.object(execute_sql, "acquire_lock", return_value="lock"), mock.patch.object(
-            execute_sql,
-            "_guard_export_run",
-            return_value=(tasks, time_params, mock.Mock()),
-        ), mock.patch.object(
-            execute_sql, "_run_single_task", return_value=([], [])
-        ), mock.patch.object(execute_sql, "safe_print") as safe_print:
+        with (
+            mock.patch.object(execute_sql, "create_formatter", return_value=formatter),
+            mock.patch("common.config.PARALLEL_WORKERS", 4),
+            mock.patch.object(execute_sql, "acquire_lock", return_value="lock"),
+            mock.patch.object(
+                execute_sql,
+                "_guard_export_run",
+                return_value=(tasks, time_params, mock.Mock()),
+            ),
+            mock.patch.object(execute_sql, "_run_single_task", return_value=([], [])),
+            mock.patch.object(execute_sql, "safe_print") as safe_print,
+        ):
             execute_sql.run_mysql_export("/cfg.json", target_date=target_date, **kwargs)
         return formatter, safe_print
 
@@ -536,11 +533,13 @@ class BeifenBoundaryTest(unittest.TestCase):
             add_error=mock.Mock(),
             output_result=mock.Mock(return_value=3),
         )
-        with mock.patch.object(
-            beifen, "create_formatter", return_value=formatter
-        ), mock.patch.object(
-            beifen, "get_raw_inventory", return_value={"group_vars": {"jar": {"x": 1}}}
-        ), mock.patch.object(beifen, "_validate_update_dir", side_effect=XhmError("bad dir")):
+        with (
+            mock.patch.object(beifen, "create_formatter", return_value=formatter),
+            mock.patch.object(
+                beifen, "get_raw_inventory", return_value={"group_vars": {"jar": {"x": 1}}}
+            ),
+            mock.patch.object(beifen, "_validate_update_dir", side_effect=XhmError("bad dir")),
+        ):
             with self.assertRaises(SystemExit) as raised:
                 beifen._main_deploy("/tmp/update", "all", False, False)
         self.assertEqual(raised.exception.code, 3)
@@ -554,11 +553,13 @@ class BeifenBoundaryTest(unittest.TestCase):
             add_error=mock.Mock(),
             output_result=mock.Mock(return_value=0),
         )
-        with mock.patch.object(
-            beifen, "create_formatter", return_value=formatter
-        ), mock.patch.object(
-            beifen, "get_raw_inventory", return_value={"group_vars": {"jar": {"x": 1}}}
-        ), mock.patch.object(beifen, "_resolve_target_ips", side_effect=ValueError("bad target")):
+        with (
+            mock.patch.object(beifen, "create_formatter", return_value=formatter),
+            mock.patch.object(
+                beifen, "get_raw_inventory", return_value={"group_vars": {"jar": {"x": 1}}}
+            ),
+            mock.patch.object(beifen, "_resolve_target_ips", side_effect=ValueError("bad target")),
+        ):
             beifen._main_rollback("bad", False, False, None)
         self.assertTrue(any("目标解析失败" in str(call) for call in formatter.error.call_args_list))
 
@@ -571,13 +572,14 @@ class BeifenBoundaryTest(unittest.TestCase):
             add_error=mock.Mock(),
             output_result=mock.Mock(return_value=0),
         )
-        with mock.patch.object(
-            beifen, "create_formatter", return_value=formatter
-        ), mock.patch.object(
-            beifen, "get_raw_inventory", return_value={"group_vars": {"jar": {"x": 1}}}
-        ), mock.patch.object(
-            beifen, "_resolve_target_ips", return_value=["1.2.3.4"]
-        ), mock.patch.object(beifen, "acquire_lock", return_value=None):
+        with (
+            mock.patch.object(beifen, "create_formatter", return_value=formatter),
+            mock.patch.object(
+                beifen, "get_raw_inventory", return_value={"group_vars": {"jar": {"x": 1}}}
+            ),
+            mock.patch.object(beifen, "_resolve_target_ips", return_value=["1.2.3.4"]),
+            mock.patch.object(beifen, "acquire_lock", return_value=None),
+        ):
             beifen._main_rollback("all", False, False, None)
         self.assertTrue(
             any("无法获取进程锁" in str(call) for call in formatter.error.call_args_list)
@@ -594,8 +596,9 @@ class CheckNacosHttpTest(unittest.TestCase):
         """首次调用才创建共享 Client，后续复用同一实例。"""
         client = mock.Mock()
         fake_httpx = SimpleNamespace(Client=mock.Mock(return_value=client))
-        with mock.patch.object(check_nacos, "_http_client", None), mock.patch.object(
-            check_nacos, "_httpx", fake_httpx
+        with (
+            mock.patch.object(check_nacos, "_http_client", None),
+            mock.patch.object(check_nacos, "_httpx", fake_httpx),
         ):
             self.assertIs(check_nacos._get_http_client(), client)
             self.assertIs(check_nacos._get_http_client(), client)
@@ -613,11 +616,12 @@ class CheckNacosHttpTest(unittest.TestCase):
         client = mock.Mock()
         client.get.side_effect = FakeHTTPError("boom")
         fake_httpx = SimpleNamespace(HTTPError=FakeHTTPError, InvalidURL=FakeInvalidURLError)
-        with mock.patch.object(check_nacos, "_httpx", fake_httpx), mock.patch.object(
-            check_nacos, "_get_http_client", return_value=client
-        ), mock.patch.object(
-            check_nacos, "_curl_get_json", return_value=(True, "from-curl")
-        ), mock.patch.object(check_nacos, "safe_print"):
+        with (
+            mock.patch.object(check_nacos, "_httpx", fake_httpx),
+            mock.patch.object(check_nacos, "_get_http_client", return_value=client),
+            mock.patch.object(check_nacos, "_curl_get_json", return_value=(True, "from-curl")),
+            mock.patch.object(check_nacos, "safe_print"),
+        ):
             self.assertEqual(
                 check_nacos._http_get_json("http://nacos", "token"), (True, "from-curl")
             )
@@ -721,9 +725,10 @@ class ManageServiceInteractiveTest(unittest.TestCase):
 
     def test_empty_service_continues(self):
         """服务留空时重新提示，不执行空操作。"""
-        with mock.patch.object(
-            manage_service, "_get_user_choice", side_effect=["start", None]
-        ), mock.patch.object(manage_service, "_get_service_input", return_value=""):
+        with (
+            mock.patch.object(manage_service, "_get_user_choice", side_effect=["start", None]),
+            mock.patch.object(manage_service, "_get_service_input", return_value=""),
+        ):
             manage_service._run_interactive_mode({})
 
 
@@ -739,18 +744,21 @@ class DedupStateBoundaryTest(unittest.TestCase):
             LOCK_UN=4,
             flock=mock.Mock(side_effect=[OSError("busy"), None, None]),
         )
-        with mock.patch.object(dedup_state, "fcntl", fake_fcntl), mock.patch.object(
-            dedup_state.time, "sleep"
-        ), mock.patch.object(dedup_state.time, "monotonic", side_effect=[0.0, 0.0]):
+        with (
+            mock.patch.object(dedup_state, "fcntl", fake_fcntl),
+            mock.patch.object(dedup_state.time, "sleep"),
+            mock.patch.object(dedup_state.time, "monotonic", side_effect=[0.0, 0.0]),
+        ):
             with dedup_state._StateLock(path):
                 pass
         self.assertGreaterEqual(fake_fcntl.flock.call_count, 3)
 
     def test_replace_permission_error_retries_then_raises(self):
         """Windows 上 os.replace 短暂 PermissionError 重试耗尽后抛错。"""
-        with mock.patch.object(
-            dedup_state.os, "replace", side_effect=PermissionError("busy")
-        ), mock.patch.object(dedup_state.time, "sleep"):
+        with (
+            mock.patch.object(dedup_state.os, "replace", side_effect=PermissionError("busy")),
+            mock.patch.object(dedup_state.time, "sleep"),
+        ):
             with self.assertRaises(PermissionError):
                 dedup_state._replace_with_retry("src", "dst", attempts=1)
 

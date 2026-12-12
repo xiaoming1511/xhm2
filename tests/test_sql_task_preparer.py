@@ -151,18 +151,20 @@ class InjectHintTest(unittest.TestCase):
 
     def test_existing_hint_is_not_duplicated(self):
         sql = "SELECT /*+ leading(a) */ 1"
-        with mock.patch.object(preparer, "apply_hint") as apply, mock.patch.object(
-            preparer, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(preparer, "apply_hint") as apply,
+            mock.patch.object(preparer, "safe_print") as printer,
+        ):
             result = preparer._inject_hint(sql, {}, False, "H", "L")
         self.assertEqual(result, sql)
         apply.assert_not_called()
         self.assertIn("SQL 已含 optimizer hint", printer.call_args.args[0])
 
     def test_hint_not_applicable_for_non_select(self):
-        with mock.patch.object(
-            preparer, "apply_hint", return_value="UPDATE t SET a=1"
-        ), mock.patch.object(preparer, "safe_print") as printer:
+        with (
+            mock.patch.object(preparer, "apply_hint", return_value="UPDATE t SET a=1"),
+            mock.patch.object(preparer, "safe_print") as printer,
+        ):
             self.assertEqual(
                 preparer._inject_hint("UPDATE t SET a=1", {}, False, "H", "L"), "UPDATE t SET a=1"
             )
@@ -179,9 +181,10 @@ class InjectHintTest(unittest.TestCase):
     def test_auto_hint_then_config_hint(self):
         analyzer = mock.Mock()
         analyzer.auto_optimize.return_value = ("SELECT 1", "reason")
-        with mock.patch.object(
-            preparer, "_get_hint_analyzer", return_value=analyzer
-        ), mock.patch.object(preparer, "apply_hint", return_value="SELECT /*+ CFG */ 1"):
+        with (
+            mock.patch.object(preparer, "_get_hint_analyzer", return_value=analyzer),
+            mock.patch.object(preparer, "apply_hint", return_value="SELECT /*+ CFG */ 1"),
+        ):
             result = preparer._inject_hint("SELECT 1", {}, True, "CFG", "L")
         self.assertEqual(result, "SELECT /*+ CFG */ 1")
 
@@ -219,9 +222,10 @@ class FinishSelectPrepareTest(unittest.TestCase):
             self.assertIsNone(preparer._finish_select_prepare("SELECT 1", self.out, "|", 10, "L"))
 
     def test_limit_hint_for_unbounded_select(self):
-        with mock.patch.object(
-            preparer, "validate_path_whitelist", return_value=True
-        ), mock.patch.object(preparer, "safe_print") as printer:
+        with (
+            mock.patch.object(preparer, "validate_path_whitelist", return_value=True),
+            mock.patch.object(preparer, "safe_print") as printer,
+        ):
             preparer._finish_select_prepare("SELECT * FROM huge", self.out, "|", 10, "L")
         messages = [call.args[0] for call in printer.call_args_list]
         self.assertTrue(any("未使用 LIMIT" in msg for msg in messages))
@@ -234,11 +238,11 @@ class PrepareSelectTest(unittest.TestCase):
         self.out = os.path.join(self.work, "out.txt")
 
     def _prepare(self, task, safety=True, functions=True):
-        with mock.patch.object(
-            preparer, "validate_path_whitelist", return_value=True
-        ), mock.patch.object(
-            preparer, "validate_sql_safety", return_value=safety
-        ), mock.patch.object(preparer, "validate_sql_functions", return_value=functions):
+        with (
+            mock.patch.object(preparer, "validate_path_whitelist", return_value=True),
+            mock.patch.object(preparer, "validate_sql_safety", return_value=safety),
+            mock.patch.object(preparer, "validate_sql_functions", return_value=functions),
+        ):
             return preparer._prepare_select(0, task, TIME_PARAMS, "L", False)
 
     def test_single_statement(self):
@@ -282,11 +286,11 @@ class PrepareDumpTest(unittest.TestCase):
         self.out = os.path.join(self.work, "dump.sql")
 
     def _prepare(self, task, tables_ok=True, db_ok=True, path_ok=True):
-        with mock.patch.object(
-            preparer, "validate_table_names", return_value=tables_ok
-        ), mock.patch.object(
-            preparer, "validate_database_name", return_value=db_ok
-        ), mock.patch.object(preparer, "validate_path_whitelist", return_value=path_ok):
+        with (
+            mock.patch.object(preparer, "validate_table_names", return_value=tables_ok),
+            mock.patch.object(preparer, "validate_database_name", return_value=db_ok),
+            mock.patch.object(preparer, "validate_path_whitelist", return_value=path_ok),
+        ):
             return preparer._prepare_dump(0, task, TIME_PARAMS, "L")
 
     def test_success_with_table_list(self):
@@ -334,11 +338,11 @@ class PrepareClickhouseTest(unittest.TestCase):
         self.out = os.path.join(self.work, "out.tsv")
 
     def _prepare(self, task, safety=True):
-        with mock.patch.object(
-            preparer, "validate_path_whitelist", return_value=True
-        ), mock.patch.object(
-            preparer, "validate_sql_safety", return_value=safety
-        ), mock.patch.object(preparer, "validate_ch_functions", return_value=True):
+        with (
+            mock.patch.object(preparer, "validate_path_whitelist", return_value=True),
+            mock.patch.object(preparer, "validate_sql_safety", return_value=safety),
+            mock.patch.object(preparer, "validate_ch_functions", return_value=True),
+        ):
             return preparer._prepare_clickhouse(0, task, TIME_PARAMS, "L")
 
     def test_single_statement(self):
@@ -382,9 +386,10 @@ class PrepareTaskDispatchTest(unittest.TestCase):
 
 class LogTaskToFileTest(unittest.TestCase):
     def test_writes_header_and_result(self):
-        with mock.patch.object(preparer.os.path, "exists", return_value=False), mock.patch.object(
-            preparer, "write_text"
-        ) as write:
+        with (
+            mock.patch.object(preparer.os.path, "exists", return_value=False),
+            mock.patch.object(preparer, "write_text") as write,
+        ):
             preparer._log_task_to_file("任务 #1", "s", "e", 1.5, True, 5, "SELECT 1", "/tmp/o", "")
         path, content = write.call_args.args
         self.assertTrue(path.endswith("running.txt"))
@@ -395,18 +400,21 @@ class LogTaskToFileTest(unittest.TestCase):
         self.assertTrue(write.call_args.kwargs["append"])
 
     def test_failure_includes_stderr(self):
-        with mock.patch.object(preparer.os.path, "exists", return_value=False), mock.patch.object(
-            preparer, "write_text"
-        ) as write:
+        with (
+            mock.patch.object(preparer.os.path, "exists", return_value=False),
+            mock.patch.object(preparer, "write_text") as write,
+        ):
             preparer._log_task_to_file("L", "s", "e", 0.1, False, 0, "S", "/tmp/o", "boom")
         content = write.call_args.args[1]
         self.assertIn("状态: 失败", content)
         self.assertIn("错误: boom", content)
 
     def test_unreadable_existing_log_still_writes_header(self):
-        with mock.patch.object(preparer.os.path, "exists", return_value=True), mock.patch(
-            "builtins.open", side_effect=OSError("denied")
-        ), mock.patch.object(preparer, "write_text") as write:
+        with (
+            mock.patch.object(preparer.os.path, "exists", return_value=True),
+            mock.patch("builtins.open", side_effect=OSError("denied")),
+            mock.patch.object(preparer, "write_text") as write,
+        ):
             preparer._log_task_to_file("L", "s", "e", 0.1, True, 1, "S", "/tmp/o", "")
         self.assertIn("执行日志", write.call_args.args[1])
 

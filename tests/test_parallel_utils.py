@@ -35,16 +35,20 @@ class ConfigHelpersTest(unittest.TestCase):
             self.assertEqual(pu._get_rsync_timeout(default=88), 88)
 
     def test_sync_tmp_base_uses_configured_prefix(self):
-        with mock.patch.object(pu, "get_config", return_value="/tmp/sync/"), mock.patch.object(
-            pu, "format_timestamp", return_value="010203"
-        ), mock.patch.object(pu.os, "getpid", return_value=99):
+        with (
+            mock.patch.object(pu, "get_config", return_value="/tmp/sync/"),
+            mock.patch.object(pu, "format_timestamp", return_value="010203"),
+            mock.patch.object(pu.os, "getpid", return_value=99),
+        ):
             base = pu._make_sync_tmp_base()
         self.assertEqual(base, "/tmp/sync/sync_010203_99")
 
     def test_sync_tmp_base_default_prefix(self):
-        with mock.patch.object(pu, "get_config", return_value=""), mock.patch.object(
-            pu, "format_timestamp", return_value="000000"
-        ), mock.patch.object(pu.os, "getpid", return_value=1):
+        with (
+            mock.patch.object(pu, "get_config", return_value=""),
+            mock.patch.object(pu, "format_timestamp", return_value="000000"),
+            mock.patch.object(pu.os, "getpid", return_value=1),
+        ):
             base = pu._make_sync_tmp_base()
         self.assertEqual(base, "/app/sync_tmp_/sync_000000_1")
 
@@ -162,27 +166,29 @@ class RsyncCommandTest(unittest.TestCase):
         self.assertEqual(cmd, ["rsync", "-avz", "-e", "ssh -o X", "src", "host:dest"])
 
     def test_pull_from_source_success(self):
-        with mock.patch.object(
-            pu, "build_rsync_ssh_e_option", return_value="ssh"
-        ), mock.patch.object(pu, "run_command", return_value=(True, "", "")) as run:
+        with (
+            mock.patch.object(pu, "build_rsync_ssh_e_option", return_value="ssh"),
+            mock.patch.object(pu, "run_command", return_value=(True, "", "")) as run,
+        ):
             self.assertTrue(pu._pull_from_source("relay", "/data/a b.jar", "/tmp/x"))
         self.assertTrue(run.call_args.args[0][-2].startswith("relay:"))
         self.assertIn("a b.jar", run.call_args.args[0][-2])
 
     def test_pull_from_source_failure_logs(self):
-        with mock.patch.object(
-            pu, "build_rsync_ssh_e_option", return_value="ssh"
-        ), mock.patch.object(
-            pu, "run_command", return_value=(False, "", "denied")
-        ), mock.patch.object(pu, "_debug") as debug:
+        with (
+            mock.patch.object(pu, "build_rsync_ssh_e_option", return_value="ssh"),
+            mock.patch.object(pu, "run_command", return_value=(False, "", "denied")),
+            mock.patch.object(pu, "_debug") as debug,
+        ):
             self.assertFalse(pu._pull_from_source("relay", "/data/a", "/tmp/x"))
         self.assertIn("拉取失败", debug.call_args.args[0])
 
 
 class ReportSyncResultTest(unittest.TestCase):
     def test_success(self):
-        with mock.patch.object(pu, "_debug") as debug, mock.patch.object(
-            pu.time, "time", return_value=102.5
+        with (
+            mock.patch.object(pu, "_debug") as debug,
+            mock.patch.object(pu.time, "time", return_value=102.5),
         ):
             code = pu._report_sync_result(3, [], 3, 100.0)
         self.assertEqual(code, 0)
@@ -191,8 +197,9 @@ class ReportSyncResultTest(unittest.TestCase):
 
     def test_failure_dedupes_hosts(self):
         failed = [("1.1.1.1", "a"), ("1.1.1.1", "b"), ("2.2.2.2", "c")]
-        with mock.patch.object(pu, "_debug") as debug, mock.patch.object(
-            pu.time, "time", return_value=101.0
+        with (
+            mock.patch.object(pu, "_debug") as debug,
+            mock.patch.object(pu.time, "time", return_value=101.0),
         ):
             code = pu._report_sync_result(2, failed, 5, 100.0)
         self.assertEqual(code, 1)
@@ -208,17 +215,16 @@ class ParallelSyncTest(unittest.TestCase):
 
     def test_success_flow_and_cleanup(self):
         open(os.path.join(self.tmpdir, "a.jar"), "w").close()
-        with mock.patch.object(
-            pu, "_make_sync_tmp_base", return_value=self.tmpdir
-        ), mock.patch.object(pu, "ensure_dir"), mock.patch.object(
-            pu, "_pull_from_source", return_value=True
-        ), mock.patch(
-            "common.inventory_utils.parse_ips", return_value=["1.1.1.1"]
-        ), mock.patch.object(
-            pu, "dispatch_files", return_value=(1, [])
-        ) as dispatch, mock.patch.object(pu, "run_command") as run, mock.patch.object(
-            pu, "_debug"
-        ), mock.patch.object(pu, "_report_sync_result", return_value=0):
+        with (
+            mock.patch.object(pu, "_make_sync_tmp_base", return_value=self.tmpdir),
+            mock.patch.object(pu, "ensure_dir"),
+            mock.patch.object(pu, "_pull_from_source", return_value=True),
+            mock.patch("common.inventory_utils.parse_ips", return_value=["1.1.1.1"]),
+            mock.patch.object(pu, "dispatch_files", return_value=(1, [])) as dispatch,
+            mock.patch.object(pu, "run_command") as run,
+            mock.patch.object(pu, "_debug"),
+            mock.patch.object(pu, "_report_sync_result", return_value=0),
+        ):
             code = pu.parallel_sync("relay", "/data/a.jar", "1.1.1.1", "/app")
         self.assertEqual(code, 0)
         dispatch.assert_called_once()
@@ -226,37 +232,40 @@ class ParallelSyncTest(unittest.TestCase):
         run.assert_called_once_with(["rm", "-rf", self.tmpdir])
 
     def test_pull_failure_returns_one(self):
-        with mock.patch.object(
-            pu, "_make_sync_tmp_base", return_value=self.tmpdir
-        ), mock.patch.object(pu, "ensure_dir"), mock.patch.object(
-            pu, "_pull_from_source", return_value=False
-        ), mock.patch.object(pu, "_debug"), mock.patch.object(pu, "run_command") as run:
+        with (
+            mock.patch.object(pu, "_make_sync_tmp_base", return_value=self.tmpdir),
+            mock.patch.object(pu, "ensure_dir"),
+            mock.patch.object(pu, "_pull_from_source", return_value=False),
+            mock.patch.object(pu, "_debug"),
+            mock.patch.object(pu, "run_command") as run,
+        ):
             code = pu.parallel_sync("relay", "/data/a", "host", "/app")
         self.assertEqual(code, 1)
         self.assertEqual(run.call_args.args[0], ["rm", "-rf", self.tmpdir])
 
     def test_no_targets_resolved(self):
-        with mock.patch.object(
-            pu, "_make_sync_tmp_base", return_value=self.tmpdir
-        ), mock.patch.object(pu, "ensure_dir"), mock.patch.object(
-            pu, "_pull_from_source", return_value=True
-        ), mock.patch("common.inventory_utils.parse_ips", return_value=[]), mock.patch.object(
-            pu, "_debug"
-        ) as debug, mock.patch.object(pu, "run_command"):
+        with (
+            mock.patch.object(pu, "_make_sync_tmp_base", return_value=self.tmpdir),
+            mock.patch.object(pu, "ensure_dir"),
+            mock.patch.object(pu, "_pull_from_source", return_value=True),
+            mock.patch("common.inventory_utils.parse_ips", return_value=[]),
+            mock.patch.object(pu, "_debug") as debug,
+            mock.patch.object(pu, "run_command"),
+        ):
             code = pu.parallel_sync("relay", "/data/a", "nohost", "/app")
         self.assertEqual(code, 1)
         self.assertIn("未解析到目标主机", debug.call_args.args[0])
 
     def test_no_files_pulled(self):
-        with mock.patch.object(
-            pu, "_make_sync_tmp_base", return_value=self.tmpdir
-        ), mock.patch.object(pu, "ensure_dir"), mock.patch.object(
-            pu, "_pull_from_source", return_value=True
-        ), mock.patch(
-            "common.inventory_utils.parse_ips", return_value=["1.1.1.1"]
-        ), mock.patch.object(pu.os, "listdir", return_value=[]), mock.patch.object(
-            pu, "_debug"
-        ) as debug, mock.patch.object(pu, "run_command"):
+        with (
+            mock.patch.object(pu, "_make_sync_tmp_base", return_value=self.tmpdir),
+            mock.patch.object(pu, "ensure_dir"),
+            mock.patch.object(pu, "_pull_from_source", return_value=True),
+            mock.patch("common.inventory_utils.parse_ips", return_value=["1.1.1.1"]),
+            mock.patch.object(pu.os, "listdir", return_value=[]),
+            mock.patch.object(pu, "_debug") as debug,
+            mock.patch.object(pu, "run_command"),
+        ):
             code = pu.parallel_sync("relay", "/data/a", "1.1.1.1", "/app")
         self.assertEqual(code, 1)
         self.assertIn("未匹配到任何文件", debug.call_args.args[0])
@@ -285,9 +294,10 @@ class RunWithCleanupTest(unittest.TestCase):
         self.assertEqual(code, (True, "x", ""))
 
     def test_process_registered_and_unregistered(self):
-        with mock.patch.object(pu, "register_proc") as register, mock.patch.object(
-            pu, "unregister_proc"
-        ) as unregister:
+        with (
+            mock.patch.object(pu, "register_proc") as register,
+            mock.patch.object(pu, "unregister_proc") as unregister,
+        ):
             pu._run_with_cleanup([sys.executable, "-c", "pass"], 5)
         register.assert_called_once()
         unregister.assert_called_once()
@@ -372,9 +382,11 @@ class DispatchFilesTest(unittest.TestCase):
                 return ip, "boom"
             return None
 
-        with mock.patch.object(pu, "get_dynamic_parallel_count", return_value=2), mock.patch.object(
-            pu, "_sync_one", side_effect=fake_sync
-        ), mock.patch.object(pu, "_debug"):
+        with (
+            mock.patch.object(pu, "get_dynamic_parallel_count", return_value=2),
+            mock.patch.object(pu, "_sync_one", side_effect=fake_sync),
+            mock.patch.object(pu, "_debug"),
+        ):
             success, failed = pu.dispatch_files(
                 ["/tmp/a.jar", "/tmp/b.jar"], ["1.1.1.1", "2.2.2.2"], "/app", timeout=5
             )
@@ -383,9 +395,11 @@ class DispatchFilesTest(unittest.TestCase):
         self.assertEqual({ip for ip, _ in failed}, {"2.2.2.2"})
 
     def test_all_success(self):
-        with mock.patch.object(pu, "get_dynamic_parallel_count", return_value=2), mock.patch.object(
-            pu, "_sync_one", return_value=None
-        ), mock.patch.object(pu, "_debug"):
+        with (
+            mock.patch.object(pu, "get_dynamic_parallel_count", return_value=2),
+            mock.patch.object(pu, "_sync_one", return_value=None),
+            mock.patch.object(pu, "_debug"),
+        ):
             success, failed = pu.dispatch_files(["/tmp/a.jar"], ["1.1.1.1"], "/app")
         self.assertEqual(success, 1)
         self.assertEqual(failed, [])

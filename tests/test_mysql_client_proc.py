@@ -193,9 +193,10 @@ class StreamEdgeTest(unittest.TestCase):
 
     def test_no_newline_chunk_reports_progress(self):
         proc = _ChunkProc([b"tail"])
-        with mock.patch.object(mc.time, "time", side_effect=[0.0, 100.0]), mock.patch.object(
-            mc, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(mc.time, "time", side_effect=[0.0, 100.0]),
+            mock.patch.object(mc, "safe_print") as printer,
+        ):
             rows, data = self._stream(proc)
         self.assertEqual(rows, 1)
         self.assertEqual(data, b"tail")
@@ -205,8 +206,9 @@ class StreamEdgeTest(unittest.TestCase):
         # 第一块无换行且超阈值 → _flush_overflow；第二块无换行到 EOF →
         # 必须用同一个解码器 final=True 收尾，返回的行数包含该行。
         proc = _ChunkProc([b"AAAAAA", b"BB"])
-        with mock.patch.object(mc, "_MAX_PENDING_BYTES", 4), mock.patch.object(
-            mc.time, "time", return_value=0.0
+        with (
+            mock.patch.object(mc, "_MAX_PENDING_BYTES", 4),
+            mock.patch.object(mc.time, "time", return_value=0.0),
         ):
             rows, data = self._stream(proc)
         self.assertEqual(rows, 1)
@@ -224,9 +226,11 @@ class StreamEdgeTest(unittest.TestCase):
                 raise ValueError("no state")
 
         proc = _ChunkProc([b"AAAAA", b"B\tC\n"])
-        with mock.patch.object(mc, "_MAX_PENDING_BYTES", 4), mock.patch.object(
-            mc.time, "time", return_value=0.0
-        ), mock.patch.object(mc.codecs, "getincrementaldecoder", return_value=_StateBoomDecoder):
+        with (
+            mock.patch.object(mc, "_MAX_PENDING_BYTES", 4),
+            mock.patch.object(mc.time, "time", return_value=0.0),
+            mock.patch.object(mc.codecs, "getincrementaldecoder", return_value=_StateBoomDecoder),
+        ):
             rows, data = self._stream(proc)
         self.assertEqual(rows, 1)
         self.assertEqual(data, b"AAAAAB|C\n")
@@ -234,9 +238,11 @@ class StreamEdgeTest(unittest.TestCase):
     def test_raw_stream_reports_progress(self):
         out = _tmp_out(self)
         proc = _ChunkProc([b"a\n"])
-        with open(out, "wb") as handle, mock.patch.object(
-            mc.time, "time", side_effect=[0.0, 100.0]
-        ), mock.patch.object(mc, "safe_print") as printer:
+        with (
+            open(out, "wb") as handle,
+            mock.patch.object(mc.time, "time", side_effect=[0.0, 100.0]),
+            mock.patch.object(mc, "safe_print") as printer,
+        ):
             rows = mc._stream_raw_to_file(proc, handle, "T")
         self.assertEqual(rows, 1)
         self.assertIn("进行中", printer.call_args.args[0])
@@ -275,8 +281,9 @@ class CleanupTest(unittest.TestCase):
 
     def test_cleanup_ignores_tmp_remove_error(self):
         proc = _LiveProc()
-        with mock.patch.object(mc.os.path, "exists", return_value=True), mock.patch.object(
-            mc.os, "remove", side_effect=OSError("denied")
+        with (
+            mock.patch.object(mc.os.path, "exists", return_value=True),
+            mock.patch.object(mc.os, "remove", side_effect=OSError("denied")),
         ):
             mc._cleanup_on_exception(proc, "/tmp/whatever")
         self.assertTrue(proc.terminated)
@@ -291,17 +298,19 @@ class DumpDiscoveryTest(unittest.TestCase):
         mc._mysqldump_cmd_cache = None
 
     def test_absolute_existing_path_wins(self):
-        with mock.patch.object(
-            mc, "get_config", return_value=["/opt/dump", "mysqldump"]
-        ), mock.patch.object(mc.os.path, "exists", return_value=True), mock.patch.object(
-            mc, "safe_print"
+        with (
+            mock.patch.object(mc, "get_config", return_value=["/opt/dump", "mysqldump"]),
+            mock.patch.object(mc.os.path, "exists", return_value=True),
+            mock.patch.object(mc, "safe_print"),
         ):
             self.assertEqual(mc.get_mysqldump_cmd(), "/opt/dump")
 
     def test_bare_name_resolved_via_which(self):
-        with mock.patch.object(mc, "get_config", return_value=["mysqldump"]), mock.patch.object(
-            mc.shutil, "which", return_value="/usr/bin/mysqldump"
-        ), mock.patch.object(mc, "safe_print"):
+        with (
+            mock.patch.object(mc, "get_config", return_value=["mysqldump"]),
+            mock.patch.object(mc.shutil, "which", return_value="/usr/bin/mysqldump"),
+            mock.patch.object(mc, "safe_print"),
+        ):
             self.assertEqual(mc.get_mysqldump_cmd(), "/usr/bin/mysqldump")
 
 
@@ -364,9 +373,11 @@ class RunMysqlQueryExceptionTest(unittest.TestCase):
     def test_read_error_cleans_up_started_proc(self):
         proc = mock.Mock()
         proc.stdout.read.side_effect = OSError("read boom")
-        with mock.patch.object(mc, "build_mysql_cmd", return_value=["mysql"]), mock.patch.object(
-            mc, "_start_proc", return_value=(proc, None, mock.Mock(), {})
-        ), mock.patch.object(mc, "_cleanup_on_exception") as cleanup:
+        with (
+            mock.patch.object(mc, "build_mysql_cmd", return_value=["mysql"]),
+            mock.patch.object(mc, "_start_proc", return_value=(proc, None, mock.Mock(), {})),
+            mock.patch.object(mc, "_cleanup_on_exception") as cleanup,
+        ):
             ok, out, err = mc.run_mysql_query({"charset": "utf8mb4"}, "SELECT 1", timeout=3)
         self.assertFalse(ok)
         self.assertEqual(out, "")

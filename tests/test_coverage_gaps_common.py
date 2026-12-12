@@ -46,8 +46,9 @@ class SafePrintFallbackTest(unittest.TestCase):
         """GBK/ASCII 终端打印 emoji 等字符时不得抛 UnicodeEncodeError。"""
         bad = self._unwrap("ascii")
         stdout = SimpleNamespace(encoding="ascii")
-        with mock.patch("builtins.print", side_effect=[bad, None]) as fake_print, mock.patch.object(
-            terminal_ui.sys, "stdout", stdout
+        with (
+            mock.patch("builtins.print", side_effect=[bad, None]) as fake_print,
+            mock.patch.object(terminal_ui.sys, "stdout", stdout),
         ):
             terminal_ui._safe_print("héllo")
         self.assertEqual(fake_print.call_count, 2)
@@ -58,8 +59,9 @@ class SafePrintFallbackTest(unittest.TestCase):
         """stdout 没有 encoding 属性时按 utf-8 兜底，不丢失中文。"""
         bad = self._unwrap("gbk")
         stdout = SimpleNamespace(encoding=None)
-        with mock.patch("builtins.print", side_effect=[bad, None]) as fake_print, mock.patch.object(
-            terminal_ui.sys, "stdout", stdout
+        with (
+            mock.patch("builtins.print", side_effect=[bad, None]) as fake_print,
+            mock.patch.object(terminal_ui.sys, "stdout", stdout),
         ):
             terminal_ui._safe_print("中文")
         self.assertEqual(fake_print.call_args_list[1].args[0], "中文")
@@ -102,9 +104,10 @@ class RepoRootWalkToFilesystemRootTest(unittest.TestCase):
         """任何层级都找不到 framework.yaml 时回退 _REPO_ROOT，保持旧行为。"""
         paths.get_repo_root.cache_clear()
         self.addCleanup(paths.get_repo_root.cache_clear)
-        with mock.patch.object(
-            paths, "_PACKAGE_ROOT", os.path.join(os.sep, "xhm_probe")
-        ), mock.patch.object(paths.os.path, "isfile", return_value=False):
+        with (
+            mock.patch.object(paths, "_PACKAGE_ROOT", os.path.join(os.sep, "xhm_probe")),
+            mock.patch.object(paths.os.path, "isfile", return_value=False),
+        ):
             self.assertEqual(paths.get_repo_root(), paths._REPO_ROOT)
 
 
@@ -242,9 +245,10 @@ class MysqlCharsetTerminateEscalationTest(unittest.TestCase):
         import signal
 
         proc = _WaitTimeoutProc()
-        with mock.patch.object(mysql_charset.os, "getpgid", return_value=4242), mock.patch.object(
-            mysql_charset.os, "killpg"
-        ) as killpg:
+        with (
+            mock.patch.object(mysql_charset.os, "getpgid", return_value=4242),
+            mock.patch.object(mysql_charset.os, "killpg") as killpg,
+        ):
             mysql_charset._terminate_process_tree(proc)
         self.assertEqual(killpg.call_count, 2)
         self.assertEqual(killpg.call_args_list[0].args[1], signal.SIGTERM)

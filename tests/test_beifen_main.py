@@ -26,8 +26,9 @@ from modules.deploy.beifen import beifen
 
 class DefaultsAndDelegatesTest(unittest.TestCase):
     def test_default_update_dir(self):
-        with mock.patch("modules.deploy.config.UPDATE_BASE", "/app/update"), mock.patch.object(
-            beifen, "format_timestamp", return_value="20260101"
+        with (
+            mock.patch("modules.deploy.config.UPDATE_BASE", "/app/update"),
+            mock.patch.object(beifen, "format_timestamp", return_value="20260101"),
         ):
             self.assertEqual(beifen._default_update_dir(), "/app/update/V20260101")
 
@@ -75,8 +76,9 @@ class CliParsingTest(unittest.TestCase):
                 beifen._parse_args()
         self.assertEqual(ctx.exception.code, 2)
 
-        with mock.patch.object(sys, "argv", ["beifen.py", "a"]), mock.patch.object(
-            beifen, "_default_update_dir", return_value="/def"
+        with (
+            mock.patch.object(sys, "argv", ["beifen.py", "a"]),
+            mock.patch.object(beifen, "_default_update_dir", return_value="/def"),
         ):
             self.assertEqual(beifen._parse_args()[:2], ("/def", "a"))
 
@@ -85,8 +87,9 @@ class CliParsingTest(unittest.TestCase):
         self.assertEqual(parsed, ("/upd", "a", True, True, False, False, None))
 
     def test_parse_args_rollback_forms(self):
-        with mock.patch.object(sys, "argv", ["beifen.py", "--rollback"]), mock.patch.object(
-            beifen, "safe_print"
+        with (
+            mock.patch.object(sys, "argv", ["beifen.py", "--rollback"]),
+            mock.patch.object(beifen, "safe_print"),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 beifen._parse_args()
@@ -99,9 +102,10 @@ class CliParsingTest(unittest.TestCase):
         self.assertEqual(parsed, (None, "grp", True, False, True, True, "1"))
 
     def test_parse_args_rejects_rollback_with_dry_run(self):
-        with mock.patch.object(
-            sys, "argv", ["beifen.py", "--rollback", "--dry-run", "grp"]
-        ), mock.patch.object(beifen, "safe_print"):
+        with (
+            mock.patch.object(sys, "argv", ["beifen.py", "--rollback", "--dry-run", "grp"]),
+            mock.patch.object(beifen, "safe_print"),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 beifen._parse_args()
         self.assertEqual(ctx.exception.code, 2)
@@ -121,11 +125,12 @@ class InventoryTargetTest(unittest.TestCase):
         self.assertIn("已禁用", printer.call_args.args[0])
 
     def test_resolve_target_ips(self):
-        with mock.patch.object(
-            beifen, "parse_ips", return_value=["1.1.1.1"]
-        ) as parse, mock.patch.object(
-            beifen, "_filter_enabled_hosts", return_value=["1.1.1.1"]
-        ) as filter_enabled:
+        with (
+            mock.patch.object(beifen, "parse_ips", return_value=["1.1.1.1"]) as parse,
+            mock.patch.object(
+                beifen, "_filter_enabled_hosts", return_value=["1.1.1.1"]
+            ) as filter_enabled,
+        ):
             self.assertEqual(beifen._resolve_target_ips("grp", {"raw": 1}), ["1.1.1.1"])
         parse.assert_called_once_with("grp")
         filter_enabled.assert_called_once_with(["1.1.1.1"], {"raw": 1})
@@ -175,11 +180,12 @@ class DeployPhaseTest(unittest.TestCase):
         fmt.json_mode = True
         deploy_mod = mock.MagicMock()
         deploy_mod.deploy_by_jar.return_value = counts
-        with mock.patch.object(
-            beifen, "acquire_lock", return_value=lock
-        ) as acquire, mock.patch.object(beifen, "release_lock") as release, mock.patch.object(
-            beifen, "format_timestamp", return_value="20260101120000"
-        ), mock.patch.object(beifen, "_output_deploy_result") as output:
+        with (
+            mock.patch.object(beifen, "acquire_lock", return_value=lock) as acquire,
+            mock.patch.object(beifen, "release_lock") as release,
+            mock.patch.object(beifen, "format_timestamp", return_value="20260101120000"),
+            mock.patch.object(beifen, "_output_deploy_result") as output,
+        ):
             beifen._run_deploy_phase(
                 deploy_mod,
                 {"a.jar": ["1.1.1.1"]},
@@ -236,21 +242,22 @@ class MainDeployTest(unittest.TestCase):
             if resolve_error
             else {"return_value": ["1.1.1.1"] if targets is None else targets}
         )
-        with mock.patch.object(beifen, "create_formatter", return_value=fmt), mock.patch.object(
-            beifen,
-            "get_raw_inventory",
-            return_value=raw
-            if raw is not None
-            else {"group_vars": {"jar": {"deploy_base": "/opt"}}},
-        ), mock.patch.object(
-            beifen, "_validate_update_dir", **validate_kwargs
-        ) as validate_call, mock.patch.object(
-            beifen, "_remote_user", return_value="u"
-        ), mock.patch.object(beifen, "_resolve_target_ips", **resolve_kwargs), mock.patch.object(
-            beifen, "_get_deploy", return_value=deploy_mod
-        ), mock.patch.object(beifen, "_log_distribution_plan"), mock.patch.object(
-            beifen, "_run_deploy_phase"
-        ) as phase:
+        with (
+            mock.patch.object(beifen, "create_formatter", return_value=fmt),
+            mock.patch.object(
+                beifen,
+                "get_raw_inventory",
+                return_value=raw
+                if raw is not None
+                else {"group_vars": {"jar": {"deploy_base": "/opt"}}},
+            ),
+            mock.patch.object(beifen, "_validate_update_dir", **validate_kwargs) as validate_call,
+            mock.patch.object(beifen, "_remote_user", return_value="u"),
+            mock.patch.object(beifen, "_resolve_target_ips", **resolve_kwargs),
+            mock.patch.object(beifen, "_get_deploy", return_value=deploy_mod),
+            mock.patch.object(beifen, "_log_distribution_plan"),
+            mock.patch.object(beifen, "_run_deploy_phase") as phase,
+        ):
             try:
                 beifen._main_deploy("/upd", "grp", False, dry_run)
                 code = 0
@@ -307,20 +314,20 @@ class MainDispatchTest(unittest.TestCase):
     def test_main_dispatches_rollback_and_deploy(self):
         parsed_deploy = ("/upd", "grp", False, True, False, False, None)
         parsed_rollback = (None, "grp", True, False, True, True, "1")
-        with mock.patch.object(
-            beifen, "_parse_args", return_value=parsed_deploy
-        ), mock.patch.object(beifen, "_main_deploy") as deploy, mock.patch.object(
-            beifen, "_main_rollback"
-        ) as rollback:
+        with (
+            mock.patch.object(beifen, "_parse_args", return_value=parsed_deploy),
+            mock.patch.object(beifen, "_main_deploy") as deploy,
+            mock.patch.object(beifen, "_main_rollback") as rollback,
+        ):
             beifen.main()
         deploy.assert_called_once_with("/upd", "grp", False, True)
         rollback.assert_not_called()
 
-        with mock.patch.object(
-            beifen, "_parse_args", return_value=parsed_rollback
-        ), mock.patch.object(beifen, "_main_deploy") as deploy, mock.patch.object(
-            beifen, "_main_rollback"
-        ) as rollback:
+        with (
+            mock.patch.object(beifen, "_parse_args", return_value=parsed_rollback),
+            mock.patch.object(beifen, "_main_deploy") as deploy,
+            mock.patch.object(beifen, "_main_rollback") as rollback,
+        ):
             beifen.main()
         rollback.assert_called_once_with("grp", True, True, "1")
         deploy.assert_not_called()

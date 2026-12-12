@@ -129,8 +129,9 @@ class ExcludeFileTest(TempProjectCase):
     def test_checks_skip_unparsable_files(self):
         _write(self.root, "broken.py", "def x(:\n")
         checker = CodeQualityChecker(self.root)
-        with mock.patch.object(cq, "safe_print"), mock.patch.object(
-            cq, "annotation_core_files", return_value=["broken.py"]
+        with (
+            mock.patch.object(cq, "safe_print"),
+            mock.patch.object(cq, "annotation_core_files", return_value=["broken.py"]),
         ):
             self.assertEqual(checker.check_function_length(), [])
             self.assertEqual(checker.check_module_docstrings(), [])
@@ -225,8 +226,9 @@ class FileLengthTest(TempProjectCase):
     def test_unreadable_file_is_skipped(self):
         path = _write(self.root, "x.py", "x = 1\n")
         checker = CodeQualityChecker(self.root)
-        with mock.patch.object(checker, "_iter_python_files", return_value=[path]), mock.patch(
-            "builtins.open", side_effect=OSError("denied")
+        with (
+            mock.patch.object(checker, "_iter_python_files", return_value=[path]),
+            mock.patch("builtins.open", side_effect=OSError("denied")),
         ):
             self.assertEqual(checker.check_file_length(max_lines=1), [])
 

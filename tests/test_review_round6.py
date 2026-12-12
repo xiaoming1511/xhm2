@@ -408,9 +408,10 @@ class EmptyRulesFailClosedTest(unittest.TestCase):
         with open(cfg, "w", encoding="utf-8") as handle:
             json.dump(rules, handle, ensure_ascii=False)
 
-        with mock.patch.object(sys, "argv", ["check_files.py", cfg, "--json"]), mock.patch(
-            "modules.monitor.file_check_monitor.output_store.write_results"
-        ) as writer:
+        with (
+            mock.patch.object(sys, "argv", ["check_files.py", cfg, "--json"]),
+            mock.patch("modules.monitor.file_check_monitor.output_store.write_results") as writer,
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 check_files.main()
         return ctx.exception.code, writer
@@ -454,10 +455,13 @@ class EmptyRulesFailClosedTest(unittest.TestCase):
                 ensure_ascii=False,
             )
 
-        with mock.patch.object(sys, "argv", ["check_files.py", cfg, "--json"]), mock.patch(
-            "modules.monitor.file_check_monitor.output_store.write_results",
-            return_value=os.path.join(work, "out.txt"),
-        ) as writer:
+        with (
+            mock.patch.object(sys, "argv", ["check_files.py", cfg, "--json"]),
+            mock.patch(
+                "modules.monitor.file_check_monitor.output_store.write_results",
+                return_value=os.path.join(work, "out.txt"),
+            ) as writer,
+        ):
             with self.assertRaises(SystemExit):
                 check_files.main()
         writer.assert_called_once()
@@ -513,13 +517,17 @@ class DmlAuditFailClosedTest(unittest.TestCase):
         """main() 在审计不可写时必须中止（exit 2），而不是继续删数据。"""
         from modules.sql.sql_dml import __main__ as cli
 
-        with mock.patch.object(cli, "parse_args") as parser, mock.patch.object(
-            cli, "collect_sql_files", return_value=["/tmp/a.sql"]
-        ), mock.patch.object(cli, "acquire_lock", return_value="/tmp/lock"), mock.patch.object(
-            cli, "ensure_audit_writable", return_value=(False, "审计目录不可写: /tmp")
-        ), mock.patch.object(cli, "print_header"), mock.patch.object(
-            cli, "_process_files"
-        ) as processor, mock.patch.object(cli, "safe_print"):
+        with (
+            mock.patch.object(cli, "parse_args") as parser,
+            mock.patch.object(cli, "collect_sql_files", return_value=["/tmp/a.sql"]),
+            mock.patch.object(cli, "acquire_lock", return_value="/tmp/lock"),
+            mock.patch.object(
+                cli, "ensure_audit_writable", return_value=(False, "审计目录不可写: /tmp")
+            ),
+            mock.patch.object(cli, "print_header"),
+            mock.patch.object(cli, "_process_files") as processor,
+            mock.patch.object(cli, "safe_print"),
+        ):
             parser.return_value = mock.MagicMock(
                 paths=["/tmp"],
                 login_path="p",
@@ -585,9 +593,10 @@ class ConfigCandidateTrustTest(unittest.TestCase):
         with open(os.path.join(work, name), "w", encoding="utf-8") as handle:
             handle.write("{}")
 
-        with mock.patch.object(
-            config_path, "config_search_dirs", return_value=[work]
-        ), mock.patch.object(config_path, "_candidate_is_trusted", return_value=False):
+        with (
+            mock.patch.object(config_path, "config_search_dirs", return_value=[work]),
+            mock.patch.object(config_path, "_candidate_is_trusted", return_value=False),
+        ):
             from common.exceptions import FileOperationError
 
             with self.assertRaises(FileOperationError):
@@ -666,9 +675,11 @@ class FormatterSuccessTest(unittest.TestCase):
 
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 1
-        with mock.patch.object(module, "_collect_nginx_hosts", return_value=[]), mock.patch(
-            "common.output.create_formatter", return_value=fmt
-        ), mock.patch.object(sys, "argv", ["check_nginx.py"]):
+        with (
+            mock.patch.object(module, "_collect_nginx_hosts", return_value=[]),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(sys, "argv", ["check_nginx.py"]),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 module.main()
         self.assertEqual(ctx.exception.code, 1)
@@ -681,9 +692,10 @@ class ExitCodePropagationTest(unittest.TestCase):
     def test_send_sms_failure_exits_nonzero(self):
         from modules.alert.sendsms import send_sms as module
 
-        with mock.patch.object(
-            module, "send_sms", return_value=(False, "gateway down")
-        ), mock.patch.object(sys, "argv", ["sendsms", "hello", "hsh", "10086123"]):
+        with (
+            mock.patch.object(module, "send_sms", return_value=(False, "gateway down")),
+            mock.patch.object(sys, "argv", ["sendsms", "hello", "hsh", "10086123"]),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 module.main()
         self.assertNotEqual(ctx.exception.code, 0)
@@ -691,8 +703,9 @@ class ExitCodePropagationTest(unittest.TestCase):
     def test_send_sms_success_exits_zero(self):
         from modules.alert.sendsms import send_sms as module
 
-        with mock.patch.object(module, "send_sms", return_value=(True, "ok")), mock.patch.object(
-            sys, "argv", ["sendsms", "hello", "hsh", "10086123"]
+        with (
+            mock.patch.object(module, "send_sms", return_value=(True, "ok")),
+            mock.patch.object(sys, "argv", ["sendsms", "hello", "hsh", "10086123"]),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 module.main()
@@ -705,9 +718,10 @@ class ExitCodePropagationTest(unittest.TestCase):
         formatter = mock.MagicMock()
         formatter.json_mode = False
         formatter.output_result.return_value = 1
-        with mock.patch.object(
-            manage_service, "parse_target_input", return_value="a"
-        ), mock.patch.object(manage_service, "_execute_ansible", return_value=(False, "err")):
+        with (
+            mock.patch.object(manage_service, "parse_target_input", return_value="a"),
+            mock.patch.object(manage_service, "_execute_ansible", return_value=(False, "err")),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 manage_service._run_batch_mode(args, formatter, {})
         self.assertEqual(ctx.exception.code, 1)
@@ -720,9 +734,10 @@ class ExitCodePropagationTest(unittest.TestCase):
         formatter = mock.MagicMock()
         formatter.json_mode = False
         formatter.output_result.return_value = 0
-        with mock.patch.object(
-            manage_service, "parse_target_input", return_value="a"
-        ), mock.patch.object(manage_service, "_execute_ansible", return_value=(True, "ok")):
+        with (
+            mock.patch.object(manage_service, "parse_target_input", return_value="a"),
+            mock.patch.object(manage_service, "_execute_ansible", return_value=(True, "ok")),
+        ):
             try:
                 manage_service._run_batch_mode(args, formatter, {})
             except SystemExit as exc:
@@ -764,13 +779,14 @@ class RollbackExitCodeTest(unittest.TestCase):
         from modules.deploy.beifen import beifen
 
         raw = {"group_vars": {"jar": {"deploy_base": "/opt/app"}} if jar_groups else {}}
-        with mock.patch.object(beifen, "get_raw_inventory", return_value=raw), mock.patch.object(
-            beifen, "_resolve_target_ips", return_value=list(ips)
-        ), mock.patch.object(beifen, "_remote_user", return_value="wasadmin"), mock.patch.object(
-            beifen, "acquire_lock", return_value="/tmp/lock"
-        ), mock.patch.object(beifen, "release_lock"), mock.patch.object(
-            beifen, "_get_rollback"
-        ) as rollback:
+        with (
+            mock.patch.object(beifen, "get_raw_inventory", return_value=raw),
+            mock.patch.object(beifen, "_resolve_target_ips", return_value=list(ips)),
+            mock.patch.object(beifen, "_remote_user", return_value="wasadmin"),
+            mock.patch.object(beifen, "acquire_lock", return_value="/tmp/lock"),
+            mock.patch.object(beifen, "release_lock"),
+            mock.patch.object(beifen, "_get_rollback") as rollback,
+        ):
             rollback.return_value.rollback_execute.return_value = rollback_result
             try:
                 beifen._main_rollback("jar", True, list_only, None)
@@ -802,8 +818,9 @@ class RollbackExitCodeTest(unittest.TestCase):
         from modules.deploy.beifen import beifen_rollback as rb
 
         raw = {"hosts_addr_map": {}, "group_vars": {"jar": {"deploy_base": "/opt"}}}
-        with mock.patch.object(rb, "_deploy_mod") as deploy_mod, mock.patch.object(
-            rb, "_restore_all", return_value=(2, 1)
+        with (
+            mock.patch.object(rb, "_deploy_mod") as deploy_mod,
+            mock.patch.object(rb, "_restore_all", return_value=(2, 1)),
         ):
             deploy_mod._check_ssh_batch.return_value = {"10.0.0.1": True}
             restored, fail = rb.rollback_execute(["10.0.0.1"], raw, "u", list_only=False)
@@ -968,9 +985,12 @@ class AlertSendFailureTest(unittest.TestCase):
         import sys as _sys
 
         buffer = io.StringIO()
-        with mock.patch.object(
-            _sys, "argv", ["alert", "-rule", "jar_fail", "-config", path, "--json"]
-        ), mock.patch.object(_sys, "stdout", buffer):
+        with (
+            mock.patch.object(
+                _sys, "argv", ["alert", "-rule", "jar_fail", "-config", path, "--json"]
+            ),
+            mock.patch.object(_sys, "stdout", buffer),
+        ):
             try:
                 A.main()
                 code = 0
@@ -1072,9 +1092,11 @@ class ExportGuardTest(unittest.TestCase):
     def test_too_many_tasks_raises(self):
         from modules.sql.execute_sql import config as sql_config
 
-        with mock.patch.object(
-            self.module, "_load_tasks", return_value=[{"sql": "SELECT 1"}] * 5
-        ), mock.patch.object(sql_config, "MAX_TASKS", 2), self.assertRaises(self.error):
+        with (
+            mock.patch.object(self.module, "_load_tasks", return_value=[{"sql": "SELECT 1"}] * 5),
+            mock.patch.object(sql_config, "MAX_TASKS", 2),
+            self.assertRaises(self.error),
+        ):
             self.module._guard_export_run("/tmp/lock", "/tmp/x.json", 4, None)
 
 
@@ -1087,9 +1109,11 @@ class AnsibleBatchExitCodeTest(unittest.TestCase):
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 0 if ok else 1
         args = mock.MagicMock(action="deploy", target="a", jars=None, yes=True)
-        with mock.patch.object(R, "parse_ip_input", return_value="a"), mock.patch.object(
-            R, "_validate_jars"
-        ), mock.patch.object(R, "_execute_ansible", return_value=(ok, "line1\nboom")):
+        with (
+            mock.patch.object(R, "parse_ip_input", return_value="a"),
+            mock.patch.object(R, "_validate_jars"),
+            mock.patch.object(R, "_execute_ansible", return_value=(ok, "line1\nboom")),
+        ):
             try:
                 R._run_batch_mode(args, {}, fmt)
                 return 0, fmt

@@ -52,9 +52,10 @@ class InventoryHelpersTest(unittest.TestCase):
 
     def test_app_service_prefixes_warns_on_read_failure(self):
         out = io.StringIO()
-        with mock.patch(
-            "common.framework_config.get_services", side_effect=OSError("no config")
-        ), redirect_stderr(out):
+        with (
+            mock.patch("common.framework_config.get_services", side_effect=OSError("no config")),
+            redirect_stderr(out),
+        ):
             self.assertEqual(inventory_helpers.app_service_prefixes(), ["jar"])
         self.assertIn("读取 monitor.services 失败", out.getvalue())
 
@@ -101,9 +102,12 @@ class HostTargetTest(unittest.TestCase):
     }
 
     def _resolve(self, token, inventory=None, ips=None):
-        with mock.patch.object(
-            host_target, "get_raw_inventory", return_value=inventory or self.INVENTORY
-        ), mock.patch.object(host_target, "parse_ips", side_effect=ips or (lambda text: [text])):
+        with (
+            mock.patch.object(
+                host_target, "get_raw_inventory", return_value=inventory or self.INVENTORY
+            ),
+            mock.patch.object(host_target, "parse_ips", side_effect=ips or (lambda text: [text])),
+        ):
             return host_target.resolve_host_target(token)
 
     def test_empty_token_raises(self):
@@ -149,15 +153,17 @@ class HostTargetTest(unittest.TestCase):
         with mock.patch.object(host_target, "get_raw_inventory", return_value=self.INVENTORY):
             self.assertEqual(host_target.normalize_host_token("web1"), "web1")
             self.assertEqual(host_target.normalize_host_token("jar_a"), "jar_a")
-        with mock.patch.object(
-            host_target, "get_raw_inventory", return_value=self.INVENTORY
-        ), mock.patch.object(host_target, "parse_ips", side_effect=ValueError("bad")):
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value=self.INVENTORY),
+            mock.patch.object(host_target, "parse_ips", side_effect=ValueError("bad")),
+        ):
             self.assertEqual(host_target.normalize_host_token("x y"), "x y")
 
     def test_normalize_host_token_resolves_multiple_ips(self):
-        with mock.patch.object(
-            host_target, "get_raw_inventory", return_value=self.INVENTORY
-        ), mock.patch.object(host_target, "parse_ips", return_value=["2.2.2.2", "9.9.9.9"]):
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value=self.INVENTORY),
+            mock.patch.object(host_target, "parse_ips", return_value=["2.2.2.2", "9.9.9.9"]),
+        ):
             self.assertEqual(host_target.normalize_host_token("2.2.2.2,9.9.9.9"), "web2,9.9.9.9")
 
 
@@ -440,9 +446,12 @@ class InventoryUtilsTest(unittest.TestCase):
 
     def test_missing_inventory_degrades(self):
         out = io.StringIO()
-        with mock.patch.multiple(
-            inventory_utils, ANSIBLE_INVENTORY_FILE=os.path.join(self.work, "absent.yml")
-        ), redirect_stdout(out):
+        with (
+            mock.patch.multiple(
+                inventory_utils, ANSIBLE_INVENTORY_FILE=os.path.join(self.work, "absent.yml")
+            ),
+            redirect_stdout(out),
+        ):
             raw = inventory_utils.get_raw_inventory()
         self.assertEqual(raw["hosts"], [])
         self.assertIn("未找到 Ansible 清单", out.getvalue())
@@ -452,8 +461,9 @@ class InventoryUtilsTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("all: {}\n")
         out = io.StringIO()
-        with mock.patch.multiple(inventory_utils, ANSIBLE_INVENTORY_FILE=path), redirect_stdout(
-            out
+        with (
+            mock.patch.multiple(inventory_utils, ANSIBLE_INVENTORY_FILE=path),
+            redirect_stdout(out),
         ):
             raw = inventory_utils.get_raw_inventory()
         self.assertEqual(raw["hosts_by_group"], {})
@@ -464,9 +474,11 @@ class InventoryUtilsTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("all:\n  children:\n    g:\n      hosts:\n        h:\n")
         out = io.StringIO()
-        with mock.patch.multiple(inventory_utils, ANSIBLE_INVENTORY_FILE=path), mock.patch(
-            "common.inventory_parser.read_enabled_flags", side_effect=OSError("boom")
-        ), redirect_stdout(out):
+        with (
+            mock.patch.multiple(inventory_utils, ANSIBLE_INVENTORY_FILE=path),
+            mock.patch("common.inventory_parser.read_enabled_flags", side_effect=OSError("boom")),
+            redirect_stdout(out),
+        ):
             raw = inventory_utils.get_raw_inventory()
         self.assertEqual(raw["hosts_enabled"], {})
         self.assertIn("enabled flags read failed", out.getvalue())
@@ -506,9 +518,10 @@ class InventoryUtilsTest(unittest.TestCase):
             "hosts_enabled": {"h1": True},
             "hosts_by_group": {"jar_a": [{"name": "h1"}]},
         }
-        with mock.patch.object(
-            inventory_utils, "discover_role_group_names", return_value=[]
-        ), mock.patch.object(inventory_helpers, "app_service_prefixes", return_value=["jar"]):
+        with (
+            mock.patch.object(inventory_utils, "discover_role_group_names", return_value=[]),
+            mock.patch.object(inventory_helpers, "app_service_prefixes", return_value=["jar"]),
+        ):
             legacy = inventory_utils._build_legacy_from_raw(raw)
         self.assertEqual(legacy["jar_clusters"], {"1.1.1.1": {"service_port_map": {}}})
 
@@ -563,23 +576,23 @@ class InventoryUtilsTest(unittest.TestCase):
             "hosts_by_group": {},
             "host_vars": {},
         }
-        with mock.patch.object(
-            inventory_utils, "get_raw_inventory", return_value=raw
-        ), mock.patch.object(
-            inventory_utils, "load_ansible_aliases", return_value={}
-        ), mock.patch.object(inventory_utils, "DEFAULT_SUBNET", "10.0.0."):
+        with (
+            mock.patch.object(inventory_utils, "get_raw_inventory", return_value=raw),
+            mock.patch.object(inventory_utils, "load_ansible_aliases", return_value={}),
+            mock.patch.object(inventory_utils, "DEFAULT_SUBNET", "10.0.0."),
+        ):
             with self.assertRaises(ValueError):
                 inventory_utils.parse_ips(" ")
             self.assertEqual(inventory_utils.parse_ips("h1,1.1.1.1,5"), ["1.1.1.1", "10.0.0.5"])
 
     def test_refresh_and_sync(self):
         fake_utils = mock.Mock()
-        with mock.patch.object(
-            inventory_utils, "_resolve_inventory_base", return_value=self.work
-        ), mock.patch.object(inventory_utils, "_fc_ssh", return_value="u"), mock.patch.object(
-            inventory_utils, "_fc_get", return_value="10.1.1."
-        ), mock.patch.object(inventory_utils, "_fc_enc", return_value=("utf-8",)), mock.patch.dict(
-            sys.modules, {"common.utils": fake_utils}
+        with (
+            mock.patch.object(inventory_utils, "_resolve_inventory_base", return_value=self.work),
+            mock.patch.object(inventory_utils, "_fc_ssh", return_value="u"),
+            mock.patch.object(inventory_utils, "_fc_get", return_value="10.1.1."),
+            mock.patch.object(inventory_utils, "_fc_enc", return_value=("utf-8",)),
+            mock.patch.dict(sys.modules, {"common.utils": fake_utils}),
         ):
             inventory_utils.refresh_runtime_config()
         self.assertEqual(inventory_utils.DEFAULT_USER, "u")

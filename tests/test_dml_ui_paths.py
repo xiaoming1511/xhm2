@@ -132,9 +132,10 @@ class ConfirmHighRiskTest(unittest.TestCase):
         self.assertTrue(any("JSON 模式跳过高风险操作" in m for m in messages))
 
     def test_input_oserror_rejects_as_non_interactive(self):
-        with mock.patch("builtins.input", side_effect=OSError("closed")), mock.patch.object(
-            dml_ui, "safe_print"
-        ) as printer:
+        with (
+            mock.patch("builtins.input", side_effect=OSError("closed")),
+            mock.patch.object(dml_ui, "safe_print") as printer,
+        ):
             result = dml_ui.confirm_high_risk("a.sql", ["DROP"], "DROP TABLE t", False)
         self.assertFalse(result)
         self.assertTrue(
@@ -142,24 +143,28 @@ class ConfirmHighRiskTest(unittest.TestCase):
         )
 
     def test_input_runtime_error_rejects(self):
-        with mock.patch("builtins.input", side_effect=RuntimeError("no stdin")), mock.patch.object(
-            dml_ui, "safe_print"
+        with (
+            mock.patch("builtins.input", side_effect=RuntimeError("no stdin")),
+            mock.patch.object(dml_ui, "safe_print"),
         ):
             self.assertFalse(dml_ui.confirm_high_risk("a.sql", ["DROP"], "DROP TABLE t", False))
 
     def test_cancel_message(self):
-        with mock.patch("builtins.input", return_value="no"), mock.patch.object(
-            dml_ui, "safe_print"
-        ) as printer:
+        with (
+            mock.patch("builtins.input", return_value="no"),
+            mock.patch.object(dml_ui, "safe_print") as printer,
+        ):
             self.assertFalse(dml_ui.confirm_high_risk("a.sql", ["DROP"], "DROP TABLE t", False))
         self.assertTrue(
             any("用户取消执行" in m for m in [c.args[0] for c in printer.call_args_list])
         )
 
     def test_yes_sleeps_then_accepts(self):
-        with mock.patch("builtins.input", return_value="YES"), mock.patch.object(
-            dml_ui.time, "sleep"
-        ) as sleep, mock.patch.object(dml_ui, "safe_print"):
+        with (
+            mock.patch("builtins.input", return_value="YES"),
+            mock.patch.object(dml_ui.time, "sleep") as sleep,
+            mock.patch.object(dml_ui, "safe_print"),
+        ):
             self.assertTrue(dml_ui.confirm_high_risk("a.sql", ["DROP"], "DROP TABLE t", False))
         sleep.assert_called_once_with(5)
 

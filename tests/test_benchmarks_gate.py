@@ -337,11 +337,12 @@ class MainListTest(unittest.TestCase):
     def test_list_returns_zero_without_running_cases(self):
         """--list 应快速返回 0，且不触发 _run_cases/_run_checks 的副作用。"""
         output = io.StringIO()
-        with mock.patch("benchmarks.run._run_cases") as run_cases, mock.patch(
-            "benchmarks.run._run_checks"
-        ) as run_checks, mock.patch(
-            "benchmarks.run._load_baseline"
-        ) as load_baseline, contextlib.redirect_stdout(output):
+        with (
+            mock.patch("benchmarks.run._run_cases") as run_cases,
+            mock.patch("benchmarks.run._run_checks") as run_checks,
+            mock.patch("benchmarks.run._load_baseline") as load_baseline,
+            contextlib.redirect_stdout(output),
+        ):
             code = main(["--list"])
 
         self.assertEqual(code, 0)

@@ -87,9 +87,10 @@ class RoleJarsMapTest(unittest.TestCase):
                 return {"apps_base": [{"jar": "a.jar"}, {"jar": None}, "junk"]}
             return {"apps_base": []}
 
-        with mock.patch.object(
-            bd, "discover_role_group_names", return_value=["role_a", "role_b"]
-        ), mock.patch.object(bd, "_yaml_load", side_effect=fake_yaml) as loader:
+        with (
+            mock.patch.object(bd, "discover_role_group_names", return_value=["role_a", "role_b"]),
+            mock.patch.object(bd, "_yaml_load", side_effect=fake_yaml) as loader,
+        ):
             result = bd._build_role_jars_map()
         self.assertEqual(result, {"role_a": ["a.jar"]})
         self.assertEqual(loader.call_count, 2)
@@ -99,9 +100,10 @@ class RoleJarsMapTest(unittest.TestCase):
         )
 
     def test_none_apps_base(self):
-        with mock.patch.object(
-            bd, "discover_role_group_names", return_value=["role_x"]
-        ), mock.patch.object(bd, "_yaml_load", return_value={"apps_base": None}):
+        with (
+            mock.patch.object(bd, "discover_role_group_names", return_value=["role_x"]),
+            mock.patch.object(bd, "_yaml_load", return_value={"apps_base": None}),
+        ):
             self.assertEqual(bd._build_role_jars_map(), {})
 
 
@@ -230,9 +232,11 @@ class SshCheckTest(unittest.TestCase):
                 raise RuntimeError("kaboom")
             return host_ip, host_ip != "3.3.3.3"
 
-        with mock.patch.object(bd, "_check_single_ssh", side_effect=fake_check), mock.patch.object(
-            bd, "_get_parallel_max_workers", return_value=2
-        ), mock.patch.object(bd, "safe_print"):
+        with (
+            mock.patch.object(bd, "_check_single_ssh", side_effect=fake_check),
+            mock.patch.object(bd, "_get_parallel_max_workers", return_value=2),
+            mock.patch.object(bd, "safe_print"),
+        ):
             reachable = bd._check_ssh_batch(["1.1.1.1", "2.2.2.2", "3.3.3.3"], "u")
         self.assertEqual(reachable, {"1.1.1.1": True, "2.2.2.2": False, "3.3.3.3": False})
 
@@ -267,9 +271,10 @@ class RestoreAfterFailedUploadTest(unittest.TestCase):
             "RESTORE_FAILED": "备份存在但回滚失败",
         }
         for restored, needle in cases.items():
-            with self.subTest(restored=restored), mock.patch.object(
-                bd, "_restore_from_backup", return_value=restored
-            ) as restore:
+            with (
+                self.subTest(restored=restored),
+                mock.patch.object(bd, "_restore_from_backup", return_value=restored) as restore,
+            ):
                 note = bd._restore_after_failed_upload("1.1.1.1", "/app/", "a.jar", "20260101", "u")
             self.assertIn(needle, note)
             restore.assert_called_once_with("1.1.1.1", "/app/a.jar_20260101", "/app/a.jar", "u")
@@ -288,19 +293,20 @@ class DeploySingleToHostTest(unittest.TestCase):
             self.assertEqual(self._call(), ("SKIP", "a.jar", None))
 
     def test_upload_success(self):
-        with mock.patch.object(
-            bd, "process_backup_and_md5_check", return_value="BACKUP_DONE"
-        ), mock.patch.object(bd, "deploy_jar_to_remote", return_value=(True, "")):
+        with (
+            mock.patch.object(bd, "process_backup_and_md5_check", return_value="BACKUP_DONE"),
+            mock.patch.object(bd, "deploy_jar_to_remote", return_value=(True, "")),
+        ):
             self.assertEqual(self._call(), ("OK", "a.jar", None))
 
     def test_upload_failure_after_backup_rolls_back(self):
-        with mock.patch.object(
-            bd, "process_backup_and_md5_check", return_value="BACKUP_DONE"
-        ), mock.patch.object(
-            bd, "deploy_jar_to_remote", return_value=(False, "scp failed")
-        ), mock.patch.object(
-            bd, "_restore_after_failed_upload", return_value="；已回滚"
-        ) as restore:
+        with (
+            mock.patch.object(bd, "process_backup_and_md5_check", return_value="BACKUP_DONE"),
+            mock.patch.object(bd, "deploy_jar_to_remote", return_value=(False, "scp failed")),
+            mock.patch.object(
+                bd, "_restore_after_failed_upload", return_value="；已回滚"
+            ) as restore,
+        ):
             status, jar, msg = self._call()
         self.assertEqual((status, jar), ("FAIL", "a.jar"))
         self.assertIn("scp failed", msg)
@@ -308,29 +314,30 @@ class DeploySingleToHostTest(unittest.TestCase):
         restore.assert_called_once_with("1.1.1.1", "/app", "a.jar", "ts", "u")
 
     def test_upload_failure_without_backup_has_no_rollback_note(self):
-        with mock.patch.object(
-            bd, "process_backup_and_md5_check", return_value="FRESH"
-        ), mock.patch.object(
-            bd, "deploy_jar_to_remote", return_value=(False, "")
-        ), mock.patch.object(bd, "_restore_after_failed_upload") as restore:
+        with (
+            mock.patch.object(bd, "process_backup_and_md5_check", return_value="FRESH"),
+            mock.patch.object(bd, "deploy_jar_to_remote", return_value=(False, "")),
+            mock.patch.object(bd, "_restore_after_failed_upload") as restore,
+        ):
             self.assertEqual(self._call(), ("FAIL", "a.jar", ""))
         restore.assert_not_called()
 
     def test_exception_before_backup_has_no_rollback(self):
-        with mock.patch.object(
-            bd, "process_backup_and_md5_check", side_effect=RuntimeError("boom")
-        ), mock.patch.object(bd, "_restore_after_failed_upload") as restore:
+        with (
+            mock.patch.object(bd, "process_backup_and_md5_check", side_effect=RuntimeError("boom")),
+            mock.patch.object(bd, "_restore_after_failed_upload") as restore,
+        ):
             self.assertEqual(self._call(), ("FAIL", "a.jar", "boom"))
         restore.assert_not_called()
 
     def test_exception_after_backup_rolls_back(self):
-        with mock.patch.object(
-            bd, "process_backup_and_md5_check", return_value="BACKUP_DONE"
-        ), mock.patch.object(
-            bd, "deploy_jar_to_remote", side_effect=RuntimeError("kaboom")
-        ), mock.patch.object(
-            bd, "_restore_after_failed_upload", return_value="；回滚提示"
-        ) as restore:
+        with (
+            mock.patch.object(bd, "process_backup_and_md5_check", return_value="BACKUP_DONE"),
+            mock.patch.object(bd, "deploy_jar_to_remote", side_effect=RuntimeError("kaboom")),
+            mock.patch.object(
+                bd, "_restore_after_failed_upload", return_value="；回滚提示"
+            ) as restore,
+        ):
             status, _, msg = self._call()
         self.assertEqual(status, "FAIL")
         self.assertIn("kaboom", msg)
@@ -399,9 +406,10 @@ class DeploySingleJarDistributionTest(unittest.TestCase):
 
     def test_dry_run(self):
         self._touch_jar()
-        with mock.patch.object(bd, "safe_print") as printer, mock.patch.object(
-            bd, "_deploy_single_to_host"
-        ) as deploy:
+        with (
+            mock.patch.object(bd, "safe_print") as printer,
+            mock.patch.object(bd, "_deploy_single_to_host") as deploy,
+        ):
             result = self._call(["1.1.1.1", "2.2.2.2"], {"1.1.1.1": True}, dry_run=True)
         self.assertEqual(result, (1, 0, 1))
         deploy.assert_not_called()
@@ -416,17 +424,23 @@ class DeploySingleJarDistributionTest(unittest.TestCase):
             "2.2.2.2": ("SKIP", "a.jar", None),
             "3.3.3.3": ("FAIL", "a.jar", "boom"),
         }
-        with mock.patch.object(
-            bd, "_deploy_single_to_host", side_effect=lambda ip, *a: statuses[ip]
-        ), mock.patch.object(bd, "safe_print"):
+        with (
+            mock.patch.object(
+                bd, "_deploy_single_to_host", side_effect=lambda ip, *a: statuses[ip]
+            ),
+            mock.patch.object(bd, "safe_print"),
+        ):
             result = self._call(list(statuses), dict.fromkeys(statuses, True))
         self.assertEqual(result, (1, 1, 1))
 
     def test_future_exception_counted_as_failure(self):
         self._touch_jar()
-        with mock.patch.object(
-            bd, "_deploy_single_to_host", side_effect=RuntimeError("thread boom")
-        ), mock.patch.object(bd, "safe_print"):
+        with (
+            mock.patch.object(
+                bd, "_deploy_single_to_host", side_effect=RuntimeError("thread boom")
+            ),
+            mock.patch.object(bd, "safe_print"),
+        ):
             result = self._call(["1.1.1.1"], {"1.1.1.1": True})
         self.assertEqual(result, (0, 0, 1))
 
@@ -447,13 +461,17 @@ class DeployByJarTest(unittest.TestCase):
 
     def test_default_deploy_base_and_ssh_precheck(self):
         raw = {"group_vars": {}}
-        with mock.patch.object(
-            bd, "_get_default_deploy_base", return_value="/default/base"
-        ) as default_base, mock.patch.object(
-            bd, "_check_ssh_batch", return_value={"1.1.1.1": True, "2.2.2.2": False}
-        ) as check, mock.patch.object(
-            bd, "_deploy_single_jar_distribution", return_value=(0, 0, 0)
-        ) as deploy:
+        with (
+            mock.patch.object(
+                bd, "_get_default_deploy_base", return_value="/default/base"
+            ) as default_base,
+            mock.patch.object(
+                bd, "_check_ssh_batch", return_value={"1.1.1.1": True, "2.2.2.2": False}
+            ) as check,
+            mock.patch.object(
+                bd, "_deploy_single_jar_distribution", return_value=(0, 0, 0)
+            ) as deploy,
+        ):
             result = bd.deploy_by_jar(self.JAR_HOSTS, "/tmp/update", raw, "u", "ts")
         self.assertEqual(result, (0, 0, 0))
         default_base.assert_called_once_with()

@@ -44,9 +44,10 @@ class LocalMd5Test(unittest.TestCase):
         compute.assert_called_once_with(self.path)
 
     def test_missing_file_returns_none_and_warns(self):
-        with mock.patch.object(bc, "compute_md5", return_value=None), mock.patch.object(
-            bc, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(bc, "compute_md5", return_value=None),
+            mock.patch.object(bc, "safe_print") as printer,
+        ):
             self.assertIsNone(bc.get_local_md5(os.path.join(self.work, "missing.jar")))
         self.assertIn("计算本地 MD5 失败", printer.call_args.args[0])
 
@@ -76,9 +77,11 @@ class BackupCheckTest(unittest.TestCase):
             )
 
     def test_remote_probe_error_aborts(self):
-        with mock.patch.object(bc, "get_local_md5", return_value="aaa"), mock.patch.object(
-            bc, "get_remote_md5_status", return_value=(MD5_ERROR, None)
-        ), mock.patch.object(bc, "safe_print") as printer:
+        with (
+            mock.patch.object(bc, "get_local_md5", return_value="aaa"),
+            mock.patch.object(bc, "get_remote_md5_status", return_value=(MD5_ERROR, None)),
+            mock.patch.object(bc, "safe_print") as printer,
+        ):
             result = bc.process_backup_and_md5_check(
                 "h", "/app", "a.jar", "/tmp/a.jar", "u", "20260101"
             )
@@ -86,9 +89,11 @@ class BackupCheckTest(unittest.TestCase):
         self.assertIn("探测远端文件失败", printer.call_args.args[0])
 
     def test_missing_remote_file_is_new_file(self):
-        with mock.patch.object(bc, "get_local_md5", return_value="aaa"), mock.patch.object(
-            bc, "get_remote_md5_status", return_value=(MD5_MISSING, None)
-        ), mock.patch.object(bc, "safe_print") as printer:
+        with (
+            mock.patch.object(bc, "get_local_md5", return_value="aaa"),
+            mock.patch.object(bc, "get_remote_md5_status", return_value=(MD5_MISSING, None)),
+            mock.patch.object(bc, "safe_print") as printer,
+        ):
             result = bc.process_backup_and_md5_check(
                 "h", "/app", "a.jar", "/tmp/a.jar", "u", "20260101"
             )
@@ -96,10 +101,11 @@ class BackupCheckTest(unittest.TestCase):
         self.assertIn("远端文件不存在", printer.call_args.args[0])
 
     def test_equal_md5_skips(self):
-        with mock.patch.object(bc, "get_local_md5", return_value="aaa"), mock.patch.object(
-            bc, "get_remote_md5_status", return_value=(MD5_OK, "aaa")
-        ), mock.patch.object(bc, "run_remote_command") as remote, mock.patch.object(
-            bc, "safe_print"
+        with (
+            mock.patch.object(bc, "get_local_md5", return_value="aaa"),
+            mock.patch.object(bc, "get_remote_md5_status", return_value=(MD5_OK, "aaa")),
+            mock.patch.object(bc, "run_remote_command") as remote,
+            mock.patch.object(bc, "safe_print"),
         ):
             result = bc.process_backup_and_md5_check(
                 "h", "/app/", "a.jar", "/tmp/a.jar", "u", "20260101"
@@ -108,11 +114,12 @@ class BackupCheckTest(unittest.TestCase):
         remote.assert_not_called()
 
     def test_different_md5_copies_backup(self):
-        with mock.patch.object(bc, "get_local_md5", return_value="aaa"), mock.patch.object(
-            bc, "get_remote_md5_status", return_value=(MD5_OK, "bbb")
-        ), mock.patch.object(
-            bc, "run_remote_command", return_value=(True, "OK")
-        ) as remote, mock.patch.object(bc, "safe_print"):
+        with (
+            mock.patch.object(bc, "get_local_md5", return_value="aaa"),
+            mock.patch.object(bc, "get_remote_md5_status", return_value=(MD5_OK, "bbb")),
+            mock.patch.object(bc, "run_remote_command", return_value=(True, "OK")) as remote,
+            mock.patch.object(bc, "safe_print"),
+        ):
             result = bc.process_backup_and_md5_check(
                 "h", "/app/", "a.jar", "/tmp/a.jar", "u", "20260101"
             )
@@ -124,10 +131,11 @@ class BackupCheckTest(unittest.TestCase):
 
     def test_backup_command_failure_is_error(self):
         for reply in ((False, "cp failed"), (True, "no-ok-marker")):
-            with mock.patch.object(bc, "get_local_md5", return_value="aaa"), mock.patch.object(
-                bc, "get_remote_md5_status", return_value=(MD5_OK, "bbb")
-            ), mock.patch.object(bc, "run_remote_command", return_value=reply), mock.patch.object(
-                bc, "safe_print"
+            with (
+                mock.patch.object(bc, "get_local_md5", return_value="aaa"),
+                mock.patch.object(bc, "get_remote_md5_status", return_value=(MD5_OK, "bbb")),
+                mock.patch.object(bc, "run_remote_command", return_value=reply),
+                mock.patch.object(bc, "safe_print"),
             ):
                 result = bc.process_backup_and_md5_check(
                     "h", "/app", "a.jar", "/tmp/a.jar", "u", "20260101"

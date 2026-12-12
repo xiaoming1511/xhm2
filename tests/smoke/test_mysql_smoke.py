@@ -187,9 +187,12 @@ class ExecuteSqlConfigDrivenSmokeTest(_MysqlBase):
             "database": h.MYSQL_DATABASE,
             "charset": "utf8mb4",
         }
-        with mock.patch.object(
-            mysql_client, "build_mysql_cmd", side_effect=lambda t, sql=None: self._cmd(t, sql)
-        ), mock.patch.object(execute_sql_mod, "_log_task_to_file", lambda *args, **kwargs: None):
+        with (
+            mock.patch.object(
+                mysql_client, "build_mysql_cmd", side_effect=lambda t, sql=None: self._cmd(t, sql)
+            ),
+            mock.patch.object(execute_sql_mod, "_log_task_to_file", lambda *args, **kwargs: None),
+        ):
             results, failed = execute_sql_mod._run_single_task(task, {}, False, None, "")
         return results, failed, absolute
 

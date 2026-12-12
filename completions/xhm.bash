@@ -6,12 +6,25 @@
 # 评审：命令表不再写死——原静态列表跟着 xhm/__main__.py 的 _SPEC 手工同步，
 # 已经漏过 dpzs/env/chq。现在改为现取 `xhm help --commands`（唯一来源
 # common/command_catalog.py），取不到时退回最小值，不至于把补全弄坏。
+#
+# 兼容性：macOS /bin/bash 是 3.2，本文件只用 bash 3.2 特性（read -a 会只读
+# 首行，故候选按行 while-read 收集，不使用 mapfile/关联数组等 bash 4 特性）。
+
+# 把 compgen 的候选词写入 COMPREPLY。
+# 原先 `COMPREPLY=( $(compgen ...) )` 依赖分词（shellcheck SC2207），还会
+# 受路径通配影响；这里按行读取，候选词原样保留，行为与旧实现一致。
+_xhm_compreply() {
+    local word_list="${1}" cur="${2}" line
+    COMPREPLY=()
+    while IFS= read -r line; do
+        COMPREPLY+=("${line}")
+    done < <(compgen -W "${word_list}" -- "${cur}")
+}
 
 _xhm_completions() {
-    local cur prev first commands
+    local cur first commands
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
-    prev="${COMP_WORDS[COMP_CWORD-1]}"
     first="${COMP_WORDS[1]:-}"
 
     # 命令列表：现取目录（失败时只留 help/version，宁可少补全也不要错补全）
@@ -24,39 +37,39 @@ _xhm_completions() {
     case "${first}" in
         remote)
             if [ "${COMP_CWORD}" -eq 2 ]; then
-                COMPREPLY=( $(compgen -W "cmd cfg fetch copy clean archive" -- "${cur}") )
+                _xhm_compreply "cmd cfg fetch copy clean archive" "${cur}"
             else
                 case "${COMP_WORDS[2]}" in
-                    clean)    COMPREPLY=( $(compgen -W "--yes -y" -- "${cur}") ) ;;
-                    search)   COMPREPLY=( $(compgen -W "--recent --json" -- "${cur}") ) ;;
+                    clean)    _xhm_compreply "--yes -y" "${cur}" ;;
+                    search)   _xhm_compreply "--recent --json" "${cur}" ;;
                 esac
             fi
             return 0
             ;;
         search)
-            COMPREPLY=( $(compgen -W "--recent --json" -- "${cur}") )
+            _xhm_compreply "--recent --json" "${cur}"
             return 0
             ;;
         monitor)
-            COMPREPLY=( $(compgen -W "--all --no-console --with-log --json -jar -nginx -redis -nacos" -- "${cur}") )
+            _xhm_compreply "--all --no-console --with-log --json -jar -nginx -redis -nacos" "${cur}"
             return 0
             ;;
         beifen|sync)
-            COMPREPLY=( $(compgen -W "--json" -- "${cur}") )
+            _xhm_compreply "--json" "${cur}"
             return 0
             ;;
         query|sql)
-            COMPREPLY=( $(compgen -W "--json --help" -- "${cur}") )
+            _xhm_compreply "--json --help" "${cur}"
             return 0
             ;;
         help|version|config|env|doctor|services|code_quality)
-            COMPREPLY=( $(compgen -W "--help --json" -- "${cur}") )
+            _xhm_compreply "--help --json" "${cur}"
             return 0
             ;;
     esac
 
     # 默认补全一级命令
-    COMPREPLY=( $(compgen -W "${commands} --help --json" -- "${cur}") )
+    _xhm_compreply "${commands} --help --json" "${cur}"
     return 0
 }
 

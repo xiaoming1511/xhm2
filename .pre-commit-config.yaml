@@ -86,16 +86,16 @@ repos:
         types: [python]
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    # shell 脚本 lint：只扫 `.sh`（当前 5 个，位于 bin/ 与 modules/；archive/ 下
-    # 没有 .sh）。门禁取 --severity=warning：warning+error 阻断，info/style 不
-    # 阻断。当前 warning 级仅有 cpLog4week.sh 的 SC2188 一条，已改成
-    # `: > "${tmp_file}"`（行为不变）；默认级别另有的 2 条 info（nginx_max.sh
-    # 的 SC2029 ssh 客户端展开、cpLog4week.sh 的 SC1091 不跟随 source
-    # ~/.bashrc）均为预期行为，不阻断。
+    # shell 脚本 lint：扫 `.sh` 与 `.bash`（当前 6 个：bin/ 与 modules/ 下 5 个
+    # `.sh`，加上 completions/xhm.bash；archive/ 下没有 shell 脚本）。门禁取
+    # --severity=warning：warning+error 阻断，info/style 不阻断。加入门禁时的
+    # SC2188 已修复；后续又修掉 xhm.bash 的 SC2034（无用的 prev）与 9 处
+    # SC2207（COMPREPLY 依赖分词），当前 warning 级为 0。默认级别只剩 2 条
+    # info（nginx_max.sh 的 SC2029 ssh 客户端展开、cpLog4week.sh 的 SC1091
+    # 不跟随 source ~/.bashrc），均为预期行为，不阻断。
     #
-    # files: '\.sh$' 把范围钉在 `.sh` 脚本上：pre-commit 的 identify 也会把
-    # completions/xhm.bash 识别为 shell，但那是 bash 补全片段（非独立脚本），
-    # 且带既有的 SC2034/SC2207 告警，不在本次门禁范围内（另行处理）。
+    # files: '\.(sh|bash)$' 同时覆盖独立脚本与 bash 补全片段；xhm.bash 原先
+    # 因 SC2034/SC2207 被排除，修复后已纳入门禁。
     #
     # rev 钉死 v0.11.0.1（PyPI shellcheck-py 0.11.0.1 / shellcheck 0.11.0），
     # 不要写 latest；shellcheck-py 提供 mac/Linux 跨平台二进制 wheel，首次运行
@@ -105,7 +105,7 @@ repos:
     hooks:
       - id: shellcheck
         args: [--severity=warning]
-        files: '\.sh$'
+        files: '\.(sh|bash)$'
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0

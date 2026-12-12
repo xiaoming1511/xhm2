@@ -201,6 +201,61 @@ class CorruptLockTest(_LockDirMixin):
             release_lock(lock_file)
 
 
+class ReleaseLockInvalidContentTest(_LockDirMixin):
+    """release_lock 遇到非对象锁内容必须静默放弃，且不得删除文件。
+
+    这些内容都能被 ``json.loads`` 正常解析，但顶层不是 dict：旧版裸 PID 锁、
+    外部工具或截断写成的数组/字符串/null。旧实现直接在 ``data.get`` 上抛
+    AttributeError，而 release_lock 位于调用方 finally/atexit 中，会把真实
+    业务异常覆盖成 AttributeError 并打印退出 traceback。
+    """
+
+    # 每个用例独立资源名，避免上一个用例残留的锁文件互相干扰。
+    INVALID_CONTENTS = {
+        "bare_pid": "1234",
+        "json_array": "[1, 2]",
+        "json_string": '"str"',
+        "json_null": "null",
+    }
+
+    def test_non_object_content_is_silent_and_keeps_file(self):
+        """非对象内容：不抛异常，且锁文件保持原样（保守不删、不接管）。
+
+        非对象锁无法用 pid+start 校验归属；裸 PID 锁可能仍属于存活的其他
+        进程，删除或接管都可能误删活锁、破坏互斥，因此只能放弃释放。
+        """
+        for index, (case, content) in enumerate(self.INVALID_CONTENTS.items()):
+            with self.subTest(case=case):
+                lock_file = acquire_lock(
+                    self._resource("release_{}.json".format(index)), lock_prefix="fault_"
+                )
+                self.assertIsNotNone(lock_file)
+                try:
+                    with open(lock_file, "w", encoding="utf-8") as handle:
+                        handle.write(content)
+                    release_lock(lock_file)  # 不应抛出
+                    self.assertTrue(os.path.exists(lock_file))
+                    with open(lock_file, "r", encoding="utf-8") as handle:
+                        self.assertEqual(handle.read(), content)
+                finally:
+                    os.remove(lock_file)
+
+    def test_own_dict_lock_is_still_removed(self):
+        """反向断言：本进程的正常 dict 锁仍会被删除，防止修成"永不删除"。
+
+        修复只应拦住非对象内容；若顺手把正常路径也变成不删，则锁永远
+        无法释放，后续进程要等陈旧锁接管才能工作。
+        """
+        lock_file = acquire_lock(self._resource("release_normal.json"), lock_prefix="fault_")
+        self.assertIsNotNone(lock_file)
+        try:
+            release_lock(lock_file)
+            self.assertFalse(os.path.exists(lock_file))
+        finally:
+            if os.path.exists(lock_file):
+                os.remove(lock_file)
+
+
 class ReleaseLockFaultTest(_LockDirMixin):
     """释放路径的 I/O 失败必须被吞掉，不能把异常抛给 atexit/调用方。"""
 

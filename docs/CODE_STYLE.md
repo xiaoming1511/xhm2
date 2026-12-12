@@ -543,7 +543,9 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
   `basic` → `moderate` 时实测 13 项命名类告警（12 × `name[template]`、
   1 × `name[casing]`），已行为不变修复；`moderate` 为 0 后接入
   `production`，实测 19 项已逐项修复（其中权限显式化等行为变化见下），
-  当前 `production` 为 0。`moderate` 收敛为下限：任何更低档位都不应回退。
+  当前 `production` 为 0。CI 追加 `--strict`：warning 级也阻断（非 0
+  退出），不再被静默；当前 `production + --strict` 实测 0 failure、
+  0 warning。`moderate` 收敛为下限：任何更低档位都不应回退。
 - **production 19 项修复清单**（4 / 9 / 5 / 1）：
   - `fqcn`（1 项）：`remote_archive.yml` 的 `ansible.builtin.archive` 改为
     canonical `community.general.archive`。该模块本就由 community.general
@@ -579,7 +581,8 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
     handler 通知保持不变。
 - **扫描范围**：`ansible/` 整目录（当前 27 个文件，ansible-lint 实际处理
   26 个 YAML/playbook 文件）。配置在仓库根 `.ansible-lint`：
-  - `profile: production` 与 CI 的 `--profile production` 一致；
+  - `profile: production` 与 CI 的 `--profile production --strict` 一致
+    （`--strict` 是 CLI 行为开关，不写进配置）；
   - `extra_vars` 提供 `target` / `service` / `hostvars` 等 dummy 值。playbook
     的 `hosts:` / `name:` 引用运行期由 `-e` 传入的变量，ansible-lint 内部
     执行 `ansible-playbook --syntax-check` 时没有 CLI 变量，会误判 undefined；
@@ -592,17 +595,18 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
   `community.general 14.1.0`）：
 
   ```bash
-  # 与 CI 完全一致（在仓库根执行，自动读取 .ansible-lint）
-  ansible-lint --profile production ansible/
+  # 与 CI 完全一致（在仓库根执行，自动读取 .ansible-lint；--strict 让 warning 也阻断）
+  ansible-lint --profile production --strict ansible/
 
   # 下限对照：moderate / basic 也应为 0，防止规则回退
   ansible-lint --profile moderate ansible/
   ansible-lint --profile basic ansible/
   ```
 
-- **回退方式**：把 `.ansible-lint` 的 `profile` 与 CI `Ansible lint` 步骤
-  改回 `moderate`，即可恢复到 19 项不阻断的状态；彻底移除则删除
-  `.github/workflows/ci.yml` 中的 `Ansible lint` 步骤、
+- **回退方式**：去掉 CI `Ansible lint` 步骤的 `--strict`，即回到只阻断
+  failure（production 规则集不变）；把 `.ansible-lint` 的 `profile` 与 CI
+  `Ansible lint` 步骤改回 `moderate`，即可恢复到 19 项不阻断的状态；彻底
+  移除则删除 `.github/workflows/ci.yml` 中的 `Ansible lint` 步骤、
   `requirements-dev.txt` 的 `ansible-lint` 行与根目录 `.ansible-lint` 即可；
   不影响 `ansible-playbook --syntax-check` 与其它门禁。
 

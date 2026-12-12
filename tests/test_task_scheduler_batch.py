@@ -129,14 +129,14 @@ class ExecuteSqlPerTaskMarkTest(unittest.TestCase):
 
     def _process(self, entry, task, execute_side_effect):
         prepared = {"output_path": os.path.join(self.work, "out.txt"), "sql_masked": "SELECT 1"}
-        with mock.patch.object(entry, "_build_task_label", return_value="label"), mock.patch.object(
-            entry, "_to_int_setting", return_value=0
-        ), mock.patch.object(entry, "_check_cron_skip", return_value=None), mock.patch.object(
-            entry, "_prepare_task", return_value=prepared
-        ), mock.patch.object(
-            entry, "_execute_task_by_type", side_effect=execute_side_effect
-        ), mock.patch.object(entry, "_report_task_result"), mock.patch.object(
-            entry, "_log_task_to_file"
+        with (
+            mock.patch.object(entry, "_build_task_label", return_value="label"),
+            mock.patch.object(entry, "_to_int_setting", return_value=0),
+            mock.patch.object(entry, "_check_cron_skip", return_value=None),
+            mock.patch.object(entry, "_prepare_task", return_value=prepared),
+            mock.patch.object(entry, "_execute_task_by_type", side_effect=execute_side_effect),
+            mock.patch.object(entry, "_report_task_result"),
+            mock.patch.object(entry, "_log_task_to_file"),
         ):
             return entry._process_task(0, task, {}, config_path=self.config)
 
@@ -189,9 +189,11 @@ class ExecuteSqlCollectsSuccessTest(unittest.TestCase):
         def fake_process(index, task, *args, **kwargs):
             return _result(ok=task["_comment"] != "bad", task_key=task["_comment"])
 
-        with mock.patch.object(entry, "_process_task", side_effect=fake_process), mock.patch.object(
-            entry, "mark_tasks_run"
-        ) as batch_mark, mock.patch.object(entry, "safe_print"):
+        with (
+            mock.patch.object(entry, "_process_task", side_effect=fake_process),
+            mock.patch.object(entry, "mark_tasks_run") as batch_mark,
+            mock.patch.object(entry, "safe_print"),
+        ):
             results, failed = entry._run_parallel_tasks(tasks, {}, False, None, 2, self.config)
 
         self.assertEqual(failed, [2])

@@ -44,35 +44,43 @@ class GetChCmdTest(unittest.TestCase):
 
     def test_absolute_existing_path_wins(self):
         config = _config(client_paths=["/opt/ch/clickhouse-client", "clickhouse-client"])
-        with mock.patch.object(ch, "get_config", side_effect=config), mock.patch.object(
-            ch.os.path, "exists", return_value=True
-        ), mock.patch.object(ch.shutil, "which") as which:
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config),
+            mock.patch.object(ch.os.path, "exists", return_value=True),
+            mock.patch.object(ch.shutil, "which") as which,
+        ):
             result = ch.get_ch_cmd(verbose=False)
         self.assertEqual(result, "/opt/ch/clickhouse-client")
         which.assert_not_called()
 
     def test_relative_name_resolved_via_path(self):
         config = _config(client_paths=["/missing/abs", "clickhouse-client"])
-        with mock.patch.object(ch, "get_config", side_effect=config), mock.patch.object(
-            ch.os.path, "exists", return_value=False
-        ), mock.patch.object(ch.shutil, "which", return_value="/usr/local/bin/clickhouse-client"):
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config),
+            mock.patch.object(ch.os.path, "exists", return_value=False),
+            mock.patch.object(ch.shutil, "which", return_value="/usr/local/bin/clickhouse-client"),
+        ):
             result = ch.get_ch_cmd(verbose=False)
         self.assertEqual(result, "/usr/local/bin/clickhouse-client")
 
     def test_falls_back_to_bare_command(self):
         config = _config(client_paths=["/missing/abs", "not-found"])
-        with mock.patch.object(ch, "get_config", side_effect=config), mock.patch.object(
-            ch.os.path, "exists", return_value=False
-        ), mock.patch.object(ch.shutil, "which", return_value=None):
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config),
+            mock.patch.object(ch.os.path, "exists", return_value=False),
+            mock.patch.object(ch.shutil, "which", return_value=None),
+        ):
             result = ch.get_ch_cmd(verbose=False)
         self.assertEqual(result, "clickhouse-client")
 
     def test_cache_avoids_repeated_config_and_output(self):
         config = _config(client_paths=["/opt/ch"])
         buffer = io.StringIO()
-        with mock.patch.object(ch, "get_config", side_effect=config) as getter, mock.patch.object(
-            ch.os.path, "exists", return_value=True
-        ), redirect_stdout(buffer):
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config) as getter,
+            mock.patch.object(ch.os.path, "exists", return_value=True),
+            redirect_stdout(buffer),
+        ):
             first = ch.get_ch_cmd()
             second = ch.get_ch_cmd()
         self.assertEqual(first, second)
@@ -82,9 +90,11 @@ class GetChCmdTest(unittest.TestCase):
     def test_verbose_false_silences_banner(self):
         config = _config(client_paths=["/opt/ch"])
         buffer = io.StringIO()
-        with mock.patch.object(ch, "get_config", side_effect=config), mock.patch.object(
-            ch.os.path, "exists", return_value=True
-        ), redirect_stdout(buffer):
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config),
+            mock.patch.object(ch.os.path, "exists", return_value=True),
+            redirect_stdout(buffer),
+        ):
             ch.get_ch_cmd(verbose=False)
         self.assertEqual(buffer.getvalue(), "")
 
@@ -104,8 +114,9 @@ class DecryptExtraBranchesTest(unittest.TestCase):
 
     def test_non_executable_tool_rejected(self):
         config = _config(decrypt_tool="/opt/tool", decrypt_stdin=False)
-        with mock.patch.object(ch, "get_config", side_effect=config), mock.patch.object(
-            ch, "check_decrypt_tool", return_value="not_executable"
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config),
+            mock.patch.object(ch, "check_decrypt_tool", return_value="not_executable"),
         ):
             with self.assertRaises(XhmError) as ctx:
                 ch.decrypt_secret("cipher")
@@ -133,9 +144,11 @@ class ResolvePasswordExtraTest(unittest.TestCase):
         config = _config(encrypted_password="", default_password="cfg")
         env = {k: v for k, v in os.environ.items() if k != "XHM_ALLOW_TASK_PASSWORD"}
         buffer = io.StringIO()
-        with mock.patch.object(ch, "get_config", side_effect=config), mock.patch.dict(
-            os.environ, env, clear=True
-        ), redirect_stdout(buffer):
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config),
+            mock.patch.dict(os.environ, env, clear=True),
+            redirect_stdout(buffer),
+        ):
             result = ch.resolve_task_password({"password": "plain", "_comment": "任务A"})
         self.assertEqual(result, "cfg")
         self.assertIn("任务A", buffer.getvalue())
@@ -152,8 +165,9 @@ class BuildCmdTest(unittest.TestCase):
             default_user="prod",
             default_database="logs",
         )
-        with mock.patch.object(ch, "get_config", side_effect=config), mock.patch.object(
-            ch, "get_ch_cmd", return_value="clickhouse-client"
+        with (
+            mock.patch.object(ch, "get_config", side_effect=config),
+            mock.patch.object(ch, "get_ch_cmd", return_value="clickhouse-client"),
         ):
             return ch.build_ch_cmd(task)
 

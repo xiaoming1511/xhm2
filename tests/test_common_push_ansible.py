@@ -54,8 +54,9 @@ class LocalCopyChannelTest(unittest.TestCase):
 
     def test_ensure_dir_failure(self):
         out = io.StringIO()
-        with mock.patch.object(push, "ensure_dir", side_effect=OSError("deny")), redirect_stdout(
-            out
+        with (
+            mock.patch.object(push, "ensure_dir", side_effect=OSError("deny")),
+            redirect_stdout(out),
         ):
             result = push.LocalCopyChannel("/x").push(self.src)
         self.assertFalse(result.success)
@@ -109,8 +110,9 @@ class ScpChannelTest(unittest.TestCase):
     def test_success_with_mode_sets_remote_permissions(self):
         channel = push.ScpChannel("h1", "/dest/", file_mode=0o755, user="u")
         remote = mock.Mock(side_effect=[(True, ""), (True, "")])
-        with mock.patch.object(push, "run_remote_command", remote), mock.patch.object(
-            push, "run_scp_command", return_value=(True, "", "")
+        with (
+            mock.patch.object(push, "run_remote_command", remote),
+            mock.patch.object(push, "run_scp_command", return_value=(True, "", "")),
         ):
             result = channel.push(self.src)
         self.assertTrue(result.success, result.message)
@@ -121,34 +123,40 @@ class ScpChannelTest(unittest.TestCase):
 
     def test_success_without_mode_skips_chmod(self):
         remote = mock.Mock(return_value=(True, ""))
-        with mock.patch.object(push, "run_remote_command", remote), mock.patch.object(
-            push, "run_scp_command", return_value=(True, "", "")
+        with (
+            mock.patch.object(push, "run_remote_command", remote),
+            mock.patch.object(push, "run_scp_command", return_value=(True, "", "")),
         ):
             result = push.ScpChannel("h", "/dest").push(self.src)
         self.assertTrue(result.success)
         self.assertEqual(remote.call_count, 1)
 
     def test_mkdir_failure(self):
-        with mock.patch.object(
-            push, "run_remote_command", return_value=(False, "denied")
-        ), mock.patch.object(push, "run_scp_command") as scp:
+        with (
+            mock.patch.object(push, "run_remote_command", return_value=(False, "denied")),
+            mock.patch.object(push, "run_scp_command") as scp,
+        ):
             result = push.ScpChannel("h", "/dest").push(self.src)
         self.assertFalse(result.success)
         self.assertIn("远程目录创建失败: denied", result.message)
         scp.assert_not_called()
 
     def test_scp_failure(self):
-        with mock.patch.object(
-            push, "run_remote_command", return_value=(True, "")
-        ), mock.patch.object(push, "run_scp_command", return_value=(False, "", "net down")):
+        with (
+            mock.patch.object(push, "run_remote_command", return_value=(True, "")),
+            mock.patch.object(push, "run_scp_command", return_value=(False, "", "net down")),
+        ):
             result = push.ScpChannel("h", "/dest").push(self.src)
         self.assertFalse(result.success)
         self.assertIn("SCP 推送失败: net down", result.message)
 
     def test_chmod_failure(self):
-        with mock.patch.object(
-            push, "run_remote_command", side_effect=[(True, ""), (False, "deny")]
-        ), mock.patch.object(push, "run_scp_command", return_value=(True, "", "")):
+        with (
+            mock.patch.object(
+                push, "run_remote_command", side_effect=[(True, ""), (False, "deny")]
+            ),
+            mock.patch.object(push, "run_scp_command", return_value=(True, "", "")),
+        ):
             result = push.ScpChannel("h", "/dest", file_mode=0o644).push(self.src)
         self.assertFalse(result.success)
         self.assertIn("远程设置权限失败", result.message)
@@ -226,8 +234,9 @@ class PushManagerTest(unittest.TestCase):
         self.assertIn("[A] OK: ok", content)
 
         out = io.StringIO()
-        with mock.patch.object(push, "write_text", side_effect=OSError("full")), redirect_stdout(
-            out
+        with (
+            mock.patch.object(push, "write_text", side_effect=OSError("full")),
+            redirect_stdout(out),
         ):
             mgr.push_all("f.txt")
         self.assertIn("日志写入失败", out.getvalue())
@@ -263,17 +272,20 @@ class PlaybookRegistryTest(unittest.TestCase):
             self.assertTrue(ansible_ops.is_executable("x"))
 
     def test_get_ansible_bin(self):
-        with mock.patch.object(
-            ansible_ops, "get_config", return_value="/custom/pb"
-        ), mock.patch.object(ansible_ops, "is_executable", return_value=True):
+        with (
+            mock.patch.object(ansible_ops, "get_config", return_value="/custom/pb"),
+            mock.patch.object(ansible_ops, "is_executable", return_value=True),
+        ):
             self.assertEqual(ansible_ops.get_ansible_bin("playbook"), "/custom/pb")
-        with mock.patch.object(ansible_ops, "get_config", return_value=""), mock.patch.object(
-            ansible_ops, "is_executable", return_value=False
+        with (
+            mock.patch.object(ansible_ops, "get_config", return_value=""),
+            mock.patch.object(ansible_ops, "is_executable", return_value=False),
         ):
             self.assertEqual(ansible_ops.get_ansible_bin("inventory"), "ansible-inventory")
-        with mock.patch.object(
-            ansible_ops, "get_config", side_effect=ValueError("bad")
-        ), mock.patch.object(ansible_ops, "is_executable", return_value=False):
+        with (
+            mock.patch.object(ansible_ops, "get_config", side_effect=ValueError("bad")),
+            mock.patch.object(ansible_ops, "is_executable", return_value=False),
+        ):
             self.assertEqual(ansible_ops.get_ansible_bin(), "ansible-playbook")
 
     def test_utf8_locale(self):
@@ -298,9 +310,12 @@ class PlaybookRegistryTest(unittest.TestCase):
         self.assertEqual(env2["LC_ALL"], "C.UTF-8")
 
     def test_get_inventory_file_delegates(self):
-        with mock.patch(
-            "common.inventory_parser.resolve_inventory_file", return_value="/inv/hosts.yml"
-        ), mock.patch("common.paths.get_inventory_base", return_value="/inv"):
+        with (
+            mock.patch(
+                "common.inventory_parser.resolve_inventory_file", return_value="/inv/hosts.yml"
+            ),
+            mock.patch("common.paths.get_inventory_base", return_value="/inv"),
+        ):
             self.assertEqual(ansible_ops.get_inventory_file(), "/inv/hosts.yml")
 
     def test_allow_missing_inventory(self):
@@ -324,10 +339,10 @@ class PlaybookBuildTest(unittest.TestCase):
         open(self.inventory, "w", encoding="utf-8").close()
 
     def _build(self, extra=None, check=False, diff=False, limit=None, quiet=True, exe=True):
-        with mock.patch.object(
-            ansible_ops, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(ansible_ops, "is_executable", return_value=exe), mock.patch.object(
-            ansible_ops, "get_inventory_file", return_value=self.inventory
+        with (
+            mock.patch.object(ansible_ops, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ansible_ops, "is_executable", return_value=exe),
+            mock.patch.object(ansible_ops, "get_inventory_file", return_value=self.inventory),
         ):
             return ansible_ops._build_playbook_cmd(
                 self.playbook, extra or {}, check, diff, limit, quiet
@@ -380,9 +395,10 @@ class DisplayAndRunTest(unittest.TestCase):
 
     def test_run_playbook_missing_file(self):
         out = io.StringIO()
-        with mock.patch.object(
-            ansible_ops, "get_playbook_op_path", return_value="/no/such.yml"
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(ansible_ops, "get_playbook_op_path", return_value="/no/such.yml"),
+            redirect_stdout(out),
+        ):
             rc, _stdout, stderr = ansible_ops._run_playbook("command", {})
         self.assertEqual(rc, -1)
         self.assertIn("playbook not found", stderr)
@@ -390,9 +406,10 @@ class DisplayAndRunTest(unittest.TestCase):
 
     def test_run_playbook_quiet_missing_file_does_not_print(self):
         out = io.StringIO()
-        with mock.patch.object(
-            ansible_ops, "get_playbook_op_path", return_value="/no/such.yml"
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(ansible_ops, "get_playbook_op_path", return_value="/no/such.yml"),
+            redirect_stdout(out),
+        ):
             rc, _stdout, _stderr = ansible_ops._run_playbook("command", {}, quiet=True)
         self.assertEqual(rc, -1)
         self.assertEqual(out.getvalue(), "")
@@ -403,17 +420,16 @@ class DisplayAndRunTest(unittest.TestCase):
         pb = os.path.join(work, "pb.yml")
         open(pb, "w", encoding="utf-8").close()
         out = io.StringIO()
-        with mock.patch.object(
-            ansible_ops, "get_playbook_op_path", return_value=pb
-        ), mock.patch.object(
-            ansible_ops, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(ansible_ops, "is_executable", return_value=True), mock.patch.object(
-            ansible_ops, "get_inventory_file", return_value=""
-        ), mock.patch.object(
-            ansible_ops, "_allow_missing_inventory", return_value=True
-        ), mock.patch.object(
-            ansible_ops, "run_command_rc", return_value=(2, "out", "err")
-        ), mock.patch.dict(os.environ, {"XHM_VERBOSE": "1"}), redirect_stdout(out):
+        with (
+            mock.patch.object(ansible_ops, "get_playbook_op_path", return_value=pb),
+            mock.patch.object(ansible_ops, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ansible_ops, "is_executable", return_value=True),
+            mock.patch.object(ansible_ops, "get_inventory_file", return_value=""),
+            mock.patch.object(ansible_ops, "_allow_missing_inventory", return_value=True),
+            mock.patch.object(ansible_ops, "run_command_rc", return_value=(2, "out", "err")),
+            mock.patch.dict(os.environ, {"XHM_VERBOSE": "1"}),
+            redirect_stdout(out),
+        ):
             rc, stdout, stderr = ansible_ops._run_playbook("command", {"target": "h"})
         self.assertEqual((rc, stdout, stderr), (2, "out", "err"))
         self.assertIn("[执行]", out.getvalue())

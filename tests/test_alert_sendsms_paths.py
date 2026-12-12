@@ -88,10 +88,11 @@ class _AlertCase(unittest.TestCase):
             send_kwargs["side_effect"] = send_side_effect
         else:
             send_kwargs["return_value"] = send_result
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(
-            sys, "stdout", buffer
-        ), mock.patch.object(alert, "_log_alert"), mock.patch.object(
-            alert, "call_send_sms", **send_kwargs
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(sys, "stdout", buffer),
+            mock.patch.object(alert, "_log_alert"),
+            mock.patch.object(alert, "call_send_sms", **send_kwargs),
         ):
             try:
                 alert.main()
@@ -173,9 +174,11 @@ class AlertConfigDiscoveryTest(_AlertCase):
         os.makedirs(cwd)
         candidate = os.path.join(cwd, "config.json")
         missing_script = os.path.join(self.work, "no-such", "alert.py")
-        with mock.patch.object(alert_config, "CONFIG_JSON", ""), mock.patch.object(
-            alert, "__file__", missing_script
-        ), mock.patch.object(alert.os, "getcwd", return_value=cwd):
+        with (
+            mock.patch.object(alert_config, "CONFIG_JSON", ""),
+            mock.patch.object(alert, "__file__", missing_script),
+            mock.patch.object(alert.os, "getcwd", return_value=cwd),
+        ):
             self._write("ignored.json", "{}")
             with open(candidate, "w", encoding="utf-8") as handle:
                 handle.write("{broken")
@@ -235,21 +238,25 @@ class AlertHelperTest(_AlertCase):
 
     def test_log_alert_write_failure_is_reported(self):
         buffer = io.StringIO()
-        with mock.patch.object(alert, "_ALERT_LOG_FILE", self.work), mock.patch.object(
-            sys, "stdout", buffer
+        with (
+            mock.patch.object(alert, "_ALERT_LOG_FILE", self.work),
+            mock.patch.object(sys, "stdout", buffer),
         ):
             alert._log_alert("failed")
         self.assertIn("告警日志写入失败", buffer.getvalue())
 
     def test_get_sendsms_command_absolute_executable(self):
-        with mock.patch.object(alert_config, "SENDSMS_COMMAND", "/opt/sendsms"), mock.patch(
-            "os.path.isfile", return_value=True
-        ), mock.patch("os.access", return_value=True):
+        with (
+            mock.patch.object(alert_config, "SENDSMS_COMMAND", "/opt/sendsms"),
+            mock.patch("os.path.isfile", return_value=True),
+            mock.patch("os.access", return_value=True),
+        ):
             self.assertEqual(alert._get_sendsms_command(), "/opt/sendsms")
 
     def test_get_sendsms_command_from_path(self):
-        with mock.patch.object(alert_config, "SENDSMS_COMMAND", "sendsms"), mock.patch.object(
-            alert.shutil, "which", return_value="/usr/local/bin/sendsms"
+        with (
+            mock.patch.object(alert_config, "SENDSMS_COMMAND", "sendsms"),
+            mock.patch.object(alert.shutil, "which", return_value="/usr/local/bin/sendsms"),
         ):
             self.assertEqual(alert._get_sendsms_command(), "/usr/local/bin/sendsms")
 
@@ -257,17 +264,20 @@ class AlertHelperTest(_AlertCase):
         def fake_isfile(path):
             return path == "/usr/local/bin/sendsms"
 
-        with mock.patch.object(alert_config, "SENDSMS_COMMAND", "sendsms"), mock.patch.object(
-            alert.shutil, "which", return_value=None
-        ), mock.patch("os.path.isfile", side_effect=fake_isfile), mock.patch(
-            "os.access", return_value=True
+        with (
+            mock.patch.object(alert_config, "SENDSMS_COMMAND", "sendsms"),
+            mock.patch.object(alert.shutil, "which", return_value=None),
+            mock.patch("os.path.isfile", side_effect=fake_isfile),
+            mock.patch("os.access", return_value=True),
         ):
             self.assertEqual(alert._get_sendsms_command(), "/usr/local/bin/sendsms")
 
     def test_get_sendsms_command_last_resort_returns_configured(self):
-        with mock.patch.object(alert_config, "SENDSMS_COMMAND", "sendsms"), mock.patch.object(
-            alert.shutil, "which", return_value=None
-        ), mock.patch("os.path.isfile", return_value=False):
+        with (
+            mock.patch.object(alert_config, "SENDSMS_COMMAND", "sendsms"),
+            mock.patch.object(alert.shutil, "which", return_value=None),
+            mock.patch("os.path.isfile", return_value=False),
+        ):
             self.assertEqual(alert._get_sendsms_command(), "sendsms")
 
     def test_check_condition_numeric_and_unknown_operator(self):
@@ -413,9 +423,10 @@ class AlertTimestampTest(_AlertCase):
         )
         existing = self._write("log.txt", "line\n")
         buffer = io.StringIO()
-        with mock.patch.object(
-            alert, "_open_file_with_encoding", return_value=None
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(alert, "_open_file_with_encoding", return_value=None),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             self.assertEqual(
                 alert._parse_data_file(existing, {}, {}, "t", "r", "cached", 60, 0.0), "cached"
             )
@@ -425,8 +436,9 @@ class AlertTimestampTest(_AlertCase):
         existing = self._write("one.log", "x")
         with mock.patch.object(alert.os.path, "getmtime", side_effect=OSError("gone")):
             self.assertEqual(alert._stat_files([existing]), [])
-        with mock.patch.object(alert.os.path, "isfile", return_value=True), mock.patch.object(
-            alert.os.path, "getmtime", return_value=123.0
+        with (
+            mock.patch.object(alert.os.path, "isfile", return_value=True),
+            mock.patch.object(alert.os.path, "getmtime", return_value=123.0),
         ):
             self.assertEqual(alert._stat_files([existing]), [(existing, 123.0)])
 
@@ -474,9 +486,10 @@ class AlertFileModeTest(_AlertCase):
             "templates": {"r": "{value}"},
         }
         parsed = []
-        with mock.patch.object(
-            alert, "_parse_data_file", side_effect=lambda *a: parsed.append(a)
-        ), mock.patch.object(alert, "_finalize_run") as finalize:
+        with (
+            mock.patch.object(alert, "_parse_data_file", side_effect=lambda *a: parsed.append(a)),
+            mock.patch.object(alert, "_finalize_run") as finalize,
+        ):
             alert.mode_file_parsing(argparse.Namespace(rule="r", file=log), config)
         self.assertEqual(parsed, [])
         finalize.assert_called_once()
@@ -543,8 +556,9 @@ class AlertFinalizeTest(_AlertCase):
         alert._state_cache = {"k": {"ts": 1.0, "cycle": 1.0}}
         alert._state_path_cache = os.path.join(self.work, "state.json")
         buffer = io.StringIO()
-        with mock.patch.object(dedup_state, "save_state", return_value=False), mock.patch.object(
-            sys, "stdout", buffer
+        with (
+            mock.patch.object(dedup_state, "save_state", return_value=False),
+            mock.patch.object(sys, "stdout", buffer),
         ):
             alert._flush_state()
         self.assertIn("告警去重状态保存失败", buffer.getvalue())
@@ -579,13 +593,15 @@ class AlertDirectTriggerTest(_AlertCase):
         args = argparse.Namespace(rule="t", params=["a=1", "b=x=y", "ignored"])
         sent = []
         buffer = io.StringIO()
-        with mock.patch.object(
-            alert, "format_timestamp", return_value="2026-11-11 12:00:00"
-        ), mock.patch.object(
-            alert,
-            "call_send_sms",
-            side_effect=lambda m, c, code: sent.append((m, c, code)) or (True, ""),
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(alert, "format_timestamp", return_value="2026-11-11 12:00:00"),
+            mock.patch.object(
+                alert,
+                "call_send_sms",
+                side_effect=lambda m, c, code: sent.append((m, c, code)) or (True, ""),
+            ),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             alert.mode_direct_trigger(args, config)
         self.assertEqual(sent, [("1|x=y|2026-11-11 12:00:00", "chan", "9")])
         self.assertIn("直接触发告警: t", buffer.getvalue())
@@ -596,9 +612,10 @@ class AlertDirectTriggerTest(_AlertCase):
         config = {"templates": {"t": "{a}"}}
         args = argparse.Namespace(rule="t", params=["a=1"])
         buffer = io.StringIO()
-        with mock.patch.object(
-            alert, "call_send_sms", return_value=(False, "down")
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(alert, "call_send_sms", return_value=(False, "down")),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             alert.mode_direct_trigger(args, config)
         self.assertIn("结果: 失败 down", buffer.getvalue())
         self.assertEqual(alert._send_failures, ["直接触发 t: 短信通道返回失败 down"])
@@ -607,9 +624,10 @@ class AlertDirectTriggerTest(_AlertCase):
         config = {"templates": {"t": "{a}"}}
         args = argparse.Namespace(rule="t", params=["a=1"])
         buffer = io.StringIO()
-        with mock.patch.object(
-            alert, "call_send_sms", side_effect=alert.XhmError("channel boom")
-        ), mock.patch.object(sys, "stdout", buffer):
+        with (
+            mock.patch.object(alert, "call_send_sms", side_effect=alert.XhmError("channel boom")),
+            mock.patch.object(sys, "stdout", buffer),
+        ):
             alert.mode_direct_trigger(args, config)
         self.assertIn("执行异常", buffer.getvalue())
         self.assertTrue(any("执行异常" in item for item in alert._send_failures))
@@ -618,11 +636,14 @@ class AlertDirectTriggerTest(_AlertCase):
         cfg = self._write_config(templates={"t": "{a}|{event_time}"})
         sent = []
         buffer = io.StringIO()
-        with mock.patch.object(
-            alert, "call_send_sms", side_effect=lambda m, c, code: sent.append(m) or (True, "")
-        ), mock.patch.object(sys, "stdout", buffer), mock.patch.object(
-            alert, "_log_alert"
-        ), mock.patch.object(alert, "format_timestamp", return_value="fixed"):
+        with (
+            mock.patch.object(
+                alert, "call_send_sms", side_effect=lambda m, c, code: sent.append(m) or (True, "")
+            ),
+            mock.patch.object(sys, "stdout", buffer),
+            mock.patch.object(alert, "_log_alert"),
+            mock.patch.object(alert, "format_timestamp", return_value="fixed"),
+        ):
             with mock.patch.object(
                 sys, "argv", ["alert", "-rule", "t", "-config", cfg, "-params", "a=1"]
             ):
@@ -711,9 +732,11 @@ class AlertMainFileModeTest(_AlertCase):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(payload, handle)
         buffer = io.StringIO()
-        with mock.patch.object(
-            sys, "argv", ["alert", "-rule", "r", "-config", path]
-        ), mock.patch.object(sys, "stdout", buffer), mock.patch.object(alert, "_log_alert"):
+        with (
+            mock.patch.object(sys, "argv", ["alert", "-rule", "r", "-config", path]),
+            mock.patch.object(sys, "stdout", buffer),
+            mock.patch.object(alert, "_log_alert"),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 alert.main()
         self.assertEqual(ctx.exception.code, 2)
@@ -730,9 +753,11 @@ class CallSendSmsTest(_AlertCase):
         else:
             kwargs["return_value"] = run_result
         logged = []
-        with mock.patch.object(alert, "_get_sendsms_command", return_value=command), mock.patch(
-            "subprocess.run", **kwargs
-        ) as run, mock.patch.object(alert, "_log_alert", side_effect=logged.append):
+        with (
+            mock.patch.object(alert, "_get_sendsms_command", return_value=command),
+            mock.patch("subprocess.run", **kwargs) as run,
+            mock.patch.object(alert, "_log_alert", side_effect=logged.append),
+        ):
             result = alert.call_send_sms("消息", "chan", "code")
         return result, run, logged
 
@@ -779,10 +804,10 @@ class CallSendSmsTest(_AlertCase):
     def test_unsupported_characters_are_replaced(self):
         completed = mock.Mock(returncode=0, stdout=b"ok", stderr=b"")
         logged = []
-        with mock.patch.object(
-            alert, "_get_sendsms_command", return_value="/usr/bin/sendsms"
-        ), mock.patch("subprocess.run", return_value=completed) as run, mock.patch.object(
-            alert, "_log_alert", side_effect=logged.append
+        with (
+            mock.patch.object(alert, "_get_sendsms_command", return_value="/usr/bin/sendsms"),
+            mock.patch("subprocess.run", return_value=completed) as run,
+            mock.patch.object(alert, "_log_alert", side_effect=logged.append),
         ):
             ok, _output = alert.call_send_sms("emoji \U0001f600", "c", "1")
         self.assertTrue(ok)
@@ -802,31 +827,35 @@ class SendSmsModuleTest(_AlertCase):
         self.assertEqual(send_sms_module.read_file_content(path), "hello")
 
     def test_sms_gateway_env_overrides_config(self):
-        with mock.patch.object(alert_config, "REMOTE_HOST", "cfg-host"), mock.patch.object(
-            alert_config, "REMOTE_USER", "cfg-user"
-        ), mock.patch.object(
-            send_sms_module.os,
-            "getenv",
-            side_effect=lambda key, default=None: {"SMS_REMOTE_HOST": "env-host"}.get(key),
+        with (
+            mock.patch.object(alert_config, "REMOTE_HOST", "cfg-host"),
+            mock.patch.object(alert_config, "REMOTE_USER", "cfg-user"),
+            mock.patch.object(
+                send_sms_module.os,
+                "getenv",
+                side_effect=lambda key, default=None: {"SMS_REMOTE_HOST": "env-host"}.get(key),
+            ),
         ):
             self.assertEqual(send_sms_module._sms_gateway(), ("env-host", "cfg-user"))
 
     def test_sms_gateway_missing_config_raises_validation_error(self):
-        with mock.patch.object(alert_config, "REMOTE_HOST", ""), mock.patch.object(
-            alert_config, "REMOTE_USER", ""
-        ), mock.patch.object(send_sms_module.os, "getenv", return_value=None):
+        with (
+            mock.patch.object(alert_config, "REMOTE_HOST", ""),
+            mock.patch.object(alert_config, "REMOTE_USER", ""),
+            mock.patch.object(send_sms_module.os, "getenv", return_value=None),
+        ):
             with self.assertRaises(ValidationError) as ctx:
                 send_sms_module._sms_gateway()
         self.assertIn("未配置短信网关", str(ctx.exception))
 
     def test_send_sms_quotes_message_and_uses_ssh(self):
-        with mock.patch.object(
-            send_sms_module, "_sms_gateway", return_value=("host", "user")
-        ), mock.patch.object(
-            send_sms_module, "_get_remote_cmd_prefix", return_value="prefix"
-        ), mock.patch.object(
-            send_sms_module, "run_remote_command", return_value=(True, "ok")
-        ) as run:
+        with (
+            mock.patch.object(send_sms_module, "_sms_gateway", return_value=("host", "user")),
+            mock.patch.object(send_sms_module, "_get_remote_cmd_prefix", return_value="prefix"),
+            mock.patch.object(
+                send_sms_module, "run_remote_command", return_value=(True, "ok")
+            ) as run,
+        ):
             result = send_sms_module.send_sms("hello world", "chan", "code")
 
         self.assertEqual(result, (True, "ok"))
@@ -837,8 +866,9 @@ class SendSmsModuleTest(_AlertCase):
 
     def test_main_requires_two_arguments(self):
         buffer = io.StringIO()
-        with mock.patch.object(sys, "argv", ["sendsms", "only"]), mock.patch.object(
-            sys, "stdout", buffer
+        with (
+            mock.patch.object(sys, "argv", ["sendsms", "only"]),
+            mock.patch.object(sys, "stdout", buffer),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 send_sms_module.main()
@@ -848,12 +878,14 @@ class SendSmsModuleTest(_AlertCase):
     def test_main_reads_file_and_uses_default_code(self):
         path = self._write("msg.txt", "from file\n")
         sent = []
-        with mock.patch.object(sys, "argv", ["sendsms", path, "chan"]), mock.patch.object(
-            alert_config, "DEFAULT_SMS_CODE", "999"
-        ), mock.patch.object(
-            send_sms_module,
-            "send_sms",
-            side_effect=lambda m, c, code: sent.append((m, c, code)) or (True, "ok"),
+        with (
+            mock.patch.object(sys, "argv", ["sendsms", path, "chan"]),
+            mock.patch.object(alert_config, "DEFAULT_SMS_CODE", "999"),
+            mock.patch.object(
+                send_sms_module,
+                "send_sms",
+                side_effect=lambda m, c, code: sent.append((m, c, code)) or (True, "ok"),
+            ),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 send_sms_module.main()
@@ -862,10 +894,10 @@ class SendSmsModuleTest(_AlertCase):
 
     def test_main_json_failure_outputs_error_and_nonzero(self):
         buffer = io.StringIO()
-        with mock.patch.object(
-            sys, "argv", ["sendsms", "hello", "chan", "77", "--json"]
-        ), mock.patch.object(sys, "stdout", buffer), mock.patch.object(
-            send_sms_module, "send_sms", return_value=(False, "rate limited")
+        with (
+            mock.patch.object(sys, "argv", ["sendsms", "hello", "chan", "77", "--json"]),
+            mock.patch.object(sys, "stdout", buffer),
+            mock.patch.object(send_sms_module, "send_sms", return_value=(False, "rate limited")),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 send_sms_module.main()
@@ -929,11 +961,11 @@ class DedupStateTest(unittest.TestCase):
         self.assertEqual(dedup_state.load_state(self.path), {"k": {"ts": 1.0}})
 
     def test_lock_timeout_returns_false(self):
-        with mock.patch.object(
-            dedup_state.fcntl, "flock", side_effect=OSError("busy")
-        ), mock.patch.object(
-            dedup_state.time, "monotonic", side_effect=[100.0, 111.0]
-        ), mock.patch.object(dedup_state.time, "sleep"):
+        with (
+            mock.patch.object(dedup_state.fcntl, "flock", side_effect=OSError("busy")),
+            mock.patch.object(dedup_state.time, "monotonic", side_effect=[100.0, 111.0]),
+            mock.patch.object(dedup_state.time, "sleep"),
+        ):
             self.assertFalse(dedup_state.save_state(self.path, {"k": {"ts": 1.0}}))
 
     def test_replace_retries_permission_error(self):
@@ -946,9 +978,10 @@ class DedupStateTest(unittest.TestCase):
                 raise PermissionError("busy")
             real_replace(src, dst)
 
-        with mock.patch.object(dedup_state.os, "replace", side_effect=flaky), mock.patch.object(
-            dedup_state.time, "sleep"
-        ) as sleep:
+        with (
+            mock.patch.object(dedup_state.os, "replace", side_effect=flaky),
+            mock.patch.object(dedup_state.time, "sleep") as sleep,
+        ):
             self.assertTrue(dedup_state.save_state(self.path, {"k": {"ts": 1.0}}))
         self.assertEqual(len(calls), 3)
         self.assertEqual(sleep.call_count, 2)

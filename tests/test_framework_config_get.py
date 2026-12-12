@@ -116,8 +116,9 @@ class ReloadConfigTest(unittest.TestCase):
     # get() 只读缓存；这里用独立实例验证「reload 后读到新值」，
     # 不依赖仓库内 framework.yaml 的实际内容。
     def test_reload_reads_new_values(self):
-        with mock.patch.object(framework_config, "_CONFIG_FILE", self._path), mock.patch.object(
-            framework_config, "refresh_runtime_snapshots"
+        with (
+            mock.patch.object(framework_config, "_CONFIG_FILE", self._path),
+            mock.patch.object(framework_config, "refresh_runtime_snapshots"),
         ):
             framework_config._cache = None
             self.assertEqual(framework_config.get("defaults", "ssh_user"), "alice")

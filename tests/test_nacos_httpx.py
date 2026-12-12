@@ -87,9 +87,10 @@ class HttpxBackendTest(unittest.TestCase):
 
     def test_httpx_exception_falls_back_to_curl(self):
         self.error = httpx.ConnectError("boom")
-        with mock.patch.object(nacos, "safe_print"), mock.patch.object(
-            nacos, "_curl_post_form", return_value=(True, "curl-body")
-        ) as curl:
+        with (
+            mock.patch.object(nacos, "safe_print"),
+            mock.patch.object(nacos, "_curl_post_form", return_value=(True, "curl-body")) as curl,
+        ):
             ok, body = nacos._http_post_form("http://nacos:8848/login", {"username": "u"})
 
         self.assertTrue(ok)
@@ -97,10 +98,11 @@ class HttpxBackendTest(unittest.TestCase):
         curl.assert_called_once_with("http://nacos:8848/login", {"username": "u"}, 30)
 
     def test_login_uses_httpx_and_returns_token(self):
-        with mock.patch.object(nacos, "_nacos_scheme", return_value="http"), mock.patch.object(
-            nacos, "_nacos_user", return_value="nacos"
-        ), mock.patch.object(nacos, "_nacos_pass", return_value="pass"), mock.patch.object(
-            nacos, "_nacos_port", return_value=8848
+        with (
+            mock.patch.object(nacos, "_nacos_scheme", return_value="http"),
+            mock.patch.object(nacos, "_nacos_user", return_value="nacos"),
+            mock.patch.object(nacos, "_nacos_pass", return_value="pass"),
+            mock.patch.object(nacos, "_nacos_port", return_value=8848),
         ):
             token, addr = nacos._login_nacos(["10.0.0.1"])
 

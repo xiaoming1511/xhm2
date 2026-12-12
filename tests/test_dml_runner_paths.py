@@ -126,9 +126,10 @@ class PrepareSqlAndCmdTest(unittest.TestCase):
 
     def test_existing_terminator_not_doubled(self):
         executor = _FakeExecutor()
-        with mock.patch.object(
-            dml_runner, "_import_executor", return_value=(executor, None)
-        ), mock.patch.object(dml_runner, "safe_print"):
+        with (
+            mock.patch.object(dml_runner, "_import_executor", return_value=(executor, None)),
+            mock.patch.object(dml_runner, "safe_print"),
+        ):
             result, _err = dml_runner._prepare_sql_and_cmd({}, "DELETE FROM t;  \n", True, False)
         final_sql = result[2]
         self.assertEqual(final_sql.count(";"), 3)
@@ -143,9 +144,10 @@ class PrepareSqlAndCmdTest(unittest.TestCase):
     def test_verbose_prints_preview_and_command(self):
         executor = _FakeExecutor()
         long_sql = "UPDATE t SET a=1 WHERE id=1; " + ("x" * 400)
-        with mock.patch.object(
-            dml_runner, "_import_executor", return_value=(executor, None)
-        ), mock.patch.object(dml_runner, "safe_print") as printer:
+        with (
+            mock.patch.object(dml_runner, "_import_executor", return_value=(executor, None)),
+            mock.patch.object(dml_runner, "safe_print") as printer,
+        ):
             dml_runner._prepare_sql_and_cmd({}, long_sql, False, True)
         messages = [call.args[0] for call in printer.call_args_list]
         self.assertTrue(any("[verbose] SQL 预览" in m for m in messages))
@@ -222,19 +224,23 @@ class ExecuteSqlFileTest(unittest.TestCase):
     """执行主流程：准备失败、成功聚合、失败分支、编码兜底。"""
 
     def _run(self, sql, prepared, subprocess_result, use_transaction=True, verbose=False):
-        with mock.patch.object(
-            dml_runner, "_prepare_sql_and_cmd", return_value=(prepared, None)
-        ), mock.patch.object(
-            dml_runner, "_run_mysql_subprocess", return_value=subprocess_result
-        ) as runner, mock.patch.object(dml_runner, "safe_print") as printer:
+        with (
+            mock.patch.object(dml_runner, "_prepare_sql_and_cmd", return_value=(prepared, None)),
+            mock.patch.object(
+                dml_runner, "_run_mysql_subprocess", return_value=subprocess_result
+            ) as runner,
+            mock.patch.object(dml_runner, "safe_print") as printer,
+        ):
             result = dml_runner.execute_sql_file({}, sql, "a.sql", 30, use_transaction, verbose)
         return result, runner, printer
 
     def test_prepare_error_returns_failure(self):
-        with mock.patch.object(
-            dml_runner, "_prepare_sql_and_cmd", return_value=(None, "load failed")
-        ), mock.patch.object(dml_runner, "_run_mysql_subprocess") as runner, mock.patch.object(
-            dml_runner, "safe_print"
+        with (
+            mock.patch.object(
+                dml_runner, "_prepare_sql_and_cmd", return_value=(None, "load failed")
+            ),
+            mock.patch.object(dml_runner, "_run_mysql_subprocess") as runner,
+            mock.patch.object(dml_runner, "safe_print"),
         ):
             result = dml_runner.execute_sql_file({}, "DELETE FROM t WHERE id=1;", "a.sql", 30, True)
         self.assertEqual(result, (False, 1, 0, "load failed", False))
@@ -280,13 +286,17 @@ class ExecuteSqlFileTest(unittest.TestCase):
     def test_implicit_commit_disables_transaction(self):
         executor = _FakeExecutor()
         sql = "LOCK TABLES t WRITE; DELETE FROM t WHERE id=1;"
-        with mock.patch.object(
-            dml_runner,
-            "_prepare_sql_and_cmd",
-            return_value=((executor, ["mysql"], sql, "utf-8"), None),
-        ) as prepare, mock.patch.object(
-            dml_runner, "_run_mysql_subprocess", return_value=(True, "", "", 0.1)
-        ), mock.patch.object(dml_runner, "safe_print") as printer:
+        with (
+            mock.patch.object(
+                dml_runner,
+                "_prepare_sql_and_cmd",
+                return_value=((executor, ["mysql"], sql, "utf-8"), None),
+            ) as prepare,
+            mock.patch.object(
+                dml_runner, "_run_mysql_subprocess", return_value=(True, "", "", 0.1)
+            ),
+            mock.patch.object(dml_runner, "safe_print") as printer,
+        ):
             result = dml_runner.execute_sql_file({}, sql, "a.sql", 30, True)
         self.assertTrue(result[0])
         # 第三个位置参数是 use_transaction，必须已被降级为 False
@@ -296,13 +306,17 @@ class ExecuteSqlFileTest(unittest.TestCase):
     def test_ddl_message_names_ddl(self):
         executor = _FakeExecutor()
         sql = "DROP TABLE t;"
-        with mock.patch.object(
-            dml_runner,
-            "_prepare_sql_and_cmd",
-            return_value=((executor, ["mysql"], sql, "utf-8"), None),
-        ), mock.patch.object(
-            dml_runner, "_run_mysql_subprocess", return_value=(True, "", "", 0.1)
-        ), mock.patch.object(dml_runner, "safe_print") as printer:
+        with (
+            mock.patch.object(
+                dml_runner,
+                "_prepare_sql_and_cmd",
+                return_value=((executor, ["mysql"], sql, "utf-8"), None),
+            ),
+            mock.patch.object(
+                dml_runner, "_run_mysql_subprocess", return_value=(True, "", "", 0.1)
+            ),
+            mock.patch.object(dml_runner, "safe_print") as printer,
+        ):
             dml_runner.execute_sql_file({}, sql, "a.sql", 30, True)
         self.assertIn("检测到DDL 语句", printer.call_args.args[0])
 
@@ -384,9 +398,10 @@ class WriteAuditLogTest(unittest.TestCase):
         self.assertIn("| SKIPPED |", text)
 
     def test_write_failure_returns_false_and_warns(self):
-        with mock.patch("builtins.open", side_effect=OSError("disk full")), mock.patch.object(
-            dml_runner, "safe_print"
-        ) as printer:
+        with (
+            mock.patch("builtins.open", side_effect=OSError("disk full")),
+            mock.patch.object(dml_runner, "safe_print") as printer,
+        ):
             ok = self._write()
         self.assertFalse(ok)
         self.assertIn("审计日志写入失败", printer.call_args.args[0])
@@ -426,8 +441,9 @@ class EnsureAuditWritableTest(unittest.TestCase):
         path = os.path.join(self.work, "x.log")
         with open(path, "w", encoding="utf-8"):
             pass
-        with mock.patch.object(dml_runner.os.path, "isfile", return_value=True), mock.patch.object(
-            dml_runner.os, "access", return_value=False
+        with (
+            mock.patch.object(dml_runner.os.path, "isfile", return_value=True),
+            mock.patch.object(dml_runner.os, "access", return_value=False),
         ):
             ok, err = dml_runner.ensure_audit_writable(path)
         self.assertFalse(ok)
@@ -435,9 +451,11 @@ class EnsureAuditWritableTest(unittest.TestCase):
 
     def test_unwritable_parent_rejected(self):
         path = os.path.join(self.work, "missing", "x.log")
-        with mock.patch.object(dml_runner.os.path, "exists", return_value=False), mock.patch.object(
-            dml_runner.os, "access", return_value=False
-        ), mock.patch.object(dml_runner.os, "makedirs"):
+        with (
+            mock.patch.object(dml_runner.os.path, "exists", return_value=False),
+            mock.patch.object(dml_runner.os, "access", return_value=False),
+            mock.patch.object(dml_runner.os, "makedirs"),
+        ):
             ok, err = dml_runner.ensure_audit_writable(path)
         self.assertFalse(ok)
         self.assertIn("审计目录不可写", err)

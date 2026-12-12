@@ -44,9 +44,10 @@ class SharedHelpersTest(unittest.TestCase):
             self.assertEqual(dpzs_common._framework_push_cfg(), {})
 
         out = io.StringIO()
-        with mock.patch(
-            "common.framework_config.get", side_effect=ValueError("bad")
-        ), redirect_stdout(out):
+        with (
+            mock.patch("common.framework_config.get", side_effect=ValueError("bad")),
+            redirect_stdout(out),
+        ):
             self.assertEqual(dpzs_common._framework_push_cfg(), {})
         self.assertIn("回退 config.ini", out.getvalue())
 
@@ -262,9 +263,11 @@ class MainDispatchTest(unittest.TestCase):
 
     def _run(self, argv, output_result=0):
         formatter = mock.Mock(output_result=mock.Mock(return_value=output_result))
-        with mock.patch.object(sys, "argv", ["dpzs", "--src-dir", self.work, *argv]), mock.patch(
-            "common.output.create_formatter", return_value=formatter
-        ), mock.patch.object(dpzs, "run_report_mode") as run:
+        with (
+            mock.patch.object(sys, "argv", ["dpzs", "--src-dir", self.work, *argv]),
+            mock.patch("common.output.create_formatter", return_value=formatter),
+            mock.patch.object(dpzs, "run_report_mode") as run,
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 dpzs.main()
         return ctx.exception.code, run, formatter
@@ -291,13 +294,12 @@ class MainDispatchTest(unittest.TestCase):
         self.assertEqual(code, 2)
 
     def test_business_error_exits_2(self):
-        with mock.patch.object(
-            sys, "argv", ["dpzs", "--src-dir", self.work, "--config", "c.ini"]
-        ), mock.patch(
-            "common.output.create_formatter", return_value=mock.Mock()
-        ), mock.patch.object(
-            dpzs, "run_report_mode", side_effect=XhmError("bad input")
-        ), redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(sys, "argv", ["dpzs", "--src-dir", self.work, "--config", "c.ini"]),
+            mock.patch("common.output.create_formatter", return_value=mock.Mock()),
+            mock.patch.object(dpzs, "run_report_mode", side_effect=XhmError("bad input")),
+            redirect_stdout(io.StringIO()),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 dpzs.main()
         self.assertEqual(ctx.exception.code, 2)

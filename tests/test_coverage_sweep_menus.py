@@ -48,17 +48,17 @@ class ChRunnerRenderAndCleanupTest(unittest.TestCase):
 
     def test_remove_failure_does_not_mask_result(self):
         """临时文件删除失败（权限/占用）不能把已拿到的查询结果变成异常。"""
-        with mock.patch.object(ch_runner, "render_sql", return_value="SELECT 1"), mock.patch.object(
-            ch_runner, "target_database", return_value=""
-        ), mock.patch.object(ch_runner, "query_timeout", return_value=60), mock.patch.object(
-            ch_runner, "_output_path", return_value="/tmp/xhm_ch_missing.tsv"
-        ), mock.patch.object(
-            ch_runner, "run_ch_streaming", return_value=(True, "", "")
-        ), mock.patch.object(
-            ch_runner, "_parse_output", return_value=([], [], 0, False)
-        ), mock.patch.object(ch_runner, "target_host", return_value="ch"), mock.patch.object(
-            ch_runner.os.path, "exists", return_value=True
-        ), mock.patch.object(ch_runner.os, "remove", side_effect=OSError("busy")):
+        with (
+            mock.patch.object(ch_runner, "render_sql", return_value="SELECT 1"),
+            mock.patch.object(ch_runner, "target_database", return_value=""),
+            mock.patch.object(ch_runner, "query_timeout", return_value=60),
+            mock.patch.object(ch_runner, "_output_path", return_value="/tmp/xhm_ch_missing.tsv"),
+            mock.patch.object(ch_runner, "run_ch_streaming", return_value=(True, "", "")),
+            mock.patch.object(ch_runner, "_parse_output", return_value=([], [], 0, False)),
+            mock.patch.object(ch_runner, "target_host", return_value="ch"),
+            mock.patch.object(ch_runner.os.path, "exists", return_value=True),
+            mock.patch.object(ch_runner.os, "remove", side_effect=OSError("busy")),
+        ):
             result = ch_runner.run_query(_request())
         self.assertEqual(result.total_rows, 0)
 

@@ -111,8 +111,9 @@ class AuditWriteReadTest(unittest.TestCase):
 
     def test_write_error_does_not_raise(self):
         out = io.StringIO()
-        with mock.patch.object(audit.os, "open", side_effect=OSError("disk full")), redirect_stdout(
-            out
+        with (
+            mock.patch.object(audit.os, "open", side_effect=OSError("disk full")),
+            redirect_stdout(out),
         ):
             audit.log_audit("a", "t", "c", True)
         self.assertIn("审计写入失败", out.getvalue())

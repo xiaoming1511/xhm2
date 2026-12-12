@@ -180,15 +180,17 @@ class ConfiguredMaxTargetsTest(unittest.TestCase):
             self.assertEqual(_configured_max_targets(), DEFAULT_MAX_TARGETS)
 
     def test_config_value_used_when_env_absent(self):
-        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
-            "common.framework_config.get", return_value=42
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch("common.framework_config.get", return_value=42),
         ):
             self.assertEqual(_configured_max_targets(), 42)
 
     def test_config_layer_failure_falls_back_to_default(self):
         """配置层异常不能把 guard 变成 traceback（应回退默认上限）。"""
-        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
-            "common.framework_config.get", side_effect=XhmError("配置损坏")
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch("common.framework_config.get", side_effect=XhmError("配置损坏")),
         ):
             self.assertEqual(_configured_max_targets(), DEFAULT_MAX_TARGETS)
 

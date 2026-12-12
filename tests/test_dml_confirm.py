@@ -89,13 +89,14 @@ class DdlGateTest(unittest.TestCase):
         """
         args = self._args(allow_ddl, dry_run)
         task = {"login_path": "p", "database": "d", "charset": "utf8mb4"}
-        with mock.patch.object(cli, "write_audit_log") as audit, mock.patch.object(
-            cli, "print_step"
-        ), mock.patch.object(cli, "print_result"), mock.patch.object(
-            cli, "_validate_sql_syntax", return_value=True
-        ), mock.patch.object(cli, "confirm_high_risk", return_value=True), mock.patch.object(
-            cli, "execute_sql_file"
-        ) as execute:
+        with (
+            mock.patch.object(cli, "write_audit_log") as audit,
+            mock.patch.object(cli, "print_step"),
+            mock.patch.object(cli, "print_result"),
+            mock.patch.object(cli, "_validate_sql_syntax", return_value=True),
+            mock.patch.object(cli, "confirm_high_risk", return_value=True),
+            mock.patch.object(cli, "execute_sql_file") as execute,
+        ):
             execute.return_value = (True, 1, 1, "", False)
             result = cli._execute_sql_content(
                 content, "a.sql", task, args, "batch", "/tmp/x.log", 1, 1
@@ -137,11 +138,13 @@ class RollbackClaimTest(unittest.TestCase):
     def _run(self, sql, use_transaction=True, ok=False):
         from modules.sql.sql_dml import dml_runner as runner
 
-        with mock.patch.object(
-            runner, "_prepare_sql_and_cmd", return_value=((None, ["mysql"], sql, "utf-8"), None)
-        ), mock.patch.object(
-            runner, "_run_mysql_subprocess", return_value=(ok, "", "boom", 0.1)
-        ), mock.patch.object(runner, "safe_print"):
+        with (
+            mock.patch.object(
+                runner, "_prepare_sql_and_cmd", return_value=((None, ["mysql"], sql, "utf-8"), None)
+            ),
+            mock.patch.object(runner, "_run_mysql_subprocess", return_value=(ok, "", "boom", 0.1)),
+            mock.patch.object(runner, "safe_print"),
+        ):
             return runner.execute_sql_file({}, sql, "a.sql", 30, use_transaction)
 
     def test_plain_dml_failure_reports_rolled_back(self):

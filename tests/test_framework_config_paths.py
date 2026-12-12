@@ -56,9 +56,11 @@ class _ConfigFileMixin(unittest.TestCase):
         """在当前临时配置文件下加载一份全新配置。"""
         framework_config._cache = None
         sink = stderr if stderr is not None else io.StringIO()
-        with mock.patch.object(framework_config, "_CONFIG_FILE", self.path), mock.patch.dict(
-            os.environ, env or {}, clear=True
-        ), contextlib.redirect_stderr(sink):
+        with (
+            mock.patch.object(framework_config, "_CONFIG_FILE", self.path),
+            mock.patch.dict(os.environ, env or {}, clear=True),
+            contextlib.redirect_stderr(sink),
+        ):
             config = framework_config.load_config()
         return config, sink.getvalue()
 

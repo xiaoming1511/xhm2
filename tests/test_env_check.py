@@ -81,8 +81,9 @@ class CheckPythonTest(unittest.TestCase):
         self.assertIn("需要 3.13.17+", detail)
 
     def test_yaml_missing(self):
-        with mock.patch.object(sys, "version_info", (3, 13, 17)), mock.patch.dict(
-            sys.modules, {"yaml": None}
+        with (
+            mock.patch.object(sys, "version_info", (3, 13, 17)),
+            mock.patch.dict(sys.modules, {"yaml": None}),
         ):
             ok, _, detail = ec._check_python()
         self.assertFalse(ok)
@@ -93,9 +94,10 @@ class CheckLocaleTest(unittest.TestCase):
     PROBE_OK = _completed(stdout="UTF-8\n".encode())
 
     def test_utf8_locale_passes(self):
-        with mock.patch.object(
-            ec, "get_ansible_env", return_value={"LC_ALL": "C.UTF-8"}
-        ), mock.patch.object(ec.subprocess, "run", return_value=self.PROBE_OK) as run:
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={"LC_ALL": "C.UTF-8"}),
+            mock.patch.object(ec.subprocess, "run", return_value=self.PROBE_OK) as run,
+        ):
             ok, name, detail = ec._check_locale()
         self.assertTrue(ok)
         self.assertEqual(name, "UTF-8 locale")
@@ -103,41 +105,46 @@ class CheckLocaleTest(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 15)
 
     def test_effective_locale_falls_back_through_env_chain(self):
-        with mock.patch.object(
-            ec, "get_ansible_env", return_value={"LANG": "en_US.UTF-8"}
-        ), mock.patch.object(ec.subprocess, "run", return_value=self.PROBE_OK):
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={"LANG": "en_US.UTF-8"}),
+            mock.patch.object(ec.subprocess, "run", return_value=self.PROBE_OK),
+        ):
             ok, _, detail = ec._check_locale()
         self.assertTrue(ok)
         self.assertIn("en_US.UTF-8", detail)
 
     def test_unset_locale_rendered(self):
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", return_value=_completed(stdout=b"UTF-8")
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", return_value=_completed(stdout=b"UTF-8")),
         ):
             ok, _, detail = ec._check_locale()
         self.assertTrue(ok)
         self.assertIn("(未设置)", detail)
 
     def test_non_utf8_locale_fails(self):
-        with mock.patch.object(
-            ec, "get_ansible_env", return_value={"LC_ALL": "zh_CN.GBK"}
-        ), mock.patch.object(ec.subprocess, "run", return_value=_completed(stdout=b"GBK\n")):
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={"LC_ALL": "zh_CN.GBK"}),
+            mock.patch.object(ec.subprocess, "run", return_value=_completed(stdout=b"GBK\n")),
+        ):
             ok, _, detail = ec._check_locale()
         self.assertFalse(ok)
         self.assertIn("非 UTF-8", detail)
         self.assertIn("GBK", detail)
 
     def test_empty_probe_output_renders_placeholder(self):
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", return_value=_completed(stdout=b"")
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", return_value=_completed(stdout=b"")),
         ):
             ok, _, detail = ec._check_locale()
         self.assertFalse(ok)
         self.assertIn("(空)", detail)
 
     def test_probe_oserror(self):
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", side_effect=OSError("no exec")
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", side_effect=OSError("no exec")),
         ):
             ok, _, detail = ec._check_locale()
         self.assertFalse(ok)
@@ -147,16 +154,18 @@ class CheckLocaleTest(unittest.TestCase):
 class AnsibleVersionTest(unittest.TestCase):
     def test_success_first_line(self):
         proc = _completed(stdout=b"ansible-playbook [core 2.15.3]\nsecond line\n")
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", return_value=proc
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", return_value=proc),
         ):
             ok, text = ec._ansible_version("/opt/bin/ansible-playbook")
         self.assertTrue(ok)
         self.assertEqual(text, "ansible-playbook [core 2.15.3]")
 
     def test_empty_stdout(self):
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", return_value=_completed(stdout=b"")
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", return_value=_completed(stdout=b"")),
         ):
             ok, text = ec._ansible_version("ansible-playbook")
         self.assertTrue(ok)
@@ -164,8 +173,9 @@ class AnsibleVersionTest(unittest.TestCase):
 
     def test_nonzero_exit_uses_stderr_first_line(self):
         proc = _completed(stderr=b"Permission denied\nmore\n", returncode=126)
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", return_value=proc
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", return_value=proc),
         ):
             ok, text = ec._ansible_version("/opt/bin/ansible-playbook")
         self.assertFalse(ok)
@@ -173,16 +183,18 @@ class AnsibleVersionTest(unittest.TestCase):
         self.assertIn("Permission denied", text)
 
     def test_nonzero_exit_without_stderr(self):
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", return_value=_completed(returncode=2)
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", return_value=_completed(returncode=2)),
         ):
             ok, text = ec._ansible_version("ansible-playbook")
         self.assertFalse(ok)
         self.assertIn("(无 stderr)", text)
 
     def test_oserror(self):
-        with mock.patch.object(ec, "get_ansible_env", return_value={}), mock.patch.object(
-            ec.subprocess, "run", side_effect=OSError("boom")
+        with (
+            mock.patch.object(ec, "get_ansible_env", return_value={}),
+            mock.patch.object(ec.subprocess, "run", side_effect=OSError("boom")),
         ):
             ok, text = ec._ansible_version("ansible-playbook")
         self.assertFalse(ok)
@@ -225,35 +237,40 @@ class CheckAnsibleTest(unittest.TestCase):
             with open(path, "w") as handle:
                 handle.write("#!/bin/sh\n")
             os.chmod(path, 0o755)
-            with mock.patch.object(ec, "get_ansible_bin", return_value=path), mock.patch.object(
-                ec, "_ansible_version", return_value=(False, "退出码 1，denied")
+            with (
+                mock.patch.object(ec, "get_ansible_bin", return_value=path),
+                mock.patch.object(ec, "_ansible_version", return_value=(False, "退出码 1，denied")),
             ):
                 ok, _, detail = ec._check_ansible("playbook")
         self.assertFalse(ok)
         self.assertIn("退出码 1，denied", detail)
 
     def test_unparseable_version(self):
-        with mock.patch.object(
-            ec, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(ec, "_ansible_version", return_value=(True, "no digits")):
+        with (
+            mock.patch.object(ec, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ec, "_ansible_version", return_value=(True, "no digits")),
+        ):
             ok, _, detail = ec._check_ansible("playbook")
         self.assertFalse(ok)
         self.assertIn("无法识别版本", detail)
 
     def test_version_too_old(self):
-        with mock.patch.object(
-            ec, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(ec, "_ansible_version", return_value=(True, "ansible 2.8.7")):
+        with (
+            mock.patch.object(ec, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ec, "_ansible_version", return_value=(True, "ansible 2.8.7")),
+        ):
             ok, _, detail = ec._check_ansible("playbook")
         self.assertFalse(ok)
         self.assertIn("低于 2.9", detail)
 
     def test_bare_name_resolved_via_which(self):
-        with mock.patch.object(
-            ec, "get_ansible_bin", return_value="ansible-playbook"
-        ), mock.patch.object(
-            ec, "_ansible_version", return_value=(True, "ansible-playbook 2.16.1")
-        ), mock.patch.object(ec.shutil, "which", return_value="/opt/bin/ansible-playbook"):
+        with (
+            mock.patch.object(ec, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(
+                ec, "_ansible_version", return_value=(True, "ansible-playbook 2.16.1")
+            ),
+            mock.patch.object(ec.shutil, "which", return_value="/opt/bin/ansible-playbook"),
+        ):
             ok, name, detail = ec._check_ansible("playbook")
         self.assertTrue(ok)
         self.assertEqual(name, "ansible-playbook")
@@ -265,8 +282,11 @@ class CheckAnsibleTest(unittest.TestCase):
             with open(path, "w") as handle:
                 handle.write("#!/bin/sh\n")
             os.chmod(path, 0o755)
-            with mock.patch.object(ec, "get_ansible_bin", return_value=path), mock.patch.object(
-                ec, "_ansible_version", return_value=(True, "ansible-playbook 2.16.1")
+            with (
+                mock.patch.object(ec, "get_ansible_bin", return_value=path),
+                mock.patch.object(
+                    ec, "_ansible_version", return_value=(True, "ansible-playbook 2.16.1")
+                ),
             ):
                 ok, _, detail = ec._check_ansible("playbook")
         self.assertTrue(ok)
@@ -282,21 +302,25 @@ class CheckInventoryTest(unittest.TestCase):
         self.assertIn("不存在", detail)
 
     def test_parse_failure(self):
-        with tempfile.NamedTemporaryFile(suffix=".yml") as handle, mock.patch.object(
-            ec, "get_inventory_file", return_value=handle.name
-        ), mock.patch(
-            "common.inventory_utils.get_raw_inventory", side_effect=ValueError("bad yaml")
+        with (
+            tempfile.NamedTemporaryFile(suffix=".yml") as handle,
+            mock.patch.object(ec, "get_inventory_file", return_value=handle.name),
+            mock.patch(
+                "common.inventory_utils.get_raw_inventory", side_effect=ValueError("bad yaml")
+            ),
         ):
             ok, _, detail = ec._check_inventory()
         self.assertFalse(ok)
         self.assertIn("解析失败", detail)
 
     def test_empty_inventory(self):
-        with tempfile.NamedTemporaryFile(suffix=".yml") as handle, mock.patch.object(
-            ec, "get_inventory_file", return_value=handle.name
-        ), mock.patch(
-            "common.inventory_utils.get_raw_inventory",
-            return_value={"hosts_by_group": {"g1": []}, "hosts": {}},
+        with (
+            tempfile.NamedTemporaryFile(suffix=".yml") as handle,
+            mock.patch.object(ec, "get_inventory_file", return_value=handle.name),
+            mock.patch(
+                "common.inventory_utils.get_raw_inventory",
+                return_value={"hosts_by_group": {"g1": []}, "hosts": {}},
+            ),
         ):
             ok, _, detail = ec._check_inventory()
         self.assertFalse(ok)
@@ -306,9 +330,12 @@ class CheckInventoryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "hosts.yml")
             open(path, "w").close()
-            with mock.patch.object(ec, "get_inventory_file", return_value=path), mock.patch(
-                "common.inventory_utils.get_raw_inventory",
-                return_value={"hosts_by_group": {"g1": [], "g2": []}, "hosts": {"h1": {}}},
+            with (
+                mock.patch.object(ec, "get_inventory_file", return_value=path),
+                mock.patch(
+                    "common.inventory_utils.get_raw_inventory",
+                    return_value={"hosts_by_group": {"g1": [], "g2": []}, "hosts": {"h1": {}}},
+                ),
             ):
                 ok, _, detail = ec._check_inventory()
         self.assertTrue(ok)

@@ -48,9 +48,12 @@ class DecryptSecretTest(unittest.TestCase):
 
     def test_decrypt_uses_tool_output(self):
         config = _config(decrypt_tool=sys.executable, decrypt_stdin=False)
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(True, PLAIN + "\n", "")
-        ) as runner:
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch(
+                "common.clickhouse_client.run_command", return_value=(True, PLAIN + "\n", "")
+            ) as runner,
+        ):
             self.assertEqual(decrypt_secret(CIPHER), PLAIN)
         cmd = runner.call_args.args[0]
         self.assertEqual(cmd, [sys.executable, CIPHER])
@@ -58,18 +61,20 @@ class DecryptSecretTest(unittest.TestCase):
 
     def test_decrypt_stdin_mode_keeps_cipher_out_of_argv(self):
         config = _config(decrypt_tool=sys.executable, decrypt_stdin=True)
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(True, PLAIN, "")
-        ) as runner:
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.run_command", return_value=(True, PLAIN, "")) as runner,
+        ):
             self.assertEqual(decrypt_secret(CIPHER), PLAIN)
         self.assertEqual(runner.call_args.args[0], [sys.executable])
         self.assertEqual(runner.call_args.kwargs.get("stdin_data"), CIPHER)
 
     def test_decrypt_cached_per_process(self):
         config = _config(decrypt_tool=sys.executable, decrypt_stdin=False)
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(True, PLAIN, "")
-        ) as runner:
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.run_command", return_value=(True, PLAIN, "")) as runner,
+        ):
             decrypt_secret(CIPHER)
             decrypt_secret(CIPHER)
         self.assertEqual(runner.call_count, 1)
@@ -89,8 +94,9 @@ class DecryptSecretTest(unittest.TestCase):
 
     def test_tool_failure_rejected(self):
         config = _config(decrypt_tool=sys.executable, decrypt_stdin=False)
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(False, "", "bad cipher")
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.run_command", return_value=(False, "", "bad cipher")),
         ):
             with self.assertRaises(XhmError) as ctx:
                 decrypt_secret(CIPHER)
@@ -99,8 +105,9 @@ class DecryptSecretTest(unittest.TestCase):
     def test_empty_output_rejected(self):
         """解密出空串时绝不能回退成「无口令连接」。"""
         config = _config(decrypt_tool=sys.executable, decrypt_stdin=False)
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(True, "  \n", "")
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.run_command", return_value=(True, "  \n", "")),
         ):
             with self.assertRaises(XhmError) as ctx:
                 decrypt_secret(CIPHER)
@@ -109,9 +116,11 @@ class DecryptSecretTest(unittest.TestCase):
     def test_plaintext_not_logged(self):
         config = _config(decrypt_tool=sys.executable, decrypt_stdin=False)
         buffer = io.StringIO()
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(True, PLAIN, "")
-        ), redirect_stdout(buffer):
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.run_command", return_value=(True, PLAIN, "")),
+            redirect_stdout(buffer),
+        ):
             decrypt_secret(CIPHER)
         output = buffer.getvalue()
         self.assertNotIn(PLAIN, output)
@@ -121,9 +130,11 @@ class DecryptSecretTest(unittest.TestCase):
         """交互式查询默认关闭诊断输出，不再刷「口令来源」这行。"""
         config = _config(decrypt_tool=sys.executable, decrypt_stdin=False)
         buffer = io.StringIO()
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(True, PLAIN, "")
-        ), redirect_stdout(buffer):
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.run_command", return_value=(True, PLAIN, "")),
+            redirect_stdout(buffer),
+        ):
             self.assertEqual(decrypt_secret(CIPHER, verbose=False), PLAIN)
         self.assertNotIn("口令来源", buffer.getvalue())
 
@@ -141,8 +152,9 @@ class ResolvePasswordPriorityTest(unittest.TestCase):
             encrypted_password=CIPHER,
             default_password="plain-fallback",
         )
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch(
-            "common.clickhouse_client.run_command", return_value=(True, PLAIN, "")
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch("common.clickhouse_client.run_command", return_value=(True, PLAIN, "")),
         ):
             self.assertEqual(resolve_task_password({}), PLAIN)
 
@@ -159,8 +171,9 @@ class ResolvePasswordPriorityTest(unittest.TestCase):
         """任务级明文口令默认被忽略，继续走配置（与既有 P3-13 行为一致）。"""
         config = _config(encrypted_password="", default_password="cfg-pass")
         env = {k: v for k, v in os.environ.items() if k != "XHM_ALLOW_TASK_PASSWORD"}
-        with patch("common.clickhouse_client.get_config", side_effect=config), patch.dict(
-            os.environ, env, clear=True
+        with (
+            patch("common.clickhouse_client.get_config", side_effect=config),
+            patch.dict(os.environ, env, clear=True),
         ):
             self.assertEqual(resolve_task_password({"password": "plaintext"}), "cfg-pass")
 

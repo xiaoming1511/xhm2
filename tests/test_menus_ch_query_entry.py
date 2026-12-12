@@ -89,9 +89,10 @@ class ExecuteArgvTest(unittest.TestCase):
 
     def test_run_success_text_delegates_to_printer(self):
         result = ch_runner.QueryResult(request=_request(), sql="SELECT 1")
-        with mock.patch.object(ch_query, "run_query", return_value=result), mock.patch.object(
-            ch_query, "print_result"
-        ) as printer:
+        with (
+            mock.patch.object(ch_query, "run_query", return_value=result),
+            mock.patch.object(ch_query, "print_result") as printer,
+        ):
             code, _ = _capture(ch_query.execute_argv, ["nycx", "5min"], verbose=True, vertical=True)
         self.assertEqual(code, 0)
         self.assertTrue(printer.call_args.kwargs["show_sql"])
@@ -122,45 +123,53 @@ class MenuHandlerTest(unittest.TestCase):
         execute.assert_called_once_with(["nycx", "5min"])
 
     def test_nycx_range(self):
-        with mock.patch.object(
-            ch_query, "_ask_range", return_value=["/a", "s", "e"]
-        ), mock.patch.object(ch_query, "execute_argv") as execute:
+        with (
+            mock.patch.object(ch_query, "_ask_range", return_value=["/a", "s", "e"]),
+            mock.patch.object(ch_query, "execute_argv") as execute,
+        ):
             ch_query._menu_nycx_range()
         execute.assert_called_once_with(["nycx", "/a", "s", "e"])
 
     def test_nycx_range_cancel(self):
-        with mock.patch.object(ch_query, "_ask_range", return_value=None), mock.patch.object(
-            ch_query, "execute_argv"
-        ) as execute:
+        with (
+            mock.patch.object(ch_query, "_ask_range", return_value=None),
+            mock.patch.object(ch_query, "execute_argv") as execute,
+        ):
             ch_query._menu_nycx_range()
         execute.assert_not_called()
 
     def test_error_range(self):
-        with mock.patch.object(
-            ch_query, "_ask_range", return_value=["/a", "s", "e"]
-        ), mock.patch.object(ch_query, "execute_argv") as execute:
+        with (
+            mock.patch.object(ch_query, "_ask_range", return_value=["/a", "s", "e"]),
+            mock.patch.object(ch_query, "execute_argv") as execute,
+        ):
             ch_query._menu_error_range()
         execute.assert_called_once_with(["nyshowerror", "/a", "s", "e"])
 
     def test_command_line_parses_shlex(self):
-        with mock.patch.object(
-            ch_query.tui, "ask_str", return_value="nycx /a 202611231000 202611231100"
-        ), mock.patch.object(ch_query, "execute_argv") as execute:
+        with (
+            mock.patch.object(
+                ch_query.tui, "ask_str", return_value="nycx /a 202611231000 202611231100"
+            ),
+            mock.patch.object(ch_query, "execute_argv") as execute,
+        ):
             ch_query._menu_command_line()
         self.assertEqual(execute.call_args.args[0][0], "nycx")
         self.assertEqual(len(execute.call_args.args[0]), 4)
 
     def test_command_line_empty_does_nothing(self):
-        with mock.patch.object(ch_query.tui, "ask_str", return_value=""), mock.patch.object(
-            ch_query, "execute_argv"
-        ) as execute:
+        with (
+            mock.patch.object(ch_query.tui, "ask_str", return_value=""),
+            mock.patch.object(ch_query, "execute_argv") as execute,
+        ):
             ch_query._menu_command_line()
         execute.assert_not_called()
 
     def test_command_line_unbalanced_quote_reports(self):
-        with mock.patch.object(
-            ch_query.tui, "ask_str", return_value="nycx 'unclosed"
-        ), mock.patch.object(ch_query, "execute_argv") as execute:
+        with (
+            mock.patch.object(ch_query.tui, "ask_str", return_value="nycx 'unclosed"),
+            mock.patch.object(ch_query, "execute_argv") as execute,
+        ):
             _, out = _capture(ch_query._menu_command_line)
         execute.assert_not_called()
         self.assertIn("命令无法解析", out)
@@ -197,9 +206,11 @@ class MainTest(unittest.TestCase):
     def test_list_uses_formatter(self):
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 0
-        with mock.patch("common.output.create_formatter", return_value=fmt), mock.patch.object(
-            ch_query, "build_menus", return_value=[]
-        ), mock.patch("menus.menu_tools.list_menu_json", return_value=[]):
+        with (
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(ch_query, "build_menus", return_value=[]),
+            mock.patch("menus.menu_tools.list_menu_json", return_value=[]),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 self._main(["ch_query.py", "--list"])
         self.assertEqual(ctx.exception.code, 0)
@@ -221,9 +232,10 @@ class MainTest(unittest.TestCase):
         self.assertTrue(execute.call_args.kwargs["dry_run"])
 
     def test_interactive_runs_menu_loop(self):
-        with mock.patch.object(ch_query, "build_menus", return_value=["ITEM"]), mock.patch(
-            "menus.menu_tools.main_loop"
-        ) as loop:
+        with (
+            mock.patch.object(ch_query, "build_menus", return_value=["ITEM"]),
+            mock.patch("menus.menu_tools.main_loop") as loop,
+        ):
             self.assertIsNone(self._main(["ch_query.py"]))
         loop.assert_called_once()
         self.assertEqual(loop.call_args.args[0], ["ITEM"])
@@ -285,14 +297,14 @@ class RunQueryTest(unittest.TestCase):
                 handle.write(content)
             return stream_result
 
-        with mock.patch.object(ch_runner, "render_sql", return_value="SELECT 1"), mock.patch.object(
-            ch_runner, "_output_path", return_value=self.out
-        ), mock.patch.object(
-            ch_runner, "run_ch_streaming", side_effect=fake_stream
-        ), mock.patch.object(ch_runner, "target_database", return_value="db"), mock.patch.object(
-            ch_runner, "target_host", return_value="host"
-        ), mock.patch.object(ch_runner, "query_timeout", return_value=7), mock.patch.object(
-            ch_runner, "max_display_rows", return_value=display
+        with (
+            mock.patch.object(ch_runner, "render_sql", return_value="SELECT 1"),
+            mock.patch.object(ch_runner, "_output_path", return_value=self.out),
+            mock.patch.object(ch_runner, "run_ch_streaming", side_effect=fake_stream),
+            mock.patch.object(ch_runner, "target_database", return_value="db"),
+            mock.patch.object(ch_runner, "target_host", return_value="host"),
+            mock.patch.object(ch_runner, "query_timeout", return_value=7),
+            mock.patch.object(ch_runner, "max_display_rows", return_value=display),
         ):
             return ch_runner.run_query(_request())
 

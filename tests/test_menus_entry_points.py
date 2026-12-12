@@ -96,15 +96,17 @@ class RunPythonFileTest(unittest.TestCase):
             hshyj._run_python_file("/nope/missing.py")
 
     def test_nonzero_exit_reported(self):
-        with mock.patch.object(hshyj.os.path, "isfile", return_value=True), mock.patch.object(
-            hshyj.utils, "run_foreground_command", return_value=3
+        with (
+            mock.patch.object(hshyj.os.path, "isfile", return_value=True),
+            mock.patch.object(hshyj.utils, "run_foreground_command", return_value=3),
         ):
             _, out = _capture(hshyj._run_python_file, "/tmp/x.py", "a")
         self.assertIn("returncode=3", out)
 
     def test_success_is_quiet(self):
-        with mock.patch.object(hshyj.os.path, "isfile", return_value=True), mock.patch.object(
-            hshyj.utils, "run_foreground_command", return_value=0
+        with (
+            mock.patch.object(hshyj.os.path, "isfile", return_value=True),
+            mock.patch.object(hshyj.utils, "run_foreground_command", return_value=0),
         ):
             _, out = _capture(hshyj._run_python_file, "/tmp/x.py")
         self.assertNotIn("returncode", out)
@@ -124,30 +126,34 @@ class RedisNodeTest(unittest.TestCase):
         self.assertIn("未配置任何 Redis 节点", out)
 
     def test_invalid_choice_cancels(self):
-        with mock.patch.object(hshyj, "REDIS_NODE_LABELS", {"1": "n1"}), mock.patch.object(
-            hshyj.tui, "ask_str", return_value="9"
+        with (
+            mock.patch.object(hshyj, "REDIS_NODE_LABELS", {"1": "n1"}),
+            mock.patch.object(hshyj.tui, "ask_str", return_value="9"),
         ):
             result, out = _capture(hshyj._ask_redis_node)
         self.assertIsNone(result)
         self.assertIn("无效选择", out)
 
     def test_confirm_yes_returns_node(self):
-        with mock.patch.object(
-            hshyj, "REDIS_NODE_LABELS", {"1": "n1", "2": "n2"}
-        ), mock.patch.object(hshyj.tui, "ask_str", return_value="2"), mock.patch.object(
-            hshyj, "_confirm", return_value=True
+        with (
+            mock.patch.object(hshyj, "REDIS_NODE_LABELS", {"1": "n1", "2": "n2"}),
+            mock.patch.object(hshyj.tui, "ask_str", return_value="2"),
+            mock.patch.object(hshyj, "_confirm", return_value=True),
         ):
             self.assertEqual(hshyj._ask_redis_node(), ("2",))
 
     def test_confirm_no_cancels(self):
-        with mock.patch.object(hshyj, "REDIS_NODE_LABELS", {"1": "n1"}), mock.patch.object(
-            hshyj.tui, "ask_str", return_value="1"
-        ), mock.patch.object(hshyj, "_confirm", return_value=False):
+        with (
+            mock.patch.object(hshyj, "REDIS_NODE_LABELS", {"1": "n1"}),
+            mock.patch.object(hshyj.tui, "ask_str", return_value="1"),
+            mock.patch.object(hshyj, "_confirm", return_value=False),
+        ):
             self.assertIsNone(hshyj._ask_redis_node())
 
     def test_eof_cancels(self):
-        with mock.patch.object(hshyj, "REDIS_NODE_LABELS", {"1": "n1"}), mock.patch.object(
-            hshyj.tui, "ask_str", side_effect=EOFError()
+        with (
+            mock.patch.object(hshyj, "REDIS_NODE_LABELS", {"1": "n1"}),
+            mock.patch.object(hshyj.tui, "ask_str", side_effect=EOFError()),
         ):
             self.assertIsNone(hshyj._ask_redis_node())
 
@@ -175,21 +181,26 @@ class BuildMenusTest(unittest.TestCase):
         self.assertIsNotNone(item.handler)
 
     def test_update_provider_confirms_value(self):
-        with mock.patch.object(hshyj, "_load_config", return_value=self.ITEMS), mock.patch.object(
-            hshyj, "_ask_str", return_value="new"
-        ), mock.patch.object(hshyj, "_confirm", return_value=True):
+        with (
+            mock.patch.object(hshyj, "_load_config", return_value=self.ITEMS),
+            mock.patch.object(hshyj, "_ask_str", return_value="new"),
+            mock.patch.object(hshyj, "_confirm", return_value=True),
+        ):
             provider = hshyj.build_menus()[1].submenu[0].args_provider
             self.assertEqual(provider(), ("new",))
 
     def test_update_provider_empty_or_cancelled(self):
-        with mock.patch.object(hshyj, "_load_config", return_value=self.ITEMS), mock.patch.object(
-            hshyj, "_ask_str", return_value=""
+        with (
+            mock.patch.object(hshyj, "_load_config", return_value=self.ITEMS),
+            mock.patch.object(hshyj, "_ask_str", return_value=""),
         ):
             provider = hshyj.build_menus()[1].submenu[0].args_provider
             self.assertIsNone(provider())
-        with mock.patch.object(hshyj, "_load_config", return_value=self.ITEMS), mock.patch.object(
-            hshyj, "_ask_str", return_value="new"
-        ), mock.patch.object(hshyj, "_confirm", return_value=False):
+        with (
+            mock.patch.object(hshyj, "_load_config", return_value=self.ITEMS),
+            mock.patch.object(hshyj, "_ask_str", return_value="new"),
+            mock.patch.object(hshyj, "_confirm", return_value=False),
+        ):
             provider = hshyj.build_menus()[1].submenu[0].args_provider
             self.assertIsNone(provider())
 
@@ -198,18 +209,22 @@ class HshyjMainTest(unittest.TestCase):
     def test_list_uses_formatter(self):
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 0
-        with mock.patch.object(hshyj.sys, "argv", ["hshyj.py", "--list"]), mock.patch(
-            "common.output.create_formatter", return_value=fmt
-        ), mock.patch.object(hshyj, "build_menus", return_value=[]), mock.patch.object(
-            hshyj, "_load_config", return_value=[]
-        ), mock.patch("menus.menu_tools.list_menu_json", return_value=[]):
+        with (
+            mock.patch.object(hshyj.sys, "argv", ["hshyj.py", "--list"]),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch.object(hshyj, "build_menus", return_value=[]),
+            mock.patch.object(hshyj, "_load_config", return_value=[]),
+            mock.patch("menus.menu_tools.list_menu_json", return_value=[]),
+        ):
             hshyj.main()
         fmt.success.assert_called_once()
 
     def test_interactive_runs_loop(self):
-        with mock.patch.object(hshyj.sys, "argv", ["hshyj.py"]), mock.patch.object(
-            hshyj, "build_menus", return_value=["ITEM"]
-        ), mock.patch("menus.menu_tools.main_loop") as loop:
+        with (
+            mock.patch.object(hshyj.sys, "argv", ["hshyj.py"]),
+            mock.patch.object(hshyj, "build_menus", return_value=["ITEM"]),
+            mock.patch("menus.menu_tools.main_loop") as loop,
+        ):
             hshyj.main()
         loop.assert_called_once()
         self.assertEqual(loop.call_args.args[0], ["ITEM"])
@@ -232,18 +247,20 @@ class HshszMainTest(unittest.TestCase):
     def test_list_uses_formatter(self):
         fmt = mock.MagicMock()
         fmt.output_result.return_value = 0
-        with mock.patch.object(sys, "argv", ["hshsz.py", "--list"]), mock.patch(
-            "common.output.create_formatter", return_value=fmt
-        ), mock.patch("menus.menu_tools.build_menu", return_value=[]), mock.patch(
-            "menus.menu_tools.list_menu_json", return_value=[]
+        with (
+            mock.patch.object(sys, "argv", ["hshsz.py", "--list"]),
+            mock.patch("common.output.create_formatter", return_value=fmt),
+            mock.patch("menus.menu_tools.build_menu", return_value=[]),
+            mock.patch("menus.menu_tools.list_menu_json", return_value=[]),
         ):
             hshsz.main()
         fmt.success.assert_called_once()
 
     def test_json_without_list_is_usage_error(self):
         stderr = io.StringIO()
-        with mock.patch.object(sys, "argv", ["hshsz.py", "--json"]), contextlib.redirect_stderr(
-            stderr
+        with (
+            mock.patch.object(sys, "argv", ["hshsz.py", "--json"]),
+            contextlib.redirect_stderr(stderr),
         ):
             with self.assertRaises(SystemExit) as ctx:
                 hshsz.main()
@@ -251,9 +268,11 @@ class HshszMainTest(unittest.TestCase):
         self.assertIn("--json 仅支持", stderr.getvalue())
 
     def test_interactive_runs_loop(self):
-        with mock.patch.object(sys, "argv", ["hshsz.py"]), mock.patch(
-            "menus.menu_tools.build_menu", return_value=["ITEM"]
-        ), mock.patch("menus.menu_tools.main_loop") as loop:
+        with (
+            mock.patch.object(sys, "argv", ["hshsz.py"]),
+            mock.patch("menus.menu_tools.build_menu", return_value=["ITEM"]),
+            mock.patch("menus.menu_tools.main_loop") as loop,
+        ):
             hshsz.main()
         loop.assert_called_once()
         self.assertEqual(loop.call_args.args[0], ["ITEM"])

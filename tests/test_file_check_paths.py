@@ -217,9 +217,12 @@ class PruneOutputsTest(_TempDirMixin, unittest.TestCase):
 
     def test_delete_failure_is_suppressed(self):
         stale = self._make(30)
-        with _patched_output_dir(self.dir), mock.patch.object(
-            output_store.os, "remove", side_effect=OSError("permission denied")
-        ) as remover:
+        with (
+            _patched_output_dir(self.dir),
+            mock.patch.object(
+                output_store.os, "remove", side_effect=OSError("permission denied")
+            ) as remover,
+        ):
             output_store.prune_outputs(7)
         remover.assert_called_once_with(stale)
         self.assertTrue(os.path.exists(stale))
@@ -556,11 +559,13 @@ class CollectRemoteTest(unittest.TestCase):
             return {0: (["f.log"], None)}
 
         buffer = io.StringIO()
-        with mock.patch(
-            "modules.monitor.file_check_monitor.remote_batch.check_remote_batch",
-            side_effect=fake_batch,
-        ), mock.patch("common.utils.get_dynamic_parallel_count", return_value=2), mock.patch.object(
-            check_files, "safe_print", side_effect=buffer.write
+        with (
+            mock.patch(
+                "modules.monitor.file_check_monitor.remote_batch.check_remote_batch",
+                side_effect=fake_batch,
+            ),
+            mock.patch("common.utils.get_dynamic_parallel_count", return_value=2),
+            mock.patch.object(check_files, "safe_print", side_effect=buffer.write),
         ):
             check_files._collect_remote(groups, collected, json_mode=False)
 
@@ -573,11 +578,13 @@ class CollectRemoteTest(unittest.TestCase):
         collected = {}
         groups = {"h1": [(0, self._context())], "h2": [(1, self._context())]}
         buffer = io.StringIO()
-        with mock.patch(
-            "modules.monitor.file_check_monitor.remote_batch.check_remote_batch",
-            return_value={0: ([], None), 1: ([], None)},
-        ), mock.patch("common.utils.get_dynamic_parallel_count", return_value=2), mock.patch.object(
-            check_files, "safe_print", side_effect=buffer.write
+        with (
+            mock.patch(
+                "modules.monitor.file_check_monitor.remote_batch.check_remote_batch",
+                return_value={0: ([], None), 1: ([], None)},
+            ),
+            mock.patch("common.utils.get_dynamic_parallel_count", return_value=2),
+            mock.patch.object(check_files, "safe_print", side_effect=buffer.write),
         ):
             check_files._collect_remote(groups, collected, json_mode=True)
         self.assertEqual(buffer.getvalue(), "")
@@ -598,13 +605,16 @@ class CollectResultsTest(_TempDirMixin, unittest.TestCase):
                 raise ValueError("组内多台主机")
             return target, "jara1"
 
-        with mock.patch.object(
-            check_files,
-            "_resolve_target",
-            side_effect=lambda t: (None, "local") if not t else fake_resolve(t),
-        ), mock.patch(
-            "modules.monitor.file_check_monitor.remote_batch.check_remote_batch",
-            return_value={1: (["/data/x.log"], None)},
+        with (
+            mock.patch.object(
+                check_files,
+                "_resolve_target",
+                side_effect=lambda t: (None, "local") if not t else fake_resolve(t),
+            ),
+            mock.patch(
+                "modules.monitor.file_check_monitor.remote_batch.check_remote_batch",
+                return_value={1: (["/data/x.log"], None)},
+            ),
         ):
             collected = check_files._collect_results(rules, NOW, json_mode=True)
 
@@ -706,10 +716,11 @@ class RunRulesTest(unittest.TestCase):
             1: (["a.log"], None, "local", "20261123"),
         }
         printed = []
-        with mock.patch.object(
-            check_files, "_collect_results", return_value=collected
-        ), mock.patch.object(
-            check_files, "_print_row", side_effect=lambda row, _json: printed.append(row)
+        with (
+            mock.patch.object(check_files, "_collect_results", return_value=collected),
+            mock.patch.object(
+                check_files, "_print_row", side_effect=lambda row, _json: printed.append(row)
+            ),
         ):
             rows = check_files._run_rules(rules, NOW, "t", json_mode=True)
         self.assertEqual([row["name"] for row in rows], ["first", "second"])
@@ -900,9 +911,10 @@ class MainIntegrationTest(_TempDirMixin, unittest.TestCase):
     def test_missing_config_file_exits_two_with_business_error(self):
         missing = os.path.join(self.config_dir, "nope.json")
         stdout = io.StringIO()
-        with mock.patch.object(
-            sys, "argv", ["check_files.py", missing]
-        ), contextlib.redirect_stdout(stdout):
+        with (
+            mock.patch.object(sys, "argv", ["check_files.py", missing]),
+            contextlib.redirect_stdout(stdout),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 check_files.main()
         self.assertEqual(ctx.exception.code, 2)

@@ -216,9 +216,10 @@ class DumpOptionsTest(unittest.TestCase):
         self.assertIn("忽略非选项参数", printer.call_args.args[0])
 
     def test_denylisted_even_if_whitelisted(self):
-        with mock.patch.object(
-            mc, "get_config", return_value=[*self.ALLOWED, "--result-file"]
-        ), mock.patch.object(mc, "safe_print") as printer:
+        with (
+            mock.patch.object(mc, "get_config", return_value=[*self.ALLOWED, "--result-file"]),
+            mock.patch.object(mc, "safe_print") as printer,
+        ):
             result = mc._validate_dump_options({"dump_options": "--result-file=/etc/passwd"})
         self.assertEqual(result, [])
         self.assertIn("被禁止", printer.call_args.args[0])
@@ -274,25 +275,28 @@ class CommandDiscoveryTest(unittest.TestCase):
         mc._mysqldump_cmd_cache = None
 
     def test_absolute_existing_path_wins(self):
-        with mock.patch.object(
-            mc, "get_config", return_value=["/opt/mysql", "mysql"]
-        ), mock.patch.object(mc.os.path, "exists", return_value=True), mock.patch.object(
-            mc, "safe_print"
+        with (
+            mock.patch.object(mc, "get_config", return_value=["/opt/mysql", "mysql"]),
+            mock.patch.object(mc.os.path, "exists", return_value=True),
+            mock.patch.object(mc, "safe_print"),
         ):
             self.assertEqual(mc.get_mysql_cmd(), "/opt/mysql")
 
     def test_path_lookup_uses_which(self):
-        with mock.patch.object(mc, "get_config", return_value=["mysql"]), mock.patch.object(
-            mc.shutil, "which", return_value="/usr/bin/mysql"
-        ), mock.patch.object(mc, "safe_print"):
+        with (
+            mock.patch.object(mc, "get_config", return_value=["mysql"]),
+            mock.patch.object(mc.shutil, "which", return_value="/usr/bin/mysql"),
+            mock.patch.object(mc, "safe_print"),
+        ):
             self.assertEqual(mc.get_mysql_cmd(), "/usr/bin/mysql")
 
     def test_fallback_to_bare_name(self):
-        with mock.patch.object(
-            mc, "get_config", return_value=["/nope/mysql", "mysql"]
-        ), mock.patch.object(mc.os.path, "exists", return_value=False), mock.patch.object(
-            mc.shutil, "which", return_value=None
-        ), mock.patch.object(mc, "safe_print"):
+        with (
+            mock.patch.object(mc, "get_config", return_value=["/nope/mysql", "mysql"]),
+            mock.patch.object(mc.os.path, "exists", return_value=False),
+            mock.patch.object(mc.shutil, "which", return_value=None),
+            mock.patch.object(mc, "safe_print"),
+        ):
             self.assertEqual(mc.get_mysql_cmd(), "mysql")
 
     def test_dump_command_cached(self):
@@ -377,9 +381,11 @@ class StreamOutputTest(unittest.TestCase):
     def test_progress_reported(self):
         proc = _Proc(b"a\n")
         out = _tmp_out(self)
-        with open(out, "wb") as handle, mock.patch.object(
-            mc.time, "time", side_effect=[0, 100]
-        ), mock.patch.object(mc, "safe_print") as printer:
+        with (
+            open(out, "wb") as handle,
+            mock.patch.object(mc.time, "time", side_effect=[0, 100]),
+            mock.patch.object(mc, "safe_print") as printer,
+        ):
             rows = mc._stream_output_to_file(proc, handle, "|", "T")
         self.assertEqual(rows, 1)
         self.assertIn("进行中", printer.call_args.args[0])
@@ -432,8 +438,9 @@ class RunMysqlQueryTest(unittest.TestCase):
             seen["cmd"] = cmd
             return real_start()
 
-        with mock.patch.object(mc, "_start_proc", side_effect=capture_start), mock.patch.object(
-            mc, "_finalize_mysql_proc", return_value=(final_code, final_err)
+        with (
+            mock.patch.object(mc, "_start_proc", side_effect=capture_start),
+            mock.patch.object(mc, "_finalize_mysql_proc", return_value=(final_code, final_err)),
         ):
             result = mc.run_mysql_query({"charset": "utf8mb4"}, "SELECT 1", timeout=3)
         return result, seen
@@ -502,11 +509,11 @@ class RunStreamingTest(unittest.TestCase):
                 raise OSError("read failed")
 
         proc = _Boom([])
-        with mock.patch.object(
-            mc, "_start_proc", return_value=(proc, None, mock.Mock(), {})
-        ), mock.patch.object(mc, "_finalize_mysql_proc", return_value=(0, "")), mock.patch.object(
-            mc, "_cleanup_on_exception"
-        ) as cleanup:
+        with (
+            mock.patch.object(mc, "_start_proc", return_value=(proc, None, mock.Mock(), {})),
+            mock.patch.object(mc, "_finalize_mysql_proc", return_value=(0, "")),
+            mock.patch.object(mc, "_cleanup_on_exception") as cleanup,
+        ):
             out = _tmp_out(self)
             ok, rows, err = mc.run_mysql_streaming(
                 {"charset": "utf8mb4"}, "SELECT 1", out, "|", 10, "T"

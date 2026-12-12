@@ -29,13 +29,12 @@ class ProcessNodesTest(unittest.TestCase):
             output.append("node-{0}".format(ip_num))
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=3
-        ), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=3),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             results = del_redis._process_nodes(["3", "1", "2"], "cache", "cli", [], want_auth=False)
 
         self.assertEqual(results, [True, True, True])
@@ -52,13 +51,13 @@ class ProcessNodesTest(unittest.TestCase):
             output.append("node-{0}".format(ip_num))
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=2
-        ), mock.patch.object(del_redis, "get_password", return_value="pw"), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=2),
+            mock.patch.object(del_redis, "get_password", return_value="pw"),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             del_redis._process_nodes(["2", "1"], "cache", "cli", [], want_auth=True)
 
         printed = [call.args[0] for call in printer.call_args_list]
@@ -79,13 +78,12 @@ class ProcessNodesTest(unittest.TestCase):
             kwargs["output"].append("node-" + ip_num)
             return ip_num != "1"
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=2
-        ), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print"):
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=2),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print"),
+        ):
             results = del_redis._process_nodes(["1", "2", "3"], "cache", "cli", [], want_auth=False)
 
         self.assertEqual(results, [False, True, True])
@@ -96,13 +94,12 @@ class ProcessNodesTest(unittest.TestCase):
                 raise RuntimeError("boom")
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=2
-        ), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=2),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             results = del_redis._process_nodes(["1", "2"], "cache", "cli", [], want_auth=False)
 
         self.assertEqual(results, [True, False])
@@ -118,11 +115,13 @@ class SingleNodeOutputSinkTest(unittest.TestCase):
             (True, "1"),
             (True, "new-value"),
         ]
-        with mock.patch.object(del_redis, "_remote_redis", side_effect=replies), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer, mock.patch(
-            "modules.tools.config.RELOAD_WAIT_SEC", 0
-        ), mock.patch("modules.tools.config.RELOAD_MAX_RETRIES", 1):
+        with (
+            mock.patch.object(del_redis, "_remote_redis", side_effect=replies),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+            mock.patch("modules.tools.config.RELOAD_WAIT_SEC", 0),
+            mock.patch("modules.tools.config.RELOAD_MAX_RETRIES", 1),
+        ):
             output = []
             ok = del_redis._process_single_node("1", 0, 1, "cache", "cli", [], "", output=output)
 
@@ -143,15 +142,17 @@ class SerialFallbackTest(unittest.TestCase):
             kwargs["output"].append("node-{0}".format(ip_num))
             return ip_num != "2"
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=1
-        ), mock.patch.object(
-            del_redis, "ThreadPoolExecutor", side_effect=AssertionError("workers==1 不应建线程池")
-        ), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=1),
+            mock.patch.object(
+                del_redis,
+                "ThreadPoolExecutor",
+                side_effect=AssertionError("workers==1 不应建线程池"),
+            ),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             results = del_redis._process_nodes(["3", "1", "2"], "cache", "cli", [], want_auth=False)
 
         # 串行回退仍按 ip_num_list 顺序逐个执行，且序号/总数正确。
@@ -171,13 +172,12 @@ class SerialFallbackTest(unittest.TestCase):
                 raise RuntimeError("boom")
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=1
-        ), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=1),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             results = del_redis._process_nodes(["1", "2"], "cache", "cli", [], want_auth=False)
 
         # 单节点异常不能中断后续节点，结果位置与串行语义一致。
@@ -225,15 +225,13 @@ class PerNodePasswordTest(unittest.TestCase):
             output.append("node-{0}:{1}".format(ip_num, password))
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=fake_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=2
-        ), mock.patch.object(
-            del_redis, "get_password", side_effect=fake_get_password
-        ), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=fake_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=2),
+            mock.patch.object(del_redis, "get_password", side_effect=fake_get_password),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             results = del_redis._process_nodes(["2", "1"], "cache", "cli", [], want_auth=True)
 
         self.assertEqual(results, [True, True])
@@ -252,9 +250,10 @@ class ProgressLineTest(unittest.TestCase):
 
     def test_progress_lines_follow_node_order_and_show_resolved_address(self):
         addresses = {"redisa1": "10.108.232.189", "redisb1": "10.108.232.197"}
-        with mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: addresses[host]
-        ), mock.patch.object(del_redis, "safe_print") as printer:
+        with (
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: addresses[host]),
+            mock.patch.object(del_redis, "safe_print") as printer,
+        ):
             del_redis._emit_node_starts(["2", "1"], want_auth=False)
 
         lines = [call.args[0] for call in printer.call_args_list]
@@ -289,11 +288,11 @@ class ParallelSpeedupBenchmarkTest(unittest.TestCase):
             kwargs["output"].append("node-" + ip_num)
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=serial_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=1
-        ), mock.patch.object(del_redis, "safe_print"):
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=serial_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=1),
+            mock.patch.object(del_redis, "safe_print"),
+        ):
             self.assertTrue(del_redis._process_nodes(nodes, "cache", "cli", [], want_auth=False))
         self.assertEqual(serial_steps, nodes)
 
@@ -310,11 +309,11 @@ class ParallelSpeedupBenchmarkTest(unittest.TestCase):
             kwargs["output"].append("node-" + ip_num)
             return True
 
-        with mock.patch.object(
-            del_redis, "_process_single_node", side_effect=parallel_node
-        ), mock.patch.object(
-            del_redis, "_parallel_node_workers", return_value=self.WORKERS
-        ), mock.patch.object(del_redis, "safe_print"):
+        with (
+            mock.patch.object(del_redis, "_process_single_node", side_effect=parallel_node),
+            mock.patch.object(del_redis, "_parallel_node_workers", return_value=self.WORKERS),
+            mock.patch.object(del_redis, "safe_print"),
+        ):
             self.assertTrue(del_redis._process_nodes(nodes, "cache", "cli", [], want_auth=False))
 
         self.assertEqual(waves[0], self.NODES // self.WORKERS)
@@ -327,15 +326,16 @@ class ParallelSpeedupBenchmarkTest(unittest.TestCase):
 class MainExitCodeTest(unittest.TestCase):
     def _run_main(self, node_results):
         argv = ["del_redis", "cache-key", "3"]
-        with mock.patch.object(del_redis, "_assert_local_modules"), mock.patch.object(
-            del_redis, "_parse_args", return_value=("cache-key", ["1", "2"])
-        ), mock.patch.object(
-            del_redis, "_get_redis_config", return_value=("cli", [])
-        ), mock.patch.object(del_redis, "_confirm_del"), mock.patch.object(
-            del_redis, "_resolve_host", side_effect=lambda host: host
-        ), mock.patch.object(
-            del_redis, "_process_nodes", return_value=node_results
-        ), mock.patch.object(del_redis, "safe_print"), mock.patch.object(sys, "argv", argv):
+        with (
+            mock.patch.object(del_redis, "_assert_local_modules"),
+            mock.patch.object(del_redis, "_parse_args", return_value=("cache-key", ["1", "2"])),
+            mock.patch.object(del_redis, "_get_redis_config", return_value=("cli", [])),
+            mock.patch.object(del_redis, "_confirm_del"),
+            mock.patch.object(del_redis, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(del_redis, "_process_nodes", return_value=node_results),
+            mock.patch.object(del_redis, "safe_print"),
+            mock.patch.object(sys, "argv", argv),
+        ):
             del_redis.main()
 
     def test_any_failure_exits_two(self):

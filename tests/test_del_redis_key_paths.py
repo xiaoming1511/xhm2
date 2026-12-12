@@ -57,16 +57,18 @@ class HostResolveTest(unittest.TestCase):
             self.assertEqual(dr._resolve_host(" redisa1 "), "10.0.0.5")
 
     def test_unresolved_alias_warns_and_returns_original(self):
-        with mock.patch.object(
-            dr, "get_raw_inventory", return_value={"hosts_addr_map": {}}
-        ), mock.patch.object(dr, "safe_print") as printer:
+        with (
+            mock.patch.object(dr, "get_raw_inventory", return_value={"hosts_addr_map": {}}),
+            mock.patch.object(dr, "safe_print") as printer,
+        ):
             self.assertEqual(dr._resolve_host("redisa9"), "redisa9")
         self.assertIn("未在 Ansible 清单中解析到 IP", printer.call_args.args[0])
 
     def test_inventory_error_warns_and_returns_original(self):
-        with mock.patch.object(
-            dr, "get_raw_inventory", side_effect=OSError("no inv")
-        ), mock.patch.object(dr, "safe_print") as printer:
+        with (
+            mock.patch.object(dr, "get_raw_inventory", side_effect=OSError("no inv")),
+            mock.patch.object(dr, "safe_print") as printer,
+        ):
             self.assertEqual(dr._resolve_host("redisa1"), "redisa1")
         self.assertIn("解析失败", printer.call_args.args[0])
 
@@ -74,9 +76,10 @@ class HostResolveTest(unittest.TestCase):
 class PasswordTest(unittest.TestCase):
     def test_plain_password_node_specific_wins(self):
         env = {"XHM_REDIS_PASSWORD": "global", "XHM_REDIS_PASSWORD_1": "node1"}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
-            dr, "_log_password_source"
-        ) as logger:
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(dr, "_log_password_source") as logger,
+        ):
             self.assertEqual(dr.get_password("1"), "node1")
             self.assertEqual(dr.get_password("2"), "global")
         self.assertEqual(logger.call_count, 2)
@@ -88,17 +91,19 @@ class PasswordTest(unittest.TestCase):
         self.assertIn("--with-auth", str(ctx.exception))
 
     def test_decrypt_tool_missing_raises(self):
-        with mock.patch.dict(
-            os.environ, {"XHM_REDIS_ENC_PASS": "cipher"}, clear=True
-        ), mock.patch.object(dr, "check_decrypt_tool", return_value="not_found"):
+        with (
+            mock.patch.dict(os.environ, {"XHM_REDIS_ENC_PASS": "cipher"}, clear=True),
+            mock.patch.object(dr, "check_decrypt_tool", return_value="not_found"),
+        ):
             with self.assertRaises(dr.XhmError) as ctx:
                 dr.get_password("1")
         self.assertIn("解密工具不存在", str(ctx.exception))
 
     def test_decrypt_tool_not_executable_raises(self):
-        with mock.patch.dict(
-            os.environ, {"XHM_REDIS_ENC_PASS": "cipher"}, clear=True
-        ), mock.patch.object(dr, "check_decrypt_tool", return_value="not_executable"):
+        with (
+            mock.patch.dict(os.environ, {"XHM_REDIS_ENC_PASS": "cipher"}, clear=True),
+            mock.patch.object(dr, "check_decrypt_tool", return_value="not_executable"),
+        ):
             with self.assertRaises(dr.XhmError) as ctx:
                 dr.get_password("1")
         self.assertIn("不可用或不可执行", str(ctx.exception))
@@ -108,10 +113,10 @@ class PasswordTest(unittest.TestCase):
             (DecryptOutcome(STAGE_RUN_FAILED, "", "", "boom"), "执行失败"),
             (DecryptOutcome(STAGE_EMPTY, "", "", ""), "输出为空"),
         ):
-            with mock.patch.dict(
-                os.environ, {"XHM_REDIS_ENC_PASS": "cipher"}, clear=True
-            ), mock.patch.object(dr, "check_decrypt_tool", return_value=None), mock.patch.object(
-                dr, "invoke_decrypt_tool", return_value=outcome
+            with (
+                mock.patch.dict(os.environ, {"XHM_REDIS_ENC_PASS": "cipher"}, clear=True),
+                mock.patch.object(dr, "check_decrypt_tool", return_value=None),
+                mock.patch.object(dr, "invoke_decrypt_tool", return_value=outcome),
             ):
                 with self.assertRaises(dr.XhmError) as ctx:
                     dr.get_password("1")
@@ -119,29 +124,33 @@ class PasswordTest(unittest.TestCase):
 
     def test_decrypt_success_returns_plain_password(self):
         outcome = DecryptOutcome("ok", "plain-secret", "", "")
-        with mock.patch.dict(
-            os.environ, {"XHM_REDIS_ENC_PASS_2": "cipher"}, clear=True
-        ), mock.patch.object(dr, "check_decrypt_tool", return_value=None), mock.patch.object(
-            dr, "invoke_decrypt_tool", return_value=outcome
-        ) as invoke, mock.patch.object(dr, "_log_password_source"):
+        with (
+            mock.patch.dict(os.environ, {"XHM_REDIS_ENC_PASS_2": "cipher"}, clear=True),
+            mock.patch.object(dr, "check_decrypt_tool", return_value=None),
+            mock.patch.object(dr, "invoke_decrypt_tool", return_value=outcome) as invoke,
+            mock.patch.object(dr, "_log_password_source"),
+        ):
             self.assertEqual(dr.get_password("2"), "plain-secret")
         invoke.assert_called_once()
 
 
 class RedisConfigTest(unittest.TestCase):
     def test_defaults_when_config_empty(self):
-        with mock.patch("modules.tools.config.CLI_PATH", ""), mock.patch(
-            "modules.tools.config.CLI_EXTRA_ARGS", None
+        with (
+            mock.patch("modules.tools.config.CLI_PATH", ""),
+            mock.patch("modules.tools.config.CLI_EXTRA_ARGS", None),
         ):
             self.assertEqual(dr._get_redis_config(), ("rediscli", []))
 
     def test_list_and_string_extra_args(self):
-        with mock.patch("modules.tools.config.CLI_PATH", "redis-cli"), mock.patch(
-            "modules.tools.config.CLI_EXTRA_ARGS", ["-c", "", 1]
+        with (
+            mock.patch("modules.tools.config.CLI_PATH", "redis-cli"),
+            mock.patch("modules.tools.config.CLI_EXTRA_ARGS", ["-c", "", 1]),
         ):
             self.assertEqual(dr._get_redis_config(), ("redis-cli", ["-c", "1"]))
-        with mock.patch("modules.tools.config.CLI_PATH", "redis-cli"), mock.patch(
-            "modules.tools.config.CLI_EXTRA_ARGS", "-c --raw"
+        with (
+            mock.patch("modules.tools.config.CLI_PATH", "redis-cli"),
+            mock.patch("modules.tools.config.CLI_EXTRA_ARGS", "-c --raw"),
         ):
             self.assertEqual(dr._get_redis_config(), ("redis-cli", ["-c", "--raw"]))
 
@@ -173,9 +182,10 @@ class LazyExportTest(unittest.TestCase):
 
 class RemoteRedisTest(unittest.TestCase):
     def test_command_shape_includes_identity_and_rc(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr, "_remote_exec", return_value=(True, "PONG")
-        ) as remote:
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(dr, "_remote_exec", return_value=(True, "PONG")) as remote,
+        ):
             result = dr._remote_redis(
                 "redisa1", "rediscli", ["-c"], ["PING"], password="pw", show_identity=True
             )
@@ -370,8 +380,9 @@ class ArgsAndConfirmTest(unittest.TestCase):
             self.assertEqual(dr._resolve_node_selector("all"), ["1", "2"])
             self.assertEqual(dr._resolve_node_selector("3"), ["1", "2"])
             self.assertEqual(dr._resolve_node_selector("1"), ["1"])
-        with mock.patch("modules.tools.config.IP_MAP", {"1": "a"}), self.assertRaises(
-            dr.ValidationError
+        with (
+            mock.patch("modules.tools.config.IP_MAP", {"1": "a"}),
+            self.assertRaises(dr.ValidationError),
         ):
             dr._resolve_node_selector("9")
 
@@ -391,9 +402,11 @@ class ArgsAndConfirmTest(unittest.TestCase):
 
     def test_confirm_yes_paths(self):
         dr._confirm_del("key", ["1"], assume_yes=True)
-        with mock.patch.object(dr.sys, "stdin") as stdin, mock.patch(
-            "builtins.input", return_value="yes"
-        ), mock.patch.object(dr, "safe_print"):
+        with (
+            mock.patch.object(dr.sys, "stdin") as stdin,
+            mock.patch("builtins.input", return_value="yes"),
+            mock.patch.object(dr, "safe_print"),
+        ):
             stdin.isatty.return_value = True
             dr._confirm_del("key", ["1"], assume_yes=False)
 
@@ -405,18 +418,22 @@ class ArgsAndConfirmTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
 
     def test_confirm_rejection_exits(self):
-        with mock.patch.object(dr.sys, "stdin") as stdin, mock.patch(
-            "builtins.input", return_value="no"
-        ), mock.patch.object(dr, "safe_print"):
+        with (
+            mock.patch.object(dr.sys, "stdin") as stdin,
+            mock.patch("builtins.input", return_value="no"),
+            mock.patch.object(dr, "safe_print"),
+        ):
             stdin.isatty.return_value = True
             with self.assertRaises(SystemExit) as ctx:
                 dr._confirm_del("key", ["1"], assume_yes=False)
         self.assertEqual(ctx.exception.code, 2)
 
     def test_confirm_eof_exits(self):
-        with mock.patch.object(dr.sys, "stdin") as stdin, mock.patch(
-            "builtins.input", side_effect=EOFError
-        ), mock.patch.object(dr, "safe_print"):
+        with (
+            mock.patch.object(dr.sys, "stdin") as stdin,
+            mock.patch("builtins.input", side_effect=EOFError),
+            mock.patch.object(dr, "safe_print"),
+        ):
             stdin.isatty.return_value = True
             with self.assertRaises(SystemExit) as ctx:
                 dr._confirm_del("key", ["1"], assume_yes=False)
@@ -425,34 +442,35 @@ class ArgsAndConfirmTest(unittest.TestCase):
 
 class MainTest(unittest.TestCase):
     def test_debug_mode_delegates(self):
-        with mock.patch.object(sys, "argv", ["del_redis.py", "--debug"]), mock.patch.object(
-            dr, "run_debug"
-        ) as debug:
+        with (
+            mock.patch.object(sys, "argv", ["del_redis.py", "--debug"]),
+            mock.patch.object(dr, "run_debug") as debug,
+        ):
             dr.main()
         debug.assert_called_once_with(["del_redis.py", "--debug"])
 
     def test_success_flow_does_not_exit(self):
-        with mock.patch.object(
-            sys, "argv", ["del_redis.py", "key", "1", "--yes"]
-        ), mock.patch.object(dr, "_assert_local_modules"), mock.patch.object(
-            dr, "_parse_args", return_value=("key", ["1"])
-        ), mock.patch.object(
-            dr, "_get_redis_config", return_value=("rediscli", [])
-        ), mock.patch.object(dr, "_confirm_del"), mock.patch.object(
-            dr, "_process_nodes", return_value=[True]
-        ), mock.patch.object(dr, "safe_print"):
+        with (
+            mock.patch.object(sys, "argv", ["del_redis.py", "key", "1", "--yes"]),
+            mock.patch.object(dr, "_assert_local_modules"),
+            mock.patch.object(dr, "_parse_args", return_value=("key", ["1"])),
+            mock.patch.object(dr, "_get_redis_config", return_value=("rediscli", [])),
+            mock.patch.object(dr, "_confirm_del"),
+            mock.patch.object(dr, "_process_nodes", return_value=[True]),
+            mock.patch.object(dr, "safe_print"),
+        ):
             dr.main()
 
     def test_any_node_failure_exits_two(self):
-        with mock.patch.object(
-            sys, "argv", ["del_redis.py", "key", "1", "--yes"]
-        ), mock.patch.object(dr, "_assert_local_modules"), mock.patch.object(
-            dr, "_parse_args", return_value=("key", ["1"])
-        ), mock.patch.object(
-            dr, "_get_redis_config", return_value=("rediscli", [])
-        ), mock.patch.object(dr, "_confirm_del"), mock.patch.object(
-            dr, "_process_nodes", return_value=[True, False]
-        ), mock.patch.object(dr, "safe_print"):
+        with (
+            mock.patch.object(sys, "argv", ["del_redis.py", "key", "1", "--yes"]),
+            mock.patch.object(dr, "_assert_local_modules"),
+            mock.patch.object(dr, "_parse_args", return_value=("key", ["1"])),
+            mock.patch.object(dr, "_get_redis_config", return_value=("rediscli", [])),
+            mock.patch.object(dr, "_confirm_del"),
+            mock.patch.object(dr, "_process_nodes", return_value=[True, False]),
+            mock.patch.object(dr, "safe_print"),
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 dr.main()
         self.assertEqual(ctx.exception.code, 2)
@@ -488,16 +506,18 @@ class DebugHelperTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(dr, "_dbg") as dbg:
             dr._dbg_env(False)
         self.assertIn("未设置", dbg.call_args.args[1])
-        with mock.patch.dict(
-            os.environ, {"XHM_REDIS_PASSWORD": "x"}, clear=True
-        ), mock.patch.object(dr, "_dbg") as dbg:
+        with (
+            mock.patch.dict(os.environ, {"XHM_REDIS_PASSWORD": "x"}, clear=True),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
             dr._dbg_env(False)
         self.assertIn("不会使用", dbg.call_args.args[1])
 
     def test_dbg_local_reports_config_without_side_effects(self):
-        with mock.patch.object(
-            dr, "run_command", return_value=(True, "host", "")
-        ), mock.patch.object(dr, "_dbg") as dbg:
+        with (
+            mock.patch.object(dr, "run_command", return_value=(True, "host", "")),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
             dr._dbg_local("rediscli", ["-c"], want_auth=True)
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
         self.assertIn("rediscli", text)
@@ -509,11 +529,11 @@ class CliScriptMaskTest(unittest.TestCase):
 
     def test_wrapper_content_masks_password_like_values(self):
         script = '#!/bin/sh\nexec redis-cli -p 7006 -a topsecret "$@"\n'
-        with mock.patch.object(
-            dr, "_remote_exec", return_value=(True, "__XHM_SCRIPT__\n" + script)
-        ), mock.patch.object(dr, "_resolve_host", side_effect=lambda host: host), mock.patch.object(
-            dr, "_dbg"
-        ) as dbg:
+        with (
+            mock.patch.object(dr, "_remote_exec", return_value=(True, "__XHM_SCRIPT__\n" + script)),
+            mock.patch.object(dr, "_resolve_host", side_effect=lambda host: host),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
             dr._dbg_cli_script("10.0.0.1", "/home/wasadmin/bin/rediscli")
 
         rendered = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
@@ -528,73 +548,101 @@ class DebugNodeProbeTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_ssh_failure_returns_ssh_mark(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr, "_remote_exec", return_value=(False, "timeout")
-        ), mock.patch.object(dr, "_dbg"):
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(dr, "_remote_exec", return_value=(False, "timeout")),
+            mock.patch.object(dr, "_dbg"),
+        ):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "SSH")
 
     def test_missing_cli_returns_conn_mark(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr, "_remote_exec", side_effect=[(True, "host\nuser\nip"), (True, "__XHM_NOCLI__")]
-        ), mock.patch.object(dr, "_dbg"):
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(
+                dr, "_remote_exec", side_effect=[(True, "host\nuser\nip"), (True, "__XHM_NOCLI__")]
+            ),
+            mock.patch.object(dr, "_dbg"),
+        ):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "CONN")
 
     def test_noauth_returns_auth_mark(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr,
-            "_remote_exec",
-            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
-        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
-            dr, "_remote_redis", return_value=(True, "NOAUTH required\n__XHM_RC__ 0")
-        ), mock.patch.object(dr, "_dbg"):
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(
+                dr,
+                "_remote_exec",
+                side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+            ),
+            mock.patch.object(dr, "_dbg_cli_script"),
+            mock.patch.object(
+                dr, "_remote_redis", return_value=(True, "NOAUTH required\n__XHM_RC__ 0")
+            ),
+            mock.patch.object(dr, "_dbg"),
+        ):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "AUTH")
 
     def test_full_probe_returns_ok(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr,
-            "_remote_exec",
-            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
-        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
-            dr,
-            "_remote_redis",
-            side_effect=[
-                (True, "PONG\n__XHM_RC__ 0"),
-                (True, "value\n__XHM_RC__ 0"),
-                (True, "1234\n__XHM_RC__ 0"),
-            ],
-        ), mock.patch.object(dr, "_dbg") as dbg:
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(
+                dr,
+                "_remote_exec",
+                side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+            ),
+            mock.patch.object(dr, "_dbg_cli_script"),
+            mock.patch.object(
+                dr,
+                "_remote_redis",
+                side_effect=[
+                    (True, "PONG\n__XHM_RC__ 0"),
+                    (True, "value\n__XHM_RC__ 0"),
+                    (True, "1234\n__XHM_RC__ 0"),
+                ],
+            ),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "OK")
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
         self.assertIn("PING=PONG", text)
         self.assertIn("CLUSTER KEYSLOT", text)
 
     def test_ping_connection_failure_returns_conn_mark(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr,
-            "_remote_exec",
-            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
-        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
-            dr, "_remote_redis", return_value=(False, "ERR boom\n__XHM_RC__ 1")
-        ), mock.patch.object(dr, "_dbg") as dbg:
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(
+                dr,
+                "_remote_exec",
+                side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+            ),
+            mock.patch.object(dr, "_dbg_cli_script"),
+            mock.patch.object(dr, "_remote_redis", return_value=(False, "ERR boom\n__XHM_RC__ 1")),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "CONN")
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
         self.assertIn("PING 失败", text)
         self.assertIn("ERR boom", text)
 
     def test_get_and_slot_failures_still_return_ok(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr,
-            "_remote_exec",
-            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
-        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
-            dr,
-            "_remote_redis",
-            side_effect=[
-                (True, "PONG\n__XHM_RC__ 0"),
-                (False, "get down\n__XHM_RC__ 1"),
-                (False, "cluster down\n__XHM_RC__ 1"),
-            ],
-        ), mock.patch.object(dr, "_dbg") as dbg:
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(
+                dr,
+                "_remote_exec",
+                side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+            ),
+            mock.patch.object(dr, "_dbg_cli_script"),
+            mock.patch.object(
+                dr,
+                "_remote_redis",
+                side_effect=[
+                    (True, "PONG\n__XHM_RC__ 0"),
+                    (False, "get down\n__XHM_RC__ 1"),
+                    (False, "cluster down\n__XHM_RC__ 1"),
+                ],
+            ),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "OK")
         levels = [call.args[0] for call in dbg.call_args_list]
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
@@ -604,19 +652,25 @@ class DebugNodeProbeTest(unittest.TestCase):
         self.assertIn("cluster down", text)
 
     def test_ping_identity_is_reported(self):
-        with mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"), mock.patch.object(
-            dr,
-            "_remote_exec",
-            side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
-        ), mock.patch.object(dr, "_dbg_cli_script"), mock.patch.object(
-            dr,
-            "_remote_redis",
-            side_effect=[
-                (True, "__XHM_AT__ hostA wasadmin\nPONG\n__XHM_RC__ 0"),
-                (True, "value\n__XHM_RC__ 0"),
-                (True, "1234\n__XHM_RC__ 0"),
-            ],
-        ), mock.patch.object(dr, "_dbg") as dbg:
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(
+                dr,
+                "_remote_exec",
+                side_effect=[(True, "host\nuser\nip"), (True, "/usr/bin/rediscli")],
+            ),
+            mock.patch.object(dr, "_dbg_cli_script"),
+            mock.patch.object(
+                dr,
+                "_remote_redis",
+                side_effect=[
+                    (True, "__XHM_AT__ hostA wasadmin\nPONG\n__XHM_RC__ 0"),
+                    (True, "value\n__XHM_RC__ 0"),
+                    (True, "1234\n__XHM_RC__ 0"),
+                ],
+            ),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
             self.assertEqual(dr._dbg_node_probe("h", "rediscli", [], "", "key"), "OK")
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
         self.assertIn("HOST=hostA USER=wasadmin", text)
@@ -627,17 +681,19 @@ class RunDebugTest(unittest.TestCase):
 
     def test_read_only_debug_probes_nodes_without_any_delete(self):
         argv = ["del_redis.py", "--debug", "cache-key"]
-        with mock.patch.object(dr, "_assert_local_modules"), mock.patch.object(
-            dr, "_get_redis_config", return_value=("rediscli", [])
-        ), mock.patch.object(
-            dr, "_debug_targets", return_value=[("1", "redisa1")]
-        ), mock.patch.object(dr, "_debug_cache_key", return_value="cache-key"), mock.patch.object(
-            dr, "_dbg_local"
-        ) as local, mock.patch.object(dr, "_dbg_env") as env, mock.patch.object(
-            dr, "_dbg_node_probe", return_value="OK"
-        ) as probe, mock.patch.object(
-            dr, "_process_single_node", side_effect=AssertionError("debug 模式不得删除")
-        ), mock.patch.object(dr, "safe_print"):
+        with (
+            mock.patch.object(dr, "_assert_local_modules"),
+            mock.patch.object(dr, "_get_redis_config", return_value=("rediscli", [])),
+            mock.patch.object(dr, "_debug_targets", return_value=[("1", "redisa1")]),
+            mock.patch.object(dr, "_debug_cache_key", return_value="cache-key"),
+            mock.patch.object(dr, "_dbg_local") as local,
+            mock.patch.object(dr, "_dbg_env") as env,
+            mock.patch.object(dr, "_dbg_node_probe", return_value="OK") as probe,
+            mock.patch.object(
+                dr, "_process_single_node", side_effect=AssertionError("debug 模式不得删除")
+            ),
+            mock.patch.object(dr, "safe_print"),
+        ):
             dr.run_debug(argv)
 
         local.assert_called_once_with("rediscli", [], False)
@@ -646,17 +702,20 @@ class RunDebugTest(unittest.TestCase):
 
     def test_debug_auth_failure_is_reported_and_other_nodes_still_probed(self):
         argv = ["del_redis.py", "--debug", "--with-auth", "cache-key"]
-        with mock.patch.object(dr, "_assert_local_modules"), mock.patch.object(
-            dr, "_get_redis_config", return_value=("rediscli", [])
-        ), mock.patch.object(
-            dr, "_debug_targets", return_value=[("1", "redisa1"), ("2", "redisb1")]
-        ), mock.patch.object(dr, "_debug_cache_key", return_value="cache-key"), mock.patch.object(
-            dr, "_dbg_local"
-        ), mock.patch.object(dr, "_dbg_env"), mock.patch.object(
-            dr, "get_password", side_effect=[dr.XhmError("no password"), "pw-2"]
-        ), mock.patch.object(dr, "_dbg_node_probe", return_value="OK") as probe, mock.patch.object(
-            dr, "_dbg"
-        ) as dbg, mock.patch.object(dr, "safe_print"):
+        with (
+            mock.patch.object(dr, "_assert_local_modules"),
+            mock.patch.object(dr, "_get_redis_config", return_value=("rediscli", [])),
+            mock.patch.object(
+                dr, "_debug_targets", return_value=[("1", "redisa1"), ("2", "redisb1")]
+            ),
+            mock.patch.object(dr, "_debug_cache_key", return_value="cache-key"),
+            mock.patch.object(dr, "_dbg_local"),
+            mock.patch.object(dr, "_dbg_env"),
+            mock.patch.object(dr, "get_password", side_effect=[dr.XhmError("no password"), "pw-2"]),
+            mock.patch.object(dr, "_dbg_node_probe", return_value="OK") as probe,
+            mock.patch.object(dr, "_dbg") as dbg,
+            mock.patch.object(dr, "safe_print"),
+        ):
             dr.run_debug(argv)
 
         # 节点 1 取口令失败只跳过该节点，节点 2 继续探测。

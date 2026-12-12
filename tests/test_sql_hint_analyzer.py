@@ -121,9 +121,10 @@ class RowsBatchTest(unittest.TestCase):
         self.assertEqual(rows, {("db", "t1"): 10})
 
     def test_failure_reports_and_returns_false(self):
-        with mock.patch.object(
-            ha, "run_mysql_query", return_value=(False, "", "denied")
-        ), mock.patch.object(ha, "safe_print") as printer:
+        with (
+            mock.patch.object(ha, "run_mysql_query", return_value=(False, "", "denied")),
+            mock.patch.object(ha, "safe_print") as printer,
+        ):
             ok, rows = ha._query_rows_batch({}, [("db", "t")])
         self.assertFalse(ok)
         self.assertEqual(rows, {})
@@ -160,9 +161,10 @@ class IndexBatchTest(unittest.TestCase):
         self.assertIn("col", result[("db", "t")]["columns"])
 
     def test_failure_returns_false(self):
-        with mock.patch.object(
-            ha, "run_mysql_query", return_value=(False, "", "x")
-        ), mock.patch.object(ha, "safe_print") as printer:
+        with (
+            mock.patch.object(ha, "run_mysql_query", return_value=(False, "", "x")),
+            mock.patch.object(ha, "safe_print") as printer,
+        ):
             ok, result = ha._query_index_batch({}, [("db", "t")])
         self.assertFalse(ok)
         self.assertEqual(result, {})
@@ -211,13 +213,15 @@ class EnsureCachedTest(unittest.TestCase):
         self.addCleanup(ha.clear_metadata_cache)
 
     def test_success_writes_cache(self):
-        with mock.patch.object(
-            ha, "_query_rows_batch", return_value=(True, {("db", "t"): 100})
-        ), mock.patch.object(
-            ha,
-            "_query_index_batch",
-            return_value=(True, {("db", "t"): {"columns": {"id"}, "primary": "id"}}),
-        ), mock.patch.object(ha, "_query_shard_by", return_value="uid"):
+        with (
+            mock.patch.object(ha, "_query_rows_batch", return_value=(True, {("db", "t"): 100})),
+            mock.patch.object(
+                ha,
+                "_query_index_batch",
+                return_value=(True, {("db", "t"): {"columns": {"id"}, "primary": "id"}}),
+            ),
+            mock.patch.object(ha, "_query_shard_by", return_value="uid"),
+        ):
             ha._ensure_cached({}, [("db", "t")])
         info = ha._METADATA_CACHE[("db", "t")]
         self.assertEqual(info["rows"], 100)
@@ -226,11 +230,11 @@ class EnsureCachedTest(unittest.TestCase):
         self.assertEqual(info["shard"], "uid")
 
     def test_partial_failure_not_cached(self):
-        with mock.patch.object(
-            ha, "_query_rows_batch", return_value=(False, {})
-        ), mock.patch.object(ha, "_query_index_batch", return_value=(True, {})), mock.patch.object(
-            ha, "safe_print"
-        ) as printer:
+        with (
+            mock.patch.object(ha, "_query_rows_batch", return_value=(False, {})),
+            mock.patch.object(ha, "_query_index_batch", return_value=(True, {})),
+            mock.patch.object(ha, "safe_print") as printer,
+        ):
             ha._ensure_cached({}, [("db", "t")])
         self.assertEqual(ha._METADATA_CACHE, {})
         self.assertIn("本轮不写缓存", printer.call_args.args[0])
@@ -323,9 +327,10 @@ class DecideHintTest(unittest.TestCase):
     def test_large_resultset_uses_hash(self):
         driver = _table("a", "a", rows=30000, in_where=True, join_column="id")
         driven = _table("b", "b", rows=100000, has_index=True, join_column="id")
-        with mock.patch(
-            "modules.sql.execute_sql.config.JOIN_ESTIMATION_MULTIPLIER", 20
-        ), mock.patch("modules.sql.execute_sql.config.LARGE_RESULTSET_THRESHOLD", 100000):
+        with (
+            mock.patch("modules.sql.execute_sql.config.JOIN_ESTIMATION_MULTIPLIER", 20),
+            mock.patch("modules.sql.execute_sql.config.LARGE_RESULTSET_THRESHOLD", 100000),
+        ):
             hint, reason = ha.decide_hint([driver, driven])
         self.assertEqual(hint, "/*+ use_hash(b) */")
         self.assertIn("结果集估算", reason)
@@ -365,11 +370,12 @@ class AutoOptimizeTest(unittest.TestCase):
 
     def test_injects_hint_into_select(self):
         tables = [_table("a", "a", rows=1), _table("b", "b", rows=2)]
-        with mock.patch.object(ha, "parse_sql", return_value=tables), mock.patch.object(
-            ha, "query_table_metadata"
-        ), mock.patch.object(
-            ha, "decide_hint", return_value=("/*+ leading(a) */", "reason")
-        ), mock.patch.object(ha, "safe_print"):
+        with (
+            mock.patch.object(ha, "parse_sql", return_value=tables),
+            mock.patch.object(ha, "query_table_metadata"),
+            mock.patch.object(ha, "decide_hint", return_value=("/*+ leading(a) */", "reason")),
+            mock.patch.object(ha, "safe_print"),
+        ):
             sql, reason = ha.auto_optimize({}, "SELECT * FROM a JOIN b ON a.id = b.id")
         self.assertEqual(sql, "SELECT /*+ leading(a) */ * FROM a JOIN b ON a.id = b.id")
         self.assertEqual(reason, "reason")
@@ -377,11 +383,12 @@ class AutoOptimizeTest(unittest.TestCase):
     def test_existing_hint_skips_injection(self):
         tables = [_table("a", "a", rows=1), _table("b", "b", rows=2)]
         original = "SELECT /*+ use_hash(b) */ * FROM a JOIN b ON a.id = b.id"
-        with mock.patch.object(ha, "parse_sql", return_value=tables), mock.patch.object(
-            ha, "query_table_metadata"
-        ), mock.patch.object(
-            ha, "decide_hint", return_value=("/*+ leading(a) */", "reason")
-        ), mock.patch.object(ha, "safe_print") as printer:
+        with (
+            mock.patch.object(ha, "parse_sql", return_value=tables),
+            mock.patch.object(ha, "query_table_metadata"),
+            mock.patch.object(ha, "decide_hint", return_value=("/*+ leading(a) */", "reason")),
+            mock.patch.object(ha, "safe_print") as printer,
+        ):
             sql, _ = ha.auto_optimize({}, original)
         self.assertEqual(sql, original)
         self.assertTrue(any("跳过注入" in c.args[0] for c in printer.call_args_list))
@@ -389,30 +396,33 @@ class AutoOptimizeTest(unittest.TestCase):
     def test_non_select_start_not_injected(self):
         tables = [_table("a", "a", rows=1), _table("b", "b", rows=2)]
         original = "(SELECT * FROM a JOIN b ON a.id = b.id) UNION (SELECT 1)"
-        with mock.patch.object(ha, "parse_sql", return_value=tables), mock.patch.object(
-            ha, "query_table_metadata"
-        ), mock.patch.object(
-            ha, "decide_hint", return_value=("/*+ leading(a) */", "reason")
-        ), mock.patch.object(ha, "safe_print") as printer:
+        with (
+            mock.patch.object(ha, "parse_sql", return_value=tables),
+            mock.patch.object(ha, "query_table_metadata"),
+            mock.patch.object(ha, "decide_hint", return_value=("/*+ leading(a) */", "reason")),
+            mock.patch.object(ha, "safe_print") as printer,
+        ):
             sql, _ = ha.auto_optimize({}, original)
         self.assertEqual(sql, original)
         self.assertTrue(any("未注入" in c.args[0] for c in printer.call_args_list))
 
     def test_no_hint_returns_original(self):
         tables = [_table("a", "a", rows=1), _table("b", "b", rows=2)]
-        with mock.patch.object(ha, "parse_sql", return_value=tables), mock.patch.object(
-            ha, "query_table_metadata"
-        ), mock.patch.object(ha, "decide_hint", return_value=("", "no hint")), mock.patch.object(
-            ha, "safe_print"
+        with (
+            mock.patch.object(ha, "parse_sql", return_value=tables),
+            mock.patch.object(ha, "query_table_metadata"),
+            mock.patch.object(ha, "decide_hint", return_value=("", "no hint")),
+            mock.patch.object(ha, "safe_print"),
         ):
             sql, reason = ha.auto_optimize({}, "SELECT * FROM a JOIN b ON a.id = b.id")
         self.assertEqual(reason, "no hint")
         self.assertTrue(sql.startswith("SELECT *"))
 
     def test_parse_exception_falls_back(self):
-        with mock.patch.object(
-            ha, "parse_sql", side_effect=ValueError("bad sql")
-        ), mock.patch.object(ha, "safe_print") as printer:
+        with (
+            mock.patch.object(ha, "parse_sql", side_effect=ValueError("bad sql")),
+            mock.patch.object(ha, "safe_print") as printer,
+        ):
             sql, reason = ha.auto_optimize({}, "SELECT 1")
         self.assertEqual(sql, "SELECT 1")
         self.assertIn("分析异常", reason)

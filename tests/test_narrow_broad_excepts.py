@@ -144,9 +144,10 @@ class MenusNarrowTest(unittest.TestCase):
             path = os.path.join(tmpdir, "menu_config.json")
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write("{not json")
-            with mock.patch.object(hshyj, "CONFIG_FILE", path), mock.patch.object(
-                hshyj, "safe_print"
-            ) as printer:
+            with (
+                mock.patch.object(hshyj, "CONFIG_FILE", path),
+                mock.patch.object(hshyj, "safe_print") as printer,
+            ):
                 self.assertEqual(hshyj._load_config(), [])
             self.assertIn("读取配置文件失败", printer.call_args.args[0])
 
@@ -160,9 +161,12 @@ class MonitorNarrowTest(unittest.TestCase):
         self.assertTrue(failed)
 
     def test_gonghao_build_patterns_reports_error_on_value_error(self):
-        with mock.patch.object(
-            gonghao, "build_mpaasend_file_patterns", side_effect=ValueError("bad date")
-        ), mock.patch.object(gonghao, "safe_print") as printer:
+        with (
+            mock.patch.object(
+                gonghao, "build_mpaasend_file_patterns", side_effect=ValueError("bad date")
+            ),
+            mock.patch.object(gonghao, "safe_print") as printer,
+        ):
             self.assertIsNone(gonghao._step_build_patterns("20240101", "20240102"))
         self.assertIn("[ERROR]", printer.call_args.args[0])
 
@@ -184,14 +188,16 @@ class SqlNarrowTest(unittest.TestCase):
 
 class ServiceNarrowTest(unittest.TestCase):
     def test_get_inventory_data_returns_empty_on_import_error(self):
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", side_effect=ImportError("no ansible")
-        ), mock.patch.object(manage_service, "safe_print"):
+        with (
+            mock.patch("common.ansible_ops.get_ansible_bin", side_effect=ImportError("no ansible")),
+            mock.patch.object(manage_service, "safe_print"),
+        ):
             self.assertEqual(manage_service.get_inventory_data(), {})
 
     def test_env_check_inventory_reports_parse_failure(self):
-        with mock.patch.object(env_check.os.path, "isfile", return_value=True), mock.patch(
-            "common.inventory_utils.get_raw_inventory", side_effect=OSError("io error")
+        with (
+            mock.patch.object(env_check.os.path, "isfile", return_value=True),
+            mock.patch("common.inventory_utils.get_raw_inventory", side_effect=OSError("io error")),
         ):
             ok, label, message = env_check._check_inventory()
         self.assertFalse(ok)

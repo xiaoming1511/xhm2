@@ -233,12 +233,13 @@ class LayeredConfigTest(unittest.TestCase):
             "group_vars": {"grp": {"process_name": "raw", "ports": "90"}},
             "host_vars": {"h1": {"svc_extra": [{"port": 91}, {"ports": "92,93"}]}},
         }
-        with mock.patch(
-            "common.inventory_utils.get_raw_inventory", return_value=raw
-        ), mock.patch.object(
-            m,
-            "_layered_group_cfg",
-            return_value={"process_name": "base", "ports": [80], "process_match": "exact"},
+        with (
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value=raw),
+            mock.patch.object(
+                m,
+                "_layered_group_cfg",
+                return_value={"process_name": "base", "ports": [80], "process_match": "exact"},
+            ),
         ):
             cfg = m.build_layered_service_config("svc", "grp", "h1")
         self.assertEqual(cfg["service"], "svc")
@@ -279,53 +280,60 @@ class ConfigValidationTest(unittest.TestCase):
 class ActiveEnvTest(unittest.TestCase):
     def test_check_host_active_batch_paths(self):
         layered = {"process_name": "nginx", "ports": [80], "process_match": "exact"}
-        with mock.patch.object(
-            m, "build_layered_service_config", return_value=layered
-        ), mock.patch.object(
-            m, "batch_probe_host", return_value={"ok": True, "processes": {}, "listening": set()}
+        with (
+            mock.patch.object(m, "build_layered_service_config", return_value=layered),
+            mock.patch.object(
+                m,
+                "batch_probe_host",
+                return_value={"ok": True, "processes": {}, "listening": set()},
+            ),
         ):
             self.assertIsNone(m._check_host_active({"name": "h1"}, "nginx_a", True))
 
-        with mock.patch.object(
-            m, "build_layered_service_config", return_value=layered
-        ), mock.patch.object(
-            m,
-            "batch_probe_host",
-            return_value={"ok": True, "processes": {"nginx": ["1"]}, "listening": {80}},
+        with (
+            mock.patch.object(m, "build_layered_service_config", return_value=layered),
+            mock.patch.object(
+                m,
+                "batch_probe_host",
+                return_value={"ok": True, "processes": {"nginx": ["1"]}, "listening": {80}},
+            ),
         ):
             self.assertEqual(m._check_host_active({"name": "h1"}, "nginx_a", True), "a")
             self.assertEqual(m._check_host_active({"name": "h1"}, "nginx_a", False), "a")
 
-        with mock.patch.object(
-            m, "build_layered_service_config", return_value=layered
-        ), mock.patch.object(
-            m,
-            "batch_probe_host",
-            return_value={"ok": True, "processes": {"nginx": ["1"]}, "listening": {999}},
+        with (
+            mock.patch.object(m, "build_layered_service_config", return_value=layered),
+            mock.patch.object(
+                m,
+                "batch_probe_host",
+                return_value={"ok": True, "processes": {"nginx": ["1"]}, "listening": {999}},
+            ),
         ):
             self.assertIsNone(m._check_host_active({"name": "h1"}, "nginx_a", True))
 
     def test_check_host_active_fallback_paths(self):
         layered = {"process_name": "nginx", "ports": [80]}
-        with mock.patch.object(
-            m, "build_layered_service_config", return_value=layered
-        ), mock.patch.object(m, "batch_probe_host", return_value={"ok": False}), mock.patch.object(
-            m, "check_remote_process", return_value=(False, [])
+        with (
+            mock.patch.object(m, "build_layered_service_config", return_value=layered),
+            mock.patch.object(m, "batch_probe_host", return_value={"ok": False}),
+            mock.patch.object(m, "check_remote_process", return_value=(False, [])),
         ):
             self.assertIsNone(m._check_host_active({"name": "h1"}, "nginx_a", True))
 
-        with mock.patch.object(
-            m, "build_layered_service_config", return_value=layered
-        ), mock.patch.object(m, "batch_probe_host", return_value={"ok": False}), mock.patch.object(
-            m, "check_remote_process", return_value=(True, ["1"])
-        ), mock.patch.object(m, "check_remote_port", return_value=False):
+        with (
+            mock.patch.object(m, "build_layered_service_config", return_value=layered),
+            mock.patch.object(m, "batch_probe_host", return_value={"ok": False}),
+            mock.patch.object(m, "check_remote_process", return_value=(True, ["1"])),
+            mock.patch.object(m, "check_remote_port", return_value=False),
+        ):
             self.assertIsNone(m._check_host_active({"name": "h1"}, "nginx_a", True))
 
-        with mock.patch.object(
-            m, "build_layered_service_config", return_value=layered
-        ), mock.patch.object(m, "batch_probe_host", return_value={"ok": False}), mock.patch.object(
-            m, "check_remote_process", return_value=(True, ["1"])
-        ), mock.patch.object(m, "check_remote_port", return_value=True):
+        with (
+            mock.patch.object(m, "build_layered_service_config", return_value=layered),
+            mock.patch.object(m, "batch_probe_host", return_value={"ok": False}),
+            mock.patch.object(m, "check_remote_process", return_value=(True, ["1"])),
+            mock.patch.object(m, "check_remote_port", return_value=True),
+        ):
             self.assertEqual(m._check_host_active({"name": "h1"}, "nginx_a", True), "a")
 
     def test_detect_active_env_suffixes(self):
@@ -340,9 +348,10 @@ class ActiveEnvTest(unittest.TestCase):
         def active(host_item, group, check_ports, service):
             return "a" if group == "nginx_a" else None
 
-        with mock.patch(
-            "common.inventory_utils.get_raw_inventory", return_value=raw
-        ), mock.patch.object(m, "_check_host_active", side_effect=active):
+        with (
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value=raw),
+            mock.patch.object(m, "_check_host_active", side_effect=active),
+        ):
             self.assertEqual(m.detect_active_env_suffixes(), ["a"])
             self.assertEqual(m.detect_active_env_suffixes(labels=["a", "missing"]), ["a"])
             self.assertEqual(m.detect_active_env_suffixes(labels=["missing"]), [])
@@ -352,23 +361,28 @@ class ActiveEnvTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.get_active_cluster_jar_hosts()
 
-        with mock.patch.object(m, "detect_active_env_suffixes", return_value=["a"]), mock.patch(
-            "common.inventory_utils.get_raw_inventory", return_value={}
-        ), mock.patch("common.inventory_utils.expand_target_hosts", return_value=["1.1.1.1"]):
+        with (
+            mock.patch.object(m, "detect_active_env_suffixes", return_value=["a"]),
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value={}),
+            mock.patch("common.inventory_utils.expand_target_hosts", return_value=["1.1.1.1"]),
+        ):
             self.assertEqual(m.get_active_cluster_jar_hosts(), ["1.1.1.1"])
 
         out = io.StringIO()
-        with mock.patch.object(
-            m, "detect_active_env_suffixes", return_value=["a", "b"]
-        ), mock.patch("common.inventory_utils.get_raw_inventory", return_value={}), mock.patch(
-            "common.inventory_utils.expand_target_hosts", return_value=["1.1.1.1"]
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(m, "detect_active_env_suffixes", return_value=["a", "b"]),
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value={}),
+            mock.patch("common.inventory_utils.expand_target_hosts", return_value=["1.1.1.1"]),
+            redirect_stdout(out),
+        ):
             self.assertEqual(m.get_active_cluster_jar_hosts(), ["1.1.1.1"])
         self.assertIn("多个活跃环境", out.getvalue())
 
-        with mock.patch.object(m, "detect_active_env_suffixes", return_value=["a"]), mock.patch(
-            "common.inventory_utils.get_raw_inventory", return_value={}
-        ), mock.patch("common.inventory_utils.expand_target_hosts", return_value=[]):
+        with (
+            mock.patch.object(m, "detect_active_env_suffixes", return_value=["a"]),
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value={}),
+            mock.patch("common.inventory_utils.expand_target_hosts", return_value=[]),
+        ):
             with self.assertRaises(ValueError):
                 m.get_active_cluster_jar_hosts()
 

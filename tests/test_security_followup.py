@@ -187,8 +187,11 @@ class CharsetProbeDatabaseGuardTest(unittest.TestCase):
     def test_trailing_newline_database_never_reaches_probe(self):
         from common import mysql_charset
 
-        with mock.patch("common.mysql_client.get_mysql_cmd") as get_cmd, mock.patch.object(
-            mysql_charset, "_execute_charset_probe", return_value=("utf8mb4", True)
+        with (
+            mock.patch("common.mysql_client.get_mysql_cmd") as get_cmd,
+            mock.patch.object(
+                mysql_charset, "_execute_charset_probe", return_value=("utf8mb4", True)
+            ),
         ):
             result, ok = mysql_charset._probe_db_charset({"database": "hsh\n"}, "utf8mb4")
         self.assertFalse(ok)
@@ -198,11 +201,12 @@ class CharsetProbeDatabaseGuardTest(unittest.TestCase):
     def test_valid_database_still_probes(self):
         from common import mysql_charset
 
-        with mock.patch(
-            "common.mysql_client.get_mysql_cmd", return_value="/bin/true"
-        ), mock.patch.object(
-            mysql_charset, "_execute_charset_probe", return_value=("utf8mb4", True)
-        ) as probe:
+        with (
+            mock.patch("common.mysql_client.get_mysql_cmd", return_value="/bin/true"),
+            mock.patch.object(
+                mysql_charset, "_execute_charset_probe", return_value=("utf8mb4", True)
+            ) as probe,
+        ):
             result, ok = mysql_charset._probe_db_charset({"database": "hsh"}, "utf8mb4")
         self.assertTrue(ok)
         self.assertEqual(result, "utf8mb4")

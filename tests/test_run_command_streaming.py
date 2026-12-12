@@ -91,9 +91,12 @@ class StreamingTimeoutRaceTest(unittest.TestCase):
         self.stderr = io.StringIO()
 
     def _run(self, proc, timeout):
-        with patch.object(utils.subprocess, "Popen", return_value=proc), patch.object(
-            utils.threading, "Timer", _FakeTimer
-        ), redirect_stdout(self.stdout), redirect_stderr(self.stderr):
+        with (
+            patch.object(utils.subprocess, "Popen", return_value=proc),
+            patch.object(utils.threading, "Timer", _FakeTimer),
+            redirect_stdout(self.stdout),
+            redirect_stderr(self.stderr),
+        ):
             return utils.run_command_streaming(["zz-fake"], timeout=timeout)
 
     def test_natural_exit_at_timeout_boundary_returns_rc_not_124(self):

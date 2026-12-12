@@ -68,9 +68,10 @@ class NacosWriteFailureTest(unittest.TestCase):
 
     def test_write_failure_returns_false(self):
         out = io.StringIO()
-        with mock.patch.object(
-            self.nacos, "atomic_write_lines", side_effect=OSError("disk full")
-        ), redirect_stdout(out):
+        with (
+            mock.patch.object(self.nacos, "atomic_write_lines", side_effect=OSError("disk full")),
+            redirect_stdout(out),
+        ):
             ok = self.nacos.write_results([])
         self.assertFalse(ok)
         self.assertIn("写入结果失败", out.getvalue())

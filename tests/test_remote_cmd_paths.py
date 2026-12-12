@@ -74,19 +74,21 @@ class HelpAndUnknownSubcommandTest(unittest.TestCase):
 
 class ResolvePlaybookTest(unittest.TestCase):
     def test_executable_configured_bin_is_returned(self):
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", return_value="/opt/ansible-playbook"
-        ) as get_bin, mock.patch(
-            "common.ansible_ops.is_executable", return_value=True
-        ) as executable:
+        with (
+            mock.patch(
+                "common.ansible_ops.get_ansible_bin", return_value="/opt/ansible-playbook"
+            ) as get_bin,
+            mock.patch("common.ansible_ops.is_executable", return_value=True) as executable,
+        ):
             self.assertEqual(remote_cmd._resolve_ansible_playbook(), "/opt/ansible-playbook")
         get_bin.assert_called_once_with("playbook")
         executable.assert_called_once_with("/opt/ansible-playbook")
 
     def test_non_executable_configured_bin_returns_none(self):
-        with mock.patch(
-            "common.ansible_ops.get_ansible_bin", return_value="/nope/ansible-playbook"
-        ), mock.patch("common.ansible_ops.is_executable", return_value=False):
+        with (
+            mock.patch("common.ansible_ops.get_ansible_bin", return_value="/nope/ansible-playbook"),
+            mock.patch("common.ansible_ops.is_executable", return_value=False),
+        ):
             self.assertIsNone(remote_cmd._resolve_ansible_playbook())
 
 

@@ -118,8 +118,9 @@ class MainGuardTest(unittest.TestCase):
         import runpy
 
         script = os.path.join(REPO_ROOT, "xhm", "__main__.py")
-        with mock.patch("common.text.align_stdio_encoding"), mock.patch.object(
-            sys, "argv", ["xhm", "version"]
+        with (
+            mock.patch("common.text.align_stdio_encoding"),
+            mock.patch.object(sys, "argv", ["xhm", "version"]),
         ):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -139,18 +140,21 @@ class CheckCatalogTest(unittest.TestCase):
         # importlib.import_module：Python 3.12 的 mock.patch 解析目标时会走
         # importlib，全局替换会导致后续 patch("common.cli...") 打错对象。
         fake_importlib = mock.Mock()
-        with mock.patch.object(m, "iter_commands", return_value=[spec]), mock.patch.object(
-            m, "importlib", fake_importlib
-        ), mock.patch.object(m, "get_command", return_value=object()), mock.patch(
-            "common.cli.resolve_command", return_value="cmd"
-        ), mock.patch("common.cli.list_commands", return_value={"cmd": "help"}):
+        with (
+            mock.patch.object(m, "iter_commands", return_value=[spec]),
+            mock.patch.object(m, "importlib", fake_importlib),
+            mock.patch.object(m, "get_command", return_value=object()),
+            mock.patch("common.cli.resolve_command", return_value="cmd"),
+            mock.patch("common.cli.list_commands", return_value={"cmd": "help"}),
+        ):
             code, out, err = self._call()
         self.assertEqual(code, 0, err)
         self.assertIn("[OK] 命令目录与模块自注册一致（1 个命令）", out)
 
     def test_builtin_specs_are_skipped(self):
-        with mock.patch.object(m, "iter_commands", return_value=[_spec("help")]), mock.patch(
-            "common.cli.list_commands", return_value={"help": ""}
+        with (
+            mock.patch.object(m, "iter_commands", return_value=[_spec("help")]),
+            mock.patch("common.cli.list_commands", return_value={"help": ""}),
         ):
             code, out, _ = self._call()
         self.assertEqual(code, 0)
@@ -160,10 +164,11 @@ class CheckCatalogTest(unittest.TestCase):
         spec = _spec("cmd", module="missing.module")
         fake_importlib = mock.Mock()
         fake_importlib.import_module.side_effect = ImportError("no module")
-        with mock.patch.object(m, "iter_commands", return_value=[spec]), mock.patch.object(
-            m, "importlib", fake_importlib
-        ), mock.patch("common.cli.list_commands", return_value={"cmd": ""}), mock.patch(
-            "common.cli.resolve_command", return_value="cmd"
+        with (
+            mock.patch.object(m, "iter_commands", return_value=[spec]),
+            mock.patch.object(m, "importlib", fake_importlib),
+            mock.patch("common.cli.list_commands", return_value={"cmd": ""}),
+            mock.patch("common.cli.resolve_command", return_value="cmd"),
         ):
             code, _, err = self._call()
         self.assertEqual(code, 1)
@@ -172,11 +177,13 @@ class CheckCatalogTest(unittest.TestCase):
     def test_unregistered_command(self):
         spec = _spec("cmd", module="mod.a")
         fake_importlib = mock.Mock()
-        with mock.patch.object(m, "iter_commands", return_value=[spec]), mock.patch.object(
-            m, "importlib", fake_importlib
-        ), mock.patch.object(m, "get_command", return_value=None), mock.patch(
-            "common.cli.resolve_command", return_value="cmd"
-        ), mock.patch("common.cli.list_commands", return_value={"cmd": ""}):
+        with (
+            mock.patch.object(m, "iter_commands", return_value=[spec]),
+            mock.patch.object(m, "importlib", fake_importlib),
+            mock.patch.object(m, "get_command", return_value=None),
+            mock.patch("common.cli.resolve_command", return_value="cmd"),
+            mock.patch("common.cli.list_commands", return_value={"cmd": ""}),
+        ):
             code, _, err = self._call()
         self.assertEqual(code, 1)
         self.assertIn("命令未自注册: cmd", err)
@@ -184,18 +191,21 @@ class CheckCatalogTest(unittest.TestCase):
     def test_alias_routing_mismatch(self):
         spec = _spec("cmd", ("al",), "mod.a")
         fake_importlib = mock.Mock()
-        with mock.patch.object(m, "iter_commands", return_value=[spec]), mock.patch.object(
-            m, "importlib", fake_importlib
-        ), mock.patch.object(m, "get_command", return_value=object()), mock.patch(
-            "common.cli.resolve_command", return_value="other"
-        ), mock.patch("common.cli.list_commands", return_value={"cmd": ""}):
+        with (
+            mock.patch.object(m, "iter_commands", return_value=[spec]),
+            mock.patch.object(m, "importlib", fake_importlib),
+            mock.patch.object(m, "get_command", return_value=object()),
+            mock.patch("common.cli.resolve_command", return_value="other"),
+            mock.patch("common.cli.list_commands", return_value={"cmd": ""}),
+        ):
             code, _, err = self._call()
         self.assertEqual(code, 1)
         self.assertIn("别名路由不一致: al -> other（应为 cmd）", err)
 
     def test_registered_command_missing_from_catalog(self):
-        with mock.patch.object(m, "iter_commands", return_value=[]), mock.patch(
-            "common.cli.list_commands", return_value={"ghost": ""}
+        with (
+            mock.patch.object(m, "iter_commands", return_value=[]),
+            mock.patch("common.cli.list_commands", return_value={"ghost": ""}),
         ):
             code, _, err = self._call()
         self.assertEqual(code, 1)
@@ -238,11 +248,12 @@ class ConfigCommandTest(unittest.TestCase):
         return mock.patch("common.framework_config.load_config", return_value=dict(self.CONFIG))
 
     def test_validate_only_success(self):
-        with self._patch_load(), mock.patch(
-            "common.framework_config.redact_config", side_effect=lambda c: c
-        ), mock.patch(
-            "common.config_validator.validate_config_dict", return_value=(True, [])
-        ), mock.patch("common.config_validator.format_validation_errors") as fmt:
+        with (
+            self._patch_load(),
+            mock.patch("common.framework_config.redact_config", side_effect=lambda c: c),
+            mock.patch("common.config_validator.validate_config_dict", return_value=(True, [])),
+            mock.patch("common.config_validator.format_validation_errors") as fmt,
+        ):
             code, out, _ = _run(m._cmd_config, ["--validate"])
         self.assertEqual(code, 0)
         self.assertIn("[OK] 配置校验通过", out)
@@ -253,9 +264,13 @@ class ConfigCommandTest(unittest.TestCase):
         from common.config_validator import ValidationError
 
         errors = [ValidationError(path="defaults.ssh_timeout", message="字段类型错误")]
-        with self._patch_load(), mock.patch(
-            "common.config_validator.validate_config_dict", return_value=(False, errors)
-        ), mock.patch("common.config_validator.format_validation_errors", return_value="DETAIL"):
+        with (
+            self._patch_load(),
+            mock.patch(
+                "common.config_validator.validate_config_dict", return_value=(False, errors)
+            ),
+            mock.patch("common.config_validator.format_validation_errors", return_value="DETAIL"),
+        ):
             code, out, _ = _run(m._cmd_config, ["--validate"])
         self.assertEqual(code, 1)
         self.assertIn("配置校验发现 1 处问题", out)
@@ -263,11 +278,12 @@ class ConfigCommandTest(unittest.TestCase):
 
     def test_json_output_is_clean_json(self):
         """--json 输出必须是合法 JSON：生效路径明细/校验结论都不进 stdout。"""
-        with self._patch_load(), mock.patch(
-            "common.framework_config.redact_config", side_effect=lambda c: c
-        ), mock.patch(
-            "common.config_validator.validate_config_dict", return_value=(True, [])
-        ), mock.patch("xhm.diagnostics.print_resolved_paths") as paths:
+        with (
+            self._patch_load(),
+            mock.patch("common.framework_config.redact_config", side_effect=lambda c: c),
+            mock.patch("common.config_validator.validate_config_dict", return_value=(True, [])),
+            mock.patch("xhm.diagnostics.print_resolved_paths") as paths,
+        ):
             code, out, err = _run(m._cmd_config, ["--json"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["defaults"]["ssh_user"], "u")
@@ -278,11 +294,14 @@ class ConfigCommandTest(unittest.TestCase):
         from common.config_validator import ValidationError
 
         errors = [ValidationError(path="defaults.ssh_timeout", message="字段类型错误")]
-        with self._patch_load(), mock.patch(
-            "common.framework_config.redact_config", side_effect=lambda c: c
-        ), mock.patch(
-            "common.config_validator.validate_config_dict", return_value=(False, errors)
-        ), mock.patch("common.config_validator.format_validation_errors", return_value="DETAIL"):
+        with (
+            self._patch_load(),
+            mock.patch("common.framework_config.redact_config", side_effect=lambda c: c),
+            mock.patch(
+                "common.config_validator.validate_config_dict", return_value=(False, errors)
+            ),
+            mock.patch("common.config_validator.format_validation_errors", return_value="DETAIL"),
+        ):
             code, out, err = _run(m._cmd_config, ["--json"])
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out)["defaults"]["ssh_user"], "u")
@@ -290,23 +309,24 @@ class ConfigCommandTest(unittest.TestCase):
         self.assertIn("DETAIL", err)
 
     def test_yaml_output(self):
-        with self._patch_load(), mock.patch(
-            "common.framework_config.redact_config", side_effect=lambda c: c
-        ), mock.patch(
-            "common.config_validator.validate_config_dict", return_value=(True, [])
-        ), mock.patch("xhm.diagnostics.print_resolved_paths") as paths:
+        with (
+            self._patch_load(),
+            mock.patch("common.framework_config.redact_config", side_effect=lambda c: c),
+            mock.patch("common.config_validator.validate_config_dict", return_value=(True, [])),
+            mock.patch("xhm.diagnostics.print_resolved_paths") as paths,
+        ):
             code, out, _ = _run(m._cmd_config, [])
         self.assertEqual(code, 0)
         self.assertIn("ssh_user: u", out)
         paths.assert_called_once_with()
 
     def test_yaml_import_error_falls_back_to_json(self):
-        with self._patch_load(), mock.patch(
-            "common.framework_config.redact_config", side_effect=lambda c: c
-        ), mock.patch(
-            "common.config_validator.validate_config_dict", return_value=(True, [])
-        ), mock.patch("xhm.diagnostics.print_resolved_paths"), mock.patch.dict(
-            sys.modules, {"yaml": None}
+        with (
+            self._patch_load(),
+            mock.patch("common.framework_config.redact_config", side_effect=lambda c: c),
+            mock.patch("common.config_validator.validate_config_dict", return_value=(True, [])),
+            mock.patch("xhm.diagnostics.print_resolved_paths"),
+            mock.patch.dict(sys.modules, {"yaml": None}),
         ):
             code, out, _ = _run(m._cmd_config, [])
         self.assertEqual(code, 0)
@@ -323,18 +343,24 @@ class EnvCommandTest(unittest.TestCase):
 
 class CodeQualityCommandTest(unittest.TestCase):
     def test_text_report_no_issues(self):
-        with mock.patch(
-            "common.code_quality.check_code_quality", return_value={"complexity": []}
-        ) as check, mock.patch("common.code_quality.format_quality_report", return_value="REPORT"):
+        with (
+            mock.patch(
+                "common.code_quality.check_code_quality", return_value={"complexity": []}
+            ) as check,
+            mock.patch("common.code_quality.format_quality_report", return_value="REPORT"),
+        ):
             code, out, _ = _run(m._cmd_code_quality, [])
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), "REPORT")
         check.assert_called_once_with(None)
 
     def test_path_argument_is_forwarded(self):
-        with mock.patch(
-            "common.code_quality.check_code_quality", return_value={"complexity": []}
-        ) as check, mock.patch("common.code_quality.format_quality_report", return_value="R"):
+        with (
+            mock.patch(
+                "common.code_quality.check_code_quality", return_value={"complexity": []}
+            ) as check,
+            mock.patch("common.code_quality.format_quality_report", return_value="R"),
+        ):
             _run(m._cmd_code_quality, ["--json", "some/dir"])
         check.assert_called_once_with("some/dir")
 
@@ -342,9 +368,12 @@ class CodeQualityCommandTest(unittest.TestCase):
         from common.code_quality import QualityIssue
 
         issue = QualityIssue(file="a.py", line=1, rule="complexity", message="m")
-        with mock.patch(
-            "common.code_quality.check_code_quality", return_value={"complexity": [issue]}
-        ), mock.patch("common.code_quality.format_quality_report", return_value="R"):
+        with (
+            mock.patch(
+                "common.code_quality.check_code_quality", return_value={"complexity": [issue]}
+            ),
+            mock.patch("common.code_quality.format_quality_report", return_value="R"),
+        ):
             code, _, _ = _run(m._cmd_code_quality, [])
         self.assertEqual(code, 1)
 
@@ -352,9 +381,12 @@ class CodeQualityCommandTest(unittest.TestCase):
         from common.code_quality import QualityIssue
 
         issue = QualityIssue(file="a.py", line=3, rule="complexity", message="m")
-        with mock.patch(
-            "common.code_quality.check_code_quality", return_value={"complexity": [issue]}
-        ), mock.patch("common.code_quality.format_quality_report", return_value="R"):
+        with (
+            mock.patch(
+                "common.code_quality.check_code_quality", return_value={"complexity": [issue]}
+            ),
+            mock.patch("common.code_quality.format_quality_report", return_value="R"),
+        ):
             code, out, _ = _run(m._cmd_code_quality, ["--json"])
         self.assertEqual(code, 1)
         payload = json.loads(out)
@@ -469,16 +501,18 @@ class DelegationTest(unittest.TestCase):
 
 class RunModuleTest(unittest.TestCase):
     def test_handler_result_int(self):
-        with mock.patch.object(m, "importlib") as importer, mock.patch.object(
-            m, "get_command", return_value=lambda args: 5
+        with (
+            mock.patch.object(m, "importlib") as importer,
+            mock.patch.object(m, "get_command", return_value=lambda args: 5),
         ):
             code = m._run_module("cmd", "mod", ["a"])
         self.assertEqual(code, 5)
         importer.import_module.assert_called_once_with("mod")
 
     def test_handler_non_int_normalized_to_zero(self):
-        with mock.patch.object(m, "importlib"), mock.patch.object(
-            m, "get_command", return_value=lambda args: None
+        with (
+            mock.patch.object(m, "importlib"),
+            mock.patch.object(m, "get_command", return_value=lambda args: None),
         ):
             self.assertEqual(m._run_module("cmd", "mod", []), 0)
 
@@ -492,8 +526,9 @@ class RunModuleTest(unittest.TestCase):
         self.assertIn("无法加载模块 bad.mod: nope", err.getvalue())
 
     def test_unregistered_handler(self):
-        with mock.patch.object(m, "importlib"), mock.patch.object(
-            m, "get_command", return_value=None
+        with (
+            mock.patch.object(m, "importlib"),
+            mock.patch.object(m, "get_command", return_value=None),
         ):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -537,8 +572,9 @@ class MainTest(unittest.TestCase):
 
     def test_command_without_module_implementation(self):
         fake_spec = ("fake", (), "工具", "说明", None)
-        with mock.patch.object(m, "_BY_NAME", {"fake": fake_spec}), mock.patch.object(
-            m, "_ALIASES", {}
+        with (
+            mock.patch.object(m, "_BY_NAME", {"fake": fake_spec}),
+            mock.patch.object(m, "_ALIASES", {}),
         ):
             code, _, err = _run(m.main, ["fake"])
         self.assertEqual(code, 1)
@@ -552,8 +588,9 @@ class MainTest(unittest.TestCase):
         fake.assert_called_once_with([])
 
     def test_align_stdio_called(self):
-        with mock.patch.object(m, "_align_stdio_encoding") as align, mock.patch.dict(
-            m._BUILTINS, {"version": mock.Mock(return_value=0)}
+        with (
+            mock.patch.object(m, "_align_stdio_encoding") as align,
+            mock.patch.dict(m._BUILTINS, {"version": mock.Mock(return_value=0)}),
         ):
             m.main(["version"])
         align.assert_called_once_with()

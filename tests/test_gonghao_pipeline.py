@@ -66,13 +66,14 @@ class RealtimePipelineTest(unittest.TestCase):
         self.a_lines = [line for line in lines if line and line.split("|")[9:10] == ["A"]]
 
     def _run_main(self):
-        with mock.patch.object(gonghao, "datetime", _FixedNow), mock.patch.object(
-            gonghao, "get_active_cluster_jar_hosts", return_value=["10.0.0.1"]
-        ), mock.patch.object(
-            gonghao, "_fetch_all_parallel", return_value=[self.all_log]
-        ), mock.patch.object(gonghao_config, "BASE_DIR", self.work), mock.patch.object(
-            gonghao_config, "THRESHOLD", 4
-        ), mock.patch.object(gonghao, "safe_print"):
+        with (
+            mock.patch.object(gonghao, "datetime", _FixedNow),
+            mock.patch.object(gonghao, "get_active_cluster_jar_hosts", return_value=["10.0.0.1"]),
+            mock.patch.object(gonghao, "_fetch_all_parallel", return_value=[self.all_log]),
+            mock.patch.object(gonghao_config, "BASE_DIR", self.work),
+            mock.patch.object(gonghao_config, "THRESHOLD", 4),
+            mock.patch.object(gonghao, "safe_print"),
+        ):
             gonghao.main()
 
     def test_counts_summary_and_detail_files(self):
@@ -120,15 +121,16 @@ class HistoricalPipelineTest(unittest.TestCase):
         self.all_log = "\n".join(lines)
 
     def test_windowed_summary_file(self):
-        with mock.patch.object(
-            gonghao, "get_log_backup_hosts", return_value=["backup1"]
-        ), mock.patch.object(
-            gonghao, "build_mpaasend_file_patterns", return_value=["/dummy/pattern"]
-        ), mock.patch.object(
-            gonghao, "fetch_historical_logs", return_value=self.all_log
-        ), mock.patch.object(gonghao_config, "BASE_DIR", self.work), mock.patch.object(
-            gonghao_config, "THRESHOLD", 3
-        ), mock.patch.object(gonghao, "safe_print"):
+        with (
+            mock.patch.object(gonghao, "get_log_backup_hosts", return_value=["backup1"]),
+            mock.patch.object(
+                gonghao, "build_mpaasend_file_patterns", return_value=["/dummy/pattern"]
+            ),
+            mock.patch.object(gonghao, "fetch_historical_logs", return_value=self.all_log),
+            mock.patch.object(gonghao_config, "BASE_DIR", self.work),
+            mock.patch.object(gonghao_config, "THRESHOLD", 3),
+            mock.patch.object(gonghao, "safe_print"),
+        ):
             gonghao.run_historical("20261111", "20261111")
 
         output = os.path.join(self.work, "gaopin_20261111_20261111.txt")

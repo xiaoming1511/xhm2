@@ -68,9 +68,10 @@ class AnsibleSmokeTest(unittest.TestCase):
             handle.write(_PLAYBOOK_HEADER + tasks)
 
     def _run(self):
-        with mock.patch.object(
-            ansible_ops, "get_playbook_op_path", return_value=self.playbook
-        ), mock.patch.object(ansible_ops, "get_inventory_file", return_value=self.inventory):
+        with (
+            mock.patch.object(ansible_ops, "get_playbook_op_path", return_value=self.playbook),
+            mock.patch.object(ansible_ops, "get_inventory_file", return_value=self.inventory),
+        ):
             return ansible_ops.run_playbook_checked("smoke", {}, timeout=120, quiet=True)
 
     def test_get_ansible_env_points_at_project_config(self):

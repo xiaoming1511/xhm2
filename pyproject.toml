@@ -83,9 +83,10 @@ docstring-code-format = false
 # mypy 类型检查配置（per-module strict 通配覆盖）
 #
 # 门禁：CI 与 pre-commit 自 2026-12-12 起在命令行直接加 `--strict`
-#（`mypy --strict common modules menus xhm benchmarks --ignore-missing-imports`）。
+#（`mypy --strict common modules menus xhm benchmarks ansible --ignore-missing-imports`）。
 # 本文件的 [[tool.mypy.overrides]] 用通配 pattern 覆盖五个包的全部源文件，
-# 使本地裸跑 `mypy common modules menus xhm benchmarks --ignore-missing-imports`
+# 并用裸模块名覆盖 ansible/inventory 下的两个独立脚本（该目录无 __init__.py），
+# 使本地裸跑 `mypy common modules menus xhm benchmarks ansible --ignore-missing-imports`
 #（不带 --strict）时也套用同一套严格开关，与门禁口径一致。
 #
 # 历史：当初没有一次性全仓 strict —— 在 6259ee0 上对
@@ -97,20 +98,22 @@ docstring-code-format = false
 # 全局 --strict 成为门禁。六批的逐模块清单仅是历史记录：现在 module 列表
 # 已收敛为五个包的通配，覆盖全部源文件，不再维护逐项 pattern。
 #
-# 覆盖范围（五个包的全部源文件，实测 130 个 .py）：
-#   benchmarks.*   性能基准套件
-#   common.*       公共基础库
-#   menus.*        菜单与交互入口
-#   modules.*      业务模块
-#   xhm.*          CLI 入口/内置命令
+# 覆盖范围（五个包 + ansible/inventory 两个独立脚本，实测 132 个 .py）：
+#   benchmarks.*       性能基准套件
+#   common.*           公共基础库
+#   menus.*            菜单与交互入口
+#   modules.*          业务模块
+#   xhm.*              CLI 入口/内置命令
+#   check_app_matrix   ansible/inventory 应用矩阵自检（裸模块名，无 __init__.py）
+#   check_parity       ansible/inventory 清单等价校验（裸模块名，无 __init__.py）
 #
 # 新增模块纳入方式（五个包下的新文件自动被通配覆盖，无需逐个加 pattern）：
 #   1. 新代码直接按 strict 写注解；
-#   2. 跑 `python3 -m mypy --strict common modules menus xhm benchmarks
+#   2. 跑 `python3 -m mypy --strict common modules menus xhm benchmarks ansible
 #      --ignore-missing-imports` 确认全仓仍为 0 errors；
 #   3. 负向对照：临时写一个未注解的 def，确认命令报 no-untyped-def。
 #   只有新增顶层目录（不在上述五个包内）时，才需要往 module 列表加
-#   "<新包>.*"。
+#   "<新包>.*"；若是无 __init__.py 的独立脚本目录，则加裸模块名。
 #
 # 回退方式：把 CI 与 pre-commit 的命令改回 `--check-untyped-defs`；删除本
 # override 段只会让本地裸跑 mypy 失去严格开关，不会撤销 CLI 的全局
@@ -125,13 +128,15 @@ docstring-code-format = false
 [tool.mypy]
 
 [[tool.mypy.overrides]]
-# 通配覆盖五个包的全部源文件；逐项 strict 开关见下。
+# 通配覆盖五个包的全部源文件 + ansible/inventory 两个裸模块；逐项 strict 开关见下。
 module = [
     "benchmarks.*",
     "common.*",
     "menus.*",
     "modules.*",
     "xhm.*",
+    "check_app_matrix",
+    "check_parity",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

@@ -10,7 +10,7 @@
 |---|---|
 | 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，已迁移，见第 5 节） |
 | 检查/格式化工具 | **ruff**（Lint + Format 一体，当前 Python 生态事实标准） |
-| 类型检查工具 | **mypy**（固定 1.19.1，命令行全局 `--strict --ignore-missing-imports` 是门禁，另在 `pyproject.toml` 用通配 pattern 覆盖五个包的全部源文件，见第 4 节；需 Python ≥ 3.9） |
+| 类型检查工具 | **mypy**（固定 1.19.1，命令行全局 `--strict --ignore-missing-imports` 是门禁，另在 `pyproject.toml` 用通配 pattern 覆盖五个包与 `ansible/inventory` 两个脚本的全部源文件，见第 4 节；需 Python ≥ 3.9） |
 | 行宽 | 100（现有代码 99.9% 的行不超过 100，取此值避免大规模重排） |
 | 目标 Python | 3.8+（与 `requirements.txt` 声明一致） |
 | 编码/换行 | UTF-8 / LF |
@@ -98,7 +98,7 @@ pre-commit 现已包含 mypy（在 ruff 之后执行），检查范围与 CI 的
 `Mypy type check` 步骤逐字对齐：
 
 ```bash
-python3 -m mypy --strict --ignore-missing-imports common modules menus xhm benchmarks
+python3 -m mypy --strict --ignore-missing-imports common modules menus xhm benchmarks ansible
 ```
 
 - **版本同步**：`.pre-commit-config.yaml` 的 mirrors-mypy `rev` 必须与
@@ -107,7 +107,7 @@ python3 -m mypy --strict --ignore-missing-imports common modules menus xhm bench
 - **Python 版本要求**：mypy 1.19.1 要求 **Python ≥ 3.9**。本机与 CI 的
   quality job（3.12）满足；CI 矩阵中 Python 3.8 的 lint job 不跑 pre-commit，
   不受影响。
-- hook 使用 `pass_filenames: false` 全量检查五个目录，避免只看改动文件而漏掉
+- hook 使用 `pass_filenames: false` 全量检查六个目录，避免只看改动文件而漏掉
   跨模块错误；hook 环境首次运行会下载 mirrors-mypy 镜像并安装类型 stub，需要网络。
 - CI 仍保留独立的 `Mypy type check` 步骤作为兜底：pre-commit 与其重复执行
   是可接受的，任一失败都会阻断合并。
@@ -116,9 +116,10 @@ python3 -m mypy --strict --ignore-missing-imports common modules menus xhm bench
 
 CI 与 pre-commit 自 2026-12-12 起在命令行直接加 `--strict`，作为全局门禁
 （未注解的函数体、隐式 Any 等都会报错）。`pyproject.toml` 的 `[tool.mypy]` /
-`[[tool.mypy.overrides]]` 段用通配 pattern 覆盖五个包的全部源文件，主要用于
+`[[tool.mypy.overrides]]` 段用通配 pattern 覆盖五个包的全部源文件，并用裸模块名
+覆盖 `ansible/inventory` 下的两个独立脚本（该目录无 `__init__.py`），主要用于
 本地裸跑 `mypy`（不带 `--strict`）时沿用同一套严格开关，使本地口径与门禁
-一致。当前覆盖范围（五个包共 130 个 `.py`，全部纳入）：
+一致。当前覆盖范围（五个包 + `ansible/inventory` 两个独立脚本，共 132 个 `.py`，全部纳入）：
 
 | 模块 pattern | 说明 |
 |---|---|
@@ -127,6 +128,8 @@ CI 与 pre-commit 自 2026-12-12 起在命令行直接加 `--strict`，作为全
 | `menus.*` | 菜单与交互入口（`menus/`） |
 | `modules.*` | 业务模块（`modules/`） |
 | `xhm.*` | CLI 入口与内置命令（`xhm/`） |
+| `check_app_matrix` | `ansible/inventory` 应用矩阵自检（裸模块名） |
+| `check_parity` | `ansible/inventory` 清单等价校验（裸模块名） |
 
 > 六批严格化的逐模块清单已收敛为上面的通配，不再逐项维护；各批的纳入
 > 范围与错误数变化保留在下方作为**历史记录**。
@@ -160,7 +163,7 @@ strict 错误，修复后全部归零。全仓 strict 由 **169 errors / 10 file
 `modules.monitor.gonghao.gonghao`（21）、
 `modules.report.dpzs_data.dpzs`（19），共 91 个 strict 错误，修复后全部归零。
 全仓 strict 由 **91 errors / 4 files** 降至 **0 errors / 0 files**；至此
-`python3 -m mypy --strict common modules menus xhm benchmarks --ignore-missing-imports`
+`python3 -m mypy --strict common modules menus xhm benchmarks ansible --ignore-missing-imports`
 全绿，无排除文件。
 
 **为什么当初分六批而不是一次打开**：在 `6259ee0` 上对 `common modules menus xhm
@@ -180,15 +183,16 @@ benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集
 `benchmarks/`）下的新文件已被通配 pattern 自动覆盖，**无需逐个加 pattern**，
 新代码直接按 strict 写注解即可。只有新增顶层目录（不在上述五个包内）时，
 才需要往 `pyproject.toml` 的 `[[tool.mypy.overrides]]` 的 `module` 列表加
-`"<新包>.*"`。
+`"<新包>.*"`；若是没有 `__init__.py` 的独立脚本目录（如 `ansible/inventory/`），
+则加裸模块名（如 `check_parity`、`check_app_matrix`）。
 
 日常只需两步验证：
 
 1. 跑全仓基线命令：
-   `python3 -m mypy --strict common modules menus xhm benchmarks --ignore-missing-imports`，
+   `python3 -m mypy --strict common modules menus xhm benchmarks ansible --ignore-missing-imports`，
    确认 0 errors（被导入模块的错误也在其中，一并处理）。
 2. 负向对照：在新增文件里临时写一个未注解的 `def`，确认裸跑
-   `python3 -m mypy common modules menus xhm benchmarks --ignore-missing-imports`
+   `python3 -m mypy common modules menus xhm benchmarks ansible --ignore-missing-imports`
    （不带 `--strict`）同样报 `no-untyped-def` 且退出码非 0，然后还原。
    若目标模块经 `common.utils` 门面导入其它模块的名字，`--strict` 会在目标
    文件里报 `attr-defined`（`no_implicit_reexport` 认为这些名字未再导出）。
@@ -428,7 +432,7 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
 | PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1722 处注解（含 #9 重构新增注解）；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
-| 全仓 mypy `--strict` | **已完成（2026-12 收官，2026-12-12 切换为 CI 门禁）**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后 223 / 32；第三批后 169 / 10；第四批后 117 / 6；第五批后 91 / 4；第六批后 0 / 0 | `pyproject.toml` 的 override 已改为五个包的通配 pattern，覆盖全部 130 个源文件、无排除文件；CLI `--strict` 为门禁，本地裸跑 mypy 也按 strict 检查（详见第 4 节） |
+| 全仓 mypy `--strict` | **已完成（2026-12 收官，2026-12-12 切换为 CI 门禁）**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后 223 / 32；第三批后 169 / 10；第四批后 117 / 6；第五批后 91 / 4；第六批后 0 / 0；`ansible/inventory` 两脚本纳入后仍 0 / 132 个文件 | `pyproject.toml` 的 override 已改为五个包的通配 pattern + `ansible/inventory` 两个裸模块，覆盖全部 132 个源文件、无排除文件；CLI `--strict` 为门禁，本地裸跑 mypy 也按 strict 检查（详见第 4 节） |
 
 ## 6. 与既有评审结论的关系
 
@@ -482,7 +486,7 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
 - 各业务目录的 `config.py` 保持同名但靠包路径区分（`modules.sql.config` /
   `modules.tools.config` …）。新增同名文件时先确认所在目录已有 `__init__.py`。
 - 静态检查基线命令：`python3 -m mypy --strict common modules menus xhm
-  benchmarks --ignore-missing-imports`；这是 CI 门禁命令，任何真实类型错误
+  benchmarks ansible --ignore-missing-imports`；这是 CI 门禁命令，任何真实类型错误
   都会阻断，且不得再出现 duplicate module。
 - `--strict` 是门禁的一部分：未注解的函数体、隐式 Any 等都会被检查，避免类型
   盲区。补注解时优先写参数与返回值类型，确实无法表达时才用 `cast`

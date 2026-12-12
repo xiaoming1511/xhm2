@@ -36,10 +36,10 @@ repos:
     hooks:
       - id: mypy
         # 与 CI 的 Mypy type check 命令逐字对齐；pass_filenames: false 让本 hook
-        # 全量检查 common/modules/menus/xhm/benchmarks 五个目录，而不是只看改动文件，
-        # 避免漏掉跨模块的类型错误。--strict 是命令行全局门禁，与 CI 一致；
+        # 全量检查 common/modules/menus/xhm/benchmarks/ansible 六个目录，而不是只看
+        # 改动文件，避免漏掉跨模块的类型错误。--strict 是命令行全局门禁，与 CI 一致；
         # pyproject.toml 的 per-module override 保留给本地裸跑 mypy（不带参数）时使用。
-        args: [--strict, --ignore-missing-imports, common, modules, menus, xhm, benchmarks]
+        args: [--strict, --ignore-missing-imports, common, modules, menus, xhm, benchmarks, ansible]
         additional_dependencies: [types-PyYAML==6.0.12.20250915]
         pass_filenames: false
         types: [python]

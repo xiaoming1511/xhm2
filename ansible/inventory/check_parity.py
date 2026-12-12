@@ -20,6 +20,7 @@
 import os
 import re
 import sys
+from typing import Any, Dict, List, Set, Tuple
 
 try:
     import yaml
@@ -29,8 +30,14 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPARE_VARS = ("ansible_host", "cluster", "enabled")
 
+# 类型别名：组 -> 主机列表、组 -> 子组列表、主机 -> 变量表。
+# YAML 侧变量值可能是布尔/整数/字符串，统一按 Any 承载（比较前经 norm 归一化）。
+Groups = Dict[str, List[str]]
+Children = Dict[str, List[str]]
+HostVars = Dict[str, Dict[str, Any]]
 
-def expand(name):
+
+def expand(name: str) -> List[str]:
     """展开 jara[1:8] 形式的主机范围。"""
     m = re.match(r"^(.+?)\[(\d+):(\d+)\](.*)$", name)
     if not m:
@@ -51,7 +58,7 @@ TRUTHY = {"true", "yes", "on", "1"}
 FALSEY = {"false", "no", "off", "0"}
 
 
-def norm(value):
+def norm(value: Any) -> str:
     """把 INI 的字符串与 YAML 的布尔/数字统一成可比较的字符串。"""
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -66,9 +73,11 @@ def norm(value):
 # ----------------------------------------------------------------------------
 # INI
 # ----------------------------------------------------------------------------
-def parse_ini(path):
+def parse_ini(path: str) -> Tuple[Groups, Children, HostVars]:
     """返回 (组->主机列表, 组->子组列表, 主机->行内变量)。"""
-    groups, children, host_vars = {}, {}, {}
+    groups: Groups = {}
+    children: Children = {}
+    host_vars: HostVars = {}
     current, kind = None, "hosts"
     with open(path, encoding="utf-8") as f:
         for raw in f:
@@ -103,7 +112,7 @@ def parse_ini(path):
             parts = line.split()
             for name in expand(parts[0]):
                 groups[current].append(name)
-                inline = {}
+                inline: Dict[str, str] = {}
                 for item in parts[1:]:
                     if "=" in item:
                         k, v = item.split("=", 1)
@@ -118,7 +127,14 @@ def parse_ini(path):
 # ----------------------------------------------------------------------------
 # YAML
 # ----------------------------------------------------------------------------
-def walk_yaml(node, group, inherited, groups, children, host_vars):
+def walk_yaml(
+    node: Any,
+    group: str,
+    inherited: Dict[str, Any],
+    groups: Groups,
+    children: Children,
+    host_vars: HostVars,
+) -> None:
     """递归展开 YAML 清单，把组变量沿继承链下发给主机。"""
     if not isinstance(node, dict):
         return
@@ -136,11 +152,13 @@ def walk_yaml(node, group, inherited, groups, children, host_vars):
         walk_yaml(sub or {}, child, own_vars, groups, children, host_vars)
 
 
-def parse_yaml(path):
+def parse_yaml(path: str) -> Tuple[Groups, Children, HostVars]:
     """返回 (组->主机列表, 组->子组列表, 主机->生效变量)。"""
     with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
-    groups, children, host_vars = {}, {}, {}
+    groups: Groups = {}
+    children: Children = {}
+    host_vars: HostVars = {}
     walk_yaml(data.get("all") or {}, "all", {}, groups, children, host_vars)
     # all / ungrouped 是 Ansible 的隐式组，INI 里不存在，不参与比较
     for implicit in ("all", "ungrouped"):
@@ -152,11 +170,11 @@ def parse_yaml(path):
 # ----------------------------------------------------------------------------
 # 比较
 # ----------------------------------------------------------------------------
-def resolve(groups, children):
+def resolve(groups: Groups, children: Children) -> Dict[str, Set[str]]:
     """把 children 递归展开，得到每个组的最终主机集合。"""
-    memo = {}
+    memo: Dict[str, Set[str]] = {}
 
-    def walk(g, stack=()):
+    def walk(g: str, stack: Tuple[str, ...] = ()) -> Set[str]:
         if g in memo:
             return memo[g]
         if g in stack:
@@ -172,13 +190,13 @@ def resolve(groups, children):
     return memo
 
 
-def compare(ini, yml):
+def compare(ini: str, yml: str) -> Tuple[List[str], Dict[str, Set[str]], Dict[str, Set[str]]]:
     ini_groups, ini_children, ini_hv = parse_ini(ini)
     yml_groups, yml_children, yml_hv = parse_yaml(yml)
     ini_res = resolve(ini_groups, ini_children)
     yml_res = resolve(yml_groups, yml_children)
 
-    problems = []
+    problems: List[str] = []
 
     only_ini = sorted(set(ini_res) - set(yml_res))
     only_yml = sorted(set(yml_res) - set(ini_res))
@@ -199,15 +217,15 @@ def compare(ini, yml):
 
     for host in sorted(set(ini_hv) | set(yml_hv)):
         for key in COMPARE_VARS:
-            a = norm((ini_hv.get(host) or {}).get(key, ""))
-            b = norm((yml_hv.get(host) or {}).get(key, ""))
-            if a != b:
-                problems.append("主机 %s 的 %s: INI=%r YAML=%r" % (host, key, a, b))
+            va = norm((ini_hv.get(host) or {}).get(key, ""))
+            vb = norm((yml_hv.get(host) or {}).get(key, ""))
+            if va != vb:
+                problems.append("主机 %s 的 %s: INI=%r YAML=%r" % (host, key, va, vb))
 
     return problems, ini_res, yml_res
 
 
-def main(argv):
+def main(argv: List[str]) -> int:
     if len(argv) > 1 and argv[1] in ("-h", "--help"):
         print(__doc__)
         return 0
@@ -221,9 +239,9 @@ def main(argv):
             return 2
 
     problems, ini_res, _yml_res = compare(ini, yml)
-    hosts = set()
-    for g in ini_res.values():
-        hosts |= g
+    hosts: Set[str] = set()
+    for members in ini_res.values():
+        hosts |= members
 
     print("INI : %s" % ini)
     print("YAML: %s" % yml)

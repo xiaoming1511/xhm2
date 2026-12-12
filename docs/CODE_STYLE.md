@@ -114,7 +114,7 @@ CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断�
 
 `pre-commit-hooks` 块补充了四个文件卫生检查，全部只校验、不修改文件。
 该 repo 当前钉在 **v6.0.0**（2025-08-09），要求 hook 环境运行在 **Python ≥ 3.9**：
-本机与 CI 的 quality job（3.12）满足，与 mirrors-mypy 的要求一致，本仓不新增约束。
+本机与 CI 的 quality job（3.13.17）满足，与 mirrors-mypy 的要求一致，本仓不新增约束。
 
 | hook | 拦截内容 |
 | --- | --- |

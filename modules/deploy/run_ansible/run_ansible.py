@@ -18,9 +18,14 @@ _sys.path.insert(
 )
 import json
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import common.utils as utils
+
+if TYPE_CHECKING:
+    import argparse
+
+    from common.output import OutputFormatter
 
 safe_print = utils.safe_print
 safe_main = utils.safe_main
@@ -47,10 +52,11 @@ def _get_playbook_path() -> str:
     """惰性读取 JAR 管理 playbook 路径（兼容脚本模式，评审 P2-14）。"""
     from modules.deploy.config import JAR_PLAYBOOK
 
-    return JAR_PLAYBOOK
+    path: str = JAR_PLAYBOOK
+    return path
 
 
-def get_inventory_data():
+def get_inventory_data() -> dict[str, Any]:
     """通过 ansible-inventory 获取资产全量 JSON 数据
 
     OCR 批次二十六：资产获取失败时原先统一 return {} 且 ansible-inventory
@@ -66,7 +72,8 @@ def get_inventory_data():
         cmd = [get_ansible_bin("inventory"), "-i", get_inventory_file(), "--list"]
         success, stdout, stderr = utils.run_command(cmd, timeout=30, env=get_ansible_env())
         if success:
-            return json.loads(stdout)
+            data: dict[str, Any] = json.loads(stdout)
+            return data
         raise utils.ValidationError("ansible-inventory 执行失败: {}".format(stderr or "无输出"))
     except utils.ValidationError:
         raise
@@ -74,9 +81,9 @@ def get_inventory_data():
         raise utils.ValidationError("获取 Ansible 资产数据失败: {}".format(e)) from e
 
 
-def _build_ip_alias_map(hostvars) -> dict:
+def _build_ip_alias_map(hostvars: dict[str, Any]) -> dict[str, str]:
     """从 inventory hostvars 构建 IP -> 主机别名映射。"""
-    mapping = {}
+    mapping: dict[str, str] = {}
     for alias, variables in hostvars.items():
         ip = variables.get("ansible_host")
         if ip:
@@ -84,7 +91,7 @@ def _build_ip_alias_map(hostvars) -> dict:
     return mapping
 
 
-def _resolve_ip_targets(ip_input: str, ip_to_alias: dict) -> str:
+def _resolve_ip_targets(ip_input: str, ip_to_alias: dict[str, str]) -> str:
     """补齐短 IP 并映射主机别名（parse_ip_input 辅助）。
 
     评审：解析失败时静默回退原始输入——任何无法识别的字符串都会原样传给
@@ -101,7 +108,7 @@ def _resolve_ip_targets(ip_input: str, ip_to_alias: dict) -> str:
     return ",".join(ip_to_alias.get(ip, ip) for ip in ips)
 
 
-def parse_ip_input(ip_input, inventory_data):
+def parse_ip_input(ip_input: str, inventory_data: dict[str, Any]) -> str:
     """解析用户输入并转换为主机别名或组名"""
     target = ip_input.strip()
     if not target:
@@ -212,17 +219,17 @@ def extract_task_block(output: str, action: str) -> str:
     return "\n".join(result_lines) if result_lines else "执行完成。"
 
 
-def _extract_available_jars(target_alias: str, inventory_data: dict) -> set:
+def _extract_available_jars(target_alias: str, inventory_data: dict[str, Any]) -> set[str]:
     """提取可用的 JAR 包列表"""
-    available_jars = set()
+    available_jars: set[str] = set()
     hostvars = inventory_data.get("_meta", {}).get("hostvars", {})
     first_target = target_alias.split(",")[0]
 
-    def _as_app_list(value) -> list:
+    def _as_app_list(value: Any) -> list[Any]:
         """只接受真正的列表；ansible-inventory --list 可能输出未渲染的模板字符串。"""
         return value if isinstance(value, list) else []
 
-    def _apps_of(d: dict) -> list:
+    def _apps_of(d: dict[str, Any]) -> list[Any]:
         """取一个变量字典里的应用清单（已合并视图优先）。"""
         apps = _as_app_list(d.get("all_apps"))
         if apps:
@@ -236,7 +243,7 @@ def _extract_available_jars(target_alias: str, inventory_data: dict) -> set:
                 apps = apps + _as_app_list(value)
         return apps + _as_app_list(d.get("apps_extra"))
 
-    def extract_from_dict(d):
+    def extract_from_dict(d: dict[str, Any]) -> None:
         """从 inventory 字典中提取 JAR 包名到 available_jars。"""
         if not d:
             return
@@ -258,7 +265,7 @@ def _extract_available_jars(target_alias: str, inventory_data: dict) -> set:
     return available_jars
 
 
-def _display_jars_list(available_jars: set) -> None:
+def _display_jars_list(available_jars: set[str]) -> None:
     """显示可用的 JAR 包列表"""
     safe_print("\n" + "-" * 50)
     if available_jars:
@@ -270,7 +277,7 @@ def _display_jars_list(available_jars: set) -> None:
     safe_print("-" * 50)
 
 
-def get_jars_input(action: str, target_alias: str, inventory_data: dict) -> list[str]:
+def get_jars_input(action: str, target_alias: str, inventory_data: dict[str, Any]) -> list[str]:
     """获取 JAR 包输入"""
     if action not in ["start", "stop"]:
         return []
@@ -362,7 +369,9 @@ def _execute_ansible(
     return success, output
 
 
-def _run_batch_mode(args, inv_data, fmt):
+def _run_batch_mode(
+    args: argparse.Namespace, inv_data: dict[str, Any], fmt: OutputFormatter
+) -> None:
     """批处理模式执行
 
     评审 H6：批处理会跳过交互确认，因此 `stop`（停服务）必须显式 `--yes`，
@@ -404,7 +413,7 @@ def _run_batch_mode(args, inv_data, fmt):
         _sys.exit(exit_code)
 
 
-def _run_interactive_mode(inv_data):
+def _run_interactive_mode(inv_data: dict[str, Any]) -> None:
     """交互模式执行"""
     # 评审 P3-11：非 TTY（cron、管道、CI、</dev/null）下 input() 抛 EOFError，
     # 而循环里的 `except Exception` 只 print 不 break —— 结果是同一秒内无限
@@ -460,7 +469,7 @@ def _run_interactive_mode(inv_data):
 
 
 @safe_main
-def main():
+def main() -> None:
     """main"""
     import argparse
 

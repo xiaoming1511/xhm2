@@ -162,6 +162,10 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 | `modules.sql.sql_dml.dml_runner` | SQL DML 执行器（`modules/sql/sql_dml/dml_runner.py`） |
 | `common.mysql_client` | MySQL 流式执行（`common/mysql_client.py`） |
 | `modules.sql.execute_sql.execute_sql` | SQL 批量执行入口（`modules/sql/execute_sql/execute_sql.py`） |
+| `modules.monitor.process_monitor.monitor` | 按集群监控 JAR/Nginx/Redis/Nacos（`modules/monitor/process_monitor/monitor.py`） |
+| `modules.deploy.run_ansible.run_ansible` | Ansible JAR 服务管理工具（`modules/deploy/run_ansible/run_ansible.py`） |
+| `modules.monitor.gonghao.gonghao` | 日志监控与异常检测（`modules/monitor/gonghao/gonghao.py`） |
+| `modules.report.dpzs_data.dpzs` | dpzs 报表生成与推送（`modules/report/dpzs_data/dpzs.py`） |
 
 第二批（2026-12）新增 10 个 pattern、共 20 个源文件（含 `__init__.py`）；
 纳入前按 per-module 口径实测 38 个 strict 错误，修复后为 0。
@@ -186,6 +190,15 @@ strict 错误，修复后全部归零。全仓 strict 由 **169 errors / 10 file
 **91 errors / 4 files**，剩余 4 个文件为 `process_monitor`（26）、
 `run_ansible`（25）、`gonghao`（21）、`dpzs`（19），留待后续批次。
 
+第六批（2026-12，收官，剩余四个大文件）新增 4 个 pattern：
+`modules.monitor.process_monitor.monitor`（26）、
+`modules.deploy.run_ansible.run_ansible`（25）、
+`modules.monitor.gonghao.gonghao`（21）、
+`modules.report.dpzs_data.dpzs`（19），共 91 个 strict 错误，修复后全部归零。
+全仓 strict 由 **91 errors / 4 files** 降至 **0 errors / 0 files**；至此
+`python3 -m mypy --strict common modules menus xhm benchmarks --ignore-missing-imports`
+全绿，无排除文件。
+
 **为什么不全仓 strict**：在 `6259ee0` 上对 `common modules menus xhm
 benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集中在历史
 业务模块（`process_monitor` 44、`run_ansible` 35、`gonghao` 23、`dpzs` 20、
@@ -193,8 +206,11 @@ benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集
 命令降至 **223 个错误 / 32 个文件**（其中 `attr-defined` 再导出错误由 82 降
 到 0）。第三批低错误文件纳入后再降至 **169 个错误 / 10 个文件**，第四批
 四个中型文件降至 **117 个错误 / 6 个文件**，第五批 SQL 执行核心两个文件降
-至 **91 个错误 / 4 个文件**，剩余均为尚未收敛的大文件。一次性打开仍会让类型门禁长期红灯、逐渐被绕过；按模块纳入能让新增
-代码立即受严格约束，存量目录再逐个收敛。
+至 **91 个错误 / 4 个文件**，第六批收官四个大文件降至 **0 个错误**。当初
+不一次性打开，是因为存量错误会让类型门禁长期红灯、逐渐被绕过；按模块纳入
+让新增代码从一开始就受严格约束，存量目录再逐个收敛，最终全仓归零。
+CI 门禁命令目前仍是 `--check-untyped-defs`，是否切换为全仓 `--strict`
+另行评估（本批只作建议，不改 CI 命令）。
 
 **如何把新模块纳入**：
 
@@ -340,7 +356,7 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
 | PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1722 处注解（含 #9 重构新增注解）；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
-| 全仓 mypy `--strict` | **未完成**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后降至 223 / 32；第三批后降至 169 / 10；第四批后降至 117 / 6 | 已完成四批 per-module strict（首批 `benchmarks` / `xhm` / `menus.ch_query` / `modules.monitor.file_check_monitor`，第二批 `common.cli` / `common.entrypoint` / `common.inventory_utils` / `common.inventory_monitoring` / `modules.alert.sendsms.*` / `modules.deploy.deploy_sync.*` / `modules.monitor.check_nginx.*` / `modules.monitor.dispatch_monitor.*` / `modules.monitor.check_nacos.*` / `modules.report.dpzs_data.dpzs_common`，第三批 22 个低错误文件，第四批 4 个中型文件，详见第 4 节覆盖表），后续按模块清零并加入 `[tool.mypy.overrides]`，存量目录不全仓一次性打开 |
+| 全仓 mypy `--strict` | **已完成（2026-12 收官）**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后 223 / 32；第三批后 169 / 10；第四批后 117 / 6；第五批后 91 / 4；第六批后 0 / 0 | 六批 per-module strict 已覆盖全部源文件（详见第 4 节覆盖表），无排除文件；CI 门禁命令暂保持 `--check-untyped-defs`，是否切换为全仓 `--strict` 单独评估 |
 
 ## 6. 与既有评审结论的关系
 

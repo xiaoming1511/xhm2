@@ -115,9 +115,9 @@ def _iter_parsed_records(all_log: str) -> Iterator[tuple[int, int, str, str]]:
         yield start, end, fields[5].strip(), gonghao
 
 
-def parse_and_count(all_log: str, threshold: int) -> list:
+def parse_and_count(all_log: str, threshold: int) -> list[tuple[int, str, str]]:
     """解析日志，按 (接口, 工号) 统计调用次数，返回超过阈值的结果。"""
-    counter: Counter = Counter()
+    counter: Counter[tuple[str, str]] = Counter()
     for _start, _end, jiekou, gonghao in _iter_parsed_records(all_log):
         if jiekou:
             counter[(jiekou, gonghao)] += 1
@@ -125,7 +125,9 @@ def parse_and_count(all_log: str, threshold: int) -> list:
     return [(cnt, jk, gh) for (jk, gh), cnt in counter.most_common() if cnt >= threshold]
 
 
-def analyze_realtime_logs(all_log: str, threshold: int) -> tuple[list, dict[str, list[int]]]:
+def analyze_realtime_logs(
+    all_log: str, threshold: int
+) -> tuple[list[tuple[int, str, str]], dict[str, list[int]]]:
     """单次扫描同时产出计数结果与明细行偏移（实时模式）。
 
     旧路径先用 :func:`parse_and_count` 全量扫描计数，再由
@@ -140,7 +142,7 @@ def analyze_realtime_logs(all_log: str, threshold: int) -> tuple[list, dict[str,
         ``(results, spans)``：``results`` 结构同 :func:`parse_and_count`；
         ``spans`` 为 ``{工号: [start, end, start, end, ...]}``，仅含异常工号。
     """
-    counter: Counter = Counter()
+    counter: Counter[tuple[str, str]] = Counter()
     spans: dict[str, list[int]] = {}
     for start, end, jiekou, gonghao in _iter_parsed_records(all_log):
         if jiekou:
@@ -178,7 +180,7 @@ def _parse_minute_window(time_str: str) -> tuple[str, int] | None:
     return moment.strftime("%Y%m%d%H"), (moment.minute // 10) * 10
 
 
-def parse_and_count_by_window(all_log: str, threshold: int) -> list:
+def parse_and_count_by_window(all_log: str, threshold: int) -> list[tuple[int, str, str, str]]:
     """解析日志，按 (工号, 接口, 10分钟窗口) 统计调用次数，返回超过阈值的结果。
 
     与历史awk脚本保持一致的逻辑：
@@ -190,7 +192,7 @@ def parse_and_count_by_window(all_log: str, threshold: int) -> list:
     Returns:
         [(count, jiekou, gonghao, window), ...]
     """
-    counter: Counter = Counter()
+    counter: Counter[tuple[str, str, str]] = Counter()
 
     for line in _iter_lines(all_log):
         if not line.strip():
@@ -379,7 +381,7 @@ def check_special_rules(jiekou: str, count: int) -> bool:
 # ==================== 历史高频功能 ====================
 
 
-def get_log_backup_hosts() -> list:
+def get_log_backup_hosts() -> list[str]:
     """获取日志备份主机列表（Ansible inventory 中的 log 组）。"""
     from common.inventory_utils import expand_target_hosts, get_raw_inventory
     from modules.monitor.gonghao.config import LOG_BACKUP_GROUP
@@ -392,7 +394,7 @@ def get_log_backup_hosts() -> list:
     return list(hosts)
 
 
-def build_mpaasend_file_patterns(start_date: str, end_date: str) -> list:
+def build_mpaasend_file_patterns(start_date: str, end_date: str) -> list[str]:
     """构造历史日志文件通配符路径列表（按日期范围，每小时一个文件）。
 
     Args:
@@ -402,7 +404,7 @@ def build_mpaasend_file_patterns(start_date: str, end_date: str) -> list:
     Returns:
         通配符路径列表，如 ['/hsh/mpass/common/10.108.232.*/hsh-mini-common-service-mpaasEnd*2026-07-21_00*', ...]
     """
-    patterns = []
+    patterns: list[str] = []
     from modules.monitor.gonghao.config import LOG_BACKUP_MPAASEND_PATTERN
 
     start = datetime.strptime(start_date, "%Y%m%d")
@@ -440,9 +442,9 @@ def _read_file_batch(host: str, batch: list[str], timeout_per_batch: int | None 
     return result if ok else ""
 
 
-def _extract_date_patterns(file_patterns: list) -> list[str]:
+def _extract_date_patterns(file_patterns: list[str]) -> list[str]:
     """Extract validated ISO dates from generated file patterns."""
-    dates = set()
+    dates: set[str] = set()
     for pattern in file_patterns or []:
         match = re.search(r"\d{4}-\d{2}-\d{2}", pattern)
         if match:
@@ -478,7 +480,7 @@ def _read_historical_batches(host: str, file_list: list[str]) -> tuple[list[str]
     return results, total_lines
 
 
-def fetch_historical_logs(host: str, file_patterns: list) -> str:
+def fetch_historical_logs(host: str, file_patterns: list[str]) -> str:
     """从备份主机拉取历史 mpaasEnd 日志（支持 gz 压缩和非压缩文件，分批处理避免超时）。
 
     Args:
@@ -512,7 +514,7 @@ def fetch_historical_logs(host: str, file_patterns: list) -> str:
     return "\n".join(all_results)
 
 
-def _step_get_hosts():
+def _step_get_hosts() -> list[str] | None:
     """STEP 1: 获取备份主机列表。
 
     OCR 批次二十七：删除从未被读取的 ``start_date``/``end_date`` 死参数
@@ -530,7 +532,7 @@ def _step_get_hosts():
         return None
 
 
-def _step_build_patterns(start_date: str, end_date: str):
+def _step_build_patterns(start_date: str, end_date: str) -> list[str] | None:
     """STEP 2: 构造文件通配符。"""
     safe_print("[STEP 2/5] 构造日志文件通配符...")
     try:
@@ -542,7 +544,7 @@ def _step_build_patterns(start_date: str, end_date: str):
         return None
 
 
-def _step_fetch_logs(hosts, file_patterns):
+def _step_fetch_logs(hosts: list[str], file_patterns: list[str]) -> str | None:
     """STEP 3: 从备份主机拉取日志。"""
     safe_print("[STEP 3/5] 开始从备份主机拉取日志...")
     # OCR 批次二十七：改用列表累积 + 一次性 join。原 ``all_log += ...`` 在
@@ -565,7 +567,7 @@ def _step_fetch_logs(hosts, file_patterns):
     return all_log.strip()
 
 
-def _step_analyze(all_log: str):
+def _step_analyze(all_log: str) -> list[tuple[int, str, str, str]] | None:
     """STEP 4: 日志分析与统计。"""
     from modules.monitor.gonghao.config import THRESHOLD
 
@@ -580,7 +582,9 @@ def _step_analyze(all_log: str):
         return None
 
 
-def _step_write_results(results, start_date: str, end_date: str):
+def _step_write_results(
+    results: list[tuple[int, str, str, str]], start_date: str, end_date: str
+) -> bool:
     """STEP 5: 写入历史汇总文件。"""
     from modules.monitor.gonghao.config import BASE_DIR
 
@@ -599,7 +603,7 @@ def _step_write_results(results, start_date: str, end_date: str):
     return True
 
 
-def run_historical(start_date: str, end_date: str):
+def run_historical(start_date: str, end_date: str) -> None:
     """历史高频分析：5 步流程。"""
     from modules.monitor.gonghao.config import THRESHOLD
 
@@ -630,7 +634,7 @@ def run_historical(start_date: str, end_date: str):
 
 
 @safe_main
-def main():
+def main() -> None:
     """main"""
     from modules.monitor.gonghao.config import BASE_DIR, THRESHOLD
 
@@ -703,7 +707,7 @@ def _build_summary(tongji_dir: str, day_dir: str, today: str) -> None:
 def _save_anomaly_details(
     day_dir: str,
     period: str,
-    results,
+    results: list[tuple[int, str, str]],
     all_log: str,
     spans: dict[str, list[int]] | None = None,
 ) -> None:

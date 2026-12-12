@@ -82,11 +82,13 @@ docstring-code-format = false
 # =============================================================================
 # mypy 类型检查配置（strict 严格化试点）
 #
-# 为什么不做全仓 strict：在 6259ee0 上对 common modules menus xhm benchmarks
+# 为什么当初不做全仓 strict：在 6259ee0 上对 common modules menus xhm benchmarks
 # 跑 `mypy --strict` 共 344 个既有错误（50 个文件），集中在历史业务模块
 # （process_monitor 44、run_ansible 35、gonghao 23、dpzs 20、execute_sql 18 等）。
 # 一次性打开会让类型门禁长期红灯，实际失去约束力。改为「按模块纳入」：只对
 # 当前已零错误的包开 strict，新增代码立刻受约束，存量目录随后逐个收敛。
+# 第六批（收官）完成后，上述命令已为 0 错误；CI 门禁命令仍保持
+# `--check-untyped-defs` 不变，是否切换为全仓 `--strict` 另行评估（见 PR）。
 #
 # 纳入范围（均由 `mypy --strict` 实测为 0 错误，见 PR 统计）：
 #   benchmarks.*                         性能基准套件
@@ -125,6 +127,13 @@ docstring-code-format = false
 #   modules.sql.execute_sql.execute_sql。共 2 个源文件，纳入前实测 26 个
 #   strict 错误（mysql_client 11、execute_sql 15），修复后全仓 strict 由
 #   117 errors / 6 files 降至 91 / 4。
+#
+# 第六批（2026-12，收官，剩余四个大文件）：modules.monitor.process_monitor.monitor /
+#   modules.deploy.run_ansible.run_ansible / modules.monitor.gonghao.gonghao /
+#   modules.report.dpzs_data.dpzs。共 4 个源文件，纳入前实测 91 个 strict 错误
+#   （process_monitor 26、run_ansible 25、gonghao 21、dpzs 19），修复后全仓
+#   strict 由 91 errors / 4 files 降至 0 / 0；至此 `mypy --strict common modules
+#   menus xhm benchmarks` 全绿。
 #
 # 新增模块纳入方式：
 #   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
@@ -191,6 +200,11 @@ module = [
     # 第五批（SQL 执行核心）
     "common.mysql_client",
     "modules.sql.execute_sql.execute_sql",
+    # 第六批（收官，四个大文件）
+    "modules.monitor.process_monitor.monitor",
+    "modules.deploy.run_ansible.run_ansible",
+    "modules.monitor.gonghao.gonghao",
+    "modules.report.dpzs_data.dpzs",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

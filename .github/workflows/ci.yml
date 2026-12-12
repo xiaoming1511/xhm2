@@ -36,6 +36,9 @@ jobs:
   lint-and-test:
     name: ruff + unittest (Python ${{ matrix.python-version }})
     runs-on: ubuntu-22.04
+    # 实测约 45s，留足依赖安装与 runner 抖动余量（默认 360 分钟过长，
+    # 卡住时无法及时回收）。
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -75,6 +78,9 @@ jobs:
   quality:
     name: quality gates (coverage / pre-commit / ansible / audit)
     runs-on: ubuntu-22.04
+    # 实测约 3m39s（含 ansible-core/collection 安装与 pre-commit 全仓检查），
+    # 留足余量同时避免异常卡死占用 runner。
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -118,11 +124,18 @@ jobs:
         run: python3 -m mypy --strict common modules menus xhm benchmarks ansible --ignore-missing-imports
 
       # 覆盖率只在 3.12 跑一次：3.8 已由 lint-and-test 覆盖，避免重复耗时。
-      # 阈值 98：最新 master CI 实测 99.45%（Python 3.12：TOTAL 12606 中 69 未覆盖），
-      # 留约 1.45 点余量抗抖动；未来新增未测代码把覆盖率拉到 98 以下会被门禁拦住。
+      # 口径为分支覆盖率（--branch）：Python 3.12 实测语句 12606 条、漏 1，
+      # 分支 4250 条、部分覆盖 106，综合 99.37%。阈值 98 留约 1.37 点余量抗
+      # 抖动，且能拦住「语句都执行过、分支却只走一半」的回归（纯语句口径
+      # 对此无感）。
+      # PYTHONWARNINGS 把弃用警告升级为错误：代码或依赖引入
+      # DeprecationWarning/PendingDeprecationWarning 会让本步骤直接失败，
+      # 避免等到运行时才暴露。coverage 自身在该环境不产生此类警告。
       - name: Coverage gate
+        env:
+          PYTHONWARNINGS: "error::DeprecationWarning,error::PendingDeprecationWarning"
         run: |
-          coverage run --source=common,menus,modules,xhm -m unittest discover -s tests
+          coverage run --branch --source=common,menus,modules,xhm -m unittest discover -s tests
           coverage report --fail-under=98
 
       # 最小 inventory + dummy vars：
@@ -141,6 +154,14 @@ jobs:
             ansible-playbook --syntax-check -i 'localhost,' "$playbook" -e "$VARS"
             echo "::endgroup::"
           done
+
+      # 清单/应用矩阵自检：只用仓库内已提交的 hosts.yml + group_vars/role_*.yml
+      # + host_vars/ 推导「主机 × 应用」矩阵，不依赖运行期主机。E1-E7 为阻断项
+      # （--strict 下非 0 退出），N1 仅提示（如 gateway 的 7010/7011 双端口）。
+      # check_parity.py 需要本地迁移工具生成的 hosts.ini（不入库），无法在 CI
+      # 复现，故只由 tests/test_check_parity.py 覆盖，不在此处运行。
+      - name: Inventory app matrix check
+        run: python3 ansible/inventory/check_app_matrix.py --strict
 
       # Ansible 静态检查（moderate profile 0 失败；production 19 项不接入）。
       # 版本与规则集固定在 requirements-dev.txt（ansible-lint==26.11.1），

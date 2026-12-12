@@ -82,6 +82,24 @@ python -m xhm impact push_file --all                       # 连 archive/ 一起
 它用 AST 扫描，能同时命中 `from X import f`、`mod.f(...)` 与门面再导出三种形态
 （`grep` 只能命中其中一种），输出形如 `common/checksum.py:87  ...`，改完逐条核对即可。
 
+### CI 质量门禁
+
+`.github/workflows/ci.yml` 在 push/PR 上执行：
+
+- lint-and-test（Python 3.8/3.12）：ruff check + format check + 单元测试；
+- quality（Python 3.12）：pre-commit 全仓检查、mypy strict、覆盖率（**分支口径**，
+  阈值 98）、Ansible playbook 语法检查、清单应用矩阵自检（E1-E7 阻断）、Ansible lint、
+  actionlint（workflow 语义）、pip-audit；
+- benchmark：性能基准回归；smoke：真实 MySQL/Redis/SSH 最小集成。
+
+覆盖率步骤同时开启「弃用警告即错误」，本地可用同口径复现：
+
+```bash
+PYTHONWARNINGS="error::DeprecationWarning,error::PendingDeprecationWarning" \
+  coverage run --branch --source=common,menus,modules,xhm -m unittest discover -s tests
+coverage report --fail-under=98
+```
+
 ## 4. 提交前门禁
 
 ```bash

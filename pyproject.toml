@@ -119,11 +119,12 @@ docstring-code-format = false
 # override 段只会让本地裸跑 mypy 失去严格开关，不会撤销 CLI 的全局
 # --strict。
 #
-# 注意：这里逐项展开 strict 的开关，而不是写 `strict = true`——mypy 1.19.1
-# 会把 per-module override 里的 `strict = true` 应用到全部模块（实测：
-# 只给 a 开 strict，b 也会被按 strict 报错），等于全仓严格化。逐项展开后
-# 只对 module 列表内的模块生效。`warn_redundant_casts` / `warn_unused_configs`
-# 仅支持全局配置，无法放进 per-module 段，故严格范围内这两项不生效。
+# 注意：这里逐项展开 strict 的开关，而不是写 `strict = true`——mypy 2.4.1
+# 仍会把 per-module override 里的 `strict = true` 应用到全部模块（2026-12-12
+# 用 2.4.1 复测：只给 a 开 strict，b 也会被按 strict 报错），等于全仓严格化。
+# 逐项展开后只对 module 列表内的模块生效。`warn_redundant_casts` /
+# `warn_unused_configs` 仅支持全局配置，无法放进 per-module 段，故严格范围内
+# 这两项不生效。
 # =============================================================================
 [tool.mypy]
 

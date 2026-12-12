@@ -14,7 +14,7 @@ repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # OCR 批次二十九：pyproject.toml 未声明 ruff 版本，rev 需手动与本地/CI
     # 使用的 ruff 版本保持一致，升级时同步改这里
-    rev: v0.17.5
+    rev: v0.17.7
     hooks:
       # 规则以 pyproject.toml 的 [tool.ruff.lint] 为准，这里不重复声明
       - id: ruff-check
@@ -26,13 +26,13 @@ repos:
         types_or: [python, pyi]
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    # mypy 版本必须与 requirements-dev.txt 的 mypy 版本同步（当前 1.19.1，
-    # 对应 mirrors-mypy 的 v1.19.1 标签），升级时两处一起改，避免本地
+    # mypy 版本必须与 requirements-dev.txt 的 mypy 版本同步（当前 2.4.1，
+    # 对应 mirrors-mypy 的 v2.4.1 标签），升级时两处一起改，避免本地
     # pre-commit 与 CI quality job 的类型检查结果漂移。
-    # 注意：mypy 1.19.1 要求 Python >= 3.9；本机与 CI 的 quality job（3.13.17）
+    # 注意：mypy 2.4.1 要求 Python >= 3.10；本机与 CI 的 quality job（3.13.17）
     # 满足；lint-and-test 矩阵 3.13.17/3.14 也满足。
     # hook 环境首次运行会下载 mirrors-mypy 镜像并安装 types-PyYAML，需要网络。
-    rev: v1.19.1
+    rev: v2.4.1
     hooks:
       - id: mypy
         # 与 CI 的 Mypy type check 命令逐字对齐；pass_filenames: false 让本 hook
@@ -40,7 +40,7 @@ repos:
         # 改动文件，避免漏掉跨模块的类型错误。--strict 是命令行全局门禁，与 CI 一致；
         # pyproject.toml 的 per-module override 保留给本地裸跑 mypy（不带参数）时使用。
         args: [--strict, --ignore-missing-imports, common, modules, menus, xhm, benchmarks, ansible]
-        additional_dependencies: [types-PyYAML==6.0.12.20250915]
+        additional_dependencies: [types-PyYAML==6.0.12.20261206]
         pass_filenames: false
         types: [python]
 
@@ -69,16 +69,16 @@ repos:
     # 注意 B608（SQL 拼接）是 MEDIUM/LOW：置信度为 LOW，误报多，暂不纳入
     # 阻断；需要时用完整报告在本地查看（见 docs/CODE_STYLE.md）。
     #
-    # rev 钉死 1.8.6：1.9.x 起 setup.py 声明 python_requires >= 3.10，而
-    # pre-commit hook 的 language_version 默认取 PATH 上的 python3（开发机
-    # 可能是 3.9），1.8.6 是最后一个支持 Python 3.9 的稳定版；版本与
-    # requirements-dev.txt 的 bandit==1.8.6 保持一致，升级时两处一起改。
+    # rev 钉死 1.9.4：1.9.x 起 setup.py 声明 python_requires >= 3.10。本仓最低
+    # Python 已上调到 3.13.17，满足该要求，不再以 3.9 为理由钉旧版；hook 环境
+    # 需用受支持的解释器运行（本机可用 3.12.16 venv，CI quality 用 3.13.17）。
+    # 版本与 requirements-dev.txt 的 bandit==1.9.4 保持一致，升级时两处一起改。
     #
     # 扫描范围：只扫生产包 common/modules/menus/xhm/benchmarks，不扫
     # tests/（故意的不安全测试夹具）与 archive/（历史归档脚本）。这是
     # 扫描范围决策，不是逐行豁免。pass_filenames: false 与 mypy hook
     # 一致：全量扫描目录，而不是只看本次改动文件。
-    rev: 1.8.6
+    rev: 1.9.4
     hooks:
       - id: bandit
         args: [--recursive, --severity-level=medium, --confidence-level=medium, common, modules, menus, xhm, benchmarks]
@@ -148,8 +148,8 @@ repos:
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     # v6.0.0（2025-08-09，原 v4.6.0 停留在 2023-12）要求 hook 环境运行在
-    # Python >= 3.9；本机与 CI 的 quality job（3.13.17）满足，与 mirrors-mypy
-    # 的要求一致，本仓不新增约束。升级前已用 v6.0.0 实测全部 12 个 hook 通过
+    # Python >= 3.9；本机与 CI 的 quality job（3.13.17）满足，也满足 mirrors-mypy
+    # 的 >= 3.10 要求，本仓不新增约束。升级前已用 v6.0.0 实测全部 12 个 hook 通过
     # （check-symlinks / forbid-submodules 无匹配文件显示 Skipped 属预期）。
     # v6 移除的 check-byte-order-marker / fix-encoding-pragma 本仓未使用，
     # file-contents-sorter 亦未启用，故无需迁移改动。

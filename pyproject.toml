@@ -80,72 +80,40 @@ line-ending = "lf"
 docstring-code-format = false
 
 # =============================================================================
-# mypy 类型检查配置（per-module strict 覆盖清单）
+# mypy 类型检查配置（per-module strict 通配覆盖）
 #
-# 为什么当初不做全仓 strict：在 6259ee0 上对 common modules menus xhm benchmarks
-# 跑 `mypy --strict` 共 344 个既有错误（50 个文件），集中在历史业务模块
-# （process_monitor 44、run_ansible 35、gonghao 23、dpzs 20、execute_sql 18 等）。
-# 一次性打开会让类型门禁长期红灯，实际失去约束力。改为「按模块纳入」：只对
-# 当前已零错误的包开 strict，新增代码立刻受约束，存量目录随后逐个收敛。
-# 第六批（收官）完成后上述命令已为 0 错误；CI 与 pre-commit 已于 2026-12-12
-# 切换为全仓 `--strict`。下列 per-module override 保留，用于本地裸跑 mypy
-#（不带参数）时沿用同一套开关，并作为 strict 覆盖清单的历史记录。
+# 门禁：CI 与 pre-commit 自 2026-12-12 起在命令行直接加 `--strict`
+#（`mypy --strict common modules menus xhm benchmarks --ignore-missing-imports`）。
+# 本文件的 [[tool.mypy.overrides]] 用通配 pattern 覆盖五个包的全部源文件，
+# 使本地裸跑 `mypy common modules menus xhm benchmarks --ignore-missing-imports`
+#（不带 --strict）时也套用同一套严格开关，与门禁口径一致。
 #
-# 纳入范围（均由 `mypy --strict` 实测为 0 错误，见 PR 统计）：
-#   benchmarks.*                         性能基准套件
-#   xhm.*                                CLI 入口/内置命令
-#   menus.ch_query.*                     ClickHouse 查询菜单
-#   modules.monitor.file_check_monitor.* 文件存在性监控
-#   common.cli                           命令注册与路由
-#   common.entrypoint                    业务模块入口自注册
-#   common.inventory_utils               Ansible 清单解析工具
-#   common.inventory_monitoring          分层监控配置与探测
-#   modules.alert.sendsms.*              短信告警编排/发送/配置
-#   modules.deploy.deploy_sync.*         多主机并行文件同步
-#   modules.monitor.check_nginx.*        Nginx 运行状态巡检
-#   modules.monitor.dispatch_monitor.*   并发监控调度
-#   modules.monitor.check_nacos.*        Nacos 一致性巡检
-#   modules.report.dpzs_data.dpzs_common dpzs 报表共享基础层
+# 历史：当初没有一次性全仓 strict —— 在 6259ee0 上对
+# `common modules menus xhm benchmarks` 跑 `mypy --strict` 共 344 个既有错误
+#（50 个文件），集中在历史业务模块（process_monitor 44、run_ansible 35、
+# gonghao 23、dpzs 20、execute_sql 18 等）。一次性打开会让类型门禁长期红灯，
+# 实际失去约束力，因此按六批逐步纳入（各批过程记录见 docs/CODE_STYLE.md
+# 第 4 节）。第六批（收官）完成后上述命令已为 0 错误，2026-12-12 起 CLI
+# 全局 --strict 成为门禁。六批的逐模块清单仅是历史记录：现在 module 列表
+# 已收敛为五个包的通配，覆盖全部源文件，不再维护逐项 pattern。
 #
-# 第三批（2026-12，低错误文件）：common.utils / common.paths / common.config /
-#   common.audit / common.file_lock / common.push / common.text /
-#   common.ssh_utils / common.parallel_utils / common.mysql_charset /
-#   common.inventory_parser / common.framework_config；
-#   modules.tools.manage_service / modules.report.dpzs_data.dpzs_collect /
-#   modules.deploy.beifen.beifen_deploy / modules.deploy.beifen.beifen_rollback /
-#   modules.sql.execute_sql.task_preparer / modules.sql.queryAndUpdate_sql /
-#   modules.sql.yuan.queryAndUpdate_sql / modules.sql.sql_dml.__main__ /
-#   menus.hshsz.hshsz / menus.hshyj.hshyj。共 22 个源文件，纳入前实测 54 个
-#   strict 错误，修复后全仓 strict 由 223 errors / 32 files 降至 169 / 10，
-#   剩余为 10 个大文件（本批不纳入）。
+# 覆盖范围（五个包的全部源文件，实测 130 个 .py）：
+#   benchmarks.*   性能基准套件
+#   common.*       公共基础库
+#   menus.*        菜单与交互入口
+#   modules.*      业务模块
+#   xhm.*          CLI 入口/内置命令
 #
-# 第四批（2026-12，四个中型文件）：modules.sql.execute_sql.task_types /
-#   menus.menu_registry / common.terminal_ui / modules.sql.sql_dml.dml_runner。
-#   共 4 个源文件，纳入前实测 52 个 strict 错误，修复后全仓 strict 由
-#   169 errors / 10 files 降至 117 / 6。
+# 新增模块纳入方式（五个包下的新文件自动被通配覆盖，无需逐个加 pattern）：
+#   1. 新代码直接按 strict 写注解；
+#   2. 跑 `python3 -m mypy --strict common modules menus xhm benchmarks
+#      --ignore-missing-imports` 确认全仓仍为 0 errors；
+#   3. 负向对照：临时写一个未注解的 def，确认命令报 no-untyped-def。
+#   只有新增顶层目录（不在上述五个包内）时，才需要往 module 列表加
+#   "<新包>.*"。
 #
-# 第五批（2026-12，SQL 执行核心）：common.mysql_client /
-#   modules.sql.execute_sql.execute_sql。共 2 个源文件，纳入前实测 26 个
-#   strict 错误（mysql_client 11、execute_sql 15），修复后全仓 strict 由
-#   117 errors / 6 files 降至 91 / 4。
-#
-# 第六批（2026-12，收官，剩余四个大文件）：modules.monitor.process_monitor.monitor /
-#   modules.deploy.run_ansible.run_ansible / modules.monitor.gonghao.gonghao /
-#   modules.report.dpzs_data.dpzs。共 4 个源文件，纳入前实测 91 个 strict 错误
-#   （process_monitor 26、run_ansible 25、gonghao 21、dpzs 19），修复后全仓
-#   strict 由 91 errors / 4 files 降至 0 / 0；至此 `mypy --strict common modules
-#   menus xhm benchmarks` 全绿。
-#
-# 新增模块纳入方式（CLI 现已全局 --strict，新增文件自动受约束；以下流程
-# 主要服务于本地裸跑 mypy 与维持覆盖清单一致）：
-#   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
-#      （只看该模块自身的错误，被导入模块的错误另行处理）；
-#   2. 修到 0 错误后，把模块 pattern 加进下面的 module 列表；
-#   3. 跑 `python3 -m mypy --strict common modules menus xhm benchmarks
-#      --ignore-missing-imports` 确认全仓仍为 0 errors。
-#
-# 回退方式：把 CI 与 pre-commit 的命令改回 `--check-untyped-defs`；本文件的
-# per-module override 现在只影响本地裸跑 mypy，删除它不会撤销 CLI 的全局
+# 回退方式：把 CI 与 pre-commit 的命令改回 `--check-untyped-defs`；删除本
+# override 段只会让本地裸跑 mypy 失去严格开关，不会撤销 CLI 的全局
 # --strict。
 #
 # 注意：这里逐项展开 strict 的开关，而不是写 `strict = true`——mypy 1.19.1
@@ -157,57 +125,13 @@ docstring-code-format = false
 [tool.mypy]
 
 [[tool.mypy.overrides]]
+# 通配覆盖五个包的全部源文件；逐项 strict 开关见下。
 module = [
     "benchmarks.*",
+    "common.*",
+    "menus.*",
+    "modules.*",
     "xhm.*",
-    "menus.ch_query.*",
-    "modules.monitor.file_check_monitor.*",
-    "common.cli",
-    "common.entrypoint",
-    "common.inventory_utils",
-    "common.inventory_monitoring",
-    "modules.alert.sendsms.*",
-    "modules.deploy.deploy_sync.*",
-    "modules.monitor.check_nginx.*",
-    "modules.monitor.dispatch_monitor.*",
-    "modules.monitor.check_nacos.*",
-    "modules.report.dpzs_data.dpzs_common",
-    # 第三批（低错误文件）
-    "common.utils",
-    "common.paths",
-    "common.config",
-    "common.audit",
-    "common.file_lock",
-    "common.push",
-    "common.text",
-    "common.ssh_utils",
-    "common.parallel_utils",
-    "common.mysql_charset",
-    "common.inventory_parser",
-    "common.framework_config",
-    "modules.tools.manage_service",
-    "modules.report.dpzs_data.dpzs_collect",
-    "modules.deploy.beifen.beifen_deploy",
-    "modules.deploy.beifen.beifen_rollback",
-    "modules.sql.execute_sql.task_preparer",
-    "modules.sql.queryAndUpdate_sql",
-    "modules.sql.yuan.queryAndUpdate_sql",
-    "modules.sql.sql_dml.__main__",
-    "menus.hshsz.hshsz",
-    "menus.hshyj.hshyj",
-    # 第四批（中型文件）
-    "modules.sql.execute_sql.task_types",
-    "menus.menu_registry",
-    "common.terminal_ui",
-    "modules.sql.sql_dml.dml_runner",
-    # 第五批（SQL 执行核心）
-    "common.mysql_client",
-    "modules.sql.execute_sql.execute_sql",
-    # 第六批（收官，四个大文件）
-    "modules.monitor.process_monitor.monitor",
-    "modules.deploy.run_ansible.run_ansible",
-    "modules.monitor.gonghao.gonghao",
-    "modules.report.dpzs_data.dpzs",
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true

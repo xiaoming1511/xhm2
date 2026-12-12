@@ -10,7 +10,7 @@
 |---|---|
 | 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，已迁移，见第 5 节） |
 | 检查/格式化工具 | **ruff**（Lint + Format 一体，当前 Python 生态事实标准） |
-| 类型检查工具 | **mypy**（固定 1.19.1，命令行全局 `--strict --ignore-missing-imports` 是门禁，另在 `pyproject.toml` 记录 per-module strict 清单，见第 4 节；需 Python ≥ 3.9） |
+| 类型检查工具 | **mypy**（固定 1.19.1，命令行全局 `--strict --ignore-missing-imports` 是门禁，另在 `pyproject.toml` 用通配 pattern 覆盖五个包的全部源文件，见第 4 节；需 Python ≥ 3.9） |
 | 行宽 | 100（现有代码 99.9% 的行不超过 100，取此值避免大规模重排） |
 | 目标 Python | 3.8+（与 `requirements.txt` 声明一致） |
 | 编码/换行 | UTF-8 / LF |
@@ -115,59 +115,21 @@ python3 -m mypy --strict --ignore-missing-imports common modules menus xhm bench
 ### mypy 严格化范围（per-module strict）
 
 CI 与 pre-commit 自 2026-12-12 起在命令行直接加 `--strict`，作为全局门禁
-（未注解的函数体、隐式 Any 等都会报错，不再依赖 override 兜底）。
-`pyproject.toml` 的 `[tool.mypy]` / `[[tool.mypy.overrides]]` 段保留，主要用于
-两件事：本地裸跑 `mypy`（不带参数）时沿用同一套严格开关，以及作为 strict
-覆盖清单与六批严格化历史的记录。当前纳入清单的模块（均已实测 0 错误）：
+（未注解的函数体、隐式 Any 等都会报错）。`pyproject.toml` 的 `[tool.mypy]` /
+`[[tool.mypy.overrides]]` 段用通配 pattern 覆盖五个包的全部源文件，主要用于
+本地裸跑 `mypy`（不带 `--strict`）时沿用同一套严格开关，使本地口径与门禁
+一致。当前覆盖范围（五个包共 130 个 `.py`，全部纳入）：
 
 | 模块 pattern | 说明 |
 |---|---|
 | `benchmarks.*` | 性能基准套件（`benchmarks/`） |
+| `common.*` | 公共基础库（`common/`） |
+| `menus.*` | 菜单与交互入口（`menus/`） |
+| `modules.*` | 业务模块（`modules/`） |
 | `xhm.*` | CLI 入口与内置命令（`xhm/`） |
-| `menus.ch_query.*` | ClickHouse 查询菜单（`menus/ch_query/`） |
-| `modules.monitor.file_check_monitor.*` | 文件存在性监控（`modules/monitor/file_check_monitor/`） |
-| `common.cli` | 命令注册与路由（`common/cli.py`） |
-| `common.entrypoint` | 业务模块入口自注册（`common/entrypoint.py`） |
-| `common.inventory_utils` | Ansible 清单解析工具（`common/inventory_utils.py`） |
-| `common.inventory_monitoring` | 分层监控配置与探测（`common/inventory_monitoring.py`） |
-| `modules.alert.sendsms.*` | 短信告警编排/发送/配置（`modules/alert/sendsms/`） |
-| `modules.deploy.deploy_sync.*` | 多主机并行文件同步（`modules/deploy/deploy_sync/`） |
-| `modules.monitor.check_nginx.*` | Nginx 运行状态巡检（`modules/monitor/check_nginx/`） |
-| `modules.monitor.dispatch_monitor.*` | 并发监控调度（`modules/monitor/dispatch_monitor/`） |
-| `modules.monitor.check_nacos.*` | Nacos 实例/配置一致性巡检（`modules/monitor/check_nacos/`） |
-| `modules.report.dpzs_data.dpzs_common` | dpzs 报表共享基础层（`modules/report/dpzs_data/dpzs_common.py`） |
-| `common.utils` | 核心工具函数库（`common/utils.py`） |
-| `common.paths` | 统一路径解析（`common/paths.py`） |
-| `common.config` | 框架级配置常量惰性读取（`common/config.py`） |
-| `common.audit` | 统一操作审计（`common/audit.py`） |
-| `common.file_lock` | 跨进程锁文件（`common/file_lock.py`） |
-| `common.push` | 推送渠道管理（`common/push.py`） |
-| `common.text` | 文本编码/读取工具（`common/text.py`） |
-| `common.ssh_utils` | SSH/SCP 命令构造（`common/ssh_utils.py`） |
-| `common.parallel_utils` | 并行执行与分发（`common/parallel_utils.py`） |
-| `common.mysql_charset` | MySQL 字符集探测（`common/mysql_charset.py`） |
-| `common.inventory_parser` | 清单格式解析注册表（`common/inventory_parser.py`） |
-| `common.framework_config` | framework.yaml 加载器（`common/framework_config.py`） |
-| `modules.tools.manage_service` | 统一服务管理工具（`modules/tools/manage_service.py`） |
-| `modules.report.dpzs_data.dpzs_collect` | dpzs 报表采集（`modules/report/dpzs_data/dpzs_collect.py`） |
-| `modules.deploy.beifen.beifen_deploy` | JAR 备份部署（`modules/deploy/beifen/beifen_deploy.py`） |
-| `modules.deploy.beifen.beifen_rollback` | JAR 回滚（`modules/deploy/beifen/beifen_rollback.py`） |
-| `modules.sql.execute_sql.task_preparer` | SQL 任务准备（`modules/sql/execute_sql/task_preparer.py`） |
-| `modules.sql.queryAndUpdate_sql` | 业务参数查询/修改（生产入口） |
-| `modules.sql.yuan.queryAndUpdate_sql` | 业务参数查询/修改（演练副本） |
-| `modules.sql.sql_dml.__main__` | SQL DML 批量执行入口 |
-| `menus.hshsz.hshsz` | 应用上载菜单（`menus/hshsz/hshsz.py`） |
-| `menus.hshyj.hshyj` | 和商汇应急菜单（`menus/hshyj/hshyj.py`） |
-| `modules.sql.execute_sql.task_types` | SQL 任务类型注册表（`modules/sql/execute_sql/task_types.py`） |
-| `menus.menu_registry` | 菜单引擎扩展点注册表（`menus/menu_registry.py`） |
-| `common.terminal_ui` | 终端 UI 工具（`common/terminal_ui.py`） |
-| `modules.sql.sql_dml.dml_runner` | SQL DML 执行器（`modules/sql/sql_dml/dml_runner.py`） |
-| `common.mysql_client` | MySQL 流式执行（`common/mysql_client.py`） |
-| `modules.sql.execute_sql.execute_sql` | SQL 批量执行入口（`modules/sql/execute_sql/execute_sql.py`） |
-| `modules.monitor.process_monitor.monitor` | 按集群监控 JAR/Nginx/Redis/Nacos（`modules/monitor/process_monitor/monitor.py`） |
-| `modules.deploy.run_ansible.run_ansible` | Ansible JAR 服务管理工具（`modules/deploy/run_ansible/run_ansible.py`） |
-| `modules.monitor.gonghao.gonghao` | 日志监控与异常检测（`modules/monitor/gonghao/gonghao.py`） |
-| `modules.report.dpzs_data.dpzs` | dpzs 报表生成与推送（`modules/report/dpzs_data/dpzs.py`） |
+
+> 六批严格化的逐模块清单已收敛为上面的通配，不再逐项维护；各批的纳入
+> 范围与错误数变化保留在下方作为**历史记录**。
 
 第二批（2026-12）新增 10 个 pattern、共 20 个源文件（含 `__init__.py`）；
 纳入前按 per-module 口径实测 38 个 strict 错误，修复后为 0。
@@ -214,24 +176,24 @@ benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集
 历史过程记录；全仓归零后已于 **2026-12-12** 把 CI 与 pre-commit 的门禁命令
 切换为全仓 `--strict`（回退方式见下）。
 
-**如何把新模块纳入**：
+**如何把新模块纳入**：五个包（`common/`、`modules/`、`menus/`、`xhm/`、
+`benchmarks/`）下的新文件已被通配 pattern 自动覆盖，**无需逐个加 pattern**，
+新代码直接按 strict 写注解即可。只有新增顶层目录（不在上述五个包内）时，
+才需要往 `pyproject.toml` 的 `[[tool.mypy.overrides]]` 的 `module` 列表加
+`"<新包>.*"`。
 
-1. 先测量该模块自身的 strict 错误：
-   `python3 -m mypy --strict --ignore-missing-imports <模块目录>`。
-   注意 `--strict` 是命令行全局开关，也会检查被导入模块；只看目标模块的
-   报错即可，别把依赖模块的历史错误算进来。
+日常只需两步验证：
+
+1. 跑全仓基线命令：
+   `python3 -m mypy --strict common modules menus xhm benchmarks --ignore-missing-imports`，
+   确认 0 errors（被导入模块的错误也在其中，一并处理）。
+2. 负向对照：在新增文件里临时写一个未注解的 `def`，确认裸跑
+   `python3 -m mypy common modules menus xhm benchmarks --ignore-missing-imports`
+   （不带 `--strict`）同样报 `no-untyped-def` 且退出码非 0，然后还原。
    若目标模块经 `common.utils` 门面导入其它模块的名字，`--strict` 会在目标
    文件里报 `attr-defined`（`no_implicit_reexport` 认为这些名字未再导出）。
    门面已在 `common/utils.py` 用 `__all__` 显式声明再导出名单；新增门面名字
    时把它加进该列表即可，不要用 `# type: ignore` 压掉。
-2. 修到 0 错误（行为不变的注解/收窄优先，禁止用大范围 `# type: ignore`；
-   个别必要处用窄错误码并写明原因）。
-3. 把模块 pattern 加进 `pyproject.toml` 的 `[[tool.mypy.overrides]]` 的
-   `module` 列表，再跑全仓基线命令确认仍为 0 errors。注意 CLI 现已全局
-   `--strict`，新增文件即使没进 override 清单也会被门禁按 strict 检查；
-   override 主要服务于本地裸跑 mypy 的同一套开关，并作为覆盖清单记录。
-4. 负向对照：在该模块里临时写一个未注解的 `def`，确认全仓命令报
-   `no-untyped-def` 且退出码非 0，然后还原。
 
 **回退方式**：把 CI（`.github/workflows/ci.yml`）与 pre-commit
 （`.pre-commit-config.yaml`）的命令改回 `--check-untyped-defs` 即可回退门禁。
@@ -362,7 +324,7 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
 | PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1722 处注解（含 #9 重构新增注解）；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
-| 全仓 mypy `--strict` | **已完成（2026-12 收官，2026-12-12 切换为 CI 门禁）**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后 223 / 32；第三批后 169 / 10；第四批后 117 / 6；第五批后 91 / 4；第六批后 0 / 0 | 六批 per-module strict 已覆盖全部源文件（详见第 4 节覆盖表），无排除文件；CI 与 pre-commit 已切换为全仓 `--strict` |
+| 全仓 mypy `--strict` | **已完成（2026-12 收官，2026-12-12 切换为 CI 门禁）**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后 223 / 32；第三批后 169 / 10；第四批后 117 / 6；第五批后 91 / 4；第六批后 0 / 0 | `pyproject.toml` 的 override 已改为五个包的通配 pattern，覆盖全部 130 个源文件、无排除文件；CLI `--strict` 为门禁，本地裸跑 mypy 也按 strict 检查（详见第 4 节） |
 
 ## 6. 与既有评审结论的关系
 

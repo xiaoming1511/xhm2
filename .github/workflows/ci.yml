@@ -172,16 +172,21 @@ jobs:
       - name: Ansible lint
         run: ansible-lint --profile moderate ansible/
 
-      # GitHub Actions workflow 语义检查（表达式、runner label、action 输入等）。
-      # 版本固定在 requirements-dev.txt（actionlint-py==1.7.12.25）；
+      # GitHub Actions workflow 语义检查（表达式、runner label、action 输入等），
+      # 并对 `run:` 内嵌的 shell 脚本启用 actionlint 的 shellcheck 集成。
+      # actionlint 版本固定在 requirements-dev.txt（actionlint-py==1.7.12.25）；
       # actionlint-py 只随 quality job（Python 3.12）安装，故此处可直接调用。
+      # run 块脚本现纳入检查：本文件 smoke 步骤的 SC2155 与 perf-scheduled.yml
+      # 的 SC2129 已按行为不变方式修复，当前为 0 问题。
+      # `shellcheck --version` 确认 PATH 上是 requirements-dev.txt 固定的
+      # shellcheck-py==0.11.0.1（shellcheck 0.11.0），不再依赖 ubuntu-22.04
+      # runner 自带的 0.8.0；同时防止 shellcheck 缺失时 actionlint 静默跳过
+      # 该集成（本地未安装 shellcheck 时 actionlint 会跳过，属预期）。
       # actionlint 需在 git 仓库根运行（checkout 已满足）。
-      # -shellcheck= 关闭可选的 shellcheck 集成：ubuntu-22.04 runner 自带
-      # shellcheck 0.8.0，会对 run: 脚本追加报告（SC2155/SC2129 等），与本地
-      # 无 shellcheck 时的结果不一致；本门禁聚焦 workflow 语义，脚本风格不在
-      # 其范围，故显式关闭以保证 CI 与本地可复现。actionlint 规则集保持默认。
       - name: Workflow lint
-        run: actionlint -shellcheck=
+        run: |
+          shellcheck --version
+          actionlint
 
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
       - name: Dependency vulnerability audit
@@ -348,6 +353,7 @@ jobs:
           XHM_SMOKE_SSH_PORT: "2222"
         run: |
           set -euo pipefail
-          export XHM_SMOKE_SSH_USER="$(id -un)"
+          XHM_SMOKE_SSH_USER="$(id -un)"
+          export XHM_SMOKE_SSH_USER
           export XHM_SMOKE_SSH_KEY="$HOME/.ssh/xhm_smoke_key"
           python -m unittest discover -s tests/smoke -t . -v

@@ -275,7 +275,7 @@ jobs:
             python3 -m benchmarks.run \
               --json benchmarks/results.json \
               --summary "$GITHUB_STEP_SUMMARY" \
-              --write-baseline benchmarks/baseline.json
+              --baseline benchmarks/baseline.json
           else
             echo "未发现 benchmarks/baseline.json，按 report-only 运行"
             python3 -m benchmarks.run \
@@ -290,15 +290,6 @@ jobs:
         with:
           name: benchmark-results
           path: benchmarks/results.json
-          if-no-files-found: ignore
-
-      # 临时步骤：仅用于在 CI 3.13.17 上重新生成基线，取回后即删除。
-      - name: Upload generated baseline
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: benchmark-baseline
-          path: benchmarks/baseline.json
           if-no-files-found: ignore
 
   # 真实依赖 smoke：验证「项目代码 → 真实 mysql/redis/ssh/ansible」这条链路。

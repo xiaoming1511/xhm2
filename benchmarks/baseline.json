@@ -1,69 +1,79 @@
 {
   "schema_version": 1,
   "metadata": {
-    "generated_at": "2026-12-11T12:51:42Z",
+    "generated_at": "2026-12-12T09:22:30.936304+00:00",
     "environment": {
-      "python": "3.12.16",
+      "python": "3.13.17",
       "platform": "Linux-6.8.0-1073-azure-x86_64-with-glibc2.35",
       "machine": "x86_64",
       "processor": "x86_64"
     },
-    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/48786301033",
-    "method": "median of repeated runs after warmup, measured by the CI benchmark job on ubuntu-22.04 / Python 3.12; gate fails only when median > baseline * factor AND delta > 1ms",
-    "notes": "前 12 条基线沿用 run 48731658232 的实测值，本次保持不变；新增 parallel_batch_execute.8x10ms 来自 run 48786301033（ubuntu-22.04 / Python 3.12.16，commit fe59209），median 21.065422ms、peak_kib 24.9（peak_kib 仅参考，不参与门禁）。"
+    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/48957272770",
+    "method": "median of repeated runs after warmup; generated from a GitHub Actions ubuntu-22.04 / Python 3.13.17 benchmark job",
+    "notes": "在 CI ubuntu-22.04 / Python 3.13.17 上整体重新生成（run 48957272770，commit 98a0339）；13 条用例全部重建，factor 沿用 benchmarks/cases.py 的 3.0/4.0；peak_kib 仅参考，不参与门禁。"
   },
   "cases": {
     "framework_config.get.scalar x1000": {
-      "median_ms": 0.365113,
-      "factor": 3.0
+      "median_ms": 0.32141,
+      "factor": 3.0,
+      "peak_kib": 0.118
     },
     "framework_config.get.section x100": {
-      "median_ms": 0.403002,
-      "factor": 3.0
+      "median_ms": 0.324215,
+      "factor": 3.0,
+      "peak_kib": 0.219
     },
     "task_scheduler.append": {
-      "median_ms": 0.473655,
-      "factor": 4.0
+      "median_ms": 0.275081,
+      "factor": 4.0,
+      "peak_kib": 5.563
     },
     "mysql_stream.parse_20k_rows": {
-      "median_ms": 14.499965,
-      "factor": 3.0
+      "median_ms": 12.743273,
+      "factor": 3.0,
+      "peak_kib": 431.198
     },
     "lazy_module.cached_attr x1000": {
-      "median_ms": 0.133705,
-      "factor": 3.0
+      "median_ms": 0.132908,
+      "factor": 3.0,
+      "peak_kib": 0.117
     },
     "command_catalog.lookup x1000": {
-      "median_ms": 0.111101,
-      "factor": 3.0
+      "median_ms": 0.102193,
+      "factor": 3.0,
+      "peak_kib": 0.047
     },
     "del_redis.parallel_nodes": {
-      "median_ms": 20.778181,
-      "factor": 3.0
+      "median_ms": 20.635507,
+      "factor": 3.0,
+      "peak_kib": 29.186
     },
     "parallel_batch_execute.8x10ms": {
-      "median_ms": 21.065422,
+      "median_ms": 20.641236,
       "factor": 3.0,
-      "peak_kib": 24.9
+      "peak_kib": 24.756
     },
     "gonghao.analyze_realtime_20k": {
-      "median_ms": 27.242556,
-      "factor": 3.0
+      "median_ms": 18.072097,
+      "factor": 3.0,
+      "peak_kib": 1801.423
     },
     "report.dpzs_generate_5k": {
-      "median_ms": 4.609071,
-      "factor": 3.0
+      "median_ms": 3.301053,
+      "factor": 3.0,
+      "peak_kib": 20.521
     },
     "task_scheduler.should_run_task x3": {
-      "median_ms": 0.765958,
-      "factor": 4.0
+      "median_ms": 0.497904,
+      "factor": 4.0,
+      "peak_kib": 73.757
     },
     "cli.startup.version": {
-      "median_ms": 83.891513,
+      "median_ms": 66.694167,
       "factor": 4.0
     },
     "cli.startup.help": {
-      "median_ms": 85.338206,
+      "median_ms": 67.103158,
       "factor": 4.0
     }
   }

@@ -177,10 +177,10 @@ jobs:
 
       # Ansible 静态检查（production profile 0 失败）。接入前实测 19 项：
       # 4 × risky-file-permissions、9 × risky-shell-pipe、5 × no-changed-when、
-      # 1 × fqcn，均已行为不变修复（见 docs/CODE_STYLE.md）。版本与规则集
-      # 固定在 requirements-dev.txt（ansible-lint==26.11.1），与上一步的
-      # ansible-core 2.21.5 / community.general 14.1.0 同环境。根目录
-      # .ansible-lint 的 dummy extra_vars 供 syntax-check 解析运行期变量。
+      # 1 × fqcn，已逐项修复；权限显式化等行为变化见 docs/CODE_STYLE.md。
+      # 版本与规则集固定在 requirements-dev.txt（ansible-lint==26.11.1），
+      # 与上一步的 ansible-core 2.21.5 / community.general 14.1.0 同环境。
+      # 根目录 .ansible-lint 的 dummy extra_vars 供 syntax-check 解析运行期变量。
       - name: Ansible lint
         run: ansible-lint --profile production ansible/
 

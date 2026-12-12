@@ -512,8 +512,8 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
 - **profile**：`production`（规则集见 `ansible-lint -P`）。历史沿革：
   `basic` → `moderate` 时实测 13 项命名类告警（12 × `name[template]`、
   1 × `name[casing]`），已行为不变修复；`moderate` 为 0 后接入
-  `production`，实测 19 项并全部行为不变修复（见下），当前 `production`
-  为 0。`moderate` 收敛为下限：任何更低档位都不应回退。
+  `production`，实测 19 项已逐项修复（其中权限显式化等行为变化见下），
+  当前 `production` 为 0。`moderate` 收敛为下限：任何更低档位都不应回退。
 - **production 19 项修复清单**（4 / 9 / 5 / 1）：
   - `fqcn`（1 项）：`remote_archive.yml` 的 `ansible.builtin.archive` 改为
     canonical `community.general.archive`。该模块本就由 community.general

@@ -426,8 +426,8 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
 CI 的 `quality` job 在 Ansible lint 之后执行
 [actionlint](https://github.com/rhysd/actionlint)，对
 `.github/workflows/*.yml` 做语义检查。`check-yaml` 只保证 YAML 语法正确，
-发现不了表达式语法错误、runner label 拼写错误、`run:` 脚本问题、action
-输入/输出不匹配等；actionlint 补上这一层。
+发现不了表达式语法错误、runner label 拼写错误、action 输入/输出不匹配等；
+actionlint 补上这一层。
 
 - **扫描范围**：`.github/workflows/*.yml`（当前 3 个：`ci.yml`、
   `nacos-compat.yml`、`perf-scheduled.yml`），使用 actionlint 默认规则集，

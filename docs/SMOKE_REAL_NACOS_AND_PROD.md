@@ -133,7 +133,7 @@ python3 -m ruff check .
 python3 -m ruff format --check .
 TMPDIR="$HOME/tmp" python3 -m unittest discover -s tests
 XHM_SMOKE=1 TMPDIR="$HOME/tmp" python3 -m unittest discover -s tests/smoke -t .
-python3 -m mypy common modules menus xhm benchmarks --ignore-missing-imports
+python3 -m mypy --strict common modules menus xhm benchmarks --ignore-missing-imports
 python3 -m radon cc -s -n D common modules menus xhm
 pre-commit run --all-files
 ```

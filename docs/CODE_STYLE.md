@@ -10,7 +10,7 @@
 |---|---|
 | 规范依据 | PEP 8（风格）、PEP 257（文档字符串）、PEP 585/604（类型注解，已迁移，见第 5 节） |
 | 检查/格式化工具 | **ruff**（Lint + Format 一体，当前 Python 生态事实标准） |
-| 类型检查工具 | **mypy**（固定 1.19.1，`--check-untyped-defs --ignore-missing-imports`，另按模块启用 strict，见第 4 节；需 Python ≥ 3.9） |
+| 类型检查工具 | **mypy**（固定 1.19.1，命令行全局 `--strict --ignore-missing-imports` 是门禁，另在 `pyproject.toml` 记录 per-module strict 清单，见第 4 节；需 Python ≥ 3.9） |
 | 行宽 | 100（现有代码 99.9% 的行不超过 100，取此值避免大规模重排） |
 | 目标 Python | 3.8+（与 `requirements.txt` 声明一致） |
 | 编码/换行 | UTF-8 / LF |
@@ -98,7 +98,7 @@ pre-commit 现已包含 mypy（在 ruff 之后执行），检查范围与 CI 的
 `Mypy type check` 步骤逐字对齐：
 
 ```bash
-python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules menus xhm benchmarks
+python3 -m mypy --strict --ignore-missing-imports common modules menus xhm benchmarks
 ```
 
 - **版本同步**：`.pre-commit-config.yaml` 的 mirrors-mypy `rev` 必须与
@@ -114,9 +114,11 @@ python3 -m mypy --check-untyped-defs --ignore-missing-imports common modules men
 
 ### mypy 严格化范围（per-module strict）
 
-命令本身不变，严格化配置放在 `pyproject.toml` 的 `[tool.mypy]` 段，mypy
-从仓库根运行时自动读取，CI 与 pre-commit 因此仍是同一条命令、同一个入口。
-当前纳入 strict 的模块（均已实测 0 错误）：
+CI 与 pre-commit 自 2026-12-12 起在命令行直接加 `--strict`，作为全局门禁
+（未注解的函数体、隐式 Any 等都会报错，不再依赖 override 兜底）。
+`pyproject.toml` 的 `[tool.mypy]` / `[[tool.mypy.overrides]]` 段保留，主要用于
+两件事：本地裸跑 `mypy`（不带参数）时沿用同一套严格开关，以及作为 strict
+覆盖清单与六批严格化历史的记录。当前纳入清单的模块（均已实测 0 错误）：
 
 | 模块 pattern | 说明 |
 |---|---|
@@ -199,7 +201,7 @@ strict 错误，修复后全部归零。全仓 strict 由 **169 errors / 10 file
 `python3 -m mypy --strict common modules menus xhm benchmarks --ignore-missing-imports`
 全绿，无排除文件。
 
-**为什么不全仓 strict**：在 `6259ee0` 上对 `common modules menus xhm
+**为什么当初分六批而不是一次打开**：在 `6259ee0` 上对 `common modules menus xhm
 benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集中在历史
 业务模块（`process_monitor` 44、`run_ansible` 35、`gonghao` 23、`dpzs` 20、
 `execute_sql` 18 等）。第二批纳入并给 `common.utils` 补 `__all__` 后，同一
@@ -208,9 +210,9 @@ benchmarks` 跑 `mypy --strict` 共 **344 个既有错误 / 50 个文件**，集
 四个中型文件降至 **117 个错误 / 6 个文件**，第五批 SQL 执行核心两个文件降
 至 **91 个错误 / 4 个文件**，第六批收官四个大文件降至 **0 个错误**。当初
 不一次性打开，是因为存量错误会让类型门禁长期红灯、逐渐被绕过；按模块纳入
-让新增代码从一开始就受严格约束，存量目录再逐个收敛，最终全仓归零。
-CI 门禁命令目前仍是 `--check-untyped-defs`，是否切换为全仓 `--strict`
-另行评估（本批只作建议，不改 CI 命令）。
+让新增代码从一开始就受严格约束，存量目录再逐个收敛，最终全仓归零。以上为
+历史过程记录；全仓归零后已于 **2026-12-12** 把 CI 与 pre-commit 的门禁命令
+切换为全仓 `--strict`（回退方式见下）。
 
 **如何把新模块纳入**：
 
@@ -225,12 +227,16 @@ CI 门禁命令目前仍是 `--check-untyped-defs`，是否切换为全仓 `--st
 2. 修到 0 错误（行为不变的注解/收窄优先，禁止用大范围 `# type: ignore`；
    个别必要处用窄错误码并写明原因）。
 3. 把模块 pattern 加进 `pyproject.toml` 的 `[[tool.mypy.overrides]]` 的
-   `module` 列表，再跑全仓基线命令确认仍为 0 errors。
+   `module` 列表，再跑全仓基线命令确认仍为 0 errors。注意 CLI 现已全局
+   `--strict`，新增文件即使没进 override 清单也会被门禁按 strict 检查；
+   override 主要服务于本地裸跑 mypy 的同一套开关，并作为覆盖清单记录。
 4. 负向对照：在该模块里临时写一个未注解的 `def`，确认全仓命令报
    `no-untyped-def` 且退出码非 0，然后还原。
 
-**回退方式**：删除 `pyproject.toml` 里整个 `[tool.mypy]` 段即可恢复旧行为，
-无需改 CI 或 pre-commit。
+**回退方式**：把 CI（`.github/workflows/ci.yml`）与 pre-commit
+（`.pre-commit-config.yaml`）的命令改回 `--check-untyped-defs` 即可回退门禁。
+`pyproject.toml` 的 per-module override 现在只影响本地裸跑 mypy（不带参数），
+删除它不会撤销命令行的全局 `--strict`。
 
 **配置写法注意**：mypy 1.19.1 会把 per-module override 里的 `strict = true`
 当成全局开关（实测会给未列出的模块也套用 strict），因此配置里逐项展开
@@ -356,7 +362,7 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
 | PEP 585/604 类型注解（`Dict` → `dict`、`Optional[X]` → `X \| None`） | **已完成**：`common/menus/modules/xhm` 共 77 个文件、1722 处注解（含 #9 重构新增注解）；`archive/` 与运行时求值位置（`typing.cast` 第一参、`Callable` 类型别名）保留旧写法 | 迁移模块统一加 `from __future__ import annotations` 保持 3.8 运行兼容；新增代码沿用此约定，运行时求值位置不得改用内置泛型/`\|` |
 | `ruff format` 全量格式化 | **已完成**（提交 `7908d80`，纯格式化、无逻辑改动） | 后续由 pre-commit 的 `ruff-format` hook 与 `ruff format --check .` 门禁保持 |
 | `E501` 存量 12 行 | 已忽略 | 全量格式化无法消除（不可拆分的中文字符串/注释），继续保留在 `ignore`，不逐行加 `noqa` |
-| 全仓 mypy `--strict` | **已完成（2026-12 收官）**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后 223 / 32；第三批后 169 / 10；第四批后 117 / 6；第五批后 91 / 4；第六批后 0 / 0 | 六批 per-module strict 已覆盖全部源文件（详见第 4 节覆盖表），无排除文件；CI 门禁命令暂保持 `--check-untyped-defs`，是否切换为全仓 `--strict` 单独评估 |
+| 全仓 mypy `--strict` | **已完成（2026-12 收官，2026-12-12 切换为 CI 门禁）**：`6259ee0` 实测 344 个既有错误 / 50 个文件；第二批后 223 / 32；第三批后 169 / 10；第四批后 117 / 6；第五批后 91 / 4；第六批后 0 / 0 | 六批 per-module strict 已覆盖全部源文件（详见第 4 节覆盖表），无排除文件；CI 与 pre-commit 已切换为全仓 `--strict` |
 
 ## 6. 与既有评审结论的关系
 
@@ -409,9 +415,9 @@ pre-commit 还接入了 [bandit](https://github.com/PyCQA/bandit) 做轻量静�
   相对导入——脚本模式下 `__package__` 为空，相对导入会失败。
 - 各业务目录的 `config.py` 保持同名但靠包路径区分（`modules.sql.config` /
   `modules.tools.config` …）。新增同名文件时先确认所在目录已有 `__init__.py`。
-- 静态检查基线命令：`python3 -m mypy --check-untyped-defs common modules menus xhm
-  benchmarks --ignore-missing-imports`；历史遗留的真实类型错误允许存在，但**不得再出现
-  duplicate module**。
-- `--check-untyped-defs` 是门禁的一部分：没有参数/返回值注解的函数体也会被检查，
-  避免类型盲区。补注解时优先写参数与返回值类型，确实无法表达时才用 `cast`
+- 静态检查基线命令：`python3 -m mypy --strict common modules menus xhm
+  benchmarks --ignore-missing-imports`；这是 CI 门禁命令，任何真实类型错误
+  都会阻断，且不得再出现 duplicate module。
+- `--strict` 是门禁的一部分：未注解的函数体、隐式 Any 等都会被检查，避免类型
+  盲区。补注解时优先写参数与返回值类型，确实无法表达时才用 `cast`
   或带错误码的 `# type: ignore[...]`。

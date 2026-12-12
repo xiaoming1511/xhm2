@@ -80,15 +80,16 @@ line-ending = "lf"
 docstring-code-format = false
 
 # =============================================================================
-# mypy 类型检查配置（strict 严格化试点）
+# mypy 类型检查配置（per-module strict 覆盖清单）
 #
 # 为什么当初不做全仓 strict：在 6259ee0 上对 common modules menus xhm benchmarks
 # 跑 `mypy --strict` 共 344 个既有错误（50 个文件），集中在历史业务模块
 # （process_monitor 44、run_ansible 35、gonghao 23、dpzs 20、execute_sql 18 等）。
 # 一次性打开会让类型门禁长期红灯，实际失去约束力。改为「按模块纳入」：只对
 # 当前已零错误的包开 strict，新增代码立刻受约束，存量目录随后逐个收敛。
-# 第六批（收官）完成后，上述命令已为 0 错误；CI 门禁命令仍保持
-# `--check-untyped-defs` 不变，是否切换为全仓 `--strict` 另行评估（见 PR）。
+# 第六批（收官）完成后上述命令已为 0 错误；CI 与 pre-commit 已于 2026-12-12
+# 切换为全仓 `--strict`。下列 per-module override 保留，用于本地裸跑 mypy
+#（不带参数）时沿用同一套开关，并作为 strict 覆盖清单的历史记录。
 #
 # 纳入范围（均由 `mypy --strict` 实测为 0 错误，见 PR 统计）：
 #   benchmarks.*                         性能基准套件
@@ -135,15 +136,17 @@ docstring-code-format = false
 #   strict 由 91 errors / 4 files 降至 0 / 0；至此 `mypy --strict common modules
 #   menus xhm benchmarks` 全绿。
 #
-# 新增模块纳入方式：
+# 新增模块纳入方式（CLI 现已全局 --strict，新增文件自动受约束；以下流程
+# 主要服务于本地裸跑 mypy 与维持覆盖清单一致）：
 #   1. 对该模块跑 `python3 -m mypy --strict --ignore-missing-imports <模块>`
 #      （只看该模块自身的错误，被导入模块的错误另行处理）；
 #   2. 修到 0 错误后，把模块 pattern 加进下面的 module 列表；
-#   3. 跑 `python3 -m mypy --check-untyped-defs common modules menus xhm benchmarks
+#   3. 跑 `python3 -m mypy --strict common modules menus xhm benchmarks
 #      --ignore-missing-imports` 确认全仓仍为 0 errors。
 #
-# 回退方式：删除本文件里整个 [tool.mypy] 段，即可恢复「只有命令行
-# --check-untyped-defs」的旧行为，无需改 CI / pre-commit 命令。
+# 回退方式：把 CI 与 pre-commit 的命令改回 `--check-untyped-defs`；本文件的
+# per-module override 现在只影响本地裸跑 mypy，删除它不会撤销 CLI 的全局
+# --strict。
 #
 # 注意：这里逐项展开 strict 的开关，而不是写 `strict = true`——mypy 1.19.1
 # 会把 per-module override 里的 `strict = true` 应用到全部模块（实测：

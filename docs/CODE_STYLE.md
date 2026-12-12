@@ -430,6 +430,72 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
   `.pre-commit-config.yaml` 中的 shellcheck 条目（或把 `args` 放宽到默认
   级别），不影响其他 hook 与 CI。
 
+### shfmt（shell 格式化）
+
+pre-commit 还接入了 [shfmt](https://github.com/mvdan/sh)（经
+[pre-commit-shfmt](https://github.com/scop/pre-commit-shfmt) 的
+`language: python` hook，安装时由 shfmt-py 包装下载对应平台的二进制），
+对与 shellcheck 相同的 **11 个**脚本做格式化：
+
+```yaml
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: v3.15.0-1
+    hooks:
+      - id: shfmt
+        args: [--write, -i, '4', -ci, -sr]
+        types: [text]
+        files: '\.(sh|bash)$|^bin/(xhm|xhm-env|ansible-global/ansible[^/]+)$'
+```
+
+- **扫描范围**：与 shellcheck 完全一致，共 11 个脚本——6 个带扩展名
+  （`install.sh`、`temp.sh`、`nginx_max.sh`、`cpLog4week.sh`、`cpftp.sh`、
+  `xhm.bash`）与 5 个无扩展名入口（`bin/xhm`、`bin/xhm-env`、
+  `bin/ansible-global/{ansible221,ansible-playbook221,ansible-inventory221}`）。
+- **参数含义**：`-i 4` 为 4 空格缩进；`-ci` 缩进 `switch`/`case` 分支；
+  `-sr` 在重定向操作符后保留空格（如 `2> /dev/null`）。`--write` 让 hook
+  直接改写文件，因此 pre-commit 失败时文件已被格式化，`git add` 后重跑即可。
+- **与 `.editorconfig` 的对应关系**：`.editorconfig` 的 `[*.sh]` 规定
+  `indent_size = 4`，与 `-i 4` 一致；`-ci`/`-sr` 是 shfmt 的补充约定，
+  `.editorconfig` 无法表达，统一写在 hook 参数里。无扩展名入口不受
+  `[*.sh]` 覆盖，但在同一 hook 下仍按 4 空格格式化。
+- **为什么需要 `types: [text]` + `files` 正则**：原因同 shellcheck——identify
+  只对**可执行**文件读取 shebang 判定 shell，5 个无扩展名入口在 git 中均为
+  **100644**，只能得到 `text` 标签；若保留默认 `types: [shell]` 会被静默跳过。
+  hook 只改写文件内容，**不会改动文件模式**，100644 仍保持 100644；是否把
+  入口改为 100755 属行为变化，另行讨论，不在格式化提交内。
+- **本次提交是纯格式化**：11 个脚本中 10 个有变更（`cpLog4week.sh` 原本已
+  符合规范），差异仅为缩进、续行位置、case 分支缩进与 `;;` 换行、重定向
+  空格、case 模式 `|` 两侧空格、算术表达式空格等；命令、参数、引号、变量
+  展开与 heredoc/多行字符串内容均未改变。可用
+  `shfmt -i 4 -ci -sr -d` 复核（无输出即符合规范），并配合
+  `bash -n` / `shellcheck -S warning` 证明语义未变。
+- **版本绑定**：hook `rev` 固定为 `v3.15.0-1`（对应 shfmt 3.15.0），不要写
+  `latest`；首次运行会下载 hook 环境（需网络）。
+- **本地运行**：
+
+  ```bash
+  # 只检查（输出 diff，不改文件）
+  shfmt -i 4 -ci -sr -d \
+    bin/xhm bin/xhm-env \
+    bin/ansible-global/ansible221 \
+    bin/ansible-global/ansible-playbook221 \
+    bin/ansible-global/ansible-inventory221 \
+    bin/ansible-global/install.sh \
+    modules/sql/execute_sql/temp.sh \
+    modules/monitor/nginx_max/nginx_max.sh \
+    modules/monitor/gonghao/cpLog4week.sh \
+    modules/monitor/gonghao/cpftp.sh \
+    completions/xhm.bash
+  # 就地格式化
+  shfmt -i 4 -ci -sr -w <同上文件列表>
+  # 或只跑 hook（全仓）
+  pre-commit run shfmt --all-files
+  ```
+
+- CI 的 `quality` job 已执行 `pre-commit run --all-files`，该 hook 自动生效，
+  无需新增 CI job。**回退方式**：删除 `.pre-commit-config.yaml` 中的 shfmt
+  条目即可，不影响其他 hook 与 CI；已格式化的文件无需回滚。
+
 ### ansible-lint（ansible/ playbook lint）
 
 CI 的 `quality` job 在 Ansible 语法检查之后执行

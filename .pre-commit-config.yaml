@@ -123,6 +123,29 @@ repos:
         types: [text]
         files: '\.(sh|bash)$|^bin/(xhm|xhm-env|ansible-global/ansible[^/]+)$'
 
+  - repo: https://github.com/scop/pre-commit-shfmt
+    # shell 格式化：与 shellcheck 相同的 11 个脚本。rev v3.15.0-1 对应
+    # shfmt 3.15.0（该 hook 是 language: python，安装时由 shfmt-py 包装
+    # 下载对应平台的 shfmt 二进制），不要写 latest，升级时同步改
+    # docs/CODE_STYLE.md 的版本说明。
+    #
+    # 参数与 .editorconfig 的 [*.sh] indent_size = 4 对齐：
+    #   -i 4  4 空格缩进（仓库存量脚本多为 2 空格，本次一次性统一）
+    #   -ci   switch/case 分支缩进
+    #   -sr   重定向操作符后保留空格（2> /dev/null）
+    #
+    # 为什么既要 types: [text] 又要 files 正则：与上面的 shellcheck hook
+    # 完全相同——identify 只对可执行文件读 shebang 判 shell，5 个无扩展名
+    # 入口在 git 中是 100644，只会得到 text 标签。hook 只格式化文件内容，
+    # 不会改动文件模式（100644 保持 100644）。
+    rev: v3.15.0-1
+    hooks:
+      - id: shfmt
+        # pre-commit 要求 args 全为字符串，缩进宽度 4 需加引号
+        args: [--write, -i, '4', -ci, -sr]
+        types: [text]
+        files: '\.(sh|bash)$|^bin/(xhm|xhm-env|ansible-global/ansible[^/]+)$'
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:

@@ -24,7 +24,7 @@ if [ ! -f "${src}" ]; then
     echo "[!] 源文件不存在: ${src}（未生成或已被清理），本次不发布。" >&2
     # OCR 批次二十八：顺带清掉过期文件，避免下游按目录扫描时读到旧数据、
     # 目录无限增长（清理失败不影响本次退出码）。
-    find "${FTP_DIR}" -maxdepth 1 -name 'gaopin*.txt' -mtime +7 -delete 2>/dev/null || true
+    find "${FTP_DIR}" -maxdepth 1 -name 'gaopin*.txt' -mtime +7 -delete 2> /dev/null || true
     exit 1
 fi
 
@@ -34,6 +34,6 @@ mkdir -p "${FTP_DIR}"
 # cron 的 umask（如 077）让 cp 出来的 0600 文件 FTP 守护进程（不同用户）读不到。
 tmp="${FTP_DIR}/.gaopin${oneDayFile}.txt.part"
 cp -f "${src}" "${tmp}"
-chmod 644 "${tmp}" 2>/dev/null || true
+chmod 644 "${tmp}" 2> /dev/null || true
 mv -f "${tmp}" "${FTP_DIR}/gaopin${oneDayFile}.txt"
 echo "已复制: ${src} -> ${FTP_DIR}/"

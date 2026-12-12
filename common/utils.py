@@ -128,17 +128,27 @@ _LOG_REOPEN_INTERVAL = 2.0
 _log_file_lock = threading.Lock()
 
 
+def _close_log_file_locked() -> None:
+    """关闭并清空缓存的日志文件句柄；调用方必须已持有 ``_log_file_lock``。
+
+    ``_log_file_lock`` 是不可重入的 ``threading.Lock``，因此**不能**在持锁
+    路径中调用会再次加锁的 ``_close_log_file()``——那会在日志写入失败时自
+    死锁。``_append_log_line`` 的异常分支只能调用本函数。
+    """
+    global _log_file_handle, _log_file_path, _log_file_ident, _log_file_checked
+    if _log_file_handle is not None:
+        with contextlib.suppress(OSError):
+            _log_file_handle.close()
+    _log_file_handle = None
+    _log_file_path = None
+    _log_file_ident = None
+    _log_file_checked = 0.0
+
+
 def _close_log_file() -> None:
     """关闭缓存的日志文件句柄（进程退出时由 atexit 调用）。"""
-    global _log_file_handle, _log_file_path, _log_file_ident, _log_file_checked
     with _log_file_lock:
-        if _log_file_handle is not None:
-            with contextlib.suppress(OSError):
-                _log_file_handle.close()
-        _log_file_handle = None
-        _log_file_path = None
-        _log_file_ident = None
-        _log_file_checked = 0.0
+        _close_log_file_locked()
 
 
 def _log_file_rotated(log_file: str) -> bool:
@@ -189,7 +199,8 @@ def _append_log_line(text: str, log_file: str) -> None:
             # OCR：句柄已失效（fd 被关闭 → ValueError、磁盘满/只读 → 持续
             # OSError）时保留缓存会让 need_reopen 恒为 False——此后进程
             # 生命周期内所有日志静默丢弃。清缓存让下次调用重新 open。
-            _close_log_file()
+            # 此处仍持有 _log_file_lock，必须走不加锁的内部版本，否则自死锁。
+            _close_log_file_locked()
 
 
 atexit.register(_close_log_file)

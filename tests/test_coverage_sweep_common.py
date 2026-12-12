@@ -162,18 +162,18 @@ class LogFileRotationTest(unittest.TestCase):
     def test_append_open_failure_clears_cached_handle(self):
         """open 失败（只读/磁盘满）后清缓存，下次调用重试而不是永久静默。
 
-        ``_append_log_line`` 在持锁状态下调用 ``_close_log_file()``，后者又要
-        拿同一把锁；这里换成 RLock 只为让该错误分支可被确定性执行（生产代码
-        使用不可重入 ``Lock``，见 PR 说明中记录的死锁风险）。
+        错误分支在真实（不可重入）锁下执行：修复前这里会自死锁，旧测试
+        因此把锁换成了 ``RLock`` 来掩盖问题；现在生产代码持锁路径不再重复
+        加锁，无需替换锁对象。
         """
-        import threading
-
         self.addCleanup(utils._close_log_file)
-        with mock.patch.object(utils, "_log_file_lock", threading.RLock()), mock.patch.object(
-            utils.os, "open", side_effect=OSError("full")
-        ):
+        with mock.patch.object(utils.os, "open", side_effect=OSError("full")):
             utils._append_log_line("hello", self.path)
         self.assertIsNone(utils._log_file_handle)
+        # 缓存已清空，下一次调用重新 open 并把内容写进真实文件。
+        utils._append_log_line("hello", self.path)
+        with open(self.path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "hello\n")
 
 
 class SafePrintFallbackTest(unittest.TestCase):

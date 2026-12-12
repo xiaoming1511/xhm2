@@ -203,14 +203,16 @@ jobs:
           shellcheck --version
           actionlint
 
-      # 供应链审计：zizmor 默认 regular persona，覆盖 unpinned-uses（tag 引用）、
-      # artipacked（checkout 凭证持久化）等 workflow 安全风险。发现即非 0 退出
-      # （实测 clean 时 exit 0；unpinned-uses exit 14、artipacked exit 13）。当前
-      # 14 处 uses 全部固定 40 位 commit SHA、6 处 checkout 均关闭凭证持久化，
-      # 须保持 0 findings。版本固定在 requirements-dev.txt（zizmor==1.33.1，
-      # 只随 quality job 安装）。
+      # 供应链审计：zizmor 以 auditor persona 运行，它是 regular 的超集（额外启用
+      # unpinned-images 等规则）；regular 覆盖的 unpinned-uses（tag 引用）、
+      # artipacked（checkout 凭证持久化）、template-injection 仍在其中。三处
+      # service 容器镜像（mysql、redis、nacos）已按 digest 固定，auditor 实测
+      # 0 findings、exit 0；去掉任一 digest 会报 unpinned-images（high）、
+      # exit 14（实测）。当前 14 处 uses 全部固定 40 位 commit SHA、6 处 checkout
+      # 均关闭凭证持久化，须保持 0 findings。版本固定在 requirements-dev.txt
+      # （zizmor==1.33.1，只随 quality job 安装）。
       - name: Workflow security audit (zizmor)
-        run: zizmor --no-progress .github/workflows
+        run: zizmor --no-progress --persona auditor .github/workflows
 
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
       - name: Dependency vulnerability audit
@@ -276,7 +278,9 @@ jobs:
     timeout-minutes: 15
     services:
       mysql:
-        image: mysql:8.0
+        # digest 于 2026-12-12 解析；tag 仅作可读版本，实际拉取内容由 digest 固定。
+        # 刷新方式见 docs/CODE_STYLE.md 的 zizmor 小节；该容器仅用于一次性 CI 测试（无生产数据与真实凭据）。
+        image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: xhm_smoke_root
           # 测试从 runner 主机经发布端口连接，需允许 root 从容器外登录
@@ -291,7 +295,9 @@ jobs:
           --health-retries=20
           --health-start-period=30s
       redis:
-        image: redis:7
+        # digest 于 2026-12-12 解析；tag 仅作可读版本，实际拉取内容由 digest 固定。
+        # 刷新方式见 docs/CODE_STYLE.md 的 zizmor 小节；该容器仅用于一次性 CI 测试（无生产数据与真实凭据）。
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
         ports:
           - 6379:6379
         options: >-

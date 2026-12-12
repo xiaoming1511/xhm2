@@ -3,4 +3,4 @@
 #           role_common_b = jarb[1:11] + jarb[16:18]（14 台）
 # 注意：openapi 已拆到 role_openapi，本角色只保留 common-service。
 apps_base:
-  - { name: hsh-mini-common-service,  jar: hsh-mini-common-service.jar,  port: 9001 }
+  - { name: hsh-mini-common-service, jar: hsh-mini-common-service.jar, port: 9001 }

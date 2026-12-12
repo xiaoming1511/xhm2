@@ -378,6 +378,49 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
   无需新增 CI job。**回退方式**：删除 `.pre-commit-config.yaml` 中的
   shellcheck 条目（或把 `args` 放宽到默认级别），不影响其他 hook 与 CI。
 
+### ansible-lint（ansible/ playbook lint）
+
+CI 的 `quality` job 在 Ansible 语法检查之后执行
+[ansible-lint](https://ansible.readthedocs.io/projects/lint/)，对 `ansible/`
+下的 playbook、`playbook/tasks/*.yml`、`inventory/`（`hosts.yml`、`group_vars`、
+`host_vars`）做静态检查。它补上了 `check-yaml`（有意排除 `ansible/`）与
+`ansible-playbook --syntax-check` 之间的空白：shell 用法、`changed_when`、
+文件权限、任务命名等规则此前无人拦截。
+
+- **版本**：`ansible-lint==26.11.1`，固定写在 `requirements-dev.txt`
+  （marker `python_version >= "3.12"`，只随 quality job 安装），与同 job 的
+  `ansible-core==2.21.5` 配套；该版本要求 `ansible-core >= 2.16.19`（且排除
+  2.17.*），2.21.5 满足。不要改成 `latest`，规则集会随版本漂移。
+- **profile**：`basic`（规则集见 `ansible-lint -P`）。入门门槛低、误报少，
+  目标是把 basic 清零后长期保持；`moderate` / `production` 的剩余项见 PR
+  的「未修复清单」，暂不阻断。
+- **扫描范围**：`ansible/` 整目录（当前 27 个文件，ansible-lint 实际处理
+  26 个 YAML/playbook 文件）。配置在仓库根 `.ansible-lint`：
+  - `profile: basic` 与 CI 的 `--profile basic` 一致；
+  - `extra_vars` 提供 `target` / `service` / `hostvars` 等 dummy 值。playbook
+    的 `hosts:` / `name:` 引用运行期由 `-e` 传入的变量，ansible-lint 内部
+    执行 `ansible-playbook --syntax-check` 时没有 CLI 变量，会误判 undefined；
+    这些值只参与语法解析，不执行任何任务，与 CI 语法检查步骤的 `VARS` 同源。
+- **skip_list**：**为空**。basic profile 的 17 条初始告警全部是 YAML 格式
+  （flow mapping 缩进、逗号后多余空格、超长行），已按行为不变原则修复
+  （折叠 Jinja 表达式只改变源码换行，渲染结果逐字对比一致）；没有需要
+  豁免的规则。
+- **本地运行**（需 `ansible-core 2.21.5`、`ansible-lint 26.11.1`、
+  `community.general 14.1.0`）：
+
+  ```bash
+  # 与 CI 完全一致（在仓库根执行，自动读取 .ansible-lint）
+  ansible-lint --profile basic ansible/
+
+  # 查看更严格的档位，仅作审计、不阻断
+  ansible-lint --profile moderate ansible/
+  ansible-lint --profile production ansible/
+  ```
+
+- **回退方式**：删除 `.github/workflows/ci.yml` 中的 `Ansible lint` 步骤、
+  `requirements-dev.txt` 的 `ansible-lint` 行与根目录 `.ansible-lint` 即可；
+  不影响 `ansible-playbook --syntax-check` 与其它门禁。
+
 ## 5. 尚未完成的迁移（已登记，非「已达标」）
 
 | 项 | 现状 | 计划 |

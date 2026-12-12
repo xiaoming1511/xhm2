@@ -1,4 +1,4 @@
 # role_business 角色应用（A/B 集群共用）
 apps_base:
-  - { name: hsh-mini-business-service,  jar: hsh-mini-business-service.jar,  port: 9002 }
+  - { name: hsh-mini-business-service, jar: hsh-mini-business-service.jar, port: 9002 }
   - { name: hsh-mini-benchmark-service, jar: hsh-mini-benchmark-service.jar, port: 9005 }

@@ -3,4 +3,4 @@
 # 两个应用在 omp1 / omp2 上均可运行，部署路径与 jar 集群一致
 apps_base:
   - { name: hsh-mini-rpcclient-service, jar: hsh-mini-rpcclient-service.jar, port: 8005 }
-  - { name: hsh-admin-web,              jar: hsh-admin-web.jar,              port: 8001 }
+  - { name: hsh-admin-web, jar: hsh-admin-web.jar, port: 8001 }

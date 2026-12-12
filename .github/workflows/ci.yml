@@ -142,6 +142,15 @@ jobs:
             echo "::endgroup::"
           done
 
+      # Ansible 静态检查（basic profile 对 ansible/ 整目录 0 失败）。
+      # 版本与规则集固定在 requirements-dev.txt（ansible-lint==26.11.1），
+      # 与上一步的 ansible-core 2.21.5 / community.general 14.1.0 同环境。
+      # 根目录 .ansible-lint 提供 lint 专用 dummy extra_vars：playbook 的
+      # hosts/name 引用运行期 -e 变量，ansible-lint 的 syntax-check 拿不到
+      # CLI 变量，需与上一步 VARS 等价的占位值才能解析任务结构。
+      - name: Ansible lint
+        run: ansible-lint --profile basic ansible/
+
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.lock

@@ -215,8 +215,14 @@ jobs:
         run: zizmor --no-progress --persona auditor .github/workflows
 
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
+      # dev 工具（pre-commit/mypy/ansible-lint 等）同样在 CI 中执行，也属于
+      # 供应链面，一并审计。两份清单分别执行，不合并成一次调用；marker 按
+      # quality job 的 Python 3.12 解析（3.11+ 专用工具才会被纳入）。
+      # 当前 requirements.lock 与 requirements-dev.txt 均为 clean。
       - name: Dependency vulnerability audit
-        run: pip-audit -r requirements.lock
+        run: |
+          pip-audit -r requirements.lock
+          pip-audit -r requirements-dev.txt
 
   # 性能基准回归：独立于默认单测（benchmarks/ 不被 unittest discover 收集）。
   # 固定 ubuntu-22.04 + Python 3.12，测量热路径并输出表格到 job summary。

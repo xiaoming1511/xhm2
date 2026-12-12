@@ -457,7 +457,7 @@ def run_remote_command(*args, **kwargs):    # 旧名继续可用，转调 + 弃�
 
 1. `inspect.signature` 快照：新参数有默认值、位置参数顺序未变。
 2. 老调用形式仍可用——至少保留一条不传新参数的回归用例。
-3. `python -m ruff check .` + 全量 `pytest`（324 例）。
+3. `python -m ruff check .` + 全量单元测试（`python -m unittest discover -s tests`）。
 4. 脚本模式（`cd modules/xx && python xx.py`）与包模式（`python -m xhm ...`）各跑一次，
    因为 crontab 走的是前者。
 

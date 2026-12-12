@@ -110,6 +110,34 @@ pre-commit run --all-files  # 手动跑全仓
 
 CI 里等价于一条命令：`python -m ruff check .`（返回非 0 即阻断合并）。
 
+### 文件卫生 hooks（pre-commit-hooks）
+
+`pre-commit-hooks` 块补充了四个文件卫生检查，全部只校验、不修改文件：
+
+| hook | 拦截内容 |
+| --- | --- |
+| `check-toml` | TOML 语法错误（本仓唯一 TOML 是 `pyproject.toml`） |
+| `check-symlinks` | 断链符号链接（目标不存在） |
+| `destroyed-symlinks` | 符号链接被普通文件替换（链接语义被静默破坏） |
+| `forbid-submodules` | 引入 git submodule（本仓不使用子模块） |
+
+- **当前基线**：仓库 0 个符号链接、无 `.gitmodules`，`pyproject.toml` 语法合法。
+  因此 `check-symlinks` / `forbid-submodules` 无匹配文件时会显示 **Skipped**，
+  这是 pre-commit 的正常行为，不是失败。
+- **本地命令**：
+
+  ```bash
+  pre-commit run check-toml --all-files
+  pre-commit run check-symlinks --all-files
+  pre-commit run destroyed-symlinks --all-files
+  pre-commit run forbid-submodules --all-files
+  # 或一次跑全仓
+  pre-commit run --all-files
+  ```
+
+- **回退方式**：删除 `.pre-commit-config.yaml` 中对应的 `- id: ...` 行即可；
+  这些 hook 不修改文件内容，回退不影响其它门禁。
+
 ### mypy hook
 
 pre-commit 现已包含 mypy（在 ruff 之后执行），检查范围与 CI 的
@@ -751,8 +779,8 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
   不允许静默当没发生。
 - 兜底原则：新增扩展点时**不要修改调用方**（`execute_sql`、`menu_tools`、
   `remote_cmd`、`dpzs`、`alert` 等都只查表）。改完跑
-  `python -m ruff check .` + 全量 `pytest`，并给新登记表补一条
-  `tests/test_command_catalog.py` 用例。
+  `python -m ruff check .` + 全量单元测试（`python -m unittest discover -s tests`），
+  并给新登记表补一条 `tests/test_command_catalog.py` 用例。
 
 ## 8. 改底层函数时的四步动作
 
@@ -763,7 +791,8 @@ CI 的 `quality` job 在 `Workflow lint` 之后、`Dependency vulnerability audi
 3. 只改「汇合点」——把参数打包后二次下发的包装函数（例如
    `common/inventory_monitoring.py` 的 `batch_probe_host`）；门面再导出
    （`common/utils.py`）不消耗成本。
-4. 跑 `python -m ruff check .` + 全量 `pytest`，并保留一条**不传新参数**的
+4. 跑 `python -m ruff check .` + 全量单元测试
+   （`python -m unittest discover -s tests`），并保留一条**不传新参数**的
    回归用例，证明老写法仍然可用。
 
 ## 9. 包结构与模块命名

@@ -51,11 +51,13 @@ jobs:
       - name: Run performance benchmarks
         run: |
           set -euo pipefail
-          echo "### Scheduled benchmark run" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- commit: \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Scheduled benchmark run"
+            echo ""
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ -f benchmarks/baseline.json ]; then
             python3 -m benchmarks.run \
               --json benchmarks/results.json \

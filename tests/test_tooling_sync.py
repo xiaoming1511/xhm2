@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """工具链版本一致性测试：防止 pre-commit / requirements / CI 三处漂移。
 
-背景：仓库里 ruff、mypy、bandit、detect-secrets、types-PyYAML 的版本同时出现
+背景：仓库里 ruff、mypy、bandit、detect-secrets、shellcheck-py、types-PyYAML 的版本同时出现
 在 ``requirements-dev.txt``、``.pre-commit-config.yaml``、``.secrets.baseline``
 与 ``.github/workflows/ci.yml`` 中。目前这些「须手动同步」的约定只写在注释里，
 没有任何测试或门禁强制；只要有一处漏改（例如 requirements-dev 升了 ruff 但
@@ -17,11 +17,9 @@ d. detect-secrets 的 ``rev``（去 ``v``）== ``.secrets.baseline`` 的 ``versi
 e. mirrors-mypy hook 的 ``additional_dependencies`` 里 types-PyYAML 版本
    == requirements-dev 的 types-PyYAML 版本；
 f. ``ci.yml`` 的 Mypy type check 命令去掉 ``python3 -m mypy`` 后的参数集合
-   == mirrors-mypy hook 的 ``args`` 集合，且六个目标目录都在。
-
-TODO：``requirements-dev.txt`` 的 shellcheck-py 行由「shellcheck 覆盖面补全」
-PR 新增；本分支还没有该行，故暂不断言 shellcheck-py 与 shellcheck hook
-``rev`` 的对齐。等那个 PR 合并后，可在此补一条与 ruff/mypy 同构的断言。
+   == mirrors-mypy hook 的 ``args`` 集合，且六个目标目录都在；
+g. shellcheck-py hook 的 ``rev``（去 ``v``）== requirements-dev 的
+   shellcheck-py 版本。
 """
 
 import json
@@ -127,9 +125,9 @@ class ToolingSyncTest(unittest.TestCase):
         return repo
 
     def test_requirements_contain_expected_tools(self):
-        """解析结果必须包含后续断言依赖的四个工具，防止解析逻辑静默失效。"""
+        """解析结果必须包含后续断言依赖的工具，防止解析逻辑静默失效。"""
         versions = _load_requirements()
-        for name in ("ruff", "mypy", "bandit", "types-pyyaml"):
+        for name in ("ruff", "mypy", "bandit", "shellcheck-py", "types-pyyaml"):
             self.assertIn(
                 name,
                 versions,
@@ -196,6 +194,18 @@ class ToolingSyncTest(unittest.TestCase):
             "版本漂移：.pre-commit-config.yaml 的 bandit rev=%r，"
             "requirements-dev.txt 的 bandit==%r；升级时两处必须同步"
             % (bandit_rev, versions["bandit"]),
+        )
+
+    def test_shellcheck_rev_matches_requirements(self):
+        """shellcheck hook 的 rev（去 v）必须等于 requirements-dev 的 shellcheck-py 版本。"""
+        versions = _load_requirements()
+        shellcheck_rev = _strip_leading_v(self._repo("shellcheck-py").get("rev", ""))
+        self.assertEqual(
+            shellcheck_rev,
+            versions["shellcheck-py"],
+            "版本漂移：.pre-commit-config.yaml 的 shellcheck-py rev=%r，"
+            "requirements-dev.txt 的 shellcheck-py==%r；升级时两处必须同步"
+            % (shellcheck_rev, versions["shellcheck-py"]),
         )
 
     def test_detect_secrets_rev_matches_baseline(self):

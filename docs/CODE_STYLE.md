@@ -351,25 +351,45 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
     hooks:
       - id: shellcheck
         args: [--severity=warning]
-        files: '\.(sh|bash)$'
+        types: [text]
+        files: '\.(sh|bash)$|^bin/(xhm|xhm-env|ansible-global/ansible[^/]+)$'
 ```
 
-- **扫描范围**：用 `files: '\.(sh|bash)$'` 覆盖 `.sh` 独立脚本与 `.bash`
-  补全片段，当前 6 个：
-  `bin/ansible-global/install.sh`、`modules/sql/execute_sql/temp.sh`、
-  `modules/monitor/nginx_max/nginx_max.sh`、
-  `modules/monitor/gonghao/cpLog4week.sh`、`modules/monitor/gonghao/cpftp.sh`、
-  `completions/xhm.bash`；`archive/` 下没有 shell 脚本。`completions/xhm.bash`
-  原先因 SC2034/SC2207 被排除，修复后已纳入门禁。
+- **扫描范围**：全部 **11 个**脚本。
+  - 带扩展名 6 个：`bin/ansible-global/install.sh`、
+    `modules/sql/execute_sql/temp.sh`、`modules/monitor/nginx_max/nginx_max.sh`、
+    `modules/monitor/gonghao/cpLog4week.sh`、`modules/monitor/gonghao/cpftp.sh`、
+    `completions/xhm.bash`。
+  - 无扩展名入口 5 个：`bin/xhm`、`bin/xhm-env`、
+    `bin/ansible-global/ansible221`、`bin/ansible-global/ansible-playbook221`、
+    `bin/ansible-global/ansible-inventory221`。
+  - `archive/` 下没有 shell 脚本。`completions/xhm.bash` 原先因
+    SC2034/SC2207 被排除，修复后已纳入门禁。
+- **为什么需要 `types: [text]` + `files` 正则**：pre-commit 用 identify 给
+  文件打标签，identify 只对**可执行**文件读取 shebang 来判定 shell。上述 5 个
+  无扩展名脚本在 git 中均为 **100644（非可执行）**，只能得到 `text` 标签、
+  得不到 `shell` 标签；因此只删掉 `files:` 或只改 `types` 都无法覆盖它们。
+  这里把 `types` 放宽为 `[text]`，再用 `files` 正则同时匹配扩展名脚本和这 5
+  个入口。文件模式改为 100755 属于行为变化（它们当前不能直接执行），不在本
+  hook 范围内，故没有改权限。
 - **门禁级别**：`--severity=warning`，即 **warning + error 阻断，info/style
   不阻断**。加入门禁时 warning 级只有 1 条 SC2188（见下）；后续修掉
-  `xhm.bash` 的 SC2034 与 9 处 SC2207，当前 warning 级为 **0**。
+  `xhm.bash` 的 SC2034 与 9 处 SC2207，当前 11 个脚本 warning 级为 **0**。
 - **忽略的 info（预期行为，不阻断，也不加 disable）**：
   - `nginx_max.sh:118` **SC2029**：`ssh ... "n=$(grep -c '${keyword}' ...)"`
     里的 `${keyword}`/`${LOG_PATH}` **有意在客户端展开**后再发到远端，属于
     脚本设计，不是漏转义；
   - `cpLog4week.sh:19` **SC1091**：`source ~/.bashrc` 是运行时可选行为，
-    shellcheck 不跟随外部文件，属预期。
+    shellcheck 不跟随外部文件，属预期；
+  - `bin/xhm-env:90` **SC2317**：该文件被 `source`，`return 0 2>/dev/null`
+    之后的路径在静态分析看来不可达，属预期提示（默认级别只有这一条）；
+  - `bin/xhm` 默认级别**无任何输出**。只有手动执行 `shellcheck -x bin/xhm`
+    跟随 source 到 `bin/xhm-env` 时，才会在 `bin/xhm` 内额外报 3 条
+    **SC2317**（`exec` 之后的兜底语句在静态分析看来不可达）；hook 不带 `-x`，
+    因此这 3 条不进入门禁；
+  - `bin/ansible-global/ansible{,-playbook,-inventory}221` 的 **SC2086** ×3：
+    `exit ${PIPESTATUS[0]}` 的引号 info 建议（`PIPESTATUS` 是数字，warning 级
+    不报，暂不改动）。
 - **SC2188 修复**：`cpLog4week.sh` 原用裸 `> "${tmp_file}"` 截断临时文件，
   shellcheck 报「重定向没有命令」（语义正确但写法可疑）。改为
   `: > "${tmp_file}"`，`:` 是 no-op 命令，截断/创建行为完全一致。
@@ -387,18 +407,28 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
 - **本地运行**：
 
   ```bash
-  # 只跑 shellcheck hook（全仓）
+  # 只跑 shellcheck hook（全仓，会包含 5 个无扩展名入口）
   pre-commit run shellcheck --all-files
-  # 或直接对单个脚本扫描（需系统 shellcheck 0.11.0，或 pip 安装 shellcheck-py）
-  shellcheck -S warning modules/monitor/gonghao/cpLog4week.sh
-  shellcheck -S warning completions/xhm.bash
-  # 查看默认级别（含 info），核对上面两条预期 info
-  shellcheck modules/monitor/gonghao/cpLog4week.sh
+  # 或直接扫描全部 11 个脚本
+  shellcheck -S warning bin/xhm bin/xhm-env \
+    bin/ansible-global/ansible221 \
+    bin/ansible-global/ansible-playbook221 \
+    bin/ansible-global/ansible-inventory221 \
+    bin/ansible-global/install.sh \
+    modules/sql/execute_sql/temp.sh \
+    modules/monitor/nginx_max/nginx_max.sh \
+    modules/monitor/gonghao/cpLog4week.sh \
+    modules/monitor/gonghao/cpftp.sh \
+    completions/xhm.bash
+  # 查看默认级别（含 info），核对上面列出的预期 info
+  shellcheck bin/xhm bin/xhm-env
   ```
 
 - CI 的 `quality` job 已执行 `pre-commit run --all-files`，该 hook 自动生效，
-  无需新增 CI job。**回退方式**：删除 `.pre-commit-config.yaml` 中的
-  shellcheck 条目（或把 `args` 放宽到默认级别），不影响其他 hook 与 CI。
+  无需新增 CI job。`requirements-dev.txt` 另装同版本 `shellcheck-py==0.11.0.1`
+  供 actionlint 检查 workflow 的 `run:` 块（见下节）。**回退方式**：删除
+  `.pre-commit-config.yaml` 中的 shellcheck 条目（或把 `args` 放宽到默认
+  级别），不影响其他 hook 与 CI。
 
 ### ansible-lint（ansible/ playbook lint）
 
@@ -462,28 +492,40 @@ actionlint 补上这一层。
 
 - **扫描范围**：`.github/workflows/*.yml`（当前 3 个：`ci.yml`、
   `nacos-compat.yml`、`perf-scheduled.yml`），使用 actionlint 默认规则集，
-  不做额外配置或规则豁免。
-- **版本**：`actionlint-py==1.7.12.25`，固定写在 `requirements-dev.txt`
-  （marker `python_version >= "3.12"`，只随 quality job 安装）。该版本内置
-  actionlint 1.7.12；不要改成 `latest`，规则集会随版本漂移。
+  不做额外配置或规则豁免。actionlint 还会对每个 `run:` 内的 shell 脚本调用
+  **shellcheck**，因此 workflow 中的内嵌脚本也在门禁范围内。
+- **版本**：`actionlint-py==1.7.12.25` 与 `shellcheck-py==0.11.0.1` 均固定写在
+  `requirements-dev.txt`（marker `python_version >= "3.12"`，只随 quality job
+  安装）。前者内置 actionlint 1.7.12，后者提供 shellcheck 0.11.0（与
+  `.pre-commit-config.yaml` 的 shellcheck hook `rev: v0.11.0.1` 一致）；不要
+  改成 `latest`，规则集会随版本漂移。actionlint 在 PATH 上找不到 shellcheck
+  时会**静默跳过**该集成，故 quality job 必须同时安装这两个包。
 - **Python 标记原因**：该包在 PyPI 上声明 `Requires-Python >= 3.7`，并不
   要求 3.12；这里的 marker 是「只在 quality job 安装」的作用域标记。其
   sdist 使用 PEP 621 元数据，本地 `python3` 若为 3.9 且 pip 较旧（如 macOS
   自带的 pip 21.2.4），解析元数据会得到 UNKNOWN 包名并报
   `No matching distribution`；quality job 固定 Python 3.12 + 新版 pip，
   安装可靠。
-- **本地运行**：
+- **`run:` 块脚本修复**：启用 shellcheck 集成后实测当前只有 2 条发现，均已按
+  行为不变方式修复：
+  - `ci.yml` 的 smoke 步骤 **SC2155**：`export X="$(id -un)"` 会让 `export`
+    掩盖 `id` 的返回码；拆成 `XHM_SMOKE_SSH_USER="$(id -un)"` 与
+    `export XHM_SMOKE_SSH_USER` 两行，行为完全一致；
+  - `perf-scheduled.yml` 的 `Run performance benchmarks` **SC2129**：把连续的
+    `echo ... >> "$GITHUB_STEP_SUMMARY"` 合并为
+    `{ echo ...; echo ...; } >> "$GITHUB_STEP_SUMMARY"`，写入内容、顺序与
+    空行逐字不变。
+- **本地运行**（需先装 shellcheck；否则 actionlint 会跳过该集成，属预期）：
 
   ```bash
-  pip install actionlint-py==1.7.12.25
-  actionlint -shellcheck=   # 在 git 仓库根执行，与 CI 完全一致
+  pip install actionlint-py==1.7.12.25 shellcheck-py==0.11.0.1
+  shellcheck --version && actionlint   # 在 git 仓库根执行，与 CI 完全一致
   ```
 
-  必须在 git 仓库内运行（actionlint 通过 git 定位仓库）。`-shellcheck=`
-  显式关闭可选的 shellcheck 集成：ubuntu-22.04 runner 自带 shellcheck
-  0.8.0，会对 `run:` 脚本追加 SC2155/SC2129 等风格告警，导致本地（未装
-  shellcheck）与 CI 结果不一致；本门禁只做 workflow 语义检查，脚本风格
-  不在范围内。actionlint 规则集仍为默认，未做任何规则豁免。
+  必须在 git 仓库内运行（actionlint 通过 git 定位仓库）。第一行同时确认
+  shellcheck 版本为 0.11.0（与 CI 固定的 `shellcheck-py==0.11.0.1` 对应），
+  避免误用系统旧版（如 ubuntu-22.04 runner 自带的 0.8.0）。actionlint 规则集
+  仍为默认，未做任何规则豁免。
 - **为什么不加 pre-commit hook**：hook 的 `language: python` 环境取 PATH 上的
   `python3`（开发机可能是 3.9，且自带 pip 可能较旧），能否安装/解析该包
   取决于本机环境；quality job 已固定 3.12 环境并执行 actionlint，无需再引入

@@ -509,19 +509,47 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
   （marker `python_version >= "3.12"`，只随 quality job 安装），与同 job 的
   `ansible-core==2.21.5` 配套；该版本要求 `ansible-core >= 2.16.19`（且排除
   2.17.*），2.21.5 满足。不要改成 `latest`，规则集会随版本漂移。
-- **profile**：`moderate`（规则集见 `ansible-lint -P`）。从 `basic` 升级时
-  实测 `moderate` 共 13 项告警，全部是命名类、纯展示、可行为不变修复：
-  12 × `name[template]`（Jinja 表达式不在任务名末尾，位于
-  `ansible/playbook/manage_service.yml`）与 1 × `name[casing]`（任务名首字母
-  小写，位于 `ansible/playbook/remote_archive.yml`）。已通过把 Jinja 表达式
-  挪到任务名末尾、区分成对任务名（端口型 / 进程型）与首字母大写修复，修复
-  后 `moderate` 为 0；未改动任何任务结构、参数、`when`/`loop`、`notify` 与
-  handler 名。`production` profile 在修复前实测 32 项，修复上述 13 项命名
-  后剩 19 项（4 × `risky-file-permissions`、9 × `risky-shell-pipe`、
-  5 × `no-changed-when`、1 × `fqcn`），暂不接入、不阻断。
+- **profile**：`production`（规则集见 `ansible-lint -P`）。历史沿革：
+  `basic` → `moderate` 时实测 13 项命名类告警（12 × `name[template]`、
+  1 × `name[casing]`），已行为不变修复；`moderate` 为 0 后接入
+  `production`，实测 19 项已逐项修复（其中权限显式化等行为变化见下），
+  当前 `production` 为 0。`moderate` 收敛为下限：任何更低档位都不应回退。
+- **production 19 项修复清单**（4 / 9 / 5 / 1）：
+  - `fqcn`（1 项）：`remote_archive.yml` 的 `ansible.builtin.archive` 改为
+    canonical `community.general.archive`。该模块本就由 community.general
+    提供（ansible-core 内置 routing 只是重定向），canonical 化零行为变化。
+  - `risky-file-permissions`（4 项）：
+    - `remote_archive.yml` 压缩任务显式 `mode: "0644"`（与默认 umask 022
+      的创建结果一致）；
+    - `remote_archive.yml` 传输 copy 显式 `mode: preserve`（未指定 mode 时
+      copy 本就沿用源文件权限，等价）；
+    - `remote_copy.yml` 控制机中转目录 `mode: "0700"`（内含被传输文件，
+      相对默认 umask 022 是收紧）；
+    - `remote_copy.yml` 目标目录 `mode: "0755"`（与默认 umask 022 一致）。
+  - `risky-shell-pipe`（9 项）：9 个多行 shell（`manage_service.yml` 两个
+    状态任务、`tasks/start.yml`、`tasks/status.yml`、`tasks/stop.yml`）
+    首行加 `set -o pipefail`。逐条审计管道：`grep -q` / `head` 提前退出会
+    使上游 `ps`/`ss` 收到 SIGPIPE（rc=141），pipefail 下成功路径会被误判
+    为失败，故把状态探测的 `grep -Eq` 改为 `grep -E ... >/dev/null`、
+    验证任务的 `grep -qF` 改为 `grep -F ... >/dev/null`（读完全部输入）；
+    命令替换里的 `| head -1` 因赋值状态不被使用而不影响任务结果。未用
+    `ignore_errors` / `failed_when: false` 掩盖。
+  - `no-changed-when`（5 项）：`manage_service.yml` 端口型启动/停止
+    （`command` + `notify`）、进程型启动（`shell`）、`tasks/start.yml`
+    process_restart、`tasks/stop.yml` 停止任务显式 `changed_when: true`，
+    保持原「执行即 changed」语义与 handler 通知；失败仍由 `failed_when`
+    或 rc 判定。任何带 `notify` 的任务均不使用 `changed_when: false`。
+- **行为变化**：
+  - 权限显式化：归档包固定 0644、传输 copy 使用 preserve、控制机中转目录
+    0700、目标目录 0755。0700 相对默认 umask 022 是收紧；0755 对已存在且
+    权限不同的目录会强制改写为 0755。
+  - pipefail：管道中任一环节失败会立即以非零退出，错误更早暴露；已按上述
+    方式消除 `grep -q` / `head` 的 SIGPIPE 误判，真实成功路径仍为 rc=0。
+  - `changed_when: true`：显式化原「命令执行即 changed」的可观察行为，
+    handler 通知保持不变。
 - **扫描范围**：`ansible/` 整目录（当前 27 个文件，ansible-lint 实际处理
   26 个 YAML/playbook 文件）。配置在仓库根 `.ansible-lint`：
-  - `profile: moderate` 与 CI 的 `--profile moderate` 一致；
+  - `profile: production` 与 CI 的 `--profile production` 一致；
   - `extra_vars` 提供 `target` / `service` / `hostvars` 等 dummy 值。playbook
     的 `hosts:` / `name:` 引用运行期由 `-e` 传入的变量，ansible-lint 内部
     执行 `ansible-playbook --syntax-check` 时没有 CLI 变量，会误判 undefined；
@@ -535,16 +563,16 @@ CI 的 `quality` job 在 Ansible 语法检查之后执行
 
   ```bash
   # 与 CI 完全一致（在仓库根执行，自动读取 .ansible-lint）
-  ansible-lint --profile moderate ansible/
-
-  # 更宽松的档位，仅作对照
-  ansible-lint --profile basic ansible/
-
-  # 查看更严格的 production 档位，仅作审计、不阻断（修复命名后仍有 19 项）
   ansible-lint --profile production ansible/
+
+  # 下限对照：moderate / basic 也应为 0，防止规则回退
+  ansible-lint --profile moderate ansible/
+  ansible-lint --profile basic ansible/
   ```
 
-- **回退方式**：删除 `.github/workflows/ci.yml` 中的 `Ansible lint` 步骤、
+- **回退方式**：把 `.ansible-lint` 的 `profile` 与 CI `Ansible lint` 步骤
+  改回 `moderate`，即可恢复到 19 项不阻断的状态；彻底移除则删除
+  `.github/workflows/ci.yml` 中的 `Ansible lint` 步骤、
   `requirements-dev.txt` 的 `ansible-lint` 行与根目录 `.ansible-lint` 即可；
   不影响 `ansible-playbook --syntax-check` 与其它门禁。
 

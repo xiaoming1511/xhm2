@@ -28,6 +28,7 @@
 - name: 停止指定或全部应用进程
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       {% if target_jars is defined and target_jars | length > 0 %}
       check_list="{{ target_jars | join(' ') }}"
       {% else %}
@@ -92,11 +93,14 @@
     executable: /bin/bash
   register: stop_result
   failed_when: false
+  # 原 shell 恒报 changed（不指定 changed_when）；显式化以保持可观察行为。
+  changed_when: true
   when: (target_jars is defined and (target_jars | length > 0)) or (all_apps | length > 0)
 
 - name: 验证所有进程已停止
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       running=""
       {% if target_jars is defined and target_jars | length > 0 %}
       check_list="{{ target_jars | join(' ') }}"

@@ -175,14 +175,14 @@ jobs:
       - name: Inventory app matrix check
         run: python3 ansible/inventory/check_app_matrix.py --strict
 
-      # Ansible 静态检查（moderate profile 0 失败；production 19 项不接入）。
+      # Ansible 静态检查（production profile 0 失败）。接入前实测 19 项：
+      # 4 × risky-file-permissions、9 × risky-shell-pipe、5 × no-changed-when、
+      # 1 × fqcn，已逐项修复；权限显式化等行为变化见 docs/CODE_STYLE.md。
       # 版本与规则集固定在 requirements-dev.txt（ansible-lint==26.11.1），
       # 与上一步的 ansible-core 2.21.5 / community.general 14.1.0 同环境。
-      # 根目录 .ansible-lint 提供 lint 专用 dummy extra_vars：playbook 的
-      # hosts/name 引用运行期 -e 变量，ansible-lint 的 syntax-check 拿不到
-      # CLI 变量，需与上一步 VARS 等价的占位值才能解析任务结构。
+      # 根目录 .ansible-lint 的 dummy extra_vars 供 syntax-check 解析运行期变量。
       - name: Ansible lint
-        run: ansible-lint --profile moderate ansible/
+        run: ansible-lint --profile production ansible/
 
       # GitHub Actions workflow 语义检查（表达式、runner label、action 输入等），
       # 并对 `run:` 内嵌的 shell 脚本启用 actionlint 的 shellcheck 集成。

@@ -168,6 +168,8 @@
           ansible.builtin.file:
             path: "{{ _tmp_dir }}"
             state: directory
+            # 中转目录内是待推送的被传输文件，收紧为 0700（仅控制机当前用户可访问）。
+            mode: "0700"
           delegate_to: localhost
           when:
             - not _is_src_local
@@ -187,6 +189,9 @@
           ansible.builtin.file:
             path: "{{ dest_path }}"
             state: directory
+            # 显式 0755，与默认 umask 022 一致；注意对已存在且权限不同的目录
+            # 会强制改为 0755。
+            mode: "0755"
           delegate_to: "{{ dest_host }}"
           when:
             - not _is_src_local

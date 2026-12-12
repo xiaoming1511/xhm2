@@ -55,6 +55,7 @@
 - name: 停止已运行的进程后再启动
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       {% if target_jars is defined and target_jars | length > 0 %}
       check_list="{{ target_jars | join(' ') }}"
       {% else %}
@@ -128,10 +129,13 @@
   # 原先 failed_when: false 让 Play 报成功，唯一信号只剩（自匹配的）进程检查。
   # 非零 rc 显式失败并保留 stdout/stderr 定位信息。
   failed_when: start_result.rc is defined and start_result.rc != 0
+  # 成功执行即 changed（原 shell 语义）；失败仍由上面的 failed_when 负责。
+  changed_when: true
 
 - name: 验证进程是否启动成功
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       failed=""
       {% if target_jars is defined and target_jars | length > 0 %}
       check_list="{{ target_jars | join(' ') }}"
@@ -146,7 +150,9 @@
           # 与上方 stop 段同一口径：java 作用域 + 固定串匹配。
           # OCR 批次二十九：改为 `-jar <jar>` 精确 token，与 kill 段同口径，
           # 避免短名误配长名（app.jar 命中 my-app.jar）导致验证假成功。
-          if ! ps -ef | grep "[j]ava" | grep -qF -- "-jar $jar"; then
+          # pipefail 下 grep -q 提前退出会让 ps 收到 SIGPIPE（rc=141），
+          # 匹配成功也会被 ! 误判为未运行；改为读完全部输入。
+          if ! ps -ef | grep "[j]ava" | grep -F -- "-jar $jar" >/dev/null; then
               echo "错误: $jar 未运行"
               failed="$failed $jar"
           fi

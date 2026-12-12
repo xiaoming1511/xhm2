@@ -62,7 +62,9 @@ _metric_line = _common.metric_line
 _write_report_file = _common.write_report_file
 
 
-def _parse_3col(parts: list[str], cat_map: dict, stats_category: dict) -> None:
+def _parse_3col(
+    parts: list[str], cat_map: dict[str, str], stats_category: dict[str, list[int]]
+) -> None:
     """解析 3 列格式：BUSINESS_TYPE|STATE|cnt，计入大类汇总。"""
     b_code = parts[0].upper()
     status = parts[1].upper()
@@ -78,7 +80,9 @@ def _parse_3col(parts: list[str], cat_map: dict, stats_category: dict) -> None:
         stats_category[category][1] += val
 
 
-def _parse_4col(parts: list[str], stats_city: dict, val_idx: int) -> None:
+def _parse_4col(
+    parts: list[str], stats_city: dict[tuple[str, str], list[int]], val_idx: int
+) -> None:
     """解析 4/5 列格式：REGION|BUSINESS_TYPE|STATE|...|cnt，计入地市明细。"""
     c_code = parts[0].lower()
     b_code = parts[1].upper()
@@ -95,7 +99,12 @@ def _parse_4col(parts: list[str], stats_city: dict, val_idx: int) -> None:
         stats_city[key_city][1] += val
 
 
-def _parse_line(line: str, cat_map: dict, stats_city: dict, stats_category: dict) -> None:
+def _parse_line(
+    line: str,
+    cat_map: dict[str, str],
+    stats_city: dict[tuple[str, str], list[int]],
+    stats_category: dict[str, list[int]],
+) -> None:
     """解析单行数据，自动适配 3/4/5 列格式。
 
     避免重复计算：大类汇总只从无地市文件（3列）统计，地市明细只从有地市文件（4/5列）统计。
@@ -111,10 +120,10 @@ def _parse_line(line: str, cat_map: dict, stats_city: dict, stats_category: dict
 
 
 def _write_format_v1(
-    stats_city: dict,
-    city_map: dict,
-    cat_map: dict,
-    biz_name_map: dict,
+    stats_city: dict[tuple[str, str], list[int]],
+    city_map: dict[str, str],
+    cat_map: dict[str, str],
+    biz_name_map: dict[str, str],
     ts_min: str,
     output_dir: str = "",
 ) -> list[str]:
@@ -127,7 +136,7 @@ def _write_format_v1(
     if output_dir:
         ensure_dir(output_dir)
 
-    v1_rows = []
+    v1_rows: list[dict[str, Any]] = []
     for (c_code, b_code), (t, s) in stats_city.items():
         v1_rows.append(
             {
@@ -140,9 +149,9 @@ def _write_format_v1(
         )
     v1_rows.sort(key=lambda x: (x["city"], x["cat"]))
 
-    generated = []
+    generated: list[str] = []
 
-    def _write_group(rows, filename):
+    def _write_group(rows: list[dict[str, Any]], filename: str) -> None:
         """write group
 
         Args:
@@ -172,10 +181,10 @@ def _write_format_v1(
 
 
 def _write_format_v2(
-    stats_category: dict,
-    cat_map: dict,
-    suffix_map: dict,
-    prefix_map: dict,
+    stats_category: dict[str, list[int]],
+    cat_map: dict[str, str],
+    suffix_map: dict[str, str],
+    prefix_map: dict[str, str],
     ts_min: str,
     ts_long: str,
     h_name: str,
@@ -184,9 +193,9 @@ def _write_format_v2(
 ) -> str:
     """写入格式二（指标文件），按 (prefix, suffix) 去重，避免同一大类重复输出"""
     file_name = "{}_{}_{}.tok".format(h_name, h_ip, ts_min)
-    file_v2 = _output_file_path(output_dir, file_name)
-    seen = set()
-    v2_content = []
+    file_v2: str = _output_file_path(output_dir, file_name)
+    seen: set[tuple[str, str]] = set()
+    v2_content: list[str] = []
     for biz_key, sfx in suffix_map.items():
         category = cat_map.get(biz_key.lower(), "其他")
         if category not in stats_category:
@@ -223,7 +232,7 @@ def _write_format_v2(
 _CSV_SKIP_COUNT = 0  # OCR 批次二十七：CSV 解析失败被跳过的行数（计入汇总）
 
 
-def _parse_csv_line(line: str) -> dict | None:
+def _parse_csv_line(line: str) -> dict[str, Any] | None:
     """解析CSV单行数据，提取 capability_code, success_count, chenggonglv, time_bucket_end"""
     parts = line.strip().split(",")
     if len(parts) < 6:
@@ -263,20 +272,25 @@ def _parse_csv_line(line: str) -> dict | None:
 
 
 def _write_format_v3(
-    csv_data: list[dict], ts_min: str, ts_long: str, h_name: str, h_ip: str, output_dir: str = ""
+    csv_data: list[dict[str, Any]],
+    ts_min: str,
+    ts_long: str,
+    h_name: str,
+    h_ip: str,
+    output_dir: str = "",
 ) -> str:
     """写入格式三（CSV输入模式）：YX*HSH*{capability_code}|table|value|time"""
     file_name = "{}_nk_{}_{}.tok".format(h_name, h_ip, ts_min)
-    file_v3 = _output_file_path(output_dir, file_name)
+    file_v3: str = _output_file_path(output_dir, file_name)
 
     # 能力编码归一化：上游存在带 _echannel / _pre 后缀的变体编码，
     # 报表口径要求并入主编码（此处按旧版 dpzs_temp.py 行为保留映射）。
-    capability_map = {
+    capability_map: dict[str, str] = {
         "odchkorderinfo_echannel": "odchkorderinfo",
         "mixproductorder_pre": "mixorderchkinfo",
     }
 
-    v3_content = []
+    v3_content: list[str] = []
     for row in csv_data:
         raw_code = row["capability_code"]
         normalized_code = raw_code.strip().lower() if raw_code else ""
@@ -383,7 +397,7 @@ def process_data_by_csv(src_dir: str, config_path: str) -> None:
     # 读取输出目录配置
     output_dir = _resolve_output_dir(config)
 
-    csv_data = []
+    csv_data: list[dict[str, Any]] = []
     global _CSV_SKIP_COUNT
     _CSV_SKIP_COUNT = 0
     for line in _iter_input_lines(csv_files, "正在解析CSV"):
@@ -427,8 +441,8 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     # 读取输出目录配置（[OUTPUT] output_dir），为空则在当前目录生成
     output_dir = _resolve_output_dir(config)
 
-    stats_city: dict[str, Any] = {}
-    stats_category: dict[str, Any] = {}
+    stats_city: dict[tuple[str, str], list[int]] = {}
+    stats_category: dict[str, list[int]] = {}
 
     for line in _iter_input_lines(result_files):
         _parse_line(line, cat_map, stats_city, stats_category)
@@ -448,7 +462,7 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
     # OCR 批次二十七：大类汇总为空（源目录只有 4/5 列地市明细、没有任何
     # 3 列行）时不再 write_text 一个空的 .tok 指标文件——下游会当成合法的
     # 零指标报表。跳过并记录错误；若连地市明细文件也没有则明确失败。
-    file_v2 = None
+    file_v2: str | None = None
     if stats_category:
         file_v2 = _write_format_v2(
             stats_category,
@@ -477,7 +491,7 @@ def process_data_by_category_summary(src_dir: str, config_path: str) -> None:
 
 
 @safe_main
-def main():
+def main() -> None:
     """main"""
     import argparse
 

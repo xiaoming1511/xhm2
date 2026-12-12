@@ -450,8 +450,8 @@ def _make_report_generate() -> Tuple[Callable[[], Any], Callable[[], None]]:
     quiet.start()
 
     def work() -> None:
-        stats_city: Dict[str, Any] = {}
-        stats_category: Dict[str, Any] = {}
+        stats_city: Dict[Tuple[str, str], List[int]] = {}
+        stats_category: Dict[str, List[int]] = {}
         for line in _REPORT_LINES:
             dpzs_report._parse_line(line, _REPORT_CAT_MAP, stats_city, stats_category)
         output_dir = os.path.join(work_dir, "out")
@@ -899,8 +899,8 @@ def check_report_generation() -> str:
     quiet = mock.patch.object(dpzs_report._common, "safe_print", lambda *a, **k: None)
     quiet.start()
     try:
-        stats_city: Dict[str, Any] = {}
-        stats_category: Dict[str, Any] = {}
+        stats_city: Dict[Tuple[str, str], List[int]] = {}
+        stats_category: Dict[str, List[int]] = {}
         for line in ["B0|SUCCESS|10", "B0|FAIL|5", "c0|B0|SUCCESS|20", "c1|B0|FAIL|4"]:
             dpzs_report._parse_line(line, {"b0": "大类0"}, stats_city, stats_category)
         files = dpzs_report._write_format_v1(

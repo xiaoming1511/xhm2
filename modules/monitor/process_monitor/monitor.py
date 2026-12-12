@@ -291,7 +291,7 @@ def _monitor_jar_service(
     """
     if probe is None:
         ok, pids = utils.check_remote_process(ip, service_name, default_user)
-        listening: set | None = None
+        listening: set[int] | None = None
     else:
         pids = probe.get("processes", {}).get(service_name, [])
         ok = bool(pids)
@@ -336,7 +336,7 @@ def _resolve_cluster_ip(item: dict[str, str]) -> str | None:
 
 
 def _pending_hosts(
-    group_hosts: list[dict[str, str]], skip_ips: set | None = None
+    group_hosts: list[dict[str, str]], skip_ips: set[str] | None = None
 ) -> list[tuple[str, dict[str, str]]]:
     """筛出本次真正要监控的主机（monitor_*_cluster 辅助）。
 
@@ -379,7 +379,7 @@ def _monitor_jar_node(
         )
         return
     service_port_map = node_info.get("service_port_map", {}) or {}
-    handled = set()
+    handled: set[str] = set()
     for raw_name, port in service_port_map.items():
         service_name = str(raw_name or "").strip()
         if not service_name or service_name in handled:
@@ -399,7 +399,7 @@ def monitor_jar_cluster(
     enable_console: bool,
     enable_file: bool,
     module_type: str = "jar",
-    skip_ips: set | None = None,
+    skip_ips: set[str] | None = None,
     executor: Any = None,
 ) -> None:
     """针对 JAR 应用（service_port_map 策略）的监控逻辑"""
@@ -456,7 +456,7 @@ def _monitor_generic_node(
         ok, pids = utils.check_remote_process(
             ip, process_name, default_user, match=layered.get("process_match")
         )
-        listening: set | None = None
+        listening: set[int] | None = None
     else:
         pids = probe.get("processes", {}).get(process_name, [])
         ok = bool(pids)
@@ -513,7 +513,7 @@ def monitor_generic_cluster(
     logging_config: dict[str, Any],
     enable_console: bool,
     enable_file: bool,
-    skip_ips: set | None = None,
+    skip_ips: set[str] | None = None,
     executor: Any = None,
 ) -> None:
     """统一处理基于进程名和端口列表的集群监控"""
@@ -551,7 +551,9 @@ DEFAULT_STRATEGY = "layered_config"
 # **新增一种监控策略时只调用 register_monitor_strategy() 登记**，不需要改
 # _monitor_specified_services / _monitor_all_services 里的分发逻辑——此前两处
 # 各写一份 `if strategy == "service_port_map" ... else ...`，新增策略必然漏改一处。
-MonitorStrategy = Callable[[Dict[str, Any], str, str, List[Dict[str, str]], Optional[set]], None]
+MonitorStrategy = Callable[
+    [Dict[str, Any], str, str, List[Dict[str, str]], Optional[set[str]]], None
+]
 _MONITOR_STRATEGIES: dict[str, MonitorStrategy] = {}
 
 
@@ -613,7 +615,7 @@ def _run_cluster_strategy(
     service_name: str,
     group_name: str,
     hosts: list[dict[str, str]],
-    skip_ips: set | None = None,
+    skip_ips: set[str] | None = None,
     strategy: str | None = None,
 ) -> None:
     """按策略名分发一次集群监控；未知策略回退默认策略并提示。"""
@@ -634,7 +636,7 @@ def _strategy_generic(
     service_name: str,
     group_name: str,
     hosts: list[dict[str, str]],
-    skip_ips: set | None,
+    skip_ips: set[str] | None,
 ) -> None:
     """默认策略适配器：通用集群监控。"""
     monitor_generic_cluster(
@@ -655,7 +657,7 @@ def _strategy_service_port_map(
     service_name: str,
     group_name: str,
     hosts: list[dict[str, str]],
-    skip_ips: set | None,
+    skip_ips: set[str] | None,
 ) -> None:
     """service_port_map 策略适配器：JAR 应用监控。"""
     monitor_jar_cluster(
@@ -681,7 +683,7 @@ register_monitor_strategy("service_port_map", _strategy_service_port_map)
 
 def _group_host_sets(
     group_names: list[str], hosts_by_group: dict[str, list[dict[str, str]]]
-) -> dict[str, frozenset]:
+) -> dict[str, frozenset[str]]:
     """把每个组的主机解析成 IP 集合并丢弃空 IP。"""
     return {
         name: frozenset(
@@ -694,7 +696,7 @@ def _group_host_sets(
 
 
 def _is_aggregate_parent(
-    name: str, host_sets: dict[str, frozenset], group_names: list[str]
+    name: str, host_sets: dict[str, frozenset[str]], group_names: list[str]
 ) -> bool:
     """判断 ``name`` 是否为「被另一个匹配组完全包含」的聚合父组。"""
     return any(
@@ -713,10 +715,10 @@ def _is_aggregate_parent(
 
 
 def _add_uncovered_groups(
-    keep: list[str], group_names: list[str], host_sets: dict[str, frozenset]
+    keep: list[str], group_names: list[str], host_sets: dict[str, frozenset[str]]
 ) -> None:
     """把含子组覆盖不到主机的父组按清单顺序补回 ``keep``。"""
-    covered: set = set()
+    covered: set[str] = set()
     for name in keep:
         covered |= host_sets[name]
     for name in group_names:
@@ -754,11 +756,11 @@ def _select_finest_groups(
 
 def _monitor_specified_services(
     specified_services: dict[str, str],
-    services: dict,
-    hosts_by_group: dict,
-    cfg: dict,
+    services: dict[str, Any],
+    hosts_by_group: dict[str, list[dict[str, str]]],
+    cfg: dict[str, Any],
     default_user: str,
-    logging_config: dict,
+    logging_config: dict[str, Any],
     enable_console: bool,
     enable_file: bool,
     executor: Any = None,
@@ -785,11 +787,11 @@ def _monitor_specified_services(
 
 
 def _monitor_all_services(
-    services: dict,
-    hosts_by_group: dict,
-    cfg: dict,
+    services: dict[str, Any],
+    hosts_by_group: dict[str, list[dict[str, str]]],
+    cfg: dict[str, Any],
     default_user: str,
-    logging_config: dict,
+    logging_config: dict[str, Any],
     enable_console: bool,
     enable_file: bool,
     executor: Any = None,
@@ -817,7 +819,7 @@ def _monitor_all_services(
             "framework.yaml 的 monitor.services.prefix。"
         )
 
-    seen_ips: dict[str, set] = {}
+    seen_ips: dict[str, set[str]] = {}
     for g, hosts in hosts_by_group.items():
         matched_svc = selected.get(g)
         if matched_svc is None:
@@ -829,7 +831,7 @@ def _monitor_all_services(
         )
 
 
-def _write_temp_results(logging_config: dict, enable_console: bool = True) -> None:
+def _write_temp_results(logging_config: dict[str, Any], enable_console: bool = True) -> None:
     """写入临时结果
 
     评审 P2-3：``alert`` 的规则 glob 是 ``jar_*/jar_*.txt``，会同时命中本函数
@@ -905,8 +907,8 @@ def _setup_parser(service_names: list[str]) -> argparse.Namespace:
 def _resolve_requested_services(
     args: argparse.Namespace,
     service_names: list[str],
-    services: dict,
-    hosts_by_group: dict,
+    services: dict[str, Any],
+    hosts_by_group: dict[str, list[dict[str, str]]],
 ) -> dict[str, str]:
     """Resolve explicit service selections from CLI arguments."""
     specified_services: dict[str, str] = {}
@@ -944,9 +946,9 @@ def _warn_nothing_selected(fmt: Any, args: argparse.Namespace) -> str:
     return message
 
 
-def _collect_results() -> list[dict]:
+def _collect_results() -> list[dict[str, Any]]:
     """Collect all JSON monitoring results from in-memory temp buffers."""
-    all_results = []
+    all_results: list[dict[str, Any]] = []
     for lines in _cluster_temp_lines.values():
         for line in lines:
             with contextlib.suppress(json.JSONDecodeError):

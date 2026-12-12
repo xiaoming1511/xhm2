@@ -329,17 +329,19 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
     hooks:
       - id: shellcheck
         args: [--severity=warning]
-        files: '\.sh$'
+        files: '\.(sh|bash)$'
 ```
 
-- **扫描范围**：用 `files: '\.sh$'` 只扫 `.sh` 脚本，当前 5 个：
+- **扫描范围**：用 `files: '\.(sh|bash)$'` 覆盖 `.sh` 独立脚本与 `.bash`
+  补全片段，当前 6 个：
   `bin/ansible-global/install.sh`、`modules/sql/execute_sql/temp.sh`、
   `modules/monitor/nginx_max/nginx_max.sh`、
-  `modules/monitor/gonghao/cpLog4week.sh`、`modules/monitor/gonghao/cpftp.sh`；
-  `archive/` 下没有 `.sh`。`completions/xhm.bash` 是 bash 补全片段（非独立
-  脚本），且带有既有的 SC2034/SC2207 告警，不在本门禁范围内，另行处理。
+  `modules/monitor/gonghao/cpLog4week.sh`、`modules/monitor/gonghao/cpftp.sh`、
+  `completions/xhm.bash`；`archive/` 下没有 shell 脚本。`completions/xhm.bash`
+  原先因 SC2034/SC2207 被排除，修复后已纳入门禁。
 - **门禁级别**：`--severity=warning`，即 **warning + error 阻断，info/style
-  不阻断**。加入门禁时 warning 级只有 1 条 SC2188（见下），修复后为 0。
+  不阻断**。加入门禁时 warning 级只有 1 条 SC2188（见下）；后续修掉
+  `xhm.bash` 的 SC2034 与 9 处 SC2207，当前 warning 级为 **0**。
 - **忽略的 info（预期行为，不阻断，也不加 disable）**：
   - `nginx_max.sh:118` **SC2029**：`ssh ... "n=$(grep -c '${keyword}' ...)"`
     里的 `${keyword}`/`${LOG_PATH}` **有意在客户端展开**后再发到远端，属于
@@ -349,6 +351,14 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
 - **SC2188 修复**：`cpLog4week.sh` 原用裸 `> "${tmp_file}"` 截断临时文件，
   shellcheck 报「重定向没有命令」（语义正确但写法可疑）。改为
   `: > "${tmp_file}"`，`:` 是 no-op 命令，截断/创建行为完全一致。
+- **SC2034/SC2207 修复（`completions/xhm.bash`）**：改用
+  `COMP_WORDS[1]` 识别一级子命令后，`prev` 成了赋值后不再读取的死变量，
+  删除其 `local` 声明与赋值（SC2034）。9 处
+  `COMPREPLY=( $(compgen -W ... ) )` 依赖分词（SC2207），改为统一的
+  `_xhm_compreply` 辅助函数：用 `while IFS= read -r line` 按行收集候选到
+  `COMPREPLY`。候选集合、前缀过滤（`compgen -- "${cur}"`）与
+  `xhm help --commands` 为空时回退 `help version` 的行为均保持不变；不使用
+  bash 4 的 `mapfile`（macOS `/bin/bash` 为 3.2）。
 - **版本绑定**：hook `rev` 固定为 `v0.11.0.1`（对应 shellcheck-py 0.11.0.1 /
   shellcheck 0.11.0），不要写 `latest`；shellcheck-py 自带 mac/Linux 二进制
   wheel，无需系统预装 shellcheck，首次运行会下载 hook 环境（需网络）。
@@ -359,6 +369,7 @@ pre-commit 还接入了 [shellcheck](https://www.shellcheck.net/)（经
   pre-commit run shellcheck --all-files
   # 或直接对单个脚本扫描（需系统 shellcheck 0.11.0，或 pip 安装 shellcheck-py）
   shellcheck -S warning modules/monitor/gonghao/cpLog4week.sh
+  shellcheck -S warning completions/xhm.bash
   # 查看默认级别（含 info），核对上面两条预期 info
   shellcheck modules/monitor/gonghao/cpLog4week.sh
   ```

@@ -16,7 +16,7 @@ import contextlib
 import json
 import logging
 import os
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import common.utils as utils
 from common.settings import get_output_encoding
@@ -552,7 +552,7 @@ DEFAULT_STRATEGY = "layered_config"
 # _monitor_specified_services / _monitor_all_services 里的分发逻辑——此前两处
 # 各写一份 `if strategy == "service_port_map" ... else ...`，新增策略必然漏改一处。
 MonitorStrategy = Callable[
-    [Dict[str, Any], str, str, List[Dict[str, str]], Optional[set[str]]], None
+    [Dict[str, Any], str, str, List[Dict[str, str]], Optional[Set[str]]], None
 ]
 _MONITOR_STRATEGIES: dict[str, MonitorStrategy] = {}
 

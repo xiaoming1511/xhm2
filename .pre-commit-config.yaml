@@ -147,7 +147,13 @@ repos:
         files: '\.(sh|bash)$|^bin/(xhm|xhm-env|ansible-global/ansible[^/]+)$'
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.6.0
+    # v6.0.0（2025-08-09，原 v4.6.0 停留在 2023-12）要求 hook 环境运行在
+    # Python >= 3.9；本机与 CI 的 quality job（3.12）满足，与 mirrors-mypy
+    # 的要求一致，本仓不新增约束。升级前已用 v6.0.0 实测全部 12 个 hook 通过
+    # （check-symlinks / forbid-submodules 无匹配文件显示 Skipped 属预期）。
+    # v6 移除的 check-byte-order-marker / fix-encoding-pragma 本仓未使用，
+    # file-contents-sorter 亦未启用，故无需迁移改动。
+    rev: v6.0.0
     hooks:
       # 与 .editorconfig 呼应：行尾空格、文件末尾换行、混合换行符
       - id: trailing-whitespace

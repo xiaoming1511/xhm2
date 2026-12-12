@@ -210,6 +210,8 @@
             cmd: "{{ svc.start_cmd }}"
             chdir: "{{ svc.bin_path }}"
           notify: "等待服务启动完成"
+          # command 每次执行都报 changed（现状）；显式化以保留 handler 触发。
+          changed_when: true
           when:
             - svc.ports | length > 0
             - port_precheck.results | selectattr('failed', 'defined')
@@ -228,6 +230,8 @@
               cd {{ svc.bin_path }}
               nohup {{ svc.start_cmd }} > /dev/null 2>&1 &
             executable: /bin/bash
+          # 成功执行即视为 changed（原 shell 行为）；失败仍由任务 rc 判定。
+          changed_when: true
           when:
             - svc.ports | length == 0
             - pre_check.stdout | default('') | trim == ''
@@ -265,6 +269,8 @@
             chdir: "{{ svc.bin_path }}"
           notify: "等待服务停止"
           failed_when: false
+          # 停止命令已显式 failed_when: false，恒报 changed；显式化并保留 handler。
+          changed_when: true
           when: svc.ports | length > 0
 
         - name: "停止服务（进程型） {{ svc.name_field }}"
@@ -305,6 +311,7 @@
         - name: "检查运行状态（端口型） {{ svc.name_field }}"
           ansible.builtin.shell:
             cmd: |
+              set -o pipefail
               format_time() {
                 local raw_time="$1"
                 date -d "$raw_time" "+%Y-%m-%d %H:%M" 2>/dev/null || echo "N/A"
@@ -332,8 +339,11 @@
                       # Running、并未证明端口真的在监听。fallback 命中进程
                       # 后用 ss/netstat 验证端口确实监听，否则按 Stopped。
                       if [ -n "$PID" ]; then
-                        if ss -lnt 2>/dev/null | grep -Eq "[:.]${PORT}[[:space:]]" \
-                           || netstat -lnt 2>/dev/null | grep -Eq "[:.]${PORT}[[:space:]]"; then
+                        # 用 grep -E ... >/dev/null 而非 grep -q：pipefail 下 -q
+                        # 提前退出会让 ss/netstat 收到 SIGPIPE（rc=141），成功
+                        # 匹配也会被误判为失败。读完全部输入保持原语义。
+                        if ss -lnt 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" >/dev/null \
+                           || netstat -lnt 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" >/dev/null; then
                           PORT_PROVEN=1
                         else
                           PID=""
@@ -359,6 +369,7 @@
         - name: "检查运行状态（进程型） {{ svc.name_field }}"
           ansible.builtin.shell:
             cmd: |
+              set -o pipefail
               format_time() {
                 local raw_time="$1"
                 date -d "$raw_time" "+%Y-%m-%d %H:%M" 2>/dev/null || echo "N/A"

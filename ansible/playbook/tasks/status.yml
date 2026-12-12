@@ -16,6 +16,7 @@
 - name: 检查哪些 JAR 文件存在
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       jars=""
       {% for jar_name in apps_sel | map(attribute='jar') | list | unique %}
       path=$(find "{{ jar_dir }}" -type f -name "{{ jar_name }}" 2>/dev/null | head -n 1)
@@ -43,6 +44,7 @@
 - name: 查询每个应用的运行状态（支持同 JAR 多端口，shell 层去重）
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       ps_snapshot=$(ps -eo pid,lstart,cmd --no-headers | grep "[j]ava" || true)
 
       echo "Application|Port|PID|Status|StartTime"
@@ -103,6 +105,7 @@
 - name: 格式化输出状态表
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       # OCR 批次二十九：ps 原始输出经 | quote 再内插——JVM 参数常含
       # -D...=$VAR、引号、反引号，裸内插在双引号 bash 串里会被展开/注入
       echo {{ jar_status_raw.stdout | quote }} | column -t -s '|' -o '   '

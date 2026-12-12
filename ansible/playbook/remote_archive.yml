@@ -96,10 +96,13 @@
       when: not src_check.stat.exists
 
     - name: "压缩文件/目录"
-      ansible.builtin.archive:
+      community.general.archive:
         path: "{{ src }}"
         dest: "{{ dest }}"
         format: "{{ format }}"
+        # 显式 0644，与默认 umask 022 下的创建结果一致（production profile 的
+        # risky-file-permissions 要求显式化）。
+        mode: "0644"
       register: archive_result
       when: src_check.stat.exists
 
@@ -181,6 +184,8 @@
         src: "/tmp/xhm_archive_transfer/{{ inventory_hostname }}/{{ dest | basename }}"
         # 末尾斜杠表示「按目录处理、文件名沿用源文件名」，去掉重复斜杠
         dest: "{{ transfer_dest | regex_replace('/+$', '') }}/"
+        # 未指定 mode 时 copy 本就沿用源文件权限，preserve 只是显式化。
+        mode: preserve
       delegate_to: "{{ transfer_to }}"
       when:
         - transfer_to is defined

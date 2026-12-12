@@ -28,6 +28,14 @@ ansible-core==2.21.5; python_version >= "3.12"
 # ansible-core >= 2.16.19（排除 2.17.*），2.21.5 满足；固定版本避免规则集
 # 随升级漂移。CI 以 --profile basic 对 ansible/ 整目录做门禁。
 ansible-lint==26.11.1; python_version >= "3.12"
+# GitHub Actions workflow 语义检查：actionlint 的 Python 包装，安装时下载对应
+# 平台的 actionlint 二进制。1.7.12.25 内置 actionlint 1.7.12，固定版本避免
+# 规则集随升级漂移（与 ansible-lint 同理）。
+# 该包 PyPI 声明 Requires-Python >= 3.7，但只随 quality job（Python 3.12）
+# 安装：其 sdist 使用 PEP 621 元数据，本地 python3 若为 3.9 且 pip 较旧
+# （如 macOS 自带 pip 21.2.4），解析元数据会得到 UNKNOWN 包名并报
+# "No matching distribution"；quality job 固定 3.12 + 新版 pip，安装可靠。
+actionlint-py==1.7.12.25; python_version >= "3.12"
 # 类型门禁：mypy 固定版本，避免不同版本的类型推断差异让 CI 结果漂移。
 # types-PyYAML 与 requirements.lock 里的 PyYAML 6.0.3 对应（6.0.12 系列 stub），
 # 显式安装后 mypy 能检查 yaml.safe_load 等调用，不再靠 ignore_missing_imports 掩盖。

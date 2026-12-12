@@ -151,6 +151,17 @@ jobs:
       - name: Ansible lint
         run: ansible-lint --profile basic ansible/
 
+      # GitHub Actions workflow 语义检查（表达式、runner label、action 输入等）。
+      # 版本固定在 requirements-dev.txt（actionlint-py==1.7.12.25）；
+      # actionlint-py 只随 quality job（Python 3.12）安装，故此处可直接调用。
+      # actionlint 需在 git 仓库根运行（checkout 已满足）。
+      # -shellcheck= 关闭可选的 shellcheck 集成：ubuntu-22.04 runner 自带
+      # shellcheck 0.8.0，会对 run: 脚本追加报告（SC2155/SC2129 等），与本地
+      # 无 shellcheck 时的结果不一致；本门禁聚焦 workflow 语义，脚本风格不在
+      # 其范围，故显式关闭以保证 CI 与本地可复现。actionlint 规则集保持默认。
+      - name: Workflow lint
+        run: actionlint -shellcheck=
+
       # 扫描锁定后的运行时依赖；发现漏洞即失败，迫使升级或在 PR 中显式记录。
       - name: Dependency vulnerability audit
         run: pip-audit -r requirements.lock

@@ -150,6 +150,12 @@ class RemoteProbeTest(unittest.TestCase):
             {"exact": ["a", "c"], "cmdline": ["b"]},
         )
         self.assertEqual(m._collect_probe_names([], [], None), {})
+        # matches 里空名称不参与归并。
+        self.assertEqual(m._collect_probe_names([], [], {"": "exact"}), {})
+        # 同一批次重复名称只入桶一次。
+        probes: dict[str, list[str]] = {}
+        m._add_probe_names(probes, "exact", ["dup", "dup"])
+        self.assertEqual(probes, {"exact": ["dup"]})
 
     def test_build_probe_script(self):
         script = m._build_probe_script({"exact": ["nginx"], "cmdline": ["app x"]})
@@ -248,6 +254,19 @@ class LayeredConfigTest(unittest.TestCase):
         self.assertEqual(cfg["ports"], [90, 91, 92, 93])
         self.assertEqual(cfg["host_vars"], raw["host_vars"]["h1"])
 
+    def test_build_layered_service_config_ignores_non_dict_group_vars(self):
+        """raw group_vars 不是字典时保持分层配置，不 update 非法值。"""
+        raw = {"group_vars": {"grp": ["not", "a", "dict"]}, "host_vars": {}}
+        layered = {"process_name": "base", "ports": [80]}
+        with (
+            mock.patch("common.inventory_utils.get_raw_inventory", return_value=raw),
+            mock.patch.object(m, "_layered_group_cfg", return_value=layered),
+        ):
+            cfg = m.build_layered_service_config("svc", "grp", None)
+        self.assertEqual(cfg["process_name"], "base")
+        self.assertEqual(cfg["ports"], [80])
+        self.assertEqual(cfg["group_vars"], layered)
+
     def test_merge_extra_ports_noop(self):
         ports = [80]
         m._merge_host_extra_ports({}, "svc", ports)
@@ -335,6 +354,19 @@ class ActiveEnvTest(unittest.TestCase):
             mock.patch.object(m, "check_remote_port", return_value=True),
         ):
             self.assertEqual(m._check_host_active({"name": "h1"}, "nginx_a", True), "a")
+
+    def test_check_host_active_fallback_without_port_check(self):
+        """逐项回退时 check_ports=False 直接返回后缀，不再探测端口。"""
+        layered = {"process_name": "nginx", "ports": [80]}
+        with (
+            mock.patch.object(m, "build_layered_service_config", return_value=layered),
+            mock.patch.object(m, "batch_probe_host", return_value={"ok": False}) as batch,
+            mock.patch.object(m, "check_remote_process", return_value=(True, ["1"])),
+            mock.patch.object(m, "check_remote_port") as port_check,
+        ):
+            self.assertEqual(m._check_host_active({"name": "h1"}, "nginx_a", False), "a")
+        self.assertEqual(batch.call_args.kwargs["ports"], [])
+        port_check.assert_not_called()
 
     def test_detect_active_env_suffixes(self):
         raw = {

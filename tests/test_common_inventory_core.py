@@ -416,7 +416,25 @@ class InventoryUtilsTest(unittest.TestCase):
             inventory_utils._parse_host_entry(["h", "ansible_host=1.1.1.1", "enabled=false"]),
             ("h", "1.1.1.1", False),
         )
+        # 既非 ansible_host 也非 enabled 的附加项不改变解析结果。
+        self.assertEqual(
+            inventory_utils._parse_host_entry(
+                ["h", "ansible_host=1.1.1.1", "role=web", "enabled=false"]
+            ),
+            ("h", "1.1.1.1", False),
+        )
         self.assertEqual(inventory_utils._parse_host_entry(["h"]), ("h", "h", True))
+
+    def test_load_aliases_with_explicit_file_bypasses_cache(self):
+        """显式传入清单路径时不读也不写全局缓存，结果按该文件解析。"""
+        base = self._layout()
+        path = os.path.join(base, "hosts.yml")
+        stale = {"cached": ["stale"]}
+        inventory_utils._aliases_cache = stale
+        with self._patch_paths(base):
+            aliases = inventory_utils.load_ansible_aliases(path)
+        self.assertEqual(aliases["jar_a"], ["h1", "h2"])
+        self.assertEqual(inventory_utils._aliases_cache, stale)
 
     def test_raw_inventory_and_monitoring_config(self):
         base = self._layout()
@@ -545,6 +563,8 @@ class InventoryUtilsTest(unittest.TestCase):
         self.assertEqual(
             inventory_utils._resolve_host_ip("jara09", {"jara9": "9.9.9.9"}, {}, {}), "9.9.9.9"
         )
+        # 去零候选也解析不到时保留原始主机名。
+        self.assertEqual(inventory_utils._resolve_host_ip("jara09", {}, {}, {}), "jara09")
         self.assertEqual(inventory_utils._resolve_host_ip("missing", {}, {}, {}), "missing")
         output = []
         inventory_utils._append_alias_hosts(output, ["h1", "none"], addr, {}, {})

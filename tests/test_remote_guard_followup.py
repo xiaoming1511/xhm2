@@ -869,6 +869,43 @@ class TransferCliPayloadTest(unittest.TestCase):
         )
         self.assertNotIn("--yes", extra.values())
 
+    def test_fetch_trailing_short_y_stripped(self):
+        extra = self._payload(["fetch", "jar_a", "/remote/x", "/tmp/x", "-y"])
+        self.assertEqual(
+            extra,
+            {"src_host": "jar_a", "src_path": "/remote/x", "dest": "local", "dest_path": "/tmp/x"},
+        )
+        self.assertNotIn("-y", extra.values())
+
+    def test_copy_trailing_short_y_keeps_slot_order(self):
+        extra = self._payload(["copy", "local", "/tmp/a.jar", "jar_a", "/projects/", "-y"])
+        self.assertEqual(
+            extra,
+            {
+                "src_host": "local",
+                "src_path": "/tmp/a.jar",
+                "dest_host": "jar_a",
+                "dest_path": "/projects/",
+            },
+        )
+        self.assertNotIn("-y", extra.values())
+
+    def test_fetch_short_form_trailing_yes_not_a_positional(self):
+        """``fetch a /src --yes`` 的 --yes 不得成为第三个位置参数（dest_path）。"""
+        positional, extras = remote_cmd._split_payload(
+            remote_cmd.get_remote_op("fetch"), ["fetch", "jar_a", "/remote/x", "--yes"]
+        )
+        self.assertEqual(positional, ["jar_a", "/remote/x"])
+        self.assertEqual(extras, [])
+
+    def test_cmd_split_payload_keeps_trailing_yes(self):
+        """过滤挪位置后，不带 guard 的 cmd 仍须原样透传 --yes。"""
+        positional, extras = remote_cmd._split_payload(
+            remote_cmd.get_remote_op("cmd"), ["cmd", "host", "echo", "--yes"]
+        )
+        self.assertEqual(positional, ["host", "echo", "--yes"])
+        self.assertEqual(extras, [])
+
 
 class TransferCliRunTest(unittest.TestCase):
     """从 run() 走完整链路：guard 生效且 --yes 不再错位。"""
@@ -922,6 +959,37 @@ class TransferCliRunTest(unittest.TestCase):
         self.assertEqual(extra_vars["src_host"], "jar_a")
         self.assertEqual(extra_vars["src_path"], "/remote/x")
         self.assertEqual(extra_vars["dest_path"], "/tmp/x")
+        self.assertNotIn("--yes", extra_vars.values())
+
+    def test_run_fetch_short_form_trailing_yes_rejected(self):
+        """``fetch a /src --yes`` 曾把 --yes 当成 dest_path 并执行。"""
+        rc, run_mock, audit_mock, _stderr = self._run(["fetch", "jar_a", "/remote/x", "--yes"])
+        self.assertEqual(rc, 2)
+        run_mock.assert_not_called()
+        self.assertIn("参数不足", audit_mock.call_args.kwargs["detail"])
+
+    def test_run_fetch_short_form_trailing_short_y_rejected(self):
+        rc, run_mock, audit_mock, _stderr = self._run(["fetch", "jar_a", "/remote/x", "-y"])
+        self.assertEqual(rc, 2)
+        run_mock.assert_not_called()
+        self.assertIn("参数不足", audit_mock.call_args.kwargs["detail"])
+
+    def test_run_fetch_trailing_yes_keeps_real_dest_path(self):
+        rc, run_mock, _audit_mock, _stderr = self._run(
+            ["fetch", "jar_a", "/remote/x", "/tmp/x", "--yes"]
+        )
+        self.assertEqual(rc, 0)
+        extra_vars = run_mock.call_args[0][1]
+        self.assertEqual(extra_vars["dest_path"], "/tmp/x")
+        self.assertNotIn("--yes", extra_vars.values())
+
+    def test_run_copy_trailing_yes_keeps_real_dest_path(self):
+        rc, run_mock, _audit_mock, _stderr = self._run(
+            ["copy", "local", "/tmp/a.jar", "jar_a", "/projects/", "--yes"]
+        )
+        self.assertEqual(rc, 0)
+        extra_vars = run_mock.call_args[0][1]
+        self.assertEqual(extra_vars["dest_path"], "/projects/")
         self.assertNotIn("--yes", extra_vars.values())
 
 

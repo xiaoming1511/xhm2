@@ -182,19 +182,23 @@ def _split_payload(op: RemoteOp, argv: Sequence[str]) -> tuple[list[str], list[s
     「哪些子命令收 k=v」由登记表的 allow_kv_extras 决定，不再写死集合。
 
     后续遗留项：--yes/-y 只属于带 guard 的子命令（clean/archive/copy/fetch），
-    且只在选项区剥离。
-    旧实现对任意位置一刀切剥离，`remote cmd host echo --yes` 会少一个参数。
+    且只有这些子命令会被摘掉（选项区与载荷尾部都摘，因为用户习惯把 --yes
+    写在末尾）。不带 guard 的 cmd/cfg 原样透传，`remote cmd host echo --yes`
+    不会少一个参数。
     """
     guarded = op.guard is not None
     payload = _split_own_flags(argv[1:], guarded)
+    if guarded:
+        # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
+        # 把 --yes 写在末尾），但不能当成路径/目标。必须在下面
+        # allow_kv_extras=False 提前 return 之前过滤：copy/fetch 走的就是
+        # 那条路，否则 `fetch a /src --yes` 会把尾部 --yes 当成 dest_path，
+        # 把文件抓到名为 --yes 的文件里（min_args=3 也挡不住）。
+        payload = [arg for arg in payload if arg not in _OWN_FLAGS]
     if not op.allow_kv_extras:
         return payload, []
     positional = [arg for arg in payload if "=" not in arg or arg.startswith("-")]
     extras = [arg for arg in payload if "=" in arg and not arg.startswith("-")]
-    if guarded:
-        # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
-        # 把 --yes 写在末尾），但不能当成路径/目标。
-        positional = [arg for arg in positional if arg not in _OWN_FLAGS]
     return positional, extras
 
 

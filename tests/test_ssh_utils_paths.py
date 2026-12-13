@@ -12,6 +12,8 @@
 4. 执行边界：``run_command`` 全 mock——成功、非零退出、启动失败、超时
    由底层返回；``XHM_DEBUG`` 失败诊断。
 5. 凭据安全：口令只经 stdin 传递，不出现在构造出的命令行文本里。
+6. 目标参数校验：以 ``-`` 开头的 host/user、空白/控制字符、含 ``@`` 等非法
+   目标被拒绝且不启动子进程；合法主机名/IPv6/中文别名不受影响。
 
 所有外部边界（ssh 版本探测、子进程、文件系统）均 mock 或用 tempfile；
 不联网、不裸 sleep、不依赖本机 sshd。
@@ -30,6 +32,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from common import ssh_utils
+from common.exceptions import SSHConnectionError
 
 
 class _ModuleStateMixin(unittest.TestCase):
@@ -427,6 +430,104 @@ class RunScpCommandTest(_ModuleStateMixin):
     def test_default_user_is_used_when_omitted(self):
         captured, _result = self._run("a", "/b", host="h")
         self.assertEqual(captured["cmd"][-1], "wasadmin@h:/b")
+
+
+class SshTargetValidationTest(_ModuleStateMixin):
+    """host/user 目标校验：拒绝选项形态与非法字符，不误伤合法主机名/IPv6/别名。
+
+    覆盖参数注入形态：user 为空时 host 单独成为 argv 元素、user 本身以 ``-``
+    开头时拼出的 ``user@host`` 也以 ``-`` 开头，都会被 OpenSSH 当选项解析。
+    """
+
+    def setUp(self):
+        super().setUp()
+        ssh_utils._SSH_ACCEPT_NEW = True
+        ssh_utils._SCP_SFTP = False
+        ssh_utils.DEFAULT_USER = "wasadmin"
+        self._ctl = mock.patch.object(ssh_utils, "_ensure_control_dir", return_value=None)
+        self._ctl.start()
+        self.addCleanup(self._ctl.stop)
+
+    def test_rejects_option_like_or_malformed_hosts(self):
+        for host in ("-oProxyCommand=sh -c id", "-", "  ", "host\nname", "u@host"):
+            with self.subTest(host=host):
+                with self.assertRaises(SSHConnectionError) as ctx:
+                    ssh_utils._validate_ssh_target(host, "wasadmin")
+                # 消息必须带上非法值（repr 转义控制字符，便于日志定位）
+                self.assertIn(repr(host), str(ctx.exception))
+
+    def test_rejects_option_like_or_malformed_users(self):
+        for user in ("-oProxyCommand=sh", "u@h", "u:h", "u/h", "u h"):
+            with self.subTest(user=user):
+                with self.assertRaises(SSHConnectionError) as ctx:
+                    ssh_utils._validate_ssh_target("h1", user)
+                self.assertIn(repr(user), str(ctx.exception))
+
+    def test_accepts_legal_hosts(self):
+        for host in (
+            "h1",
+            "web-01.prod.example.com",
+            "10.0.0.1",
+            "::1",
+            "2001:db8::1",
+            "[2001:db8::1]",
+            "应用服务器_1",
+        ):
+            with self.subTest(host=host):
+                ssh_utils._validate_ssh_target(host, "wasadmin")
+
+    def test_accepts_legal_users_and_empty_user(self):
+        for user in ("wasadmin", "deploy.user-1", "deploy_user", ""):
+            with self.subTest(user=user):
+                ssh_utils._validate_ssh_target("h1", user)
+
+    def test_empty_user_requires_valid_host(self):
+        # 空 user 时 host 会单独成为 argv 元素，仍须过 host 规则
+        with self.assertRaises(SSHConnectionError):
+            ssh_utils._validate_ssh_target("-oProxyCommand=sh -c id", "")
+
+    def test_build_ssh_command_rejects_illegal_targets(self):
+        with self.assertRaises(SSHConnectionError):
+            ssh_utils.build_ssh_command("-oProxyCommand=sh -c id", "id")
+        with self.assertRaises(SSHConnectionError):
+            ssh_utils.build_ssh_command("h1", "id", user="-oProxyCommand=sh")
+
+    def test_build_ssh_command_legal_ipv6_stays_user_at_host(self):
+        cmd = ssh_utils.build_ssh_command("::1", "uptime", user="deploy.user-1")
+        self.assertEqual(cmd[-2], "deploy.user-1@::1")
+        self.assertEqual(cmd[-1], "uptime")
+
+    def test_build_ssh_command_bracketed_ipv6_is_accepted(self):
+        cmd = ssh_utils.build_ssh_command("[2001:db8::1]", "x", user="wasadmin")
+        self.assertEqual(cmd[-2], "wasadmin@[2001:db8::1]")
+
+    def test_build_ssh_command_empty_user_keeps_bare_host(self):
+        with mock.patch.object(ssh_utils, "_resolve_user", return_value=""):
+            cmd = ssh_utils.build_ssh_command("::1", "x")
+        self.assertEqual(cmd[-2], "::1")
+
+    def test_run_remote_command_rejects_without_spawning(self):
+        bad_host = "-oProxyCommand=sh -c id"
+        with mock.patch.object(ssh_utils, "run_command") as run:
+            result = ssh_utils.run_remote_command(bad_host, "id")
+        self.assertFalse(result[0])
+        self.assertIn(repr(bad_host), result[1])
+        run.assert_not_called()
+
+    def test_run_remote_command_rejects_illegal_user_without_spawning(self):
+        bad_user = "-oProxyCommand=sh"
+        with mock.patch.object(ssh_utils, "run_command") as run:
+            result = ssh_utils.run_remote_command("h1", "id", user=bad_user)
+        self.assertFalse(result[0])
+        self.assertIn(repr(bad_user), result[1])
+        run.assert_not_called()
+
+    def test_run_scp_command_rejects_without_spawning(self):
+        with mock.patch.object(ssh_utils, "run_command") as run:
+            result = ssh_utils.run_scp_command("a.txt", "/tmp/a.txt", host="u@host", user="u")
+        self.assertEqual(result[:2], (False, ""))
+        self.assertIn(repr("u@host"), result[2])
+        run.assert_not_called()
 
 
 class QuoteHelpersTest(unittest.TestCase):

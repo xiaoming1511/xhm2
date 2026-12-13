@@ -623,11 +623,13 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     # （/etc/. 与 /etc 字面不等），会被当作普通目录放行。
     if not src.startswith("/") or ".." in src.split("/"):
         return _reject(extra_vars, "源路径必须是绝对路径且不含 '..': {}".format(src))
-    normalized = os.path.normpath(src).replace("\\", "/")
+    normalized = posixpath.normpath(str(src).replace("\\", "/"))
+    if normalized.startswith("//"):  # POSIX 保留双前导斜杠
+        normalized = "/" + normalized.lstrip("/")
     # 系统根及其任意子路径：/etc/passwd、/usr/local/bin/x、/root/x、/boot/vmlinuz、
     # /var/spool/cron/root……与传输 guard 共用同一套判定（含危险子路径）。
-    # 直接传原始 src，归一化（含双前导斜杠折叠）由 _denied_transfer_path 内部完成。
-    if _denied_transfer_path(src) is not None:
+    # 双前导斜杠已在上面折掉，两层（前缀/子路径与 DENY_EXACT_PATHS）共用 normalized。
+    if _denied_transfer_path(normalized) is not None:
         return _reject(extra_vars, "拒绝删除系统目录: {}".format(src))
     if normalized in DENY_EXACT_PATHS:
         return _reject(extra_vars, "拒绝删除系统/顶层目录: {}".format(src))

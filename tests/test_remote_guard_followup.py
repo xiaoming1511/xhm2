@@ -685,6 +685,9 @@ class PlaybookGuardTest(unittest.TestCase):
         self.assertIsInstance(docs, list)
         text = yaml.safe_dump(docs, allow_unicode=True)
         self.assertIn("_sensitive_path_re", text)
+        # 删源 assert 的系统根子路径与 /var/spool/(cron|at) 前缀匹配不能丢。
+        self.assertIn("/var/spool/(cron|at)", text)
+        self.assertIn("(/etc|/usr|/bin", text)
 
 
 class TransferGuardTest(unittest.TestCase):
@@ -1056,6 +1059,12 @@ class ArchiveRemoveSourceSubpathTest(unittest.TestCase):
         for src in ("/tmp/x", "/projects/mpass/x", "/home/app/x", "/var/tmp/x"):
             with self.subTest(src=src):
                 self._assert_allowed(src)
+
+    def test_double_slash_work_root_rejected(self):
+        """//var、//tmp 等双前导斜杠写法不能绕过 DENY_EXACT_PATHS。"""
+        for src in ("//var", "//tmp", "//projects", "//home", "//app", "//data", "//opt"):
+            with self.subTest(src=src):
+                self._assert_rejected(src)
 
     def test_log_source_still_rejected_by_preexisting_guard(self):
         """删源复用 validate_clean_args 的既有口径：含 log 的路径仍被拒（与本次无关）。"""

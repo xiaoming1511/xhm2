@@ -555,7 +555,8 @@ def _stream_output_to_file(
         if text:
             out_f.write(text.replace("\t", separator).encode("utf-8"))
 
-    assert proc.stdout is not None
+    if proc.stdout is None:  # Popen(stdout=PIPE) 的不变量；-O 下 assert 会被剥离
+        raise RuntimeError("mysql 子进程 stdout 管道缺失（_stream_output_to_file）")
     while True:
         chunk = proc.stdout.read(65536)
         if not chunk:
@@ -594,7 +595,8 @@ def _stream_raw_to_file(proc: subprocess.Popen[bytes], out_f: BinaryIO, label: s
     progress_interval = 10
     last_progress_time = time.time()
     start_time = last_progress_time
-    assert proc.stdout is not None
+    if proc.stdout is None:  # Popen(stdout=PIPE) 的不变量；-O 下 assert 会被剥离
+        raise RuntimeError("mysql 子进程 stdout 管道缺失（_stream_raw_to_file）")
     while True:
         chunk = proc.stdout.read(65536)
         if not chunk:
@@ -867,7 +869,8 @@ def run_mysql_query(task: dict[str, Any], sql: str, timeout: int = 60) -> tuple[
         proc, timer, stderr_thread, stderr_buffer = _start_proc(
             build_mysql_cmd(task, sql=None), timeout, stdin_data=sql_bytes
         )
-        assert proc.stdout is not None
+        if proc.stdout is None:  # Popen(stdout=PIPE) 的不变量；-O 下 assert 会被剥离
+            raise RuntimeError("mysql 子进程 stdout 管道缺失（run_mysql_query）")
         stdout_bytes = proc.stdout.read()
         returncode, stderr_text = _finalize_mysql_proc(proc, timer, stderr_thread, stderr_buffer)
         stdout_text = decode_bytes(stdout_bytes).strip()

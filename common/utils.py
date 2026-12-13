@@ -597,7 +597,8 @@ def run_command_streaming(
 
     register_proc(proc)
     try:
-        assert proc.stdout is not None
+        if proc.stdout is None:  # Popen(stdout=PIPE) 的不变量；-O 下 assert 会被剥离
+            raise RuntimeError("子进程 stdout 管道缺失（run_command_streaming）")
         for raw_line in iter(proc.stdout.readline, b""):
             _emit_transcoded(raw_line, source_encoding)
         proc.stdout.close()

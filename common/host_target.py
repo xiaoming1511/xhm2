@@ -129,13 +129,34 @@ def normalize_host_token(token: str) -> str:
     if text in addr_map or text in (inventory.get("hosts_by_group") or {}):
         return text
 
+    # 广播/本地/通配符目标不是主机名，必须原样透传给 Ansible，绝不能被下面的
+    # IP 解析改写成主机名或空串（安全语义：广播范围一旦被收窄/改写，命令就会
+    # 静默作用于错误的主机集合）。按逗号逐段判断：``all,web1`` 整串不是模式，
+    # 但其中一段是 —— 交给 Ansible 自己按逗号列表处理，不能只留 web1。
+    # 注意不含 "["：``jara[1:3]`` 是本项目支持的范围语法，由 parse_ips 展开。
+    if any(_is_ansible_pattern(part) for part in text.split(",")):
+        return text
+
+    return _resolve_token_via_ips(text, addr_map)
+
+
+def _is_ansible_pattern(text: str) -> bool:
+    """Ansible 广播/本地/通配符模式（不含 ``[`` 范围语法）：必须原样透传。"""
+    return text.lower() in ("all", "local") or any(ch in text for ch in "*?")
+
+
+def _resolve_token_via_ips(text: str, addr_map: dict[str, str]) -> str:
+    """把 token 当 IP/范围解析后反查别名；解析不出任何主机时原样返回。"""
     try:
         ips = parse_ips(text)
     except ValueError:
         return text
-    if len(ips) != 1:
-        # OCR 批次二十五：逗号分隔的多 IP（如 `1,2`）与多台主机一样
-        # 匹配不到任何主机名，会静默空跑——逐个反查别名后再拼回。
-        resolved = [_alias_of_ip(ip, addr_map) or ip for ip in ips]
-        return ",".join(resolved)
-    return _alias_of_ip(ips[0], addr_map) or text
+    if not ips:
+        # 解析不到任何主机时原样返回（例如 ``a,b`` 两个 token 都不可解析）：
+        # 旧实现会走多 IP 分支拼成空串，把广播/逗号列表静默改写掉。
+        return text
+    if len(ips) == 1:
+        return _alias_of_ip(ips[0], addr_map) or text
+    # OCR 批次二十五：逗号分隔的多 IP（如 `1,2`）与多台主机一样
+    # 匹配不到任何主机名，会静默空跑——逐个反查别名后再拼回。
+    return ",".join([_alias_of_ip(ip, addr_map) or ip for ip in ips])

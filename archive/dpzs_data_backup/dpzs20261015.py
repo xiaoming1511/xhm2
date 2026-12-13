@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DPZS 数据报表生成与结果推送。"""
+"""DPZS 数据报表生成与结果推送（2026-10-15 历史快照，已冻结）。
+
+本文件是 dpzs.py + collect 子系统的合并体，仅作回溯参考：不参与构建、不被导入、
+不在 mypy / coverage / code_quality 的统计范围内（ruff 仍会检查，以免随共享模块漂移）。
+其中 ``_build_collect_rows``（CC 19）与 ``process_data_by_collect``（D 29）的复杂度是
+有意保留的，重构一份不运行的快照没有收益。改动请去 modules/report/dpzs_data/。
+"""
 
 import configparser
 import datetime

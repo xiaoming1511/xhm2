@@ -270,6 +270,50 @@ def _cell_width(text: str, width: int) -> str:
     return tui.pad_text(tui.truncate_to_width(text, width), width)
 
 
+def _table_column_count(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> int:
+    """表头与实际行中较长的列数（行可能比表头多列）。"""
+    column_count = len(headers)
+    for row in rows:
+        column_count = max(column_count, len(row))
+    return column_count
+
+
+def _table_column_names(headers: Sequence[str], column_count: int) -> list[str]:
+    """补齐缺失的表头名，多出来的列命名为 ``colN``。"""
+    return list(headers) + ["col{}".format(i + 1) for i in range(column_count - len(headers))]
+
+
+def _pad_table_rows(rows: Sequence[Sequence[str]], column_count: int) -> list[list[str]]:
+    """把每一行补齐到 ``column_count`` 列，短行用空字符串填充。"""
+    return [list(row) + [""] * (column_count - len(row)) for row in rows]
+
+
+def _table_column_widths(
+    names: Sequence[str], normalized: Sequence[Sequence[str]], cell_limit: int
+) -> list[int]:
+    """每列取表头与所有单元格的显示宽度最大值，再按 ``cell_limit`` 截顶。"""
+    widths = []
+    for index in range(len(names)):
+        natural = tui.display_width(names[index])
+        for row in normalized:
+            natural = max(natural, tui.display_width(row[index]))
+        natural = max(1, natural)
+        widths.append(natural if cell_limit <= 0 else min(cell_limit, natural))
+    return widths
+
+
+def _shrink_table_widths(widths: list[int], gap: int, total_width: int) -> None:
+    """超宽表逐列收缩最宽的列，直到放得下或所有列都到最小宽度 4。"""
+    while sum(widths) + gap * (len(widths) - 1) > total_width and max(widths) > 4:
+        widest = widths.index(max(widths))
+        widths[widest] -= 1
+
+
+def _render_table_row(values: Sequence[str], widths: Sequence[int], gap: int) -> str:
+    """按列宽渲染一行：单元格截断/补空格，列间留 ``gap`` 个空格，去掉尾部空白。"""
+    return (" " * gap).join(_cell_width(values[i], widths[i]) for i in range(len(widths))).rstrip()
+
+
 def format_table(
     headers: Sequence[str],
     rows: Sequence[Sequence[str]],
@@ -289,37 +333,21 @@ def format_table(
     """
     cell_limit = max_cell_width() if cell_limit is None else int(cell_limit)
 
-    column_count = len(headers)
-    for row in rows:
-        column_count = max(column_count, len(row))
+    column_count = _table_column_count(headers, rows)
     if column_count == 0:
         return ["(无数据)"]
 
-    names = list(headers) + ["col{}".format(i + 1) for i in range(column_count - len(headers))]
-    normalized = [list(row) + [""] * (column_count - len(row)) for row in rows]
-
-    widths = []
-    for index in range(column_count):
-        natural = tui.display_width(names[index])
-        for row in normalized:
-            natural = max(natural, tui.display_width(row[index]))
-        natural = max(1, natural)
-        widths.append(natural if cell_limit <= 0 else min(cell_limit, natural))
+    names = _table_column_names(headers, column_count)
+    normalized = _pad_table_rows(rows, column_count)
+    widths = _table_column_widths(names, normalized, cell_limit)
 
     gap = 2
     if total_width and total_width > 0:
-        while sum(widths) + gap * (column_count - 1) > total_width and max(widths) > 4:
-            widest = widths.index(max(widths))
-            widths[widest] -= 1
+        _shrink_table_widths(widths, gap, total_width)
 
-    header_line = (
-        (" " * gap).join(_cell_width(names[i], widths[i]) for i in range(column_count)).rstrip()
-    )
+    header_line = _render_table_row(names, widths, gap)
     separator = "-" * (sum(widths) + gap * (column_count - 1))
-    body = [
-        (" " * gap).join(_cell_width(row[i], widths[i]) for i in range(column_count)).rstrip()
-        for row in normalized
-    ]
+    body = [_render_table_row(row, widths, gap) for row in normalized]
     return [header_line, separator, *body]
 
 

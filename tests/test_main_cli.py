@@ -484,6 +484,32 @@ class SearchCommandTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out), {"h1": {"ok": True, "output": "out"}})
 
+    def test_path_and_pattern_missing_value_are_ignored(self):
+        """`--path` / `--pattern` 末尾缺值时按未知旗标跳过，沿用默认值。"""
+        for flag in ("--path", "--pattern"):
+            with self.subTest(flag=flag):
+                with mock.patch(
+                    "common.log_search.search_logs_parallel", return_value={"h1": (True, "ok")}
+                ) as search:
+                    code, _, _ = _run(m._cmd_search, ["kw", "--host", "h1", flag])
+                self.assertEqual(code, 0)
+                search.assert_called_once_with(
+                    ["h1"], "kw", "/", "*.log", recent_minutes=0, max_lines=500
+                )
+
+    def test_int_option_missing_value_is_ignored(self):
+        """`--recent` / `--lines` 末尾缺值时跳过，沿用默认值而非报错。"""
+        for flag in ("--recent", "--lines"):
+            with self.subTest(flag=flag):
+                with mock.patch(
+                    "common.log_search.search_logs_parallel", return_value={"h1": (True, "ok")}
+                ) as search:
+                    code, _, _ = _run(m._cmd_search, ["kw", "--host", "h1", flag])
+                self.assertEqual(code, 0)
+                search.assert_called_once_with(
+                    ["h1"], "kw", "/", "*.log", recent_minutes=0, max_lines=500
+                )
+
 
 class DelegationTest(unittest.TestCase):
     def test_impact(self):

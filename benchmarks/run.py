@@ -334,33 +334,26 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    """执行基准/断言/比对，返回进程退出码。"""
-    args = _parse_args(argv)
-    if args.list:
-        for case in CASES:
-            print("{}: {}".format(case.name, case.description))
-        return 0
+def _list_cases() -> int:
+    """``--list``：只打印用例名与说明，不执行任何基准。"""
+    for case in CASES:
+        print("{}: {}".format(case.name, case.description))
+    return 0
 
-    env = _environment()
+
+def _print_environment(env: Dict[str, str]) -> None:
+    """打印运行环境与规模，作为报告开头。"""
     print("== 环境 ==")
     print("  Python {} / {}".format(env["python"], env["platform"]))
     print("  用例数 {}，断言数 {}".format(len(CASES), len(CHECKS)))
 
-    checks = _run_checks()
-    results = _run_cases()
-    baseline = _load_baseline(args.baseline)
-    comparison = _compare(results, baseline, args.factor, args.min_delta_ms) if baseline else []
 
-    _print_checks(checks)
-    _print_table(results, comparison)
-
-    failed_checks = [check for check in checks if not check["passed"]]
-    regressions = [row for row in comparison if row["status"] == "REGRESSED"]
+def _print_failures(
+    regressions: List[Dict[str, Any]], failed_checks: List[Dict[str, Any]], min_delta_ms: float
+) -> None:
+    """打印性能回归与算法性断言失败；都为空时不输出任何内容。"""
     if regressions:
-        print(
-            "\n[!] 性能回归（median > baseline × factor 且增量 > {}ms）:".format(args.min_delta_ms)
-        )
+        print("\n[!] 性能回归（median > baseline × factor 且增量 > {}ms）:".format(min_delta_ms))
         for row in regressions:
             print(
                 "  - {name}: {median:.6f}ms > baseline {base:.6f}ms × {factor:g}".format(
@@ -373,6 +366,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if failed_checks:
         print("\n[!] 算法性断言失败: {}".format("; ".join(c["name"] for c in failed_checks)))
 
+
+def _write_reports(
+    args: argparse.Namespace,
+    env: Dict[str, str],
+    checks: List[Dict[str, Any]],
+    results: List[Dict[str, Any]],
+    comparison: List[Dict[str, Any]],
+) -> None:
+    """按开关分别落盘 JSON / 基线 / Markdown summary。"""
     if args.json:
         _write_json(args.json, env, checks, results, comparison)
     if args.write_baseline:
@@ -383,6 +385,30 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         with open(args.summary, "a", encoding="utf-8") as handle:
             handle.write(markdown)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """执行基准/断言/比对，返回进程退出码。"""
+    args = _parse_args(argv)
+    if args.list:
+        return _list_cases()
+
+    env = _environment()
+    _print_environment(env)
+
+    checks = _run_checks()
+    results = _run_cases()
+    baseline = _load_baseline(args.baseline)
+    comparison = _compare(results, baseline, args.factor, args.min_delta_ms) if baseline else []
+
+    _print_checks(checks)
+    _print_table(results, comparison)
+
+    failed_checks = [check for check in checks if not check["passed"]]
+    regressions = [row for row in comparison if row["status"] == "REGRESSED"]
+    _print_failures(regressions, failed_checks, args.min_delta_ms)
+
+    _write_reports(args, env, checks, results, comparison)
 
     return 1 if (failed_checks or regressions) else 0
 

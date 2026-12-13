@@ -367,6 +367,13 @@ class MainTest(unittest.TestCase):
                 code = main(argv)
         return code, output.getvalue()
 
+    def test_prints_environment_header(self):
+        """运行时必须在 stdout 顶部打印环境与规模，便于对照 CI 日志。"""
+        code, printed = self._run_main([], checks=_fake_checks()[:1])
+        self.assertEqual(code, 0)
+        self.assertIn("== 环境 ==", printed)
+        self.assertIn("  Python 3.12.0 / Linux-test", printed)
+
     def test_report_mode_without_baseline_exits_zero(self):
         """仅报告模式：不比对基线、退出 0，且不打印性能回归提示。"""
         compare = mock.Mock()

@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -178,6 +179,18 @@ class BuildMysqlQueryCmdTest(unittest.TestCase):
         cmd = mc.build_mysql_query_cmd(login_path="lp", password="secret", charset="utf8mb4")
         self.assertNotIn("--login-path=lp", cmd)
 
+    def test_explicit_credentials_without_charset_omits_charset_option(self):
+        # charset 为空时显式凭据模式不能拼出 --default-character-set=，
+        # 但仍按 -u/-h/-P 顺序传账号信息。
+        cmd = mc.build_mysql_query_cmd(
+            user="u",
+            host="h",
+            port=3306,
+            password="x",  # pragma: allowlist secret
+        )
+        self.assertEqual(cmd, ["mysql", "-u", "u", "-h", "h", "-P", "3306", "-N", "-s"])
+        self.assertFalse(any(token.startswith("--default-character-set") for token in cmd))
+
     def test_none_login_path_omits_option(self):
         self.assertEqual(mc.build_mysql_query_cmd(), ["mysql", "-N", "-s"])
 
@@ -263,6 +276,17 @@ class BuildDumpCmdTest(unittest.TestCase):
             )
         self.assertEqual(cmd[-1], "db")
 
+    def test_tables_without_database_appends_tables_only(self):
+        # 未指定库名（配置也为空）时，位置参数只保留表名，不能拼出空库名。
+        def fake_get(section, key, default=None):
+            return {"default_database": "", "default_login_path": ""}.get(key, default)
+
+        with mock.patch.object(mc, "get_config", side_effect=fake_get):
+            cmd = mc.build_mysqldump_cmd(
+                {"charset": "utf8mb4", "database": "", "tables": ["t1", "t2"], "dump_options": ""}
+            )
+        self.assertEqual(cmd, ["mysqldump", "--default-character-set=utf8mb4", "t1", "t2"])
+
 
 class CommandDiscoveryTest(unittest.TestCase):
     def setUp(self):
@@ -331,6 +355,26 @@ class DbSemaphoreTest(unittest.TestCase):
         with mock.patch.object(mc, "get_config", return_value=None):
             self.assertIs(mc.get_db_semaphore(2), mc.get_db_semaphore(2))
 
+    def test_double_checked_lock_reuses_semaphore_set_by_other_thread(self):
+        # 外层判空后等锁期间，另一线程已创建信号量：内层二次检查必须复用它，
+        # 不能再读配置或覆盖。
+        sentinel = threading.Semaphore(1)
+
+        class _LockFillsSemaphore:
+            def __enter__(self):
+                mc._db_semaphore = sentinel
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        with (
+            mock.patch.object(mc, "_db_semaphore_lock", _LockFillsSemaphore()),
+            mock.patch.object(mc, "get_config") as getter,
+        ):
+            self.assertIs(mc.get_db_semaphore(5), sentinel)
+        getter.assert_not_called()
+
 
 class SecureTmpTest(unittest.TestCase):
     def test_creates_file_in_output_dir(self):
@@ -378,6 +422,52 @@ class StreamOutputTest(unittest.TestCase):
         self.assertEqual(rows, 1)
         self.assertEqual(data, b"abcdefgh|Z\n")
 
+    def test_second_overflow_flush_reuses_decoder(self):
+        # 连续三块都无换行且超过阈值：第 2 次溢出必须复用第 1 次建立的增量
+        # 解码器，才能把跨块的半个 UTF-8 字符拼完整（完整字符分两块压着）。
+        proc = _ChunkProc([b"\xe4", b"\xbd\xa0", b"X\n"])
+        with (
+            mock.patch.object(mc, "_MAX_PENDING_BYTES", 1),
+            mock.patch.object(mc.time, "time", return_value=0.0),
+        ):
+            rows, data = self._stream(proc)
+        self.assertEqual(rows, 1)
+        self.assertEqual(data, "你X\n".encode("utf-8"))
+
+    def test_overflow_flush_of_incomplete_multibyte_writes_nothing(self):
+        # 溢出块只剩半个多字节字符：解码器暂存、本次解码为空串，不能在写
+        # 空串时也调用 write；下一块补齐后整行一次性写出、只算 1 行。
+        class _HalfCharDecoder:
+            def __init__(self, errors=None):
+                self.errors = errors
+
+            def decode(self, data, final=False):
+                return "你" if final else ""
+
+            def getstate(self):
+                return (b"", 0)
+
+        class _CountingSink(io.BytesIO):
+            def __init__(self):
+                super().__init__()
+                self.writes = []
+
+            def write(self, data):
+                self.writes.append(bytes(data))
+                return super().write(data)
+
+        sink = _CountingSink()
+        with (
+            mock.patch.object(mc, "_MAX_PENDING_BYTES", 1),
+            mock.patch.object(mc.time, "time", return_value=0.0),
+            mock.patch.object(mc.codecs, "getincrementaldecoder", return_value=_HalfCharDecoder),
+        ):
+            rows = mc._stream_output_to_file(_ChunkProc([b"\xe4", b"\xbd\xa0\n"]), sink, "|", "T")
+        self.assertEqual(rows, 1)
+        # 溢出阶段 text 为空，不应产生任何写调用；只有补齐后的整行写一次。
+        self.assertEqual(sink.writes, ["你\n".encode("utf-8")])
+        self.assertEqual(sink.getvalue(), "你\n".encode("utf-8"))
+
     def test_progress_reported(self):
         proc = _Proc(b"a\n")
         out = _tmp_out(self)
@@ -424,6 +514,21 @@ class FinalizeTest(unittest.TestCase):
         code, _ = mc._finalize_mysql_proc(proc, None, mock.Mock(), {})
         self.assertEqual(code, -9)
         self.assertTrue(proc.killed)
+
+    def test_missing_stdout_skips_close_but_still_joins_and_waits(self):
+        # stdout 为空（启动即失败/已被接管）时不能去 close(None)，
+        # 但 stderr 线程仍要 join、子进程仍要带兜底超时 wait。
+        proc = mock.Mock()
+        proc.stdout = None
+        proc.returncode = 0
+        proc.wait.return_value = 0
+        thread = mock.Mock()
+
+        code, stderr = mc._finalize_mysql_proc(proc, None, thread, {})
+
+        self.assertEqual((code, stderr), (0, ""))
+        thread.join.assert_called_once_with(timeout=10)
+        proc.wait.assert_called_once_with(timeout=mc._FINALIZE_WAIT_SECONDS)
 
 
 class RunMysqlQueryTest(unittest.TestCase):

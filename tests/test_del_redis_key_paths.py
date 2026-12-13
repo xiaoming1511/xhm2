@@ -8,6 +8,7 @@ redis-cli / SSH / 解密工具全部 mock，不依赖真实 Redis 或主机：
 - 调试模式的分层探测结果分类。
 """
 
+import importlib.util
 import os
 import sys
 import unittest
@@ -44,6 +45,12 @@ class ProbeParseTest(unittest.TestCase):
         self.assertEqual(dr._parse_del_count("1"), 1)
         self.assertEqual(dr._parse_del_count("(nil)"), None)
         self.assertEqual(dr._parse_del_count(""), None)
+
+    def test_parse_del_count_non_numeric_token_keeps_scanning(self):
+        # 反例报文（ERR / 文本）里没有数字：每个 token 都要继续找，
+        # 扫完仍解析不到删除条数，返回 None 而不是误报 0。
+        self.assertIsNone(dr._parse_del_count("ERR no such key"))
+        self.assertIsNone(dr._parse_del_count("ERR"))
 
 
 class HostResolveTest(unittest.TestCase):
@@ -89,6 +96,21 @@ class PasswordTest(unittest.TestCase):
             with self.assertRaises(dr.XhmError) as ctx:
                 dr.get_password("1")
         self.assertIn("--with-auth", str(ctx.exception))
+
+    def test_empty_ip_num_consults_global_variable_only(self):
+        # 未绑定节点（ip_num 为空）时只看全局变量，不能误用 _1/_2 后缀值。
+        env = {"XHM_REDIS_PASSWORD": "global", "XHM_REDIS_PASSWORD_1": "node1"}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(dr, "_log_password_source") as logger,
+        ):
+            self.assertEqual(
+                dr._env_value("", "XHM_REDIS_PASSWORD"), ("global", "XHM_REDIS_PASSWORD")
+            )
+            self.assertEqual(dr.get_password(""), "global")
+        logger.assert_called_once()
+        self.assertEqual(logger.call_args.args[0], "")
+        self.assertIn("XHM_REDIS_PASSWORD（明文）", logger.call_args.args[1])
 
     def test_decrypt_tool_missing_raises(self):
         with (
@@ -198,6 +220,67 @@ class RemoteRedisTest(unittest.TestCase):
         self.assertIn("REDISCLI_AUTH=pw", stdin)
         self.assertIn("PING", stdin)
         self.assertIn("__XHM_RC__ $?", stdin)
+
+    def test_command_without_identity_omits_identity_echo(self):
+        # 生产删除链路默认不回显身份：stdin 只保留 feed 与退出码回显，
+        # 不能多出 __XHM_AT__ 行污染 redis-cli 的应答解析。
+        with (
+            mock.patch.object(dr, "_resolve_host", return_value="10.0.0.1"),
+            mock.patch.object(dr, "_remote_exec", return_value=(True, "PONG")) as remote,
+        ):
+            self.assertEqual(dr._remote_redis("redisa1", "rediscli", [], ["PING"]), (True, "PONG"))
+        stdin = remote.call_args.kwargs["stdin_data"]
+        self.assertNotIn("__XHM_AT__", stdin)
+        self.assertIn("PING", stdin)
+        self.assertIn('echo "__XHM_RC__ $?"', stdin)
+
+
+class RemoteExecFallbackTest(unittest.TestCase):
+    """旧版 run_remote_command 签名（无 timeout/user/stdin_data）的降级适配。"""
+
+    def setUp(self):
+        self._original_warned = dr._STDIN_FALLBACK_WARNED[0]
+        dr._STDIN_FALLBACK_WARNED[0] = False
+        self.addCleanup(self._restore_warned)
+
+    def _restore_warned(self):
+        dr._STDIN_FALLBACK_WARNED[0] = self._original_warned
+
+    def test_signature_without_timeout_omits_timeout_kwarg(self):
+        # 签名里没有 timeout 时不能再传 timeout，否则旧版函数直接 TypeError。
+        seen = {}
+
+        def legacy(host, command):
+            seen.update(host=host, command=command)
+            return True, "ok"
+
+        with mock.patch.object(dr, "run_remote_command", legacy):
+            self.assertEqual(dr._remote_exec("10.0.0.1", "PING", timeout=7), (True, "ok"))
+        self.assertEqual(seen, {"host": "10.0.0.1", "command": "PING"})
+
+    def test_stdin_fallback_warns_only_once_for_repeated_calls(self):
+        # 旧版没有 stdin_data：每次都要用 heredoc 传命令体，但降级提示只打一次，
+        # 避免 GET/DEL/重试把日志刷满。
+        commands = []
+
+        def legacy(host, command):
+            commands.append(command)
+            return True, "done"
+
+        with (
+            mock.patch.object(dr, "run_remote_command", legacy),
+            mock.patch.object(dr, "safe_print") as printer,
+        ):
+            first = dr._remote_exec("h", "sh -s", stdin_data="body1\n")
+            second = dr._remote_exec("h", "sh -s", stdin_data="body2\n")
+
+        self.assertEqual((first, second), ((True, "done"), (True, "done")))
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(all(command.startswith("sh -s <<'__XHM_EOF__'") for command in commands))
+        self.assertIn("body1", commands[0])
+        self.assertIn("body2", commands[1])
+        self.assertEqual(printer.call_count, 1)
+        self.assertIn("不支持 stdin_data", printer.call_args.args[0])
 
 
 class SingleNodeTest(unittest.TestCase):
@@ -523,6 +606,24 @@ class DebugHelperTest(unittest.TestCase):
         self.assertIn("rediscli", text)
         self.assertIn("REDISCLI_AUTH", text)
 
+    def test_dbg_local_skips_hostname_line_when_first_probe_fails(self):
+        # 取主机名失败（ok=False）时不打印空主机名，但后续地址/md5 探测照常进行。
+        replies = [
+            (False, "", ""),
+            (True, "10.0.0.5\n", ""),
+            (True, "d41d8cd98f00b204  /path/del_redis.py", ""),
+        ]
+        with (
+            mock.patch.object(dr, "run_command", side_effect=replies),
+            mock.patch.object(dr, "_dbg_section"),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
+            dr._dbg_local("rediscli", [], want_auth=False)
+        text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
+        self.assertNotIn("本机主机名", text)
+        self.assertIn("本机地址: 10.0.0.5", text)
+        self.assertIn("md5: d41d8cd98f00b204", text)
+
 
 class CliScriptMaskTest(unittest.TestCase):
     """调试模式读取 wrapper 内容时，口令类参数必须先打码再输出。"""
@@ -622,6 +723,21 @@ class DebugNodeProbeTest(unittest.TestCase):
         text = "\n".join(str(call.args[1]) for call in dbg.call_args_list)
         self.assertIn("PING 失败", text)
         self.assertIn("ERR boom", text)
+
+    def test_ping_failure_body_blank_lines_are_skipped(self):
+        # 远端正文里的空行不能生成空的 "  | " 日志行：只打印非空行。
+        with (
+            mock.patch.object(
+                dr, "_remote_redis", return_value=(False, "\nERR boom\n__XHM_RC__ 1")
+            ),
+            mock.patch.object(dr, "_dbg") as dbg,
+        ):
+            self.assertEqual(dr._dbg_probe_ping("h", "rediscli", [], ""), "CONN")
+        rendered = [str(call.args[1]) for call in dbg.call_args_list]
+        self.assertIn("PING 失败", rendered[0])
+        self.assertEqual(len(rendered), 2)
+        self.assertIn("ERR boom", rendered[1])
+        self.assertNotIn(rendered[0], ("", "  | "))
 
     def test_get_and_slot_failures_still_return_ok(self):
         with (
@@ -736,6 +852,28 @@ class AssertLocalModulesTest(unittest.TestCase):
             with self.assertRaises(dr.XhmError) as ctx:
                 dr._assert_local_modules()
         self.assertIn("导入到了别的项目副本", str(ctx.exception))
+
+
+class BootstrapPathTest(unittest.TestCase):
+    """仓库根自举：即使执行前 sys.path 里没有仓库根，也要把它插到最前。"""
+
+    def test_import_inserts_repo_root_when_absent(self):
+        module_path = os.path.join(_ROOT, "modules", "tools", "del_redis.py")
+        saved_path = list(sys.path)
+        try:
+            sys.path[:] = [
+                entry for entry in sys.path if os.path.abspath(entry or os.getcwd()) != _ROOT
+            ]
+            self.assertNotIn(_ROOT, sys.path)
+
+            spec = importlib.util.spec_from_file_location("del_redis_bootstrap_probe", module_path)
+            loaded = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(loaded)
+
+            self.assertEqual(loaded._REPO_ROOT, _ROOT)
+            self.assertEqual(sys.path[0], _ROOT)
+        finally:
+            sys.path[:] = saved_path
 
 
 if __name__ == "__main__":

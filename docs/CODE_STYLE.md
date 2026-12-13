@@ -886,3 +886,20 @@ pip-audit                         # 已安装环境（含传递依赖）
 - `--strict` 是门禁的一部分：未注解的函数体、隐式 Any 等都会被检查，避免类型
   盲区。补注解时优先写参数与返回值类型，确实无法表达时才用 `cast`
   或带错误码的 `# type: ignore[...]`。
+
+## 10. SSH/SCP 目标参数校验（防配置错误）
+
+`common/ssh_utils.py` 在拼 argv 前统一调用 `_validate_ssh_target(host, user)`。
+原因：`ssh`/`scp` 会把 argv 里**以 `-` 开头的元素**当成命令行选项解析。当
+user 解析为空串时 host 会单独成为一个 argv 元素，或 user 本身以 `-` 开头时拼出
+的 `<user>@<host>` 也以 `-` 开头，都可能把 inventory（host）或
+`framework.yaml`（user）里的配置值变成 `-oProxyCommand=...` 这类选项。
+
+校验只拒绝**确定非法**的值（空、以 `-` 开头、含 `@`、含空白/控制字符；user 另
+拒绝 `:` 与 `/`），刻意不收紧主机名字符集，避免打断现网的 IP、IPv6、
+`[IPv6]`、中文/下划线别名。拒绝时抛 `SSHConnectionError`；`run_remote_command` /
+`run_scp_command` 捕获后按既有元组契约返回失败，不启动子进程。
+
+这是**防御配置错误**的纵深加固，不是已确认的可远程利用漏洞：能改写
+inventory/`framework.yaml` 的攻击者本就有更高权限，此处只是避免错误配置静默
+变成 OpenSSH 选项。

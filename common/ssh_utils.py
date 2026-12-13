@@ -4,6 +4,12 @@
 ssh_utils.py - SSH/SCP 操作工具
 
 提供 SSH 远程命令执行、SCP 文件传输等功能。
+
+安全约定：``ssh``/``scp`` 的 argv 里**以 ``-`` 开头的元素会被 OpenSSH 当场
+解析成命令行选项**（例如 ``-oProxyCommand=...``）。host 来自 inventory、user
+来自 framework.yaml，二者任一为空或以 ``-`` 开头时就可能拼出这样的元素，
+因此 ``_validate_ssh_target`` 在拼 argv 前统一拒绝确定非法的目标。这是**防
+配置错误**的加固（纵深防御），不是已确认的可远程利用漏洞。
 """
 
 from __future__ import annotations
@@ -12,6 +18,7 @@ import os
 import re
 import shlex
 
+from common.exceptions import SSHConnectionError
 from common.framework_config import get_ssh_user
 from common.utils import run_command, safe_print
 
@@ -205,6 +212,60 @@ def _host_key_checking_mode_for(strict_host_key_checking: bool | None) -> str:
     return "yes" if strict_host_key_checking else "no"
 
 
+def _has_space_or_control(value: str) -> bool:
+    """判断字符串是否含空白或控制字符（< 0x20、0x7f）。
+
+    中文/下划线别名等非 ASCII 可见字符不受影响。
+    """
+    return any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+
+
+def _validate_ssh_target(host: str, user: str) -> None:
+    """拒绝会被 OpenSSH 当选项解析、或无法构成合法目标的 host/user。
+
+    OpenSSH 把 argv 中**以 ``-`` 开头的元素**当作选项解析：user 解析为空串时
+    ``host`` 会单独成为一个 argv 元素，user 本身以 ``-`` 开头时拼出的
+    ``<user>@<host>`` 也以 ``-`` 开头。二者都可能把 inventory/framework.yaml
+    里的配置值变成 ``-oProxyCommand=...`` 这类选项，属于参数注入形态。
+
+    本函数只拒绝**确定非法**的值（空、选项形态、含 ``@`` 等），不收紧主机名
+    字符集，避免打断现网的 IP、IPv6、方括号 IPv6、中文/下划线别名。
+
+    Args:
+        host: 目标主机（inventory 提供）
+        user: 已解析的 SSH 用户；空串表示让 OpenSSH 使用当前用户，跳过用户校验
+
+    Raises:
+        SSHConnectionError: host/user 非法；消息为中文并带上非法值
+    """
+    if not host.strip():
+        raise SSHConnectionError("SSH 目标主机为空或只含空白: {!r}".format(host))
+    if host.startswith("-"):
+        raise SSHConnectionError(
+            "SSH 目标主机不允许以 '-' 开头（会被 OpenSSH 当作选项解析）: {!r}".format(host)
+        )
+    if "@" in host:
+        raise SSHConnectionError("SSH 目标主机不允许包含 '@': {!r}".format(host))
+    if _has_space_or_control(host):
+        raise SSHConnectionError("SSH 目标主机含空白或控制字符: {!r}".format(host))
+
+    if not user:
+        # 合法：OpenSSH 回退到当前用户，argv 里只有 host（host 已单独校验）
+        return
+    if user.startswith("-"):
+        raise SSHConnectionError(
+            "SSH 用户名不允许以 '-' 开头（会被 OpenSSH 当作选项解析）: {!r}".format(user)
+        )
+    if "@" in user:
+        raise SSHConnectionError("SSH 用户名不允许包含 '@': {!r}".format(user))
+    if ":" in user:
+        raise SSHConnectionError("SSH 用户名不允许包含 ':': {!r}".format(user))
+    if "/" in user:
+        raise SSHConnectionError("SSH 用户名不允许包含 '/': {!r}".format(user))
+    if _has_space_or_control(user):
+        raise SSHConnectionError("SSH 用户名含空白或控制字符: {!r}".format(user))
+
+
 def build_ssh_command(
     host: str,
     command: str,
@@ -232,8 +293,13 @@ def build_ssh_command(
         quiet: 是否静默模式
         control_master: 是否启用连接复用
         control_path: ControlMaster socket 路径模板（默认收敛到 ~/.ssh/controlmasters）
+
+    Raises:
+        SSHConnectionError: host/user 非法（以 ``-`` 开头、含空白/控制字符等）。
+            直接调用方（如 ``parallel_utils``）传入非法值属于配置错误，应显式失败。
     """
     user = _resolve_user(user)
+    _validate_ssh_target(host, user)
     cmd = ["ssh"]
     if quiet:
         cmd.append("-q")
@@ -269,7 +335,11 @@ def run_remote_command(
             走管道，不进 argv，远端 ``ps`` 看不到）。
     """
     user = _resolve_user(user)
-    ssh_cmd = build_ssh_command(host, command, user=user)
+    try:
+        ssh_cmd = build_ssh_command(host, command, user=user)
+    except SSHConnectionError as exc:
+        # 保持 (bool, str) 契约：非法目标视为失败，且不启动子进程
+        return False, str(exc)
     ok, out, err = run_command(ssh_cmd, timeout=timeout, stdin_data=stdin_data)
     if not ok and os.environ.get("XHM_DEBUG"):
         safe_print(
@@ -298,6 +368,11 @@ def run_scp_command(
     user = _resolve_user(user)
     remote_target = remote_path
     if host:
+        try:
+            _validate_ssh_target(host, user)
+        except SSHConnectionError as exc:
+            # 保持 (bool, str, str) 契约：非法目标视为失败，且不启动子进程
+            return False, "", str(exc)
         # 评审 H7：legacy scp 协议下远程侧路径由**远程 shell** 解析，必须加
         # 引号，否则路径中的空格/`;`/`$()` 会在目标主机被拆分或执行。
         # OCR 批次七：OpenSSH >= 9.0 默认走 SFTP 子系统，路径**原样**传给

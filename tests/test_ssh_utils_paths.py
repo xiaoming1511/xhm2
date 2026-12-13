@@ -558,5 +558,47 @@ class RefreshRuntimeConfigTest(_ModuleStateMixin):
             self.assertEqual(ssh_utils._resolve_user(None), "cfg-user")
 
 
+class TargetTypeGuardTest(unittest.TestCase):
+    """非 str 目标按 ``SSHConnectionError`` 失败，而非 AttributeError/TypeError。
+
+    静默 ``str()`` 强转会让 ``123`` 被当成合法主机名接受，比显式报错更危险。
+    """
+
+    def test_non_str_host_raises_connection_error(self):
+        for bad in (None, 123, b"host", 3.5):
+            with self.subTest(host=bad):
+                with self.assertRaises(SSHConnectionError) as ctx:
+                    ssh_utils.validate_ssh_target(bad, "u")
+                message = str(ctx.exception)
+                self.assertIn(repr(bad), message)
+                self.assertIn(type(bad).__name__, message)
+
+    def test_non_str_truthy_user_raises_connection_error(self):
+        for bad in (123, b"u", 3.5):
+            with self.subTest(user=bad):
+                with self.assertRaises(SSHConnectionError) as ctx:
+                    ssh_utils.validate_ssh_target("h1", bad)
+                message = str(ctx.exception)
+                self.assertIn(repr(bad), message)
+                self.assertIn(type(bad).__name__, message)
+
+    def test_falsy_non_str_user_falls_back_to_current_user(self):
+        # None / 0 表示回退当前用户：保持既有 `not user` 语义，不因类型报错
+        for user in (None, 0):
+            with self.subTest(user=user):
+                ssh_utils.validate_ssh_target("h1", user)
+
+    def test_legal_str_targets_are_unchanged(self):
+        for host, user in (
+            ("h1", ""),
+            ("h1", "u"),
+            ("::1", ""),
+            ("[2001:db8::1]", "deploy.user-1"),
+            ("应用服务器_1", ""),
+        ):
+            with self.subTest(host=host, user=user):
+                ssh_utils.validate_ssh_target(host, user)
+
+
 if __name__ == "__main__":
     unittest.main()

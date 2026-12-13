@@ -524,5 +524,36 @@ class DispatchFilesTest(unittest.TestCase):
         self.assertEqual(failed, [])
 
 
+class SplitRsyncRemoteTypeGuardTest(unittest.TestCase):
+    """非 str 远端目标按 ``SSHConnectionError`` 失败（与 ssh_utils 同一契约）。"""
+
+    def test_non_str_remote_raises_connection_error(self):
+        from common.exceptions import SSHConnectionError
+
+        for bad in (None, 123, b"host", 3.5):
+            with self.subTest(remote=bad):
+                with self.assertRaises(SSHConnectionError) as ctx:
+                    pu._split_rsync_remote(bad)
+                message = str(ctx.exception)
+                self.assertIn(repr(bad), message)
+                self.assertIn(type(bad).__name__, message)
+
+    def test_pull_from_source_non_str_remote_returns_false(self):
+        # _pull_from_source 只捕获 SSHConnectionError，应保持 (bool) 契约且不跑 rsync
+        with (
+            mock.patch.object(pu, "_rsync_cmd") as rsync_cmd,
+            mock.patch.object(pu, "run_command") as run,
+            mock.patch.object(pu, "_debug") as debug,
+        ):
+            self.assertFalse(pu._pull_from_source(None, "/data/a", "/tmp/x"))
+        rsync_cmd.assert_not_called()
+        run.assert_not_called()
+        self.assertIn("源主机非法", debug.call_args.args[0])
+
+    def test_legal_str_remotes_are_unchanged(self):
+        self.assertEqual(pu._split_rsync_remote("u@[::1]::module"), ("u", "[::1]"))
+        self.assertEqual(pu._split_rsync_remote("u@host::module"), ("u", "host"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -16,8 +16,14 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from typing import Any, Callable
 
+from common.exceptions import SSHConnectionError
 from common.framework_config import get as get_config
-from common.ssh_utils import DEFAULT_USER, build_rsync_ssh_e_option, build_ssh_command
+from common.ssh_utils import (
+    DEFAULT_USER,
+    build_rsync_ssh_e_option,
+    build_ssh_command,
+    validate_ssh_target,
+)
 from common.text import decode_bytes
 from common.utils import (
     _debug,
@@ -149,6 +155,63 @@ def _rsync_cmd(src: str, dest: str) -> list[str]:
     return ["rsync", "-avz", "-e", build_rsync_ssh_e_option(), src, dest]
 
 
+def _split_rsync_remote(remote: str) -> tuple[str, str]:
+    """把 rsync 远端目标拆成 ``(user, host)``。
+
+    ``_pull_from_source`` 的 ``remote_src_host`` 来自
+    ``modules/deploy/deploy_sync.py`` 的命令行参数 ``args[0]``，随后固定拼成
+    ``"<remote_src_host>:" + src_path``。因此实际可用形态是 ``[user@]host``；
+    若带 rsync daemon 的 ``::module`` 后缀，host 部分取 ``::`` 之前
+    （IPv6 字面量除外）。
+
+    解析保持宽松，避免误伤合法目标：
+
+    - ``user@`` 前缀按 rsync 语义只在首个 ``:`` 之前出现时才算 user
+      （daemon 形态 ``user@host::module`` 也符合这一规则）；
+    - ``::1`` / ``2001:db8::1`` 这类裸 IPv6 地址里的 ``::`` 不是模块分隔符，
+      整段保留为 host（rsync 远端源码里的 ``::`` 前缀是空 host 的 daemon
+      语法，交给下游 host 规则判断）；
+    - 方括号 IPv6 ``[::1]`` 原样保留。
+
+    Args:
+        remote: 远端目标（``[user@]host`` 或 ``[user@]host::module``）
+
+    Returns:
+        (user, host)；无 ``user@`` 前缀时 user 为空串
+    """
+    user = ""
+    host = remote
+    at = host.find("@")
+    colon = host.find(":")
+    if at != -1 and (colon == -1 or at < colon):
+        user, _, host = host.partition("@")
+    if host.startswith("["):
+        # 方括号 IPv6：``::`` 属于地址本身，不能当模块分隔符
+        end = host.find("]")
+        if end != -1:
+            host = host[: end + 1]
+    elif "::" in host:
+        prefix, _, _module = host.partition("::")
+        # 只有「不含冒号的非空前缀」才是 daemon 的 host 部分；
+        # 其余（空前缀 / 前缀本身含冒号）按裸 IPv6 地址处理。
+        if prefix and ":" not in prefix:
+            host = prefix
+    return user, host
+
+
+def _validate_rsync_remote_target(remote: str) -> None:
+    """在拼 rsync argv 前校验远端 host/user（复用 SSH 目标规则）。
+
+    rsync 会把以 ``-`` 开头的 argv 元素当自身选项解析（例如 ``-e`` 指定远端
+    shell，等同远程命令执行），与 PR #95 的 ssh/scp 加固属于同一类问题。
+
+    Raises:
+        SSHConnectionError: host/user 非法（空、``-`` 开头、含 ``@``/空白/控制字符等）
+    """
+    user, host = _split_rsync_remote(remote)
+    validate_ssh_target(host, user)
+
+
 def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> bool:
     """从中转源 rsync 拉取到临时目录。
 
@@ -160,6 +223,12 @@ def _pull_from_source(remote_src_host: str, src_path: str, tmp_base: str) -> boo
     Returns:
         是否拉取成功
     """
+    try:
+        _validate_rsync_remote_target(remote_src_host)
+    except SSHConnectionError as exc:
+        # 保持 (bool) 契约：非法目标视为拉取失败，且不启动子进程
+        _debug("  [-] 源主机非法: {}".format(exc))
+        return False
     pull_cmd = _rsync_cmd("{}:{}".format(remote_src_host, shlex.quote(src_path)), tmp_base)
     ok, _, err = run_command(pull_cmd, timeout=_get_rsync_timeout())
     if not ok:
@@ -291,6 +360,11 @@ def _sync_one(
     Returns:
         成功返回 None；失败返回 (ip, 失败原因)
     """
+    try:
+        validate_ssh_target(ip, DEFAULT_USER)
+    except SSHConnectionError as exc:
+        # 保持 (ip, 原因) 契约：非法目标不执行备份/rsync，直接记为失败
+        return ip, "目标主机非法: {}".format(exc)
     file_name = os.path.basename(local_src)
     remote_full_path = os.path.join(dest_path, file_name)
     remote_bak_path = "{}_{}".format(remote_full_path, bak_suffix)

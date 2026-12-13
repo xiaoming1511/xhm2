@@ -184,6 +184,96 @@ class RsyncCommandTest(unittest.TestCase):
         self.assertIn("拉取失败", debug.call_args.args[0])
 
 
+class RsyncTargetValidationTest(unittest.TestCase):
+    """rsync 远端目标参数校验：拒绝选项形态/控制字符，不误伤合法形态。
+
+    rsync 会把以 ``-`` 开头的 argv 元素当自身选项解析（``-e`` 可指定远端
+    shell），因此 host/user 与 PR #95 的 ssh/scp 一样必须在拼 argv 前拦截。
+    """
+
+    INVALID_HOSTS = (
+        "-oProxyCommand=sh -c id",
+        "-e",
+        "-",
+        "  ",
+        "host\nname",
+        "host name",
+        "@",
+    )
+    INVALID_REMOTES = (
+        # user 部分非法
+        "-oProxyCommand=sh@host",
+        "u h@host",
+        "u:h@host",
+        "u/h@host",
+        # host 部分非法（用户前缀会掩盖开头的 '-'）
+        "user@-host",
+        "user@-oProxyCommand=sh",
+        # 第二个 '@' 落进 host
+        "u@v@host",
+    )
+    LEGAL_REMOTES = (
+        "relay",
+        "deploy.user-1@relay",
+        "10.0.0.1",
+        "web-01.prod.example.com",
+        # IPv6：方括号是 rsync 远端 shell 的规范写法，裸地址也不能误伤
+        "[2001:db8::1]",
+        "::1",
+        "2001:db8::1",
+        "应用服务器_1",
+        # rsync daemon 语法：host 部分在 '::' 之前
+        "relay::module",
+        "deploy.user-1@relay::module",
+    )
+
+    def test_pull_rejects_illegal_host_and_never_runs_rsync(self):
+        for remote in self.INVALID_HOSTS:
+            with self.subTest(remote=remote):
+                with (
+                    mock.patch.object(pu, "build_rsync_ssh_e_option", return_value="ssh"),
+                    mock.patch.object(pu, "_rsync_cmd") as rsync_cmd,
+                    mock.patch.object(pu, "run_command") as run,
+                    mock.patch.object(pu, "_debug") as debug,
+                ):
+                    self.assertFalse(pu._pull_from_source(remote, "/data/a", "/tmp/x"))
+                rsync_cmd.assert_not_called()
+                run.assert_not_called()
+                self.assertIn("源主机非法", debug.call_args.args[0])
+
+    def test_pull_rejects_illegal_user_or_host_in_remote_spec(self):
+        for remote in self.INVALID_REMOTES:
+            with self.subTest(remote=remote):
+                with (
+                    mock.patch.object(pu, "build_rsync_ssh_e_option", return_value="ssh"),
+                    mock.patch.object(pu, "_rsync_cmd") as rsync_cmd,
+                    mock.patch.object(pu, "run_command") as run,
+                    mock.patch.object(pu, "_debug") as debug,
+                ):
+                    self.assertFalse(pu._pull_from_source(remote, "/data/a", "/tmp/x"))
+                rsync_cmd.assert_not_called()
+                run.assert_not_called()
+                self.assertIn("源主机非法", debug.call_args.args[0])
+
+    def test_pull_accepts_legal_remote_specs(self):
+        for remote in self.LEGAL_REMOTES:
+            with self.subTest(remote=remote):
+                with (
+                    mock.patch.object(pu, "build_rsync_ssh_e_option", return_value="ssh"),
+                    mock.patch.object(pu, "run_command", return_value=(True, "", "")) as run,
+                ):
+                    self.assertTrue(pu._pull_from_source(remote, "/data/a", "/tmp/x"))
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][-2], "{}:/data/a".format(remote))
+
+    def test_split_rsync_remote_keeps_bracketed_and_bare_ipv6(self):
+        self.assertEqual(pu._split_rsync_remote("[2001:db8::1]"), ("", "[2001:db8::1]"))
+        self.assertEqual(pu._split_rsync_remote("::1"), ("", "::1"))
+        self.assertEqual(pu._split_rsync_remote("2001:db8::1"), ("", "2001:db8::1"))
+        self.assertEqual(pu._split_rsync_remote("u@[::1]::module"), ("u", "[::1]"))
+        self.assertEqual(pu._split_rsync_remote("u@host::module"), ("u", "host"))
+
+
 class ReportSyncResultTest(unittest.TestCase):
     def test_success(self):
         with (
@@ -328,6 +418,35 @@ class SyncOneTest(unittest.TestCase):
         ):
             result = pu._sync_one("1.1.1.1", "/tmp/a.jar", "/app/", "20260101", 30)
         self.assertEqual(result, ("1.1.1.1", "rsync 失败: rsync err"))
+
+    def test_rejects_illegal_ip_without_executing_anything(self):
+        for ip in ("-oProxyCommand=sh -c id", "-e", "-", "host name", "host\nname", "u@host"):
+            with self.subTest(ip=ip):
+                with (
+                    mock.patch.object(pu, "_run_with_cleanup") as run,
+                    mock.patch.object(pu, "build_ssh_command") as build,
+                    mock.patch.object(pu, "_rsync_cmd") as rsync_cmd,
+                ):
+                    result = pu._sync_one(ip, "/tmp/a.jar", "/app", "20260101", 30)
+                self.assertEqual(result[0], ip)
+                self.assertIn("目标主机非法", result[1])
+                run.assert_not_called()
+                build.assert_not_called()
+                rsync_cmd.assert_not_called()
+
+    def test_rejects_illegal_user_without_executing_anything(self):
+        for user in ("-oProxyCommand=sh", "u@h", "u:h", "u/h", "u h"):
+            with self.subTest(user=user):
+                with (
+                    mock.patch.object(pu, "DEFAULT_USER", user),
+                    mock.patch.object(pu, "_run_with_cleanup") as run,
+                    mock.patch.object(pu, "_rsync_cmd") as rsync_cmd,
+                ):
+                    result = pu._sync_one("1.1.1.1", "/tmp/a.jar", "/app", "20260101", 30)
+                self.assertEqual(result[0], "1.1.1.1")
+                self.assertIn("目标主机非法", result[1])
+                run.assert_not_called()
+                rsync_cmd.assert_not_called()
 
     def test_success(self):
         with mock.patch.object(pu, "_run_with_cleanup", return_value=(True, "", "")) as run:

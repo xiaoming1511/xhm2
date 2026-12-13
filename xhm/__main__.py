@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+from dataclasses import dataclass, field
 from typing import Callable, NamedTuple, Sequence
 
 from common.cli import get_command
@@ -310,58 +311,111 @@ def _parse_search_int_option(argv: Sequence[str], index: int, arg: str) -> tuple
         return None, 2
 
 
+@dataclass
+class _SearchArgsBuilder:
+    """``_parse_search_args`` 的可变中间状态，最终转成 ``_SearchArgs``。"""
+
+    hosts: list[str] = field(default_factory=list)
+    keyword: str = ""
+    log_path: str = "/"
+    pattern: str = "*.log"
+    recent: int = 0
+    max_lines: int = 500
+
+    def build(self) -> _SearchArgs:
+        return _SearchArgs(
+            self.hosts, self.keyword, self.log_path, self.pattern, self.recent, self.max_lines
+        )
+
+
+_SearchOptionHandler = Callable[[Sequence[str], int, _SearchArgsBuilder], tuple[int, int] | None]
+
+
+def _consume_host_option(
+    argv: Sequence[str], index: int, state: _SearchArgsBuilder
+) -> tuple[int, int] | None:
+    """消费 ``--host H1[,H2]``；下一个 token 是旗标时按缺值处理、不消费。"""
+    if index + 1 >= len(argv) or argv[index + 1].startswith("-"):
+        # OCR 批次二十七：解析器原先无条件吞掉下一个 token 当值——
+        # `xhm search foo --host --json` 会把 hosts 设成 ['--json'] 并
+        # 丢掉 --json 开关，随后对假主机发起检索。下一个 token 是
+        # 旗标时按缺值处理，交由后续的未知旗标/缺值检查报错。
+        return None
+    state.hosts.extend(part.strip() for part in argv[index + 1].split(",") if part.strip())
+    return index + 2, 0
+
+
+def _consume_value_option(
+    argv: Sequence[str], index: int, state: _SearchArgsBuilder
+) -> tuple[int, int] | None:
+    """消费 ``--path VALUE`` / ``--pattern VALUE``，按参数名写入对应字段。"""
+    if index + 1 >= len(argv):
+        return None
+    if argv[index] == "--path":
+        state.log_path = argv[index + 1]
+    else:
+        state.pattern = argv[index + 1]
+    return index + 2, 0
+
+
+def _consume_int_option(
+    argv: Sequence[str], index: int, state: _SearchArgsBuilder
+) -> tuple[int, int] | None:
+    """消费 ``--recent N`` / ``--lines N``；非法整数把退出码原样带回。"""
+    if index + 1 >= len(argv):
+        return None
+    value, rc = _parse_search_int_option(argv, index, argv[index])
+    if value is None:
+        return index, rc
+    if argv[index] == "--recent":
+        state.recent = value
+    else:
+        state.max_lines = value
+    return index + 2, 0
+
+
+_SEARCH_OPTION_HANDLERS: dict[str, _SearchOptionHandler] = {
+    "--host": _consume_host_option,
+    "--path": _consume_value_option,
+    "--pattern": _consume_value_option,
+    "--recent": _consume_int_option,
+    "--lines": _consume_int_option,
+}
+
+
+def _consume_search_option(
+    argv: Sequence[str], index: int, state: _SearchArgsBuilder
+) -> tuple[int, int] | None:
+    """按参数名分派到对应的消费函数；不是已知选项时返回 ``None``。"""
+    handler = _SEARCH_OPTION_HANDLERS.get(argv[index])
+    if handler is None:
+        return None
+    return handler(argv, index, state)
+
+
 def _parse_search_args(argv: Sequence[str]) -> tuple[_SearchArgs | None, int]:
     """解析 ``xhm search`` 的参数；失败时已写 stderr 并返回退出码 2。"""
-    hosts: list[str] = []
-    keyword = ""
-    log_path = "/"
-    pattern = "*.log"
-    recent = 0
-    max_lines = 500
-
+    state = _SearchArgsBuilder()
     index = 0
     while index < len(argv):
-        arg = argv[index]
-        if arg == "--host" and index + 1 < len(argv) and not argv[index + 1].startswith("-"):
-            # OCR 批次二十七：解析器原先无条件吞掉下一个 token 当值——
-            # `xhm search foo --host --json` 会把 hosts 设成 ['--json'] 并
-            # 丢掉 --json 开关，随后对假主机发起检索。下一个 token 是
-            # 旗标时按缺值处理，交由后续的未知旗标/缺值检查报错。
-            hosts.extend(part.strip() for part in argv[index + 1].split(",") if part.strip())
-            index += 2
-            continue
-        if arg == "--path" and index + 1 < len(argv):
-            log_path = argv[index + 1]
-            index += 2
-            continue
-        if arg == "--pattern" and index + 1 < len(argv):
-            pattern = argv[index + 1]
-            index += 2
-            continue
-        if arg in ("--recent", "--lines") and index + 1 < len(argv):
-            value, rc = _parse_search_int_option(argv, index, arg)
-            if value is None:
+        consumed = _consume_search_option(argv, index, state)
+        if consumed is not None:
+            index, rc = consumed
+            if rc:
                 return None, rc
-            if arg == "--recent":
-                recent = value
-            else:
-                max_lines = value
-            index += 2
             continue
-        if arg.startswith("-"):
-            index += 1
-            continue
-        if not keyword:
-            keyword = arg
+        arg = argv[index]
+        if not arg.startswith("-") and not state.keyword:
+            state.keyword = arg
         index += 1
 
-    if not keyword or not hosts:
+    if not state.keyword or not state.hosts:
         sys.stderr.write(
             "用法: xhm search <关键字> --host H1[,H2] [--path /logs] "
             "[--pattern '*.log'] [--recent 分钟] [--lines N] [--json]\n"
         )
         return None, 2
-    return _SearchArgs(hosts, keyword, log_path, pattern, recent, max_lines), 0
+    return state.build(), 0
 
 
 def _cmd_search(argv: Sequence[str]) -> int:

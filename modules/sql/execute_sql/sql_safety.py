@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import re
+from typing import Sequence
 
 from common.utils import safe_print
 
@@ -215,30 +216,63 @@ def _ansi_tokens(sql: str, backslash_escapes: bool) -> list[tuple[str, str, bool
     return tokens
 
 
+def _is_quoted_identifier(kind: str, quoted: bool) -> bool:
+    """判断一个 token 是否为双引号包裹的标识符。"""
+    return kind == "ident" and quoted
+
+
+def _next_token_is(tokens: Sequence[tuple[str, str, bool]], index: int, kind: str) -> bool:
+    """``tokens[index]`` 的下一个 token 是否存在且为指定类型。"""
+    return index + 1 < len(tokens) and tokens[index + 1][0] == kind
+
+
+def _previous_token_is(tokens: Sequence[tuple[str, str, bool]], index: int, kind: str) -> bool:
+    """``tokens[index]`` 的上一个 token 是否存在且为指定类型。"""
+    return index - 1 >= 0 and tokens[index - 1][0] == kind
+
+
+def _is_qualified_component(tokens: Sequence[tuple[str, str, bool]], index: int) -> bool:
+    """标识符是否与 ``.`` 相邻，即是否为限定名的一部分。"""
+    return _next_token_is(tokens, index, "dot") or _previous_token_is(tokens, index, "dot")
+
+
+def _qualified_chain_start(tokens: Sequence[tuple[str, str, bool]], index: int) -> int:
+    """向前扩展 ``a.b`` 链，返回链首标识符的下标。"""
+    start = index
+    while start - 2 >= 0 and tokens[start - 1][0] == "dot" and tokens[start - 2][0] == "ident":
+        start -= 2
+    return start
+
+
+def _qualified_chain_end(tokens: Sequence[tuple[str, str, bool]], index: int) -> int:
+    """向后扩展 ``a.b(.c)`` 链，返回链尾标识符的下标。"""
+    end = index
+    while end + 2 < len(tokens) and tokens[end + 1][0] == "dot" and tokens[end + 2][0] == "ident":
+        end += 2
+    return end
+
+
+def _qualified_reference(tokens: Sequence[tuple[str, str, bool]], index: int) -> str:
+    """把 ``index`` 所在标识符前后扩展成点号连接的完整限定名。"""
+    start = _qualified_chain_start(tokens, index)
+    end = _qualified_chain_end(tokens, index)
+    return ".".join(tokens[pos][1] for pos in range(start, end + 1, 2))
+
+
 def _ansi_references_for_mode(sql: str, backslash_escapes: bool) -> list[str]:
     """单种单引号解释下，收集双引号标识符的函数名/限定名引用。"""
     tokens = _ansi_tokens(sql, backslash_escapes)
     references: list[str] = []
     for index, (kind, value, quoted) in enumerate(tokens):
-        if kind != "ident" or not quoted:
+        if not _is_quoted_identifier(kind, quoted):
             continue
         # 函数名：后面紧跟 '('（注释/空白已被 token 化跳过）
-        if index + 1 < len(tokens) and tokens[index + 1][0] == "lparen":
+        if _next_token_is(tokens, index, "lparen"):
             references.append(value + "(")
         # 限定名组件：与 '.' 相邻，向前后各自扩展成 a.b(.c) 链
-        has_dot = (index + 1 < len(tokens) and tokens[index + 1][0] == "dot") or (
-            index - 1 >= 0 and tokens[index - 1][0] == "dot"
-        )
-        if not has_dot:
+        if not _is_qualified_component(tokens, index):
             continue
-        start, end = index, index
-        while (
-            end + 2 < len(tokens) and tokens[end + 1][0] == "dot" and tokens[end + 2][0] == "ident"
-        ):
-            end += 2
-        while start - 2 >= 0 and tokens[start - 1][0] == "dot" and tokens[start - 2][0] == "ident":
-            start -= 2
-        references.append(".".join(tokens[pos][1] for pos in range(start, end + 1, 2)))
+        references.append(_qualified_reference(tokens, index))
     return references
 
 

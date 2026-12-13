@@ -74,6 +74,13 @@ class ChRunnerFormatTableTest(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         self.assertTrue(lines[0].startswith("a"))
 
+    def test_total_width_shrink_pins_exact_columns(self):
+        """收缩到最小宽度 4 后单元格被截断、分隔线按最终列宽生成。"""
+        lines = ch_runner.format_table(
+            ["a", "b"], [["xxxxx", "yyyyy"]], cell_limit=0, total_width=9
+        )
+        self.assertEqual(lines, ["a     b", "----------", "x...  y..."])
+
 
 if __name__ == "__main__":
     unittest.main()

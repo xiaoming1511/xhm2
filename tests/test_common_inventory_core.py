@@ -188,6 +188,27 @@ class HostTargetTest(unittest.TestCase):
                 with self.subTest(token=token):
                     self.assertEqual(host_target.normalize_host_token(token), token)
 
+    def test_normalize_host_token_keeps_range_syntax(self):
+        """jara[1:3] 是本项目的范围语法，必须交给 parse_ips 展开，不能当通配符拦掉。"""
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value=self.INVENTORY),
+            mock.patch.object(
+                host_target, "parse_ips", return_value=["jara1", "jara2", "jara3"]
+            ) as parse_mock,
+        ):
+            self.assertEqual(host_target.normalize_host_token("jara[1:3]"), "jara1,jara2,jara3")
+        parse_mock.assert_called_once()
+
+    def test_normalize_host_token_keeps_broadcast_in_comma_list(self):
+        """逗号列表里含广播/本地/通配符时整串透传，不能只留下可解析的那一段。"""
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value=self.INVENTORY),
+            mock.patch.object(host_target, "parse_ips", return_value=["web1"]),
+        ):
+            for token in ("all,web1", "web1,all", "local,web1", "all,*,web1"):
+                with self.subTest(token=token):
+                    self.assertEqual(host_target.normalize_host_token(token), token)
+
 
 class InventoryParserTest(unittest.TestCase):
     def setUp(self):

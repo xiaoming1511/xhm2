@@ -420,68 +420,132 @@ def _build_collect_rows(
     timestamps: list[str] = []
     errors: list[str] = []
     for lineno, raw_line in enumerate(content.splitlines(), 1):
-        line = raw_line.strip()
-        if not line:
-            continue
-        parts = [p.strip() for p in line.split(separator)]
-
-        if len(parts) < need_cols:
-            # 精确指出是哪个字段/列取不到（便于定位字段序号误配）
-            missing = [
-                "{}(第{}列)".format(name, index) for index, name, _ in specs if index > len(parts)
-            ]
-            if key_field > len(parts):
-                missing.append("key_field(第{}列)".format(key_field))
-            if time_field > len(parts):
-                missing.append("time_field(第{}列)".format(time_field))
-            errors.append(
-                "第 {} 行 列数不足（实际 {} 列）: 取不到 {}".format(
-                    lineno, len(parts), "、".join(missing)
-                )
-            )
-            continue
-
-        ts = _parse_field_time(parts[time_field - 1])
-        if ts is None:
-            errors.append(
-                "第 {} 行 第 {} 列（time_field）不是合法时间: {}".format(
-                    lineno, time_field, parts[time_field - 1][:30]
-                )
-            )
-            continue
-
-        key = _strip_quotes(parts[key_field - 1])
-        if not key:
-            errors.append("第 {} 行 第 {} 列（key_field）为空".format(lineno, key_field))
-            continue
-
-        if renames:
-            # 接口名重命名（大小写不敏感，未命中保持原名）
-            key = renames.get(key.lower(), key)
-        timestamps.append(ts)
-        for index, name, vtype in specs:
-            raw_value = parts[index - 1]
-            try:
-                value = _format_field_value(raw_value, vtype)
-            except ValueError:
-                if strict:
-                    errors.append(
-                        "第 {} 行 第 {} 列（{}）值非法: {}".format(
-                            lineno, index, name, raw_value[:20]
-                        )
-                    )
-                    continue
-                value = raw_value  # 宽容模式：原样输出
-            rows.append(_metric_line(prefix, key, name, value, ts))
+        line_rows, line_ts, line_errors = _collect_line(
+            lineno,
+            raw_line,
+            separator,
+            prefix,
+            key_field,
+            time_field,
+            need_cols,
+            specs,
+            renames,
+            strict,
+        )
+        rows.extend(line_rows)
+        timestamps.extend(line_ts)
+        errors.extend(line_errors)
 
     if errors:
-        detail = "；".join(errors[:5])
-        if len(errors) > 5:
-            detail += "；…共 {} 处".format(len(errors))
+        detail = _format_collect_error_detail(errors)
         from common.exceptions import ValidationError
 
         raise ValidationError("采集源数据异常（{}）: {}".format(source or "未知文件", detail))
     return rows, timestamps
+
+
+def _collect_line(
+    lineno: int,
+    raw_line: str,
+    separator: str,
+    prefix: str,
+    key_field: int,
+    time_field: int,
+    need_cols: int,
+    specs: list[tuple[int, str, str]],
+    renames: dict[str, str] | None,
+    strict: bool,
+) -> tuple[list[str], list[str], list[str]]:
+    """解析一行，返回 ``(该行的 tok 行, 该行时间戳, 该行错误)``。
+
+    校验顺序固定：空行跳过 → 列数 → 时间列 → key 列 → 各采集字段，
+    保证抛出的错误消息与拆分前一致。
+    """
+    line = raw_line.strip()
+    if not line:
+        return [], [], []
+    parts = [p.strip() for p in line.split(separator)]
+
+    if len(parts) < need_cols:
+        return [], [], [_collect_column_shortage_error(lineno, parts, specs, key_field, time_field)]
+
+    ts = _parse_field_time(parts[time_field - 1])
+    if ts is None:
+        return (
+            [],
+            [],
+            [
+                "第 {} 行 第 {} 列（time_field）不是合法时间: {}".format(
+                    lineno, time_field, parts[time_field - 1][:30]
+                )
+            ],
+        )
+
+    key = _strip_quotes(parts[key_field - 1])
+    if not key:
+        return [], [], ["第 {} 行 第 {} 列（key_field）为空".format(lineno, key_field)]
+
+    if renames:
+        # 接口名重命名（大小写不敏感，未命中保持原名）
+        key = renames.get(key.lower(), key)
+    spec_rows, spec_errors = _collect_spec_rows(lineno, parts, specs, prefix, key, ts, strict)
+    return spec_rows, [ts], spec_errors
+
+
+def _collect_column_shortage_error(
+    lineno: int,
+    parts: list[str],
+    specs: list[tuple[int, str, str]],
+    key_field: int,
+    time_field: int,
+) -> str:
+    """生成列数不足的错误消息，精确指出取不到的字段/列。"""
+    missing = ["{}(第{}列)".format(name, index) for index, name, _ in specs if index > len(parts)]
+    if key_field > len(parts):
+        missing.append("key_field(第{}列)".format(key_field))
+    if time_field > len(parts):
+        missing.append("time_field(第{}列)".format(time_field))
+    return "第 {} 行 列数不足（实际 {} 列）: 取不到 {}".format(
+        lineno, len(parts), "、".join(missing)
+    )
+
+
+def _collect_spec_rows(
+    lineno: int,
+    parts: list[str],
+    specs: list[tuple[int, str, str]],
+    prefix: str,
+    key: str,
+    ts: str,
+    strict: bool,
+) -> tuple[list[str], list[str]]:
+    """把一行里的各采集字段展开为 tok 行，返回 ``(行列表, 错误列表)``。
+
+    ``strict`` 为真时值非法记错误并跳过该字段；否则原样输出。
+    """
+    rows: list[str] = []
+    errors: list[str] = []
+    for index, name, vtype in specs:
+        raw_value = parts[index - 1]
+        try:
+            value = _format_field_value(raw_value, vtype)
+        except ValueError:
+            if strict:
+                errors.append(
+                    "第 {} 行 第 {} 列（{}）值非法: {}".format(lineno, index, name, raw_value[:20])
+                )
+                continue
+            value = raw_value  # 宽容模式：原样输出
+        rows.append(_metric_line(prefix, key, name, value, ts))
+    return rows, errors
+
+
+def _format_collect_error_detail(errors: list[str]) -> str:
+    """拼接采集错误明细（最多列 5 处，其余汇总计数）。"""
+    detail = "；".join(errors[:5])
+    if len(errors) > 5:
+        detail += "；…共 {} 处".format(len(errors))
+    return detail
 
 
 def _build_collect_filename(template: str, h_name: str, h_ip: str, ts_min: str, task: str) -> str:

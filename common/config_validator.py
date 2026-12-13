@@ -55,8 +55,6 @@ class ConfigSchema:
         Returns:
             验证错误列表
         """
-        errors: list[ValidationError] = []
-
         # OCR 批次七：根必须是 mapping——YAML 根为标量/列表时，
         # 后面的 `in` 成员检查与下标访问会抛 TypeError 或产出误导性错误。
         if not isinstance(config, dict):
@@ -69,12 +67,27 @@ class ConfigSchema:
                 )
             ]
 
-        # 验证必填字段
+        errors: list[ValidationError] = []
+        # 校验顺序固定：必填字段 → 可选字段 → 嵌套 schema，错误消息中的
+        # path 拼接保持一致。
+        errors.extend(self._validate_required_fields(config, path))
+        errors.extend(self._validate_optional_fields(config, path))
+        errors.extend(self._validate_nested_schemas(config, path))
+        return errors
+
+    @staticmethod
+    def _field_path(path: str, field_name: str) -> str:
+        """拼接错误定位路径（根路径为空时不加前导点）。"""
+        return f"{path}.{field_name}" if path else field_name
+
+    def _validate_required_fields(self, config: dict[str, Any], path: str) -> list[ValidationError]:
+        """验证必填字段：缺失与类型错误。"""
+        errors: list[ValidationError] = []
         for field_name, expected_type in self.required_fields.items():
             if field_name not in config:
                 errors.append(
                     ValidationError(
-                        path=f"{path}.{field_name}" if path else field_name,
+                        path=self._field_path(path, field_name),
                         message=f"缺少必填字段: {field_name}",
                         expected_type=expected_type.__name__,
                     )
@@ -82,44 +95,50 @@ class ConfigSchema:
             elif not self._type_matches(config[field_name], expected_type):
                 errors.append(
                     ValidationError(
-                        path=f"{path}.{field_name}" if path else field_name,
+                        path=self._field_path(path, field_name),
                         message=f"字段类型错误: {field_name}",
                         expected_type=expected_type.__name__,
                         actual_value=type(config[field_name]).__name__,
                     )
                 )
+        return errors
 
-        # 验证可选字段
+    def _validate_optional_fields(self, config: dict[str, Any], path: str) -> list[ValidationError]:
+        """验证可选字段：存在时检查类型。"""
+        errors: list[ValidationError] = []
         for field_name, expected_type in self.optional_fields.items():
             if field_name in config and not self._type_matches(config[field_name], expected_type):
                 errors.append(
                     ValidationError(
-                        path=f"{path}.{field_name}" if path else field_name,
+                        path=self._field_path(path, field_name),
                         message=f"字段类型错误: {field_name}",
                         expected_type=expected_type.__name__,
                         actual_value=type(config[field_name]).__name__,
                     )
                 )
+        return errors
 
-        # 验证嵌套 Schema
+    def _validate_nested_schemas(self, config: dict[str, Any], path: str) -> list[ValidationError]:
+        """验证嵌套 Schema：值必须是 mapping，再递归校验。"""
+        errors: list[ValidationError] = []
         # OCR 批次七：先确认值确实是 mapping——标量/列表传下去会在
         # schema.validate 内部抛 TypeError 或产出误导性错误。
         for field_name, schema in self.nested_schemas.items():
-            if field_name in config:
-                nested_path = f"{path}.{field_name}" if path else field_name
-                nested_value = config[field_name]
-                if not isinstance(nested_value, dict):
-                    errors.append(
-                        ValidationError(
-                            path=nested_path,
-                            message=f"字段类型错误: {field_name} 应为 mapping",
-                            expected_type="dict",
-                            actual_value=type(nested_value).__name__,
-                        )
+            if field_name not in config:
+                continue
+            nested_path = self._field_path(path, field_name)
+            nested_value = config[field_name]
+            if not isinstance(nested_value, dict):
+                errors.append(
+                    ValidationError(
+                        path=nested_path,
+                        message=f"字段类型错误: {field_name} 应为 mapping",
+                        expected_type="dict",
+                        actual_value=type(nested_value).__name__,
                     )
-                    continue
-                errors.extend(schema.validate(nested_value, nested_path))
-
+                )
+                continue
+            errors.extend(schema.validate(nested_value, nested_path))
         return errors
 
     @staticmethod

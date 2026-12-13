@@ -504,48 +504,71 @@ class CodeQualityChecker:
             rel = self._relpath(filepath)
             # OCR 批次二十五：恢复乱码注释——tests 目录（xhm/tests/... 与
             # 根 tests/... 两种布局）整体跳过注解检查
-            rel_parts = rel.split("/")
-            if "tests" in rel_parts or any(part.startswith("test_") for part in rel_parts):
+            if self._is_test_path(rel):
                 continue
             tree = self._parse_file(filepath)
             if tree is None:
                 continue
-            for node in ast.walk(tree):
-                # OCR：`import modules.foo` 与 `from modules.foo import x`
-                # 有完全相同的脚本模式 sys.path 依赖，只查 ImportFrom
-                # 会让前者逃过规则。
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if self._is_banned_module(alias.name) and self._is_at_module_scope(
-                            tree, node
-                        ):
-                            issues.append(
-                                QualityIssue(
-                                    filepath,
-                                    node.lineno,
-                                    "module_import",
-                                    "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(
-                                        alias.name
-                                    ),
-                                )
-                            )
-                    continue
-                if not isinstance(node, ast.ImportFrom) or not node.module:
-                    continue
-                if not self._is_banned_module(node.module):
-                    continue
-                if self._is_at_module_scope(tree, node):
-                    issues.append(
-                        QualityIssue(
-                            filepath,
-                            node.lineno,
-                            "module_import",
-                            "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(
-                                node.module
-                            ),
-                        )
-                    )
+            issues.extend(self._tree_import_issues(tree, filepath))
         return issues
+
+    @staticmethod
+    def _is_test_path(rel: str) -> bool:
+        """判断相对路径是否属于测试文件（tests 目录或 test_ 前缀）。"""
+        rel_parts = rel.split("/")
+        return "tests" in rel_parts or any(part.startswith("test_") for part in rel_parts)
+
+    def _tree_import_issues(self, tree: ast.Module, filepath: str) -> list[QualityIssue]:
+        """遍历单文件 AST，收集模块级包内绝对导入问题。"""
+        issues: list[QualityIssue] = []
+        for node in ast.walk(tree):
+            # OCR：`import modules.foo` 与 `from modules.foo import x`
+            # 有完全相同的脚本模式 sys.path 依赖，只查 ImportFrom
+            # 会让前者逃过规则。
+            if isinstance(node, ast.Import):
+                issues.extend(self._import_node_issues(tree, node, filepath))
+                continue
+            if isinstance(node, ast.ImportFrom):
+                issues.extend(self._import_from_node_issues(tree, node, filepath))
+        return issues
+
+    def _import_node_issues(
+        self, tree: ast.Module, node: ast.Import, filepath: str
+    ) -> list[QualityIssue]:
+        """收集 ``import modules.foo`` 形式的模块级导入问题。"""
+        issues: list[QualityIssue] = []
+        for alias in node.names:
+            if self._is_banned_module(alias.name) and self._is_at_module_scope(tree, node):
+                issues.append(
+                    QualityIssue(
+                        filepath,
+                        node.lineno,
+                        "module_import",
+                        "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(
+                            alias.name
+                        ),
+                    )
+                )
+        return issues
+
+    def _import_from_node_issues(
+        self, tree: ast.Module, node: ast.ImportFrom, filepath: str
+    ) -> list[QualityIssue]:
+        """收集 ``from modules.foo import x`` 形式的模块级导入问题。"""
+        if not node.module:
+            return []
+        if not self._is_banned_module(node.module):
+            return []
+        if not self._is_at_module_scope(tree, node):
+            return []
+        return [
+            QualityIssue(
+                filepath,
+                node.lineno,
+                "module_import",
+                "模块级导入了包内模块 {}：请改为函数内导入或 common.importer".format(node.module),
+            )
+        ]
 
     def _is_at_module_scope(self, tree: ast.AST, node: ast.AST) -> bool:
         """判断 ImportFrom 节点是否处于模块顶层（祖先链上无函数定义）。

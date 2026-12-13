@@ -508,6 +508,27 @@ def resolve_env_placeholder(value: str, key_path: str = "config") -> str:
     return _resolve_env_placeholder(value, key_path, strict=True)
 
 
+def _has_sensitive_token(lower: str) -> bool:
+    """按非字母数字分词后，是否有完整词命中敏感键集合。"""
+    tokens = [t for t in re.split(r"[^a-z0-9]+", lower) if t]
+    return any(t in _SENSITIVE_KEYS for t in tokens)
+
+
+def _has_sensitive_suffix(lower: str) -> bool:
+    """无分隔符复合词是否以某个足够长的敏感键结尾（如 mysqlpassword）。"""
+    return any(lower.endswith(suffix) for suffix in _SENSITIVE_SUFFIX_KEYS)
+
+
+def _has_sensitive_compound_prefix(lower: str) -> bool:
+    """``<服务前缀>pwd/pass`` 形态的复合词是否应视为敏感键。"""
+    if not lower.endswith(("pwd", "pass")):
+        return False
+    stem = lower[:-3] if lower.endswith("pwd") else lower[:-4]
+    return bool(stem) and any(
+        stem.startswith(prefix) or stem == prefix for prefix in _SENSITIVE_COMPOUND_PREFIXES
+    )
+
+
 @functools.lru_cache(maxsize=1024)
 def _is_sensitive_key_lower(lower: str) -> bool:
     """``is_sensitive_key`` 的主体，按已小写键名缓存结果。
@@ -515,21 +536,18 @@ def _is_sensitive_key_lower(lower: str) -> bool:
     ``get()`` 每次读取字符串配置都会走这里；分词用的 ``re.split`` 约占
     单次读取的一半开销，而进程内键名集合很小且稳定，缓存后收益明显。
     """
+    # 判断顺序（精确 → 分词 → 后缀 → 复合词黑名单 → 复合前缀）决定
+    # 打码边界，不可调整。
     if lower in _SENSITIVE_KEYS:
         return True
-    tokens = [t for t in re.split(r"[^a-z0-9]+", lower) if t]
-    if any(t in _SENSITIVE_KEYS for t in tokens):
+    if _has_sensitive_token(lower):
         return True
-    if any(lower.endswith(suffix) for suffix in _SENSITIVE_SUFFIX_KEYS):
+    if _has_sensitive_suffix(lower):
         return True
     # OCR 批次二十五：dbpwd/mysqlpwd/syspwd 等无分隔符复合词
     if lower in _SENSITIVE_COMPOUND_DENYLIST:
         return False
-    if lower.endswith(("pwd", "pass")):
-        stem = lower[:-3] if lower.endswith("pwd") else lower[:-4]
-        if stem and any(stem.startswith(p) or stem == p for p in _SENSITIVE_COMPOUND_PREFIXES):
-            return True
-    return False
+    return _has_sensitive_compound_prefix(lower)
 
 
 def is_sensitive_key(key: str) -> bool:

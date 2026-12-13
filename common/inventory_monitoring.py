@@ -8,7 +8,7 @@ import datetime
 import os
 import re
 import shlex
-from typing import Any
+from typing import Any, Sequence
 
 # 批量探测的分段标记与端口提取（batch_probe_host 使用）
 _MARK_PROC = "@@XHM_PROC@@"
@@ -583,6 +583,41 @@ def validate_config(
     )
 
 
+def _host_active_from_batch_probe(
+    probe: dict[str, Any],
+    process_name: str,
+    check_ports: bool,
+    ports: Sequence[int],
+) -> bool:
+    """批量探测结果显示服务进程（及可选端口）是否活跃。"""
+    proc_ok = bool(probe.get("processes", {}).get(process_name))
+    if not proc_ok:
+        return False
+    if check_ports and ports:
+        listening = probe.get("listening", set())
+        if not any(int(p) in listening for p in ports):
+            return False
+    return True
+
+
+def _host_active_by_fallback(
+    ip: str,
+    process_name: str,
+    match: str | None,
+    check_ports: bool,
+    ports: Sequence[int],
+) -> bool:
+    """批量探测失败时逐项探测服务进程（及可选端口）是否活跃。"""
+    proc_ok, _ = check_remote_process(ip, process_name, match=match)
+    if not proc_ok:
+        return False
+    if check_ports and ports:
+        port_ok = any(check_remote_port(ip, port) for port in ports)
+        if not port_ok:
+            return False
+    return True
+
+
 def _check_host_active(
     host_item: dict[str, str],
     group: str,
@@ -607,25 +642,12 @@ def _check_host_active(
         ports=list(ports or []) if check_ports else [],
     )
     if probe.get("ok"):
-        proc_ok = bool(probe.get("processes", {}).get(process_name))
-        if not proc_ok:
-            return None
-        if check_ports and ports:
-            listening = probe.get("listening", set())
-            if not any(int(p) in listening for p in ports):
-                return None
-        return env_group_suffix(group)
-
-    # 批量探测失败时回退到逐项探测，保持原有语义
-    proc_ok, _ = check_remote_process(ip, process_name, match=match)
-    if not proc_ok:
+        active = _host_active_from_batch_probe(probe, process_name, check_ports, ports)
+    else:
+        # 批量探测失败时回退到逐项探测，保持原有语义
+        active = _host_active_by_fallback(ip, process_name, match, check_ports, ports)
+    if not active:
         return None
-
-    if check_ports and ports:
-        port_ok = any(check_remote_port(ip, port) for port in ports)
-        if not port_ok:
-            return None
-
     return env_group_suffix(group)
 
 

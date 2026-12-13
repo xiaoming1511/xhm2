@@ -128,6 +128,40 @@ class RemoteOp(object):
 _REMOTE_OPS: dict[str, RemoteOp] = {}
 
 
+def _normalize_remote_op_name(name: object) -> str:
+    """校验并规范化远程操作名（非空、不含空白），返回去空白后的键名。"""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("远程操作名不能为空")
+    key = name.strip()
+    if any(ch.isspace() for ch in key):
+        raise ValueError("远程操作名不能包含空白字符: {!r}".format(name))
+    return key
+
+
+def _validate_remote_op_args(
+    playbook: object,
+    min_args: object,
+    build_extra_vars: object,
+    guard: object,
+    key: str,
+) -> None:
+    """校验 playbook / min_args / 回调，失败时抛出与登记入口一致的异常。"""
+    if not isinstance(playbook, str) or not playbook.strip():
+        raise ValueError("远程操作 {} 的 playbook 名不能为空".format(key))
+    if not isinstance(min_args, int) or min_args < 0:
+        raise ValueError("远程操作 {} 的 min_args 必须是非负整数: {!r}".format(key, min_args))
+    if not callable(build_extra_vars):
+        raise TypeError("远程操作 {} 的 build_extra_vars 必须可调用".format(key))
+    if guard is not None and not callable(guard):
+        raise TypeError("远程操作 {} 的 guard 必须可调用".format(key))
+
+
+def _ensure_remote_op_not_registered(key: str, replace: bool) -> None:
+    """同名登记且未允许覆盖时拒绝。"""
+    if key in _REMOTE_OPS and not replace:
+        raise ValueError("远程操作 {} 已登记（如需覆盖请传 replace=True）".format(key))
+
+
 def register_remote_op(
     name: str,
     playbook: str,
@@ -158,21 +192,9 @@ def register_remote_op(
         TypeError: build_extra_vars/guard 不可调用
         ValueError: 名字为空/含空白、min_args 非法、playbook 为空或重名
     """
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("远程操作名不能为空")
-    key = name.strip()
-    if any(ch.isspace() for ch in key):
-        raise ValueError("远程操作名不能包含空白字符: {!r}".format(name))
-    if not isinstance(playbook, str) or not playbook.strip():
-        raise ValueError("远程操作 {} 的 playbook 名不能为空".format(key))
-    if not isinstance(min_args, int) or min_args < 0:
-        raise ValueError("远程操作 {} 的 min_args 必须是非负整数: {!r}".format(key, min_args))
-    if not callable(build_extra_vars):
-        raise TypeError("远程操作 {} 的 build_extra_vars 必须可调用".format(key))
-    if guard is not None and not callable(guard):
-        raise TypeError("远程操作 {} 的 guard 必须可调用".format(key))
-    if key in _REMOTE_OPS and not replace:
-        raise ValueError("远程操作 {} 已登记（如需覆盖请传 replace=True）".format(key))
+    key = _normalize_remote_op_name(name)
+    _validate_remote_op_args(playbook, min_args, build_extra_vars, guard, key)
+    _ensure_remote_op_not_registered(key, replace)
     op = RemoteOp(
         key,
         playbook.strip(),
@@ -592,6 +614,35 @@ def apply_clean_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int
     return _confirm_clean_execution(extra_vars, argv)
 
 
+def _clean_scope_combination_rejection(
+    clean_path: str, clean_dir: str, clean_pattern: str, clean_age_days: object
+) -> str | None:
+    """clean 各目标参数组合的合法性校验；返回拒绝原因或 None。
+
+    判断顺序与短路顺序即用户看到的报错优先级，不可调整。
+    """
+    if clean_path and clean_dir:
+        return (
+            "clean_path 与 clean_dir 只能二选一，不能混用（否则目录模式会被静默忽略）；"
+            "目录模式请只写 clean_dir=... clean_pattern=..."
+        )
+    if not clean_path and not clean_dir:
+        return "必须提供 clean_path 或 clean_dir（用法见 xhm remote --help）"
+    if clean_pattern and not clean_dir:
+        return "clean_pattern 只能配合 clean_dir 使用；按路径清理请把通配符写进 clean_path"
+    if clean_age_days and not clean_dir:
+        return "clean_age_days 只能配合 clean_dir 使用"
+    return None
+
+
+def _find_sensitive_clean_path(clean_path: str, clean_dir: str) -> str | None:
+    """clean 将删除的路径中第一个命中用户级敏感路径的，没有则返回 None。"""
+    for path in _clean_target_paths(clean_path, clean_dir):
+        if _is_sensitive_path(path):
+            return path
+    return None
+
+
 def _validate_clean_scope(extra_vars: dict[str, object]) -> int | None:
     """校验 clean 的目标组合、路径白名单与用户级敏感路径。
 
@@ -604,31 +655,22 @@ def _validate_clean_scope(extra_vars: dict[str, object]) -> int | None:
     clean_dir = str(extra_vars.get("clean_dir") or "").strip()
     clean_pattern = str(extra_vars.get("clean_pattern") or "").strip()
 
-    if clean_path and clean_dir:
-        return _reject(
-            extra_vars,
-            "clean_path 与 clean_dir 只能二选一，不能混用（否则目录模式会被静默忽略）；"
-            "目录模式请只写 clean_dir=... clean_pattern=...",
-        )
-    if not clean_path and not clean_dir:
-        return _reject(extra_vars, "必须提供 clean_path 或 clean_dir（用法见 xhm remote --help）")
-    if clean_pattern and not clean_dir:
-        return _reject(
-            extra_vars, "clean_pattern 只能配合 clean_dir 使用；按路径清理请把通配符写进 clean_path"
-        )
-    if extra_vars.get("clean_age_days") and not clean_dir:
-        return _reject(extra_vars, "clean_age_days 只能配合 clean_dir 使用")
+    rejection = _clean_scope_combination_rejection(
+        clean_path, clean_dir, clean_pattern, extra_vars.get("clean_age_days")
+    )
+    if rejection:
+        return _reject(extra_vars, rejection)
 
     rejection = validate_clean_args(clean_path or None, clean_dir or None, clean_pattern or None)
     if rejection:
         return _reject(extra_vars, rejection)
 
-    for path in _clean_target_paths(clean_path, clean_dir):
-        if _is_sensitive_path(path):
-            return _reject(
-                extra_vars,
-                "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(path),
-            )
+    sensitive_path = _find_sensitive_clean_path(clean_path, clean_dir)
+    if sensitive_path is not None:
+        return _reject(
+            extra_vars,
+            "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(sensitive_path),
+        )
     return None
 
 

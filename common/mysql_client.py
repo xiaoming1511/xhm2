@@ -456,6 +456,74 @@ def _detect_stream_codec(data: bytes) -> str:
     return "latin-1"
 
 
+def _emit_stream_progress(label: str, rows: int, now_ts: float, start_time: float) -> None:
+    """打印一次流式处理进度日志（已处理行数 + 耗时）。"""
+    safe_print("[i] {} 进行中: 已处理 {} 行，耗时 {:.0f}s".format(label, rows, now_ts - start_time))
+
+
+def _finalize_overflow_line(
+    lines: list[bytes],
+    overflow_decoder: Any,
+    out_f: BinaryIO,
+    separator: str,
+) -> list[bytes]:
+    """用增量解码器收尾一条超长行，写出后返回剩余行。
+
+    解码器里可能压着半个多字节字符（``getstate()[0]``），必须与行首拼回
+    同一次 ``final=True`` 解码，避免同一物理行前后段按不同编码拼接。
+    """
+    held = b""
+    try:
+        held = overflow_decoder.getstate()[0]
+    except (AttributeError, ValueError):
+        held = b""
+    first_text = overflow_decoder.decode(held + lines[0], final=True)
+    out_f.write((first_text.replace("\t", separator) + "\n").encode("utf-8"))
+    return lines[1:]
+
+
+def _consume_stream_lines(
+    lines: list[bytes],
+    overflow_decoder: Any | None,
+    out_f: BinaryIO,
+    separator: str,
+) -> int:
+    """写出已按换行切好的完整行，返回写出的行数。
+
+    若上一块遗留了超长行的增量解码器，先用它收尾第一行（见
+    :func:`_finalize_overflow_line`），其余行各自独立解码。
+    """
+    written = 0
+    if lines and overflow_decoder is not None:
+        # OCR 批次二十六：超长行终于换行。原实现把解码器里压着的"半个
+        # 字符"字节（held）拼回 lines[0] 后，整行尾部又交给 decode_bytes
+        # 重新独立探测编码——同一物理行可能出现「前半段按 A 编码、尾部
+        # 按 B 编码」的拼接乱码（如头部 utf-8、尾部 gbk）。改用同一个
+        # 解码器收尾整行（final=True），再重置解码器，避免二次探测。
+        lines = _finalize_overflow_line(lines, overflow_decoder, out_f, separator)
+        written += 1
+    for line_bytes in lines:
+        line = decode_bytes(line_bytes)
+        out_f.write((line.replace("\t", separator) + "\n").encode("utf-8"))
+        written += 1
+    return written
+
+
+def _finalize_stream_tail(
+    pending: bytes,
+    overflow_decoder: Any | None,
+    out_f: BinaryIO,
+    separator: str,
+) -> None:
+    """写出流末尾不带换行符的最后一块（不追加换行）。"""
+    if overflow_decoder is not None:
+        # 该行前半段已由增量解码器写出，尾部必须用同一个解码器收尾
+        tail = overflow_decoder.decode(pending, final=True)
+    else:
+        tail = decode_bytes(pending)
+    out_f.write(tail.replace("\t", separator).encode("utf-8"))
+
+
 def _stream_output_to_file(
     proc: subprocess.Popen[bytes], out_f: BinaryIO, separator: str, label: str
 ) -> int:
@@ -499,52 +567,23 @@ def _stream_output_to_file(
                 _flush_overflow()
             now_ts = time.time()
             if now_ts - last_progress_time >= progress_interval:
-                safe_print(
-                    "[i] {} 进行中: 已处理 {} 行，耗时 {:.0f}s".format(
-                        label, rows, now_ts - start_time
-                    )
-                )
+                _emit_stream_progress(label, rows, now_ts, start_time)
                 last_progress_time = now_ts
             continue
         # 按换行切分，最后一块可能不完整，留到下次
         lines = pending.split(b"\n")
         pending = lines.pop()
-        if lines and overflow_decoder is not None:
-            # OCR 批次二十六：超长行终于换行。原实现把解码器里压着的"半个
-            # 字符"字节（held）拼回 lines[0] 后，整行尾部又交给 decode_bytes
-            # 重新独立探测编码——同一物理行可能出现「前半段按 A 编码、尾部
-            # 按 B 编码」的拼接乱码（如头部 utf-8、尾部 gbk）。改用同一个
-            # 解码器收尾整行（final=True），再重置解码器，避免二次探测。
-            held = b""
-            try:
-                held = overflow_decoder.getstate()[0]
-            except (AttributeError, ValueError):
-                held = b""
-            first_text = overflow_decoder.decode(held + lines[0], final=True)
-            out_f.write((first_text.replace("\t", separator) + "\n").encode("utf-8"))
-            rows += 1
-            overflow_decoder = None
-            lines = lines[1:]
-        for line_bytes in lines:
-            line = decode_bytes(line_bytes)
-            out_f.write((line.replace("\t", separator) + "\n").encode("utf-8"))
-            rows += 1
+        rows += _consume_stream_lines(lines, overflow_decoder, out_f, separator)
         # 行已结束，增量解码器状态作废（残余字节属于该行的尾部，已随 lines 写出）
         overflow_decoder = None
         # 进度日志：距离上次打印超过间隔则输出
         now_ts = time.time()
         if now_ts - last_progress_time >= progress_interval:
-            elapsed = now_ts - start_time
-            safe_print("[i] {} 进行中: 已处理 {} 行，耗时 {:.0f}s".format(label, rows, elapsed))
+            _emit_stream_progress(label, rows, now_ts, start_time)
             last_progress_time = now_ts
     # 处理最后一块（不带换行的尾部）
     if pending or overflow_decoder is not None:
-        if overflow_decoder is not None:
-            # 该行前半段已由增量解码器写出，尾部必须用同一个解码器收尾
-            tail = overflow_decoder.decode(pending, final=True)
-        else:
-            tail = decode_bytes(pending)
-        out_f.write(tail.replace("\t", separator).encode("utf-8"))
+        _finalize_stream_tail(pending, overflow_decoder, out_f, separator)
         rows += 1
     return rows
 

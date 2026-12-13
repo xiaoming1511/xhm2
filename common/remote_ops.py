@@ -582,38 +582,20 @@ def _denied_transfer_path(value: str) -> str | None:
     return None
 
 
-def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
-    """archive 子命令的安全校验（评审 H4 / 后续遗留项）。
+def _archive_remove_source(extra_vars: dict[str, object]) -> bool:
+    """解析 ``remove_source`` 的 Ansible 布尔语义，判断是否会递归删除源。
 
-    ``remote_archive.yml`` 支持 ``remove_source=true``：打包成功后**递归删除源**。
-    一旦请求删除源，就按 clean 的口径校验 src 路径，并强制确认：
-
-    - ``--yes``：跳过逐台 ``pause``；
-    - 非交互（cron/CI）且未显式 ``--yes``：拒绝执行并返回退出码 2
-      （与 clean 一致，不再自动 confirm）；
-    - 交互环境先做一次前置确认，输入非 ``YES`` 即取消并返回退出码 2；
-      前置确认通过后仍写 ``confirm=false``，由 playbook 逐台 ``pause``
-      （与 clean 的交互行为一致）。
-
-    另外，目标为 ``all``/``*``/通配符时无论是否删除源都要求显式 ``--yes``。
-
-    Returns:
-        None 表示继续执行，否则为应返回的退出码
+    与 Ansible 的 bool 过滤器同一口径（含 y/t 简写）：否则 `-e remove_source=t`
+    在这里被当成「不用删」直接放行，而 playbook 侧仍按 true 递归删除源。
     """
+    remove_source = str(extra_vars.get("remove_source", "")).strip().lower()
+    return remove_source in ("1", "true", "yes", "on", "y", "t")
+
+
+def _validate_archive_remove_source(extra_vars: dict[str, object], src: str) -> int | None:
+    """删除源时的路径安全校验；通过返回 None，否则返回应返回的退出码。"""
     from common.ansible_ops import validate_clean_args
 
-    remove_source = str(extra_vars.get("remove_source", "")).strip().lower()
-    # 与 Ansible 的 bool 过滤器同一口径（含 y/t 简写）：否则 `-e remove_source=t`
-    # 在这里被当成「不用删」直接放行，而 playbook 侧仍按 true 递归删除源。
-    deletes_source = remove_source in ("1", "true", "yes", "on", "y", "t")
-
-    rc = _check_target_guard(extra_vars, argv, destructive=deletes_source)
-    if rc is not None:
-        return rc
-    if not deletes_source:
-        return None
-
-    src = str(extra_vars.get("src") or "")
     rejection = validate_clean_args(src or None, None, None)
     if rejection:
         return _reject(extra_vars, "remove_source=true 时源路径校验失败: {}".format(rejection))
@@ -639,7 +621,13 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
         return _reject(
             extra_vars, "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(src)
         )
+    return None
 
+
+def _confirm_archive_remove_source(
+    extra_vars: dict[str, object], argv: Sequence[str], src: str
+) -> int | None:
+    """删除源的确认策略：--yes / 非 tty / tty 交互确认，写入最终 ``confirm``。"""
     if _has_yes(argv):
         extra_vars["confirm"] = "true"
         return None
@@ -658,6 +646,39 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     # 与 clean 的交互行为一致（--yes 才跳过逐台确认）。
     extra_vars["confirm"] = "false"
     return None
+
+
+def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
+    """archive 子命令的安全校验（评审 H4 / 后续遗留项）。
+
+    ``remote_archive.yml`` 支持 ``remove_source=true``：打包成功后**递归删除源**。
+    一旦请求删除源，就按 clean 的口径校验 src 路径，并强制确认：
+
+    - ``--yes``：跳过逐台 ``pause``；
+    - 非交互（cron/CI）且未显式 ``--yes``：拒绝执行并返回退出码 2
+      （与 clean 一致，不再自动 confirm）；
+    - 交互环境先做一次前置确认，输入非 ``YES`` 即取消并返回退出码 2；
+      前置确认通过后仍写 ``confirm=false``，由 playbook 逐台 ``pause``
+      （与 clean 的交互行为一致）。
+
+    另外，目标为 ``all``/``*``/通配符时无论是否删除源都要求显式 ``--yes``。
+
+    Returns:
+        None 表示继续执行，否则为应返回的退出码
+    """
+    deletes_source = _archive_remove_source(extra_vars)
+
+    rc = _check_target_guard(extra_vars, argv, destructive=deletes_source)
+    if rc is not None:
+        return rc
+    if not deletes_source:
+        return None
+
+    src = str(extra_vars.get("src") or "")
+    rc = _validate_archive_remove_source(extra_vars, src)
+    if rc is not None:
+        return rc
+    return _confirm_archive_remove_source(extra_vars, argv, src)
 
 
 def apply_clean_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:

@@ -145,6 +145,12 @@ class CommandExecutionTest(unittest.TestCase):
         self.assertEqual(rc, 127)
         self.assertIn("命令启动失败", err.getvalue())
 
+    def test_run_command_streaming_missing_stdout_raises(self):
+        """stdout 缺失是不变量破坏：显式 RuntimeError，不能依赖 assert（-O 会剥离）。"""
+        with mock.patch.object(utils.subprocess, "Popen", return_value=mock.Mock(stdout=None)):
+            with self.assertRaisesRegex(RuntimeError, "run_command_streaming"):
+                utils.run_command_streaming(["fake-cmd"])
+
     def test_run_command_streaming_timeout(self):
         err = io.StringIO()
         with redirect_stderr(err):

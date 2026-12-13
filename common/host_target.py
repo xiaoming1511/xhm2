@@ -129,9 +129,19 @@ def normalize_host_token(token: str) -> str:
     if text in addr_map or text in (inventory.get("hosts_by_group") or {}):
         return text
 
+    # 广播/本地目标不是主机名：all/ALL/local/*/含通配符的 token 必须原样透传给
+    # Ansible，绝不能被下面的 IP 解析改写成主机名或空串（安全语义：广播范围
+    # 一旦被收窄/改写，命令就会静默作用于错误的主机集合）。
+    if text.lower() in ("all", "local") or any(ch in text for ch in "*?["):
+        return text
+
     try:
         ips = parse_ips(text)
     except ValueError:
+        return text
+    if not ips:
+        # 解析不到任何主机时原样返回（例如 ``a,b`` 两个 token 都不可解析）：
+        # 旧实现会走多 IP 分支拼成空串，把广播/逗号列表静默改写掉。
         return text
     if len(ips) != 1:
         # OCR 批次二十五：逗号分隔的多 IP（如 `1,2`）与多台主机一样

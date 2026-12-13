@@ -488,6 +488,19 @@ class StreamOutputTest(unittest.TestCase):
             self.assertEqual(handle.read(), b"a\nb\n")
         self.assertEqual(rows, 2)
 
+    def test_missing_stdout_raises_for_output_stream(self):
+        """stdout 缺失是不变量破坏：显式 RuntimeError，不能依赖 assert（-O 会剥离）。"""
+        out = _tmp_out(self)
+        with open(out, "wb") as handle:
+            with self.assertRaisesRegex(RuntimeError, "_stream_output_to_file"):
+                mc._stream_output_to_file(mock.Mock(stdout=None), handle, "|", "T")
+
+    def test_missing_stdout_raises_for_raw_stream(self):
+        out = _tmp_out(self)
+        with open(out, "wb") as handle:
+            with self.assertRaisesRegex(RuntimeError, "_stream_raw_to_file"):
+                mc._stream_raw_to_file(mock.Mock(stdout=None), handle, "T")
+
 
 class FinalizeTest(unittest.TestCase):
     def test_returns_code_and_stderr(self):
@@ -573,6 +586,13 @@ class RunMysqlQueryTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(out, "")
         self.assertIn("no mysql", err)
+
+    def test_missing_stdout_raises_runtime_error(self):
+        """stdout 缺失是不变量破坏：显式 RuntimeError，不能依赖 assert（-O 会剥离）。"""
+        proc = mock.Mock(stdout=None)
+        with mock.patch.object(mc, "_start_proc", return_value=(proc, None, mock.Mock(), {})):
+            with self.assertRaisesRegex(RuntimeError, "run_mysql_query"):
+                mc.run_mysql_query({"charset": "utf8mb4"}, "SELECT 1")
 
 
 class RunStreamingTest(unittest.TestCase):

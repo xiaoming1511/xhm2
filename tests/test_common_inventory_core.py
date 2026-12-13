@@ -166,6 +166,28 @@ class HostTargetTest(unittest.TestCase):
         ):
             self.assertEqual(host_target.normalize_host_token("2.2.2.2,9.9.9.9"), "web2,9.9.9.9")
 
+    def test_normalize_host_token_passes_through_broadcast_and_unresolvable(self):
+        """广播/本地/通配符/不可解析 token 必须原样透传，不能被改写成空串或主机名。"""
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value=self.INVENTORY),
+            mock.patch.object(host_target, "parse_ips", return_value=[]),
+        ):
+            for token in ("all", "ALL", "local", "*", "jar*", "jar?", "a,b"):
+                with self.subTest(token=token):
+                    self.assertEqual(host_target.normalize_host_token(token), token)
+
+    def test_normalize_host_token_broadcast_skips_ip_resolution(self):
+        """广播目标不进入 IP 解析：即使 parse_ips 能解析出主机也不能改写。"""
+        with (
+            mock.patch.object(host_target, "get_raw_inventory", return_value=self.INVENTORY),
+            mock.patch.object(
+                host_target, "parse_ips", side_effect=AssertionError("broadcast 不应走 IP 解析")
+            ),
+        ):
+            for token in ("all", "ALL", "local", "*", "jar*", "jar?"):
+                with self.subTest(token=token):
+                    self.assertEqual(host_target.normalize_host_token(token), token)
+
 
 class InventoryParserTest(unittest.TestCase):
     def setUp(self):

@@ -335,6 +335,26 @@ DENY_EXACT_PATHS = frozenset(
     }
 )
 
+#: 传输类操作（copy/fetch）额外拒绝的「系统根」：命中本目录及其任意子路径都拒绝。
+#: 不含 /tmp /projects /app /data /opt /home /var —— 它们是部署与日志落点，
+#: 只按 DENY_EXACT_PATHS 做精确拒绝（如 dest_path 恰好是 /tmp 本身）。
+DENY_SYSTEM_PREFIXES = frozenset(
+    {
+        "/",
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/boot",
+        "/dev",
+        "/proc",
+        "/sys",
+        "/root",
+    }
+)
+
 
 def _has_yes(argv: Sequence[str]) -> bool:
     """命令行是否显式传了 --yes / -y。"""
@@ -520,6 +540,35 @@ def _is_sensitive_path(value: str) -> bool:
     """是否命中 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径。"""
     normalized = posixpath.normpath(str(value).replace("\\", "/"))
     return bool(SENSITIVE_PATH_RE.search(normalized))
+
+
+def _denied_transfer_path(value: str) -> str | None:
+    """传输路径是否命中系统目录拒绝名单。
+
+    命中返回拒绝原因片段（用于拼错误消息），否则返回 None。
+
+    - 命中 ``DENY_SYSTEM_PREFIXES`` 及其任意子路径拒绝：/etc/passwd、
+      /etc/cron.d、/usr/local/bin/x、/boot/vmlinuz、/proc/self/environ。
+      /etc 本身也在其中，/etc/、/etc/.、/etc/../etc 归一化后同样是 /etc。
+    - 其余 ``DENY_EXACT_PATHS`` 顶层目录（/tmp、/projects、/app、/data、
+      /opt、/home、/var）只拒绝「裸根」写法：dest_path 恰好是 /tmp 本身
+      时没有正当用途；但 ``/projects/`` 是默认部署基线，带尾斜杠必须放行，
+      只有裸 /projects 才拒绝。
+    - 归一化先做，且要吃掉 POSIX 保留的双前导斜杠：``posixpath.normpath("//etc")``
+      返回 ``"//etc"``（不是 ``/etc``），不处理会绕过精确/前缀比对。
+    """
+    raw = str(value).replace("\\", "/")
+    normalized = posixpath.normpath(raw)
+    if normalized.startswith("//"):  # POSIX 保留双前导斜杠
+        normalized = "/" + normalized.lstrip("/")
+    for prefix in DENY_SYSTEM_PREFIXES:
+        # "/" 只按精确命中处理，否则任何绝对路径都会被它前缀命中。
+        if normalized == prefix or (prefix != "/" and normalized.startswith(prefix + "/")):
+            return "系统目录"
+    # 工作根只拒绝裸根；/projects/ 是部署基线，带尾斜杠必须放行。
+    if normalized in DENY_EXACT_PATHS and not raw.endswith("/"):
+        return "顶层目录"
+    return None
 
 
 def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
@@ -723,6 +772,12 @@ def apply_transfer_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> 
         value = str(extra_vars.get(key) or "")
         if _is_sensitive_path(value):
             return _reject(extra_vars, "{}涉及敏感文件/目录: {}".format(label, value))
+    # 系统/顶层目录与 --yes 无关：--yes 只解锁广播目标，不能解锁系统目录。
+    for key, label in (("src_path", "源路径"), ("dest_path", "目标路径")):
+        value = str(extra_vars.get(key) or "")
+        denied = _denied_transfer_path(value)
+        if denied:
+            return _reject(extra_vars, "{}命中系统/顶层目录拒绝名单: {}".format(label, value))
     return None
 
 

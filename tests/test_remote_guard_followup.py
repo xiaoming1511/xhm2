@@ -31,7 +31,10 @@ if _ROOT not in sys.path:
 import xhm.remote_cmd as remote_cmd
 from common import remote_ops
 from common.remote_ops import (
+    DENY_EXACT_PATHS,
+    DENY_SYSTEM_PREFIXES,
     REJECT_REASON_KEY,
+    _denied_transfer_path,
     _is_sensitive_path,
     _target_host_count,
     apply_archive_guard,
@@ -991,6 +994,201 @@ class TransferCliRunTest(unittest.TestCase):
         extra_vars = run_mock.call_args[0][1]
         self.assertEqual(extra_vars["dest_path"], "/projects/")
         self.assertNotIn("--yes", extra_vars.values())
+
+
+class TransferSystemPathTest(unittest.TestCase):
+    """copy/fetch 必须拒绝系统目录，且 --yes 不解锁；工作根整个不拒绝。"""
+
+    #: 工作根：整个根都不拒绝（fetch 日志到 /tmp、部署文件到 /projects 都正当）。
+    _WORK_ROOTS = ("/tmp", "/projects", "/app", "/data", "/opt", "/home", "/var")
+
+    @staticmethod
+    def _copy_extra(src_path="/tmp/app.jar", dest_path="/projects/"):
+        return {
+            "src_host": "jara1",
+            "src_path": src_path,
+            "dest_host": "jarb1",
+            "dest_path": dest_path,
+        }
+
+    @staticmethod
+    def _fetch_extra(src_path="/data/app.log", dest_path="/tmp/app.log"):
+        return {
+            "src_host": "jara1",
+            "src_path": src_path,
+            "dest": "local",
+            "dest_path": dest_path,
+        }
+
+    def _assert_rejected(self, extra, argv):
+        rc, stderr = _call_guard(apply_transfer_guard, extra, argv)
+        self.assertEqual(rc, 2)
+        self.assertIn("系统目录", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+        return stderr
+
+    def test_system_roots_rejected_and_work_roots_allowed(self):
+        self.assertEqual(len(DENY_SYSTEM_PREFIXES), 12)
+        self.assertEqual(len(self._WORK_ROOTS), 7)
+        self.assertEqual(DENY_SYSTEM_PREFIXES | set(self._WORK_ROOTS), DENY_EXACT_PATHS)
+        for path in sorted(DENY_SYSTEM_PREFIXES):
+            with self.subTest(dest_path=path):
+                self._assert_rejected(
+                    self._copy_extra(dest_path=path),
+                    ["copy", "jara1", "/tmp/app.jar", "jarb1", path],
+                )
+        for path in self._WORK_ROOTS:
+            with self.subTest(dest_path=path):
+                extra = self._copy_extra(dest_path=path)
+                rc, _stderr = _call_guard(
+                    apply_transfer_guard,
+                    extra,
+                    ["copy", "jara1", "/tmp/app.jar", "jarb1", path],
+                )
+                self.assertIsNone(rc)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_system_prefix_subpaths_rejected(self):
+        for path in (
+            "/etc/passwd",
+            "/etc/cron.d",
+            "/usr/local/bin/x",
+            "/boot/vmlinuz",
+            "/proc/self/environ",
+            "/sys/kernel/x",
+            "/dev/null",
+            "/root/x",
+        ):
+            with self.subTest(dest_path=path):
+                self._assert_rejected(
+                    self._copy_extra(dest_path=path),
+                    ["copy", "jara1", "/tmp/app.jar", "jarb1", path],
+                )
+
+    def test_normalization_bypass_rejected(self):
+        # //etc 是重点：posixpath.normpath("//etc") 仍返回 "//etc"。
+        for path in ("//etc", "///etc", "/etc/", "/etc/.", "/etc/../etc", "/./etc", "\\etc"):
+            with self.subTest(dest_path=path):
+                self._assert_rejected(
+                    self._copy_extra(dest_path=path),
+                    ["copy", "jara1", "/tmp/app.jar", "jarb1", path],
+                )
+
+    def test_work_root_normal_paths_allowed(self):
+        for path in (
+            "/projects/",
+            "/projects/mpass/",
+            "/tmp/x",
+            "/tmp/app.log",
+            "/data/app.log",
+            "/opt/app",
+            "/app/x",
+            "/home/x/y",
+            "/var/log/monitor/x",
+        ):
+            with self.subTest(dest_path=path):
+                extra = self._copy_extra(dest_path=path)
+                rc, _stderr = _call_guard(
+                    apply_transfer_guard,
+                    extra,
+                    ["copy", "jara1", "/tmp/app.jar", "jarb1", path],
+                )
+                self.assertIsNone(rc)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_work_root_writing_style_consistent(self):
+        """工作根不拒绝，且结论与尾部斜杠/点/双斜杠写法无关。"""
+        for path in (
+            "/tmp",
+            "/tmp/",
+            "/tmp/.",
+            "/tmp//",
+            "//tmp",
+            "//tmp/",
+            "/projects",
+            "/projects/",
+            "/projects//",
+            "/data",
+            "/data/",
+            "/var",
+            "/var/",
+        ):
+            with self.subTest(dest_path=path):
+                self.assertIsNone(_denied_transfer_path(path))
+
+    def test_fetch_log_to_tmp_root_allowed(self):
+        """拉日志到 /tmp 根是 fetch 的标准用法，不能拒。"""
+        extra = self._fetch_extra(src_path="/data/app.log", dest_path="/tmp")
+        rc, _stderr = _call_guard(
+            apply_transfer_guard, extra, ["fetch", "jara1", "/data/app.log", "/tmp"]
+        )
+        self.assertIsNone(rc)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_src_path_system_rejected_but_logs_allowed(self):
+        for path in ("/etc/passwd", "/proc/self/environ", "/dev/sda"):
+            with self.subTest(src_path=path):
+                self._assert_rejected(
+                    self._copy_extra(src_path=path),
+                    ["copy", "jara1", path, "jarb1", "/projects/"],
+                )
+        for path in ("/var/log/app/error.log", "/data/app.log"):
+            with self.subTest(src_path=path):
+                extra = self._fetch_extra(src_path=path)
+                rc, _stderr = _call_guard(
+                    apply_transfer_guard, extra, ["fetch", "jara1", path, "/tmp/app.log"]
+                )
+                self.assertIsNone(rc)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_yes_does_not_unlock_system_paths(self):
+        copy_extra = self._copy_extra(dest_path="/etc")
+        self._assert_rejected(
+            copy_extra, ["copy", "jara1", "/tmp/app.jar", "jarb1", "/etc", "--yes"]
+        )
+        fetch_extra = self._fetch_extra(src_path="/etc/passwd", dest_path="/tmp/x")
+        self._assert_rejected(fetch_extra, ["fetch", "jara1", "/etc/passwd", "/tmp/x", "--yes"])
+
+    def test_run_copy_into_cron_dir_rejected(self):
+        stderr = io.StringIO()
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        run_mock = stack.enter_context(
+            mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+        )
+        audit_mock = stack.enter_context(mock.patch("common.audit.log_audit"))
+        stack.enter_context(mock.patch("sys.stdin.isatty", return_value=False))
+        stack.enter_context(redirect_stderr(stderr))
+        stack.enter_context(
+            mock.patch("common.host_target.normalize_host_token", side_effect=lambda t: t)
+        )
+        rc = remote_cmd.run(["copy", "jara1", "/tmp/app.jar", "jarb1", "/etc/cron.d"])
+        self.assertEqual(rc, 2)
+        run_mock.assert_not_called()
+        self.assertIn("系统目录", stderr.getvalue())
+        kwargs = audit_mock.call_args.kwargs
+        self.assertEqual(kwargs["action"], "remote.copy")
+        self.assertFalse(kwargs["ok"])
+        self.assertIn("guard 拒绝", kwargs["detail"])
+
+    def test_denied_transfer_path_direct(self):
+        self.assertIsNone(_denied_transfer_path("/projects/"))
+        self.assertIsNone(_denied_transfer_path("/tmp/x"))
+        self.assertIsNone(_denied_transfer_path("/var/log/app/error.log"))
+        self.assertIsNone(_denied_transfer_path("/projects"))
+        self.assertIsNone(_denied_transfer_path("/tmp"))
+        self.assertIsNone(_denied_transfer_path("/projects/."))
+        self.assertIsNone(_denied_transfer_path("//tmp"))
+        self.assertEqual(_denied_transfer_path("/etc/passwd"), "系统目录")
+        self.assertEqual(_denied_transfer_path("//etc"), "系统目录")
+        self.assertEqual(_denied_transfer_path("\\etc"), "系统目录")
+        self.assertIsNone(_denied_transfer_path("relative/path"))
+
+    def test_system_prefixes_do_not_include_work_roots(self):
+        self.assertEqual(len(DENY_SYSTEM_PREFIXES), 12)
+        self.assertTrue(DENY_SYSTEM_PREFIXES <= DENY_EXACT_PATHS)
+        for work_root in ("/tmp", "/projects", "/app", "/data", "/opt", "/home", "/var"):
+            self.assertNotIn(work_root, DENY_SYSTEM_PREFIXES)
 
 
 if __name__ == "__main__":

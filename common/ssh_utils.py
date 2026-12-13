@@ -8,7 +8,7 @@ ssh_utils.py - SSH/SCP 操作工具
 安全约定：``ssh``/``scp`` 的 argv 里**以 ``-`` 开头的元素会被 OpenSSH 当场
 解析成命令行选项**（例如 ``-oProxyCommand=...``）。host 来自 inventory、user
 来自 framework.yaml，二者任一为空或以 ``-`` 开头时就可能拼出这样的元素，
-因此 ``_validate_ssh_target`` 在拼 argv 前统一拒绝确定非法的目标。这是**防
+因此 ``validate_ssh_target`` 在拼 argv 前统一拒绝确定非法的目标。这是**防
 配置错误**的加固（纵深防御），不是已确认的可远程利用漏洞。
 """
 
@@ -220,7 +220,7 @@ def _has_space_or_control(value: str) -> bool:
     return any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in value)
 
 
-def _validate_ssh_target(host: str, user: str) -> None:
+def validate_ssh_target(host: str, user: str) -> None:
     """拒绝会被 OpenSSH 当选项解析、或无法构成合法目标的 host/user。
 
     OpenSSH 把 argv 中**以 ``-`` 开头的元素**当作选项解析：user 解析为空串时
@@ -266,6 +266,10 @@ def _validate_ssh_target(host: str, user: str) -> None:
         raise SSHConnectionError("SSH 用户名含空白或控制字符: {!r}".format(user))
 
 
+# PR #95 引入的私有名保留为别名：既有测试与内部/外部调用无需改动。
+_validate_ssh_target = validate_ssh_target
+
+
 def build_ssh_command(
     host: str,
     command: str,
@@ -299,7 +303,7 @@ def build_ssh_command(
             直接调用方（如 ``parallel_utils``）传入非法值属于配置错误，应显式失败。
     """
     user = _resolve_user(user)
-    _validate_ssh_target(host, user)
+    validate_ssh_target(host, user)
     cmd = ["ssh"]
     if quiet:
         cmd.append("-q")
@@ -369,7 +373,7 @@ def run_scp_command(
     remote_target = remote_path
     if host:
         try:
-            _validate_ssh_target(host, user)
+            validate_ssh_target(host, user)
         except SSHConnectionError as exc:
             # 保持 (bool, str, str) 契约：非法目标视为失败，且不启动子进程
             return False, "", str(exc)

@@ -123,10 +123,15 @@
           - _src_norm not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
                               '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
                               '/projects', '/app', '/data', '/opt']
+          # 系统根的子路径同样拒绝：/etc/passwd、/usr/local/bin/x、/root/x、/boot/vmlinuz……
+          - _src_norm is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          # 工作根下的代码执行/持久化通道（crontab / at 任务）不能随工作根放行。
+          - _src_norm is not match('^/var/spool/(cron|at)(/|$)')
           - _src_norm is not search(_sensitive_path_re)
         fail_msg: >-
           [安全拦截] remove_source=true 时源路径不合法或命中敏感路径: {{ _src_norm }}
-          （禁止系统/顶层目录以及 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
+          （禁止系统/顶层目录及其子路径、/var/spool/cron、/var/spool/at，
+          以及 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
         quiet: true
       when:
         - remove_source | default(false) | bool

@@ -147,7 +147,7 @@ def _run_playbook(op: RemoteOp, extra_vars: dict[str, object]) -> int:
 def _split_own_flags(args: Sequence[str], guarded: bool) -> list[str]:
     """按子命令语义剥离本入口自己的选项（``--yes`` / ``-y``）。
 
-    只有带 guard 的子命令（clean/archive）才认这两个选项，且只剥离选项区
+    只有带 guard 的子命令（clean/archive/copy/fetch）才认这两个选项，且只剥离选项区
     （首个位置参数之前）里的；其余 token 原样传递。这样
     ``xhm remote cmd host echo --yes`` 不会静默少一个参数。
 
@@ -181,7 +181,8 @@ def _split_payload(op: RemoteOp, argv: Sequence[str]) -> tuple[list[str], list[s
     echo a=b、sh -c 'export X=1' 这类载荷误解析成 ansible extra vars。
     「哪些子命令收 k=v」由登记表的 allow_kv_extras 决定，不再写死集合。
 
-    后续遗留项：--yes/-y 只属于带 guard 的破坏性操作，且只在选项区剥离。
+    后续遗留项：--yes/-y 只属于带 guard 的子命令（clean/archive/copy/fetch），
+    且只在选项区剥离。
     旧实现对任意位置一刀切剥离，`remote cmd host echo --yes` 会少一个参数。
     """
     guarded = op.guard is not None
@@ -283,7 +284,7 @@ def run(argv: Sequence[str]) -> int:
         )
         return 2
 
-    # 安全校验钩子由登记表挂载（clean / archive 各自一份，新增操作自带即可）
+    # 安全校验钩子由登记表挂载（clean/archive/copy/fetch 各自一份，新增操作自带即可）
     guard_rc = _apply_guard(op, sub, extra_vars, argv)
     if guard_rc is not None:
         return guard_rc

@@ -36,6 +36,8 @@ from common.remote_ops import (
     _target_host_count,
     apply_archive_guard,
     apply_clean_guard,
+    apply_transfer_guard,
+    get_remote_op,
     is_broadcast_target,
 )
 
@@ -657,6 +659,270 @@ class PlaybookGuardTest(unittest.TestCase):
         self.assertIsInstance(docs, list)
         text = yaml.safe_dump(docs, allow_unicode=True)
         self.assertIn("_sensitive_path_re", text)
+
+
+class TransferGuardTest(unittest.TestCase):
+    """copy/fetch 安全 guard：广播目标必须 --yes、敏感路径拒绝。"""
+
+    def test_copy_and_fetch_registered_with_transfer_guard(self):
+        self.assertIs(get_remote_op("copy").guard, apply_transfer_guard)
+        self.assertIs(get_remote_op("fetch").guard, apply_transfer_guard)
+
+    def test_copy_src_broadcast_without_yes_rejected(self):
+        extra = {
+            "src_host": "all",
+            "src_path": "/tmp/app.jar",
+            "dest_host": "jar_a",
+            "dest_path": "/projects/",
+        }
+        rc, stderr = _call_guard(
+            apply_transfer_guard,
+            extra,
+            ["copy", "all", "/tmp/app.jar", "jar_a", "/projects/"],
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("--yes", stderr)
+        self.assertIn("广播范围", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_copy_dest_broadcast_without_yes_rejected(self):
+        extra = {
+            "src_host": "jara1",
+            "src_path": "/tmp/app.jar",
+            "dest_host": "jar*",
+            "dest_path": "/projects/",
+        }
+        rc, stderr = _call_guard(
+            apply_transfer_guard,
+            extra,
+            ["copy", "jara1", "/tmp/app.jar", "jar*", "/projects/"],
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("--yes", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_copy_broadcast_with_yes_allowed(self):
+        extra = {
+            "src_host": "all",
+            "src_path": "/tmp/app.jar",
+            "dest_host": "jar_a",
+            "dest_path": "/projects/",
+        }
+        rc, _stderr = _call_guard(
+            apply_transfer_guard,
+            extra,
+            ["copy", "all", "/tmp/app.jar", "jar_a", "/projects/", "--yes"],
+        )
+        self.assertIsNone(rc)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_fetch_broadcast_without_yes_rejected(self):
+        extra = {
+            "src_host": "all",
+            "src_path": "/data/app.log",
+            "dest": "local",
+            "dest_path": "/tmp/app.log",
+        }
+        rc, stderr = _call_guard(
+            apply_transfer_guard, extra, ["fetch", "all", "/data/app.log", "/tmp/app.log"]
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("--yes", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_fetch_broadcast_with_yes_allowed(self):
+        extra = {
+            "src_host": "all",
+            "src_path": "/data/app.log",
+            "dest": "local",
+            "dest_path": "/tmp/app.log",
+        }
+        rc, _stderr = _call_guard(
+            apply_transfer_guard,
+            extra,
+            ["fetch", "all", "/data/app.log", "/tmp/app.log", "--yes"],
+        )
+        self.assertIsNone(rc)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_copy_local_src_is_not_broadcast(self):
+        extra = {
+            "src_host": "local",
+            "src_path": "/tmp/app.jar",
+            "dest_host": "jar_a",
+            "dest_path": "/projects/",
+        }
+        rc, _stderr = _call_guard(
+            apply_transfer_guard, extra, ["copy", "local", "/tmp/app.jar", "jar_a", "/projects/"]
+        )
+        self.assertIsNone(rc)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_copy_normal_single_host_allowed(self):
+        extra = {
+            "src_host": "jara1",
+            "src_path": "/tmp/app.jar",
+            "dest_host": "jarb1",
+            "dest_path": "/projects/",
+        }
+        rc, _stderr = _call_guard(
+            apply_transfer_guard,
+            extra,
+            ["copy", "jara1", "/tmp/app.jar", "jarb1", "/projects/"],
+        )
+        self.assertIsNone(rc)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_sensitive_dest_paths_rejected(self):
+        for path in ("/root/.ssh", "/root/.bashrc", "/home/x/.my.cnf", "/home/x/.netrc"):
+            with self.subTest(path=path):
+                extra = {
+                    "src_host": "jara1",
+                    "src_path": "/tmp/app.jar",
+                    "dest_host": "jarb1",
+                    "dest_path": path,
+                }
+                rc, stderr = _call_guard(
+                    apply_transfer_guard, extra, ["copy", "jara1", "/tmp/app.jar", "jarb1", path]
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn("敏感", stderr)
+                self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_sensitive_src_path_rejected(self):
+        extra = {
+            "src_host": "jara1",
+            "src_path": "/home/app/.ssh/id_rsa",
+            "dest_host": "jarb1",
+            "dest_path": "/projects/",
+        }
+        rc, stderr = _call_guard(
+            apply_transfer_guard,
+            extra,
+            ["copy", "jara1", "/home/app/.ssh/id_rsa", "jarb1", "/projects/"],
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("敏感", stderr)
+
+    def test_fetch_sensitive_dest_path_rejected(self):
+        extra = {
+            "src_host": "jara1",
+            "src_path": "/data/app.log",
+            "dest": "local",
+            "dest_path": "/home/x/.ssh/id_rsa",
+        }
+        rc, stderr = _call_guard(
+            apply_transfer_guard,
+            extra,
+            ["fetch", "jara1", "/data/app.log", "/home/x/.ssh/id_rsa"],
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("敏感", stderr)
+
+
+class TransferCliPayloadTest(unittest.TestCase):
+    """copy/fetch 的 ``--yes`` 位置：注册 guard 后前导 --yes 必须被摘掉。"""
+
+    @staticmethod
+    def _payload(argv):
+        op = get_remote_op(argv[0])
+        positional, extras = remote_cmd._split_payload(op, argv)
+        return remote_cmd._build_extra_vars(op, positional, extras)
+
+    def test_copy_leading_yes_keeps_slot_order(self):
+        extra = self._payload(["copy", "--yes", "local", "/tmp/a.jar", "jar_a", "/projects/"])
+        self.assertEqual(
+            extra,
+            {
+                "src_host": "local",
+                "src_path": "/tmp/a.jar",
+                "dest_host": "jar_a",
+                "dest_path": "/projects/",
+            },
+        )
+
+    def test_copy_trailing_yes_keeps_slot_order(self):
+        extra = self._payload(["copy", "local", "/tmp/a.jar", "jar_a", "/projects/", "--yes"])
+        self.assertEqual(
+            extra,
+            {
+                "src_host": "local",
+                "src_path": "/tmp/a.jar",
+                "dest_host": "jar_a",
+                "dest_path": "/projects/",
+            },
+        )
+        self.assertNotIn("--yes", extra.values())
+
+    def test_fetch_leading_yes_stripped(self):
+        extra = self._payload(["fetch", "--yes", "jar_a", "/remote/x", "/tmp/x"])
+        self.assertEqual(
+            extra,
+            {"src_host": "jar_a", "src_path": "/remote/x", "dest": "local", "dest_path": "/tmp/x"},
+        )
+
+    def test_fetch_trailing_yes_stripped(self):
+        extra = self._payload(["fetch", "jar_a", "/remote/x", "/tmp/x", "--yes"])
+        self.assertEqual(
+            extra,
+            {"src_host": "jar_a", "src_path": "/remote/x", "dest": "local", "dest_path": "/tmp/x"},
+        )
+        self.assertNotIn("--yes", extra.values())
+
+
+class TransferCliRunTest(unittest.TestCase):
+    """从 run() 走完整链路：guard 生效且 --yes 不再错位。"""
+
+    def _run(self, argv, *, normalize_identity=True):
+        stderr = io.StringIO()
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        run_mock = stack.enter_context(
+            mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+        )
+        audit_mock = stack.enter_context(mock.patch("common.audit.log_audit"))
+        stack.enter_context(mock.patch("sys.stdin.isatty", return_value=False))
+        stack.enter_context(redirect_stderr(stderr))
+        if normalize_identity:
+            stack.enter_context(
+                mock.patch("common.host_target.normalize_host_token", side_effect=lambda t: t)
+            )
+        rc = remote_cmd.run(list(argv))
+        return rc, run_mock, audit_mock, stderr.getvalue()
+
+    def test_run_copy_leading_yes_does_not_shift_slots(self):
+        rc, run_mock, _audit_mock, _stderr = self._run(
+            ["copy", "--yes", "local", "/tmp/a.jar", "jar_a", "/projects/"]
+        )
+        self.assertEqual(rc, 0)
+        extra_vars = run_mock.call_args[0][1]
+        self.assertEqual(extra_vars["src_host"], "local")
+        self.assertEqual(extra_vars["src_path"], "/tmp/a.jar")
+        self.assertEqual(extra_vars["dest_host"], "jar_a")
+        self.assertEqual(extra_vars["dest_path"], "/projects/")
+
+    def test_run_copy_broadcast_without_yes_rejected_and_audited(self):
+        rc, run_mock, audit_mock, stderr = self._run(
+            ["copy", "all", "/tmp/a.jar", "jar_a", "/projects/"]
+        )
+        self.assertEqual(rc, 2)
+        run_mock.assert_not_called()
+        self.assertIn("--yes", stderr)
+        kwargs = audit_mock.call_args.kwargs
+        self.assertEqual(kwargs["action"], "remote.copy")
+        self.assertFalse(kwargs["ok"])
+        self.assertIn("guard 拒绝", kwargs["detail"])
+
+    def test_run_fetch_with_yes_allowed(self):
+        rc, run_mock, _audit_mock, _stderr = self._run(
+            ["fetch", "--yes", "jar_a", "/remote/x", "/tmp/x"]
+        )
+        self.assertEqual(rc, 0)
+        extra_vars = run_mock.call_args[0][1]
+        self.assertEqual(extra_vars["src_host"], "jar_a")
+        self.assertEqual(extra_vars["src_path"], "/remote/x")
+        self.assertEqual(extra_vars["dest_path"], "/tmp/x")
+        self.assertNotIn("--yes", extra_vars.values())
 
 
 if __name__ == "__main__":

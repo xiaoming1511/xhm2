@@ -155,6 +155,32 @@ def _rsync_cmd(src: str, dest: str) -> list[str]:
     return ["rsync", "-avz", "-e", build_rsync_ssh_e_option(), src, dest]
 
 
+def _require_remote_str(value: object) -> str:
+    """校验 rsync 远端目标必须是 ``str``，否则抛 ``SSHConnectionError``。
+
+    与 ``common/ssh_utils.py`` 的目标校验保持同一失败契约（调用方
+    ``_pull_from_source`` / ``_sync_one`` 只捕获 ``SSHConnectionError`` 并转成
+    失败结果）。措辞与 ``ssh_utils._require_target_str`` 一致，但按约定不跨模块
+    import 私有名，故此处保留一份等价实现。
+
+    Args:
+        value: 待校验的原始值
+
+    Returns:
+        原值（类型已收窄为 ``str``）
+
+    Raises:
+        SSHConnectionError: ``value`` 不是 ``str``；消息带上非法值的 repr 与类型名
+    """
+    if not isinstance(value, str):
+        raise SSHConnectionError(
+            "rsync 远端目标必须为字符串，收到非法值: {!r}（类型 {}）".format(
+                value, type(value).__name__
+            )
+        )
+    return value
+
+
 def _split_rsync_remote(remote: str) -> tuple[str, str]:
     """把 rsync 远端目标拆成 ``(user, host)``。
 
@@ -180,7 +206,7 @@ def _split_rsync_remote(remote: str) -> tuple[str, str]:
         (user, host)；无 ``user@`` 前缀时 user 为空串
     """
     user = ""
-    host = remote
+    host = _require_remote_str(remote)
     at = host.find("@")
     colon = host.find(":")
     if at != -1 and (colon == -1 or at < colon):

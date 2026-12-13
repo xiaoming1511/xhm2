@@ -889,16 +889,21 @@ pip-audit                         # 已安装环境（含传递依赖）
 
 ## 10. SSH/SCP 目标参数校验（防配置错误）
 
-`common/ssh_utils.py` 在拼 argv 前统一调用 `_validate_ssh_target(host, user)`。
+`common/ssh_utils.py` 在拼 argv 前统一调用 `validate_ssh_target(host, user)`。
 原因：`ssh`/`scp` 会把 argv 里**以 `-` 开头的元素**当成命令行选项解析。当
 user 解析为空串时 host 会单独成为一个 argv 元素，或 user 本身以 `-` 开头时拼出
 的 `<user>@<host>` 也以 `-` 开头，都可能把 inventory（host）或
 `framework.yaml`（user）里的配置值变成 `-oProxyCommand=...` 这类选项。
+rsync 远端目标走同一套规则：`common/parallel_utils.py` 的
+`_validate_rsync_remote_target` 先拆出 `[user@]host` 再调用
+`validate_ssh_target`，因此 rsync 远端目标也受同样的选项注入防护。
 
 校验只拒绝**确定非法**的值（空、以 `-` 开头、含 `@`、含空白/控制字符；user 另
 拒绝 `:` 与 `/`），刻意不收紧主机名字符集，避免打断现网的 IP、IPv6、
 `[IPv6]`、中文/下划线别名。拒绝时抛 `SSHConnectionError`；`run_remote_command` /
-`run_scp_command` 捕获后按既有元组契约返回失败，不启动子进程。
+`run_scp_command` 捕获后按既有元组契约返回失败，不启动子进程。host/user/远端
+目标为非 `str` 入参时同样抛 `SSHConnectionError`，不做静默 `str()` 强转，避免
+非法配置被当成合法主机名接受。
 
 这是**防御配置错误**的纵深加固，不是已确认的可远程利用漏洞：能改写
 inventory/`framework.yaml` 的攻击者本就有更高权限，此处只是避免错误配置静默

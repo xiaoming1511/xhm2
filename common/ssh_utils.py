@@ -220,6 +220,31 @@ def _has_space_or_control(value: str) -> bool:
     return any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in value)
 
 
+def _require_target_str(value: object, label: str) -> str:
+    """校验目标参数必须是 ``str``，否则按失败契约抛 ``SSHConnectionError``。
+
+    目标值来自 inventory/``framework.yaml``/命令行，静默 ``str()`` 强转会让
+    ``123`` 这类非法配置被当成合法主机名接受（``str(123) == "123"``），比显式
+    报错更危险。调用方 ``run_remote_command`` / ``run_scp_command`` 只捕获
+    ``SSHConnectionError`` 并转成失败元组，因此这里沿用同一异常类型。
+
+    Args:
+        value: 待校验的原始值
+        label: 值的中文名称，用于拼接错误消息
+
+    Returns:
+        原值（类型已收窄为 ``str``）
+
+    Raises:
+        SSHConnectionError: ``value`` 不是 ``str``；消息带上非法值的 repr 与类型名
+    """
+    if not isinstance(value, str):
+        raise SSHConnectionError(
+            "{}必须为字符串，收到非法值: {!r}（类型 {}）".format(label, value, type(value).__name__)
+        )
+    return value
+
+
 def validate_ssh_target(host: str, user: str) -> None:
     """拒绝会被 OpenSSH 当选项解析、或无法构成合法目标的 host/user。
 
@@ -238,6 +263,7 @@ def validate_ssh_target(host: str, user: str) -> None:
     Raises:
         SSHConnectionError: host/user 非法；消息为中文并带上非法值
     """
+    host = _require_target_str(host, "SSH 目标主机")
     if not host.strip():
         raise SSHConnectionError("SSH 目标主机为空或只含空白: {!r}".format(host))
     if host.startswith("-"):
@@ -250,8 +276,10 @@ def validate_ssh_target(host: str, user: str) -> None:
         raise SSHConnectionError("SSH 目标主机含空白或控制字符: {!r}".format(host))
 
     if not user:
-        # 合法：OpenSSH 回退到当前用户，argv 里只有 host（host 已单独校验）
+        # 合法：OpenSSH 回退到当前用户，argv 里只有 host（host 已单独校验）。
+        # 注意 None/0 等 falsy 非 str 值也走这里，保持既有回退语义。
         return
+    user = _require_target_str(user, "SSH 用户名")
     if user.startswith("-"):
         raise SSHConnectionError(
             "SSH 用户名不允许以 '-' 开头（会被 OpenSSH 当作选项解析）: {!r}".format(user)

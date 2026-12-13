@@ -269,7 +269,42 @@ class ClickHouseClientE2ETest(unittest.TestCase):
             # detect-secrets 仅因 "password" 关键词误报，故标记为该工具的豁免。
             "password": "${XHM_CH_E2E_PASSWORD}",  # pragma: allowlist secret
         }
-        run = self._run_streaming(task, password=password)
+        real_replace = os.replace
+        replace_observations = []
+
+        def _spy_replace(src, dst):
+            """记录 os.replace 调用现场后再执行真实替换。"""
+            replace_observations.append(
+                {
+                    "src": src,
+                    "dst": dst,
+                    "src_exists": os.path.exists(src),
+                    "dst_exists": os.path.exists(dst),
+                }
+            )
+            return real_replace(src, dst)
+
+        with patch("common.clickhouse_client.os.replace", side_effect=_spy_replace) as replace_mock:
+            run = self._run_streaming(task, password=password)
+
+        # 原子落位的直接证据：恰好一次 os.replace(tmp, final)，且同目录（同文件系统）
+        replace_mock.assert_called_once()
+        replace_src, replace_dst = replace_mock.call_args.args
+        self.assertEqual(replace_dst, run["output_path"])
+        self.assertEqual(os.path.dirname(replace_src), os.path.dirname(run["output_path"]))
+        self.assertEqual(len(replace_observations), 1)
+        observation = replace_observations[0]
+        self.assertEqual((observation["src"], observation["dst"]), (replace_src, replace_dst))
+        # 调用当下 tmp 存在、最终文件尚不存在（否则就不是原子替换）
+        self.assertTrue(observation["src_exists"])
+        self.assertFalse(observation["dst_exists"])
+        # 临时文件名来自 create_secure_tmp 的 "<final>.tmp_" 前缀
+        self.assertTrue(
+            os.path.basename(replace_src).startswith("result.tsv.tmp_"),
+            os.path.basename(replace_src),
+        )
+        # 调用后 tmp 消失；最终文件内容由下方原有断言校验
+        self.assertFalse(os.path.exists(replace_src))
 
         ok, rows, stderr = run["result"]
         self.assertTrue(ok)
@@ -354,6 +389,18 @@ class ClickHouseClientE2ETest(unittest.TestCase):
 
     def test_ch_runner_run_query_end_to_end(self):
         """D. ch_runner.run_query 端到端：列名/行数/总行数正确且临时文件被删。"""
+        # ch_runner._output_path 会 ensure_dir(<repo>/temp)：只清理本用例新建且仍为
+        # 空目录的 temp/，原本已存在（或含内容）的目录绝不删除。
+        temp_dir = os.path.join(REPO_ROOT, "temp")
+        if not os.path.isdir(temp_dir):
+
+            def _cleanup_created_temp_dir():
+                """仅当 temp/ 是本用例新建且为空时才删除。"""
+                if os.path.isdir(temp_dir) and not os.listdir(temp_dir):
+                    os.rmdir(temp_dir)
+
+            self.addCleanup(_cleanup_created_temp_dir)
+
         request = QueryRequest(
             vid="nycx_5min",
             command="nycx",

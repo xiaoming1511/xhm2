@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from unittest import mock
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,6 +78,16 @@ class PlaceholderTest(unittest.TestCase):
         self.assertEqual(rendered, "SELECT {unknown}")
         self.assertIn("未定义占位符", printer.call_args.args[0])
         self.assertIn("任务 #3", printer.call_args.args[0])
+
+    def test_duplicate_unknown_placeholder_reported_once(self):
+        """同一个未定义占位符出现多次只告警一次（去重）。"""
+        with mock.patch.object(preparer, "safe_print") as printer:
+            rendered = preparer._apply_placeholders("SELECT {foo}, {foo}", TIME_PARAMS, 0, "sql")
+        self.assertEqual(rendered, "SELECT {foo}, {foo}")
+        self.assertEqual(
+            printer.call_args.args[0],
+            "警告: 任务 #1 的 sql 含未定义占位符 ['foo']，已按原样执行",
+        )
 
     def test_clickhouse_braces_untouched(self):
         text = "SELECT {a:UInt8}, '}' , '{literal}'"
@@ -188,6 +199,20 @@ class InjectHintTest(unittest.TestCase):
             result = preparer._inject_hint("SELECT 1", {}, True, "CFG", "L")
         self.assertEqual(result, "SELECT /*+ CFG */ 1")
 
+    def test_auto_hint_unchanged_sql_does_not_claim_injection(self):
+        """auto hint 后文本未变时不再打印「已注入配置 hint」。"""
+        analyzer = mock.Mock()
+        analyzer.auto_optimize.return_value = ("SELECT 1", "reason")
+        with (
+            mock.patch.object(preparer, "_get_hint_analyzer", return_value=analyzer),
+            mock.patch.object(preparer, "apply_hint", return_value="SELECT 1"),
+            mock.patch.object(preparer, "safe_print") as printer,
+        ):
+            result = preparer._inject_hint("SELECT 1", {}, True, "CFG", "L")
+        self.assertEqual(result, "SELECT 1")
+        messages = [call.args[0] for call in printer.call_args_list]
+        self.assertFalse(any("已注入" in msg for msg in messages))
+
 
 class ReportResultTest(unittest.TestCase):
     def test_failure_message(self):
@@ -200,6 +225,14 @@ class ReportResultTest(unittest.TestCase):
             preparer._report_task_result(True, 0, "", "L", "s", "e", 1.0, "/o")
         messages = [call.args[0] for call in printer.call_args_list]
         self.assertTrue(any("返回 0 行" in msg for msg in messages))
+        self.assertTrue(any("结果保存至 /o" in msg for msg in messages))
+
+    def test_nonzero_rows_no_zero_warning(self):
+        with mock.patch.object(preparer, "safe_print") as printer:
+            preparer._report_task_result(True, 7, "", "L", "s", "e", 1.0, "/o")
+        messages = [call.args[0] for call in printer.call_args_list]
+        self.assertFalse(any("返回 0 行" in msg for msg in messages))
+        self.assertTrue(any("写入: 7 行" in msg for msg in messages))
         self.assertTrue(any("结果保存至 /o" in msg for msg in messages))
 
 
@@ -229,6 +262,17 @@ class FinishSelectPrepareTest(unittest.TestCase):
             preparer._finish_select_prepare("SELECT * FROM huge", self.out, "|", 10, "L")
         messages = [call.args[0] for call in printer.call_args_list]
         self.assertTrue(any("未使用 LIMIT" in msg for msg in messages))
+
+    def test_bare_resolved_path_skips_ensure_dir(self):
+        """realpath 无目录部分时不调用 ensure_dir。"""
+        with (
+            mock.patch.object(preparer, "validate_path_whitelist", return_value=True),
+            mock.patch.object(preparer.os.path, "realpath", return_value="bare.txt"),
+            mock.patch.object(preparer, "ensure_dir") as ensure,
+        ):
+            prepared = preparer._finish_select_prepare("SELECT 1", "/tmp/ignored.txt", "|", 10, "L")
+        self.assertEqual(prepared["output_path"], "bare.txt")
+        ensure.assert_not_called()
 
 
 class PrepareSelectTest(unittest.TestCase):
@@ -330,6 +374,25 @@ class PrepareDumpTest(unittest.TestCase):
     def test_path_rejected(self):
         self.assertIsNone(self._prepare({"tables": [], "output_path": self.out}, path_ok=False))
 
+    def test_bare_resolved_path_skips_ensure_dir(self):
+        """realpath 无目录部分时不调用 ensure_dir。"""
+        with (
+            mock.patch.object(preparer, "validate_table_names", return_value=True),
+            mock.patch.object(preparer, "validate_database_name", return_value=True),
+            mock.patch.object(preparer, "validate_path_whitelist", return_value=True),
+            mock.patch.object(preparer.os.path, "realpath", return_value="bare.sql"),
+            mock.patch.object(preparer, "ensure_dir") as ensure,
+        ):
+            prepared = preparer._prepare_dump(
+                0,
+                {"tables": ["t1"], "database": "db", "output_path": self.out},
+                TIME_PARAMS,
+                "L",
+            )
+        self.assertEqual(prepared["output_path"], "bare.sql")
+        self.assertEqual(prepared["type"], "dump")
+        ensure.assert_not_called()
+
 
 class PrepareClickhouseTest(unittest.TestCase):
     def setUp(self):
@@ -417,6 +480,23 @@ class LogTaskToFileTest(unittest.TestCase):
         ):
             preparer._log_task_to_file("L", "s", "e", 0.1, True, 1, "S", "/tmp/o", "")
         self.assertIn("执行日志", write.call_args.args[1])
+
+    def test_existing_header_not_duplicated(self):
+        """当天日志已有表头时不再重复写入表头。"""
+        work = tempfile.mkdtemp(prefix="xhm_test_log_")
+        self.addCleanup(shutil.rmtree, work, True)
+        log_path = os.path.join(work, "running.txt")
+        today = datetime.now().strftime("%Y-%m-%d")
+        with open(log_path, "w", encoding="utf-8") as handle:
+            handle.write("========\n{} 执行日志\n========\n".format(today))
+        with (
+            mock.patch.object(preparer, "__file__", os.path.join(work, "task_preparer.py")),
+            mock.patch.object(preparer, "write_text") as write,
+        ):
+            preparer._log_task_to_file("L", "s", "e", 0.1, True, 1, "S", "/tmp/o", "")
+        content = write.call_args.args[1]
+        self.assertNotIn("执行日志", content)
+        self.assertIn("状态: 成功", content)
 
 
 class RenderTaskValuesTest(unittest.TestCase):

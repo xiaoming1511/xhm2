@@ -309,6 +309,16 @@ class PlaybookRegistryTest(unittest.TestCase):
             env2 = ansible_ops.get_ansible_env({"LC_ALL": "C.UTF-8"})
         self.assertEqual(env2["LC_ALL"], "C.UTF-8")
 
+    def test_get_ansible_env_without_cfg_does_not_set_config(self):
+        """仓库没有 ansible/ansible.cfg 时不设置 ANSIBLE_CONFIG。"""
+        work = tempfile.mkdtemp(prefix="xhm_test_ansible_env_nocfg_")
+        self.addCleanup(shutil.rmtree, work, True)
+        with mock.patch("common.paths.get_repo_root", return_value=work):
+            env = ansible_ops.get_ansible_env({"LC_ALL": "C.UTF-8", "PATH": "/bin"})
+        self.assertEqual(env["LC_ALL"], "C.UTF-8")
+        self.assertEqual(env["PATH"], "/bin")
+        self.assertNotIn("ANSIBLE_CONFIG", env)
+
     def test_get_inventory_file_delegates(self):
         with (
             mock.patch(
@@ -369,6 +379,14 @@ class PlaybookBuildTest(unittest.TestCase):
         self.assertIn("未找到 ansible 可执行文件", error)
         self.assertIn("未找到 ansible 可执行文件", out.getvalue())
 
+    def test_missing_executable_quiet_suppresses_warning(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cmd, error = self._build(exe=False, quiet=True)
+        self.assertIsNone(cmd)
+        self.assertIn("未找到 ansible 可执行文件", error)
+        self.assertEqual(out.getvalue(), "")
+
     def test_playbook_timeout(self):
         self.assertEqual(ansible_ops._playbook_timeout(5), 5)
         with mock.patch.object(ansible_ops, "get_config", return_value="9"):
@@ -392,6 +410,21 @@ class DisplayAndRunTest(unittest.TestCase):
             text = ansible_ops._display_cmd(cmd, {"secret": "x"})
         self.assertIn("***", text)
         self.assertNotIn("x", text.split("-e ")[1])
+
+    def test_display_cmd_without_extra_var_token(self):
+        """命令行没有 -e 时循环正常走完，原样回显整条命令。"""
+        cmd = ["ansible-playbook", "pb.yml"]
+        with mock.patch("common.framework_config.redact_config", side_effect=lambda d: d) as redact:
+            text = ansible_ops._display_cmd(cmd, {})
+        self.assertEqual(text, "ansible-playbook pb.yml")
+        redact.assert_called_once_with({})
+
+    def test_display_cmd_mask_failure_without_extra_var_token(self):
+        """脱敏失败且命令行没有 -e 时也不改动命令（无敏感值可打码）。"""
+        cmd = ["ansible-playbook", "pb.yml"]
+        with mock.patch("common.framework_config.redact_config", side_effect=RuntimeError("boom")):
+            text = ansible_ops._display_cmd(cmd, {})
+        self.assertEqual(text, "ansible-playbook pb.yml")
 
     def test_run_playbook_missing_file(self):
         out = io.StringIO()
@@ -440,6 +473,37 @@ class DisplayAndRunTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(out, "unreachable")
 
+    def test_run_playbook_checked_keeps_stdout_when_present(self):
+        """有 stdout 时不做 stderr 兜底，原样返回 stdout。"""
+        with mock.patch.object(
+            ansible_ops, "_run_playbook", return_value=(0, "payload", "ignored")
+        ):
+            ok, out = ansible_ops.run_playbook_checked("command", {})
+        self.assertTrue(ok)
+        self.assertEqual(out, "payload")
+
+    def test_run_playbook_without_verbose_does_not_print_command(self):
+        """未设置 XHM_VERBOSE=1 时不打印执行命令行。"""
+        work = tempfile.mkdtemp(prefix="xhm_test_run_pb_quiet_")
+        self.addCleanup(shutil.rmtree, work, True)
+        pb = os.path.join(work, "pb.yml")
+        open(pb, "w", encoding="utf-8").close()
+        inventory = os.path.join(work, "hosts.yml")
+        open(inventory, "w", encoding="utf-8").close()
+        out = io.StringIO()
+        with (
+            mock.patch.object(ansible_ops, "get_playbook_op_path", return_value=pb),
+            mock.patch.object(ansible_ops, "get_ansible_bin", return_value="ansible-playbook"),
+            mock.patch.object(ansible_ops, "is_executable", return_value=True),
+            mock.patch.object(ansible_ops, "get_inventory_file", return_value=inventory),
+            mock.patch.object(ansible_ops, "run_command_rc", return_value=(0, "out", "err")),
+            mock.patch.dict(os.environ, {"XHM_VERBOSE": "0"}),
+            redirect_stdout(out),
+        ):
+            rc, stdout, stderr = ansible_ops._run_playbook("command", {"target": "h"})
+        self.assertEqual((rc, stdout, stderr), (0, "out", "err"))
+        self.assertEqual(out.getvalue(), "")
+
     def test_operation_wrappers_build_extra_vars(self):
         with mock.patch.object(
             ansible_ops, "run_playbook_checked", return_value=(True, "")
@@ -461,6 +525,26 @@ class DisplayAndRunTest(unittest.TestCase):
             self.assertEqual(extra["config_regexp"], "r")
             self.assertEqual(extra["config_mode"], "add")
             self.assertEqual(extra["config_backup"], "yes")
+
+    def test_modify_config_without_optional_fields_omits_keys(self):
+        """line/block/regexp 都未提供时不写入对应 extra vars 键。"""
+        with mock.patch.object(
+            ansible_ops, "run_playbook_checked", return_value=(True, "")
+        ) as checked:
+            ansible_ops.modify_config("h", "/app.conf")
+        extra = checked.call_args.args[1]
+        self.assertEqual(
+            extra,
+            {
+                "target": "h",
+                "config_path": "/app.conf",
+                "config_mode": "replace",
+                "config_backup": "yes",
+            },
+        )
+        self.assertNotIn("config_line", extra)
+        self.assertNotIn("config_block", extra)
+        self.assertNotIn("config_regexp", extra)
 
 
 class CleanValidationTest(unittest.TestCase):

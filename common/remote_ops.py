@@ -59,6 +59,7 @@ __all__ = [
     "RemoteOp",
     "apply_archive_guard",
     "apply_clean_guard",
+    "apply_transfer_guard",
     "available_remote_ops",
     "get_remote_op",
     "is_broadcast_target",
@@ -240,8 +241,10 @@ def remote_usage() -> str:
     lines.extend(
         [
             "",
-            "  clean/archive 支持 --yes / -y 跳过确认；非交互环境（cron/CI）必须显式传 --yes。",
-            "  target 为 all 或 *（含通配符）时，clean/archive 必须显式传 --yes，交互环境也一样。",
+            "  clean/archive/copy/fetch 支持 --yes / -y 跳过确认；"
+            "非交互环境（cron/CI）必须显式传 --yes。",
+            "  target / src_host / dest_host 为 all 或 *（含通配符）时，"
+            "clean/archive/copy/fetch 必须显式传 --yes，交互环境也一样。",
             "  clean 两种写法二选一，不能混用：",
             "    xhm remote clean <target> <clean_path>        # 支持通配符与逗号分隔多路径",
             "    xhm remote clean <target> clean_dir=<目录> clean_pattern=<模式> [clean_age_days=N]",
@@ -692,6 +695,37 @@ def _confirm_clean_execution(extra_vars: dict[str, object], argv: Sequence[str])
     return None
 
 
+def apply_transfer_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
+    """copy/fetch 子命令的安全校验（传输类操作的确认与敏感路径）。
+
+    copy/fetch 的 extra_vars 没有 ``target``（copy 用 ``src_host``/``dest_host``，
+    fetch 用 ``src_host`` + ``dest=local``），直接复用 :func:`_check_target_guard`
+    会因为缺少 ``target`` 100% 误拒，因此按传输方向单独校验：
+
+    - ``src_host`` / ``dest_host`` 中存在且非空的值命中 ``all`` / ``*`` / 通配符
+      时，必须显式 ``--yes``：copy 一次广播写全机、fetch 一次广播读全机，
+      都属于「显式表达意图」的范围（``local`` 为控制机，不算广播）；
+    - ``src_path`` / ``dest_path`` 命中 .ssh/.bashrc/.profile/.netrc 等用户级
+      敏感路径一律拒绝：写入敏感位置与把敏感文件搬走同样危险。
+
+    Returns:
+        None 表示继续执行，否则为应返回的退出码
+    """
+    if not _has_yes(argv):
+        for key, direction in (("src_host", "源"), ("dest_host", "目的")):
+            value = str(extra_vars.get(key) or "").strip()
+            if value and is_broadcast_target(value):
+                return _reject(
+                    extra_vars,
+                    "{}目标为广播范围（{!r}），必须显式传 --yes".format(direction, value),
+                )
+    for key, label in (("src_path", "源路径"), ("dest_path", "目标路径")):
+        value = str(extra_vars.get(key) or "")
+        if _is_sensitive_path(value):
+            return _reject(extra_vars, "{}涉及敏感文件/目录: {}".format(label, value))
+    return None
+
+
 register_remote_op(
     "cmd",
     "command",
@@ -716,6 +750,7 @@ register_remote_op(
     build_extra_vars=_build_copy,
     usage_args="<src_host> <src_path> <dest_host> <dest_path>",
     description="控制机/主机间复制",
+    guard=apply_transfer_guard,
 )
 register_remote_op(
     "fetch",
@@ -724,6 +759,7 @@ register_remote_op(
     build_extra_vars=_build_fetch,
     usage_args="<src_host> <src_path> <dest_path>",
     description="远端→控制机",
+    guard=apply_transfer_guard,
 )
 register_remote_op(
     "clean",

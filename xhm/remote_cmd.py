@@ -147,7 +147,7 @@ def _run_playbook(op: RemoteOp, extra_vars: dict[str, object]) -> int:
 def _split_own_flags(args: Sequence[str], guarded: bool) -> list[str]:
     """按子命令语义剥离本入口自己的选项（``--yes`` / ``-y``）。
 
-    只有带 guard 的子命令（clean/archive）才认这两个选项，且只剥离选项区
+    只有带 guard 的子命令（clean/archive/copy/fetch）才认这两个选项，且只剥离选项区
     （首个位置参数之前）里的；其余 token 原样传递。这样
     ``xhm remote cmd host echo --yes`` 不会静默少一个参数。
 
@@ -181,19 +181,24 @@ def _split_payload(op: RemoteOp, argv: Sequence[str]) -> tuple[list[str], list[s
     echo a=b、sh -c 'export X=1' 这类载荷误解析成 ansible extra vars。
     「哪些子命令收 k=v」由登记表的 allow_kv_extras 决定，不再写死集合。
 
-    后续遗留项：--yes/-y 只属于带 guard 的破坏性操作，且只在选项区剥离。
-    旧实现对任意位置一刀切剥离，`remote cmd host echo --yes` 会少一个参数。
+    后续遗留项：--yes/-y 只属于带 guard 的子命令（clean/archive/copy/fetch），
+    且只有这些子命令会被摘掉（选项区与载荷尾部都摘，因为用户习惯把 --yes
+    写在末尾）。不带 guard 的 cmd/cfg 原样透传，`remote cmd host echo --yes`
+    不会少一个参数。
     """
     guarded = op.guard is not None
     payload = _split_own_flags(argv[1:], guarded)
+    if guarded:
+        # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
+        # 把 --yes 写在末尾），但不能当成路径/目标。必须在下面
+        # allow_kv_extras=False 提前 return 之前过滤：copy/fetch 走的就是
+        # 那条路，否则 `fetch a /src --yes` 会把尾部 --yes 当成 dest_path，
+        # 把文件抓到名为 --yes 的文件里（min_args=3 也挡不住）。
+        payload = [arg for arg in payload if arg not in _OWN_FLAGS]
     if not op.allow_kv_extras:
         return payload, []
     positional = [arg for arg in payload if "=" not in arg or arg.startswith("-")]
     extras = [arg for arg in payload if "=" in arg and not arg.startswith("-")]
-    if guarded:
-        # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
-        # 把 --yes 写在末尾），但不能当成路径/目标。
-        positional = [arg for arg in positional if arg not in _OWN_FLAGS]
     return positional, extras
 
 
@@ -283,7 +288,7 @@ def run(argv: Sequence[str]) -> int:
         )
         return 2
 
-    # 安全校验钩子由登记表挂载（clean / archive 各自一份，新增操作自带即可）
+    # 安全校验钩子由登记表挂载（clean/archive/copy/fetch 各自一份，新增操作自带即可）
     guard_rc = _apply_guard(op, sub, extra_vars, argv)
     if guard_rc is not None:
         return guard_rc

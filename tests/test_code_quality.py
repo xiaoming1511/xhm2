@@ -68,10 +68,21 @@ class IterFilesTest(TempProjectCase):
         _write(self.root, "note.txt", "x")
         _write(self.root, "build/ignored.py", "")
         _write(self.root, "docs/ignored.py", "")
+        _write(self.root, "archive/ignored.py", "")
+        _write(self.root, "backup/ignored.py", "")
         _write(self.root, "temp.py", "")
         checker = CodeQualityChecker(self.root)
         found = {os.path.relpath(p, self.root) for p in checker._iter_python_files()}
         self.assertEqual(found, {"a.py", os.path.join("pkg", "b.py")})
+
+    def test_archive_and_backup_dirs_are_excluded(self):
+        """archive/ 与 backup/ 整个目录不进质量检查（README 的冻结说明依赖这条）。"""
+        _write(self.root, "archive/dpzs_data_backup/dpzs20261015.py", "x = 1\n")
+        _write(self.root, "backup/old.py", "x = 1\n")
+        _write(self.root, "keep.py", "x = 1\n")
+        checker = CodeQualityChecker(self.root)
+        found = {os.path.relpath(p, self.root) for p in checker._iter_python_files()}
+        self.assertEqual(found, {"keep.py"})
 
     def test_single_file_target(self):
         path = _write(self.root, "one.py", "")

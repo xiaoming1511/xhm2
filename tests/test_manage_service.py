@@ -135,6 +135,16 @@ class ExecuteAnsibleTest(unittest.TestCase):
         extra = json.loads(runner.call_args.args[0][5])
         self.assertEqual(extra, {"service": "redis", "action": "start", "cluster": "b"})
 
+    def test_no_target_omits_target_extra_var(self):
+        """target/cluster 都为空时不向 extra-vars 塞 target（视为全清单动作）。"""
+        with (
+            mock.patch.object(ms.utils, "run_command", return_value=(True, "", "")) as runner,
+            mock.patch.object(ms, "log_audit"),
+        ):
+            ms._execute_ansible("nacos", "status", batch_mode=True)
+        extra = json.loads(runner.call_args.args[0][5])
+        self.assertEqual(extra, {"service": "nacos", "action": "status"})
+
     def test_interactive_cancel_skips_execution(self):
         with (
             mock.patch("builtins.input", return_value="n") as ask,
@@ -312,6 +322,23 @@ class BatchModeTest(unittest.TestCase):
         self.assertFalse(payload["success"])
         self.assertEqual(payload["output"], "line1\nline2")
 
+    def test_failure_with_empty_output_prints_only_error_line(self):
+        """文本模式失败且 ansible 无输出时，只写错误行、不写空的输出块。"""
+        formatter = mock.MagicMock()
+        formatter.json_mode = False
+        formatter.output_result.return_value = 0
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(ms, "parse_target_input", return_value="a"),
+            mock.patch.object(ms, "_execute_ansible", return_value=(False, "")),
+            redirect_stderr(stderr),
+        ):
+            ms._run_batch_mode(self._args(), formatter, {})
+        formatter.add_error.assert_called_once()
+        formatter.success.assert_not_called()
+        self.assertIn("执行失败", stderr.getvalue())
+        self.assertEqual(stderr.getvalue().count("\n"), 1)
+
 
 class InteractiveModeTest(unittest.TestCase):
     def test_runs_one_action_and_quits(self):
@@ -329,6 +356,35 @@ class InteractiveModeTest(unittest.TestCase):
         execute.assert_called_once_with("nacos", "status", "nacos_a")
         printed = "\n".join(call.args[0] for call in printer.call_args_list)
         self.assertIn("ok-output", printed)
+
+    def test_empty_output_is_not_printed(self):
+        """ansible 无输出且成功时不打印任何结果行。"""
+        with (
+            mock.patch.object(ms, "_get_user_choice", side_effect=["status", None]),
+            mock.patch.object(ms, "_get_service_input", return_value="nacos"),
+            mock.patch.object(ms, "_get_target_input", return_value=""),
+            mock.patch.object(ms, "_execute_ansible", return_value=(True, "")) as execute,
+            mock.patch("builtins.input", return_value="q"),
+            mock.patch.object(ms, "safe_print") as printer,
+        ):
+            ms._run_interactive_mode({})
+        execute.assert_called_once_with("nacos", "status", None)
+        printer.assert_not_called()
+
+    def test_non_quit_answer_continues_loop(self):
+        """回车继续（非 q）后进入下一轮，最终由菜单退出。"""
+        with (
+            mock.patch.object(ms, "_get_user_choice", side_effect=["status", None]) as choice,
+            mock.patch.object(ms, "_get_service_input", return_value="nacos"),
+            mock.patch.object(ms, "_get_target_input", return_value=""),
+            mock.patch.object(ms, "_execute_ansible", return_value=(True, "")) as execute,
+            mock.patch("builtins.input", return_value="") as ask,
+            mock.patch.object(ms, "safe_print"),
+        ):
+            ms._run_interactive_mode({})
+        self.assertEqual(choice.call_count, 2)
+        execute.assert_called_once()
+        ask.assert_called_once()
 
     def test_failure_is_reported(self):
         with (

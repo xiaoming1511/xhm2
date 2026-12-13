@@ -16,11 +16,10 @@
   主机解析兜底、进程探测行解析、备份列表空行、JAR 提取空字典、
   ```dispatch`` 自动探测活跃集群、模板占位符展示、dry-run 告警等。
 
-已知不可测（不在本文件强行覆盖）：
-- ``modules/report/dpzs_data/dpzs_collect.py:356``：``_merged_job_settings``
-  的 ``_get`` 把 ``None`` / 空串视为未配置并回退内置逗号，而配置源
-  （configparser）与命令行覆盖都只产生字符串，``str(value)`` 不可能为空，
-  因此该行是纯防御代码，实际不可达。
+- ``modules/report/dpzs_data/dpzs_collect.py:356`` 的空分隔符防御分支：常规配置源
+  （configparser）与命令行覆盖都只产生字符串，``_get`` 会把 ``None``/空串回退为
+  逗号，因此正常输入不可达；``tests/test_dpzs_collect_paths.py`` 用 ``str()`` 为
+  空的自定义对象直接调用 ``_merged_job_settings`` 覆盖该防御分支。
 
 所有用例不联网、不 sleep、不写仓库内文件；临时文件只落在
 ``tempfile`` 管理的目录。

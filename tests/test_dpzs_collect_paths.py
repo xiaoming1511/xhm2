@@ -88,6 +88,12 @@ class CollectSettingsTest(unittest.TestCase):
                 collect._collect_config_path(SimpleNamespace(collect_config=None)),
                 collect._COLLECT_DEFAULT_INI,
             )
+        # COLLECT 非字典（异常配置形态）时不能调用 .get，直接回落内置默认路径。
+        with mock.patch.dict(dpzs_config.__dict__, {"COLLECT": ["not", "a", "dict"]}):
+            self.assertEqual(
+                collect._collect_config_path(SimpleNamespace(collect_config=None)),
+                collect._COLLECT_DEFAULT_INI,
+            )
 
     def test_locate_collect_file(self):
         path = os.path.join(self.work, "collect.ini")
@@ -112,6 +118,16 @@ class CollectSettingsTest(unittest.TestCase):
 
         self.assertTrue(collect._merged_job_settings({}, {"strict_value": "YES"})["strict_value"])
         self.assertEqual(collect._merged_job_settings({"separator": ""}, {})["separator"], ",")
+
+    def test_merged_settings_empty_stringified_separator_falls_back(self):
+        """非字符串覆盖值 str() 后为空时，分隔符仍回退逗号（防 split("") 崩溃）。"""
+
+        class _EmptyStr:
+            def __str__(self):
+                return ""
+
+        cfg = collect._merged_job_settings({}, {"separator": _EmptyStr()})
+        self.assertEqual(cfg["separator"], ",")
 
     def test_merged_settings_rejects_non_positive_fields(self):
         with self.assertRaises(ValidationError):
@@ -151,6 +167,25 @@ class CollectSettingsTest(unittest.TestCase):
         self.assertEqual(cfg["filename"], "from_collect.tok")
         self.assertEqual(jobs["a"]["prefix"], "P")
 
+    def test_load_collect_profiles_without_collect_section(self):
+        """缺少 [COLLECT] 段时全局配置为空，任务段照常解析。"""
+        path = os.path.join(self.work, "no_collect.ini")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("[a]\nfields = 1:x\n")
+        cfg, jobs, renames = collect._load_collect_profiles(path)
+        self.assertEqual(cfg, {})
+        self.assertEqual(jobs, {"a": {"fields": "1:x"}})
+        self.assertEqual(renames, {})
+
+    def test_load_collect_profiles_ignores_non_rename_subsection(self):
+        """带冒号但不是 rename 用途的子段被跳过，不进入任务或重命名表。"""
+        path = os.path.join(self.work, "other_sub.ini")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("[a:other]\nfields = 1:x\n[b]\nfields = 2:y\n")
+        _cfg, jobs, renames = collect._load_collect_profiles(path)
+        self.assertEqual(jobs, {"b": {"fields": "2:y"}})
+        self.assertEqual(renames, {})
+
 
 class BuildRowsTest(unittest.TestCase):
     OPTS = {
@@ -180,6 +215,16 @@ class BuildRowsTest(unittest.TestCase):
         self.assertIn("metric(第2列)", message)
         self.assertIn("time_field(第3列)", message)
         self.assertIn("src.csv", message)
+
+    def test_column_shortage_omits_time_field_when_column_present(self):
+        """time_field 未越界时错误信息里不应点名它，只报真正缺的列。"""
+        opts = dict(self.OPTS, key_field=3, time_field=1)
+        with self.assertRaises(ValidationError) as ctx:
+            collect._build_collect_rows("a,b\n", opts, [(4, "metric", "int")])
+        message = str(ctx.exception)
+        self.assertIn("metric(第4列)", message)
+        self.assertIn("key_field(第3列)", message)
+        self.assertNotIn("time_field", message)
 
     def test_bad_time_and_empty_key(self):
         with self.assertRaises(ValidationError) as ctx:

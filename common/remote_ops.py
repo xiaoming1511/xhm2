@@ -355,6 +355,16 @@ DENY_SYSTEM_PREFIXES = frozenset(
     }
 )
 
+#: 工作根下仍必须拒绝的「危险子路径」：这些位置是代码执行/持久化通道，
+#: 与工作根本身的部署/日志用途无关，因此不能随工作根一起放行。
+#: /var/spool/cron/crontabs 由 /var/spool/cron 的前缀覆盖。
+DENY_SYSTEM_SUBPATHS = frozenset(
+    {
+        "/var/spool/cron",  # crontab（RHEL /var/spool/cron，Debian /var/spool/cron/crontabs）
+        "/var/spool/at",  # at 任务
+    }
+)
+
 
 def _has_yes(argv: Sequence[str]) -> bool:
     """命令行是否显式传了 --yes / -y。"""
@@ -551,10 +561,11 @@ def _denied_transfer_path(value: str) -> str | None:
       /etc、/etc/passwd、/etc/cron.d、/usr/local/bin/x、/boot/vmlinuz、
       /proc/self/environ、/root/.ssh 等。/etc、/etc/、/etc/.、/etc/../etc
       归一化后都是 /etc。
-    - 工作根（/tmp、/projects、/app、/data、/opt、/home、/var）不在这里拒绝：
+    - 工作根本身（/tmp、/projects、/app、/data、/opt、/home、/var）不在这里拒绝：
       ``fetch jara1 /data/app.log /tmp`` 拉日志到 /tmp 根是标准用法，
-      ``dest_path=/projects`` 放部署文件同样正当。工作根下真正危险的子路径
-      （/var/spool/cron）见 PR 描述的「发现但未处理」。
+      ``dest_path=/projects`` 放部署文件同样正当。但工作根下的危险子路径
+      （``DENY_SYSTEM_SUBPATHS``：/var/spool/cron、/var/spool/at）仍然拒绝——
+      它们是代码执行/持久化通道，与日志/部署用途无关。
     - 归一化先做，且要吃掉 POSIX 保留的双前导斜杠：``posixpath.normpath("//etc")``
       返回 ``"//etc"``（不是 ``/etc``），不处理会绕过精确/前缀比对。
     """
@@ -564,6 +575,9 @@ def _denied_transfer_path(value: str) -> str | None:
     for prefix in DENY_SYSTEM_PREFIXES:
         # "/" 只按精确命中处理，否则任何绝对路径都会被它前缀命中。
         if normalized == prefix or (prefix != "/" and normalized.startswith(prefix + "/")):
+            return "系统目录"
+    for blocked in DENY_SYSTEM_SUBPATHS:
+        if normalized == blocked or normalized.startswith(blocked + "/"):
             return "系统目录"
     return None
 
@@ -609,7 +623,14 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     # （/etc/. 与 /etc 字面不等），会被当作普通目录放行。
     if not src.startswith("/") or ".." in src.split("/"):
         return _reject(extra_vars, "源路径必须是绝对路径且不含 '..': {}".format(src))
-    normalized = os.path.normpath(src).replace("\\", "/")
+    normalized = posixpath.normpath(str(src).replace("\\", "/"))
+    if normalized.startswith("//"):  # POSIX 保留双前导斜杠
+        normalized = "/" + normalized.lstrip("/")
+    # 系统根及其任意子路径：/etc/passwd、/usr/local/bin/x、/root/x、/boot/vmlinuz、
+    # /var/spool/cron/root……与传输 guard 共用同一套判定（含危险子路径）。
+    # 双前导斜杠已在上面折掉，两层（前缀/子路径与 DENY_EXACT_PATHS）共用 normalized。
+    if _denied_transfer_path(normalized) is not None:
+        return _reject(extra_vars, "拒绝删除系统目录: {}".format(src))
     if normalized in DENY_EXACT_PATHS:
         return _reject(extra_vars, "拒绝删除系统/顶层目录: {}".format(src))
     # 与 remote_config.yml 的 .ssh/.bashrc/.profile/.netrc/.my.cnf 黑名单对齐：
@@ -713,6 +734,12 @@ def _validate_clean_scope(extra_vars: dict[str, object]) -> int | None:
     rejection = validate_clean_args(clean_path or None, clean_dir or None, clean_pattern or None)
     if rejection:
         return _reject(extra_vars, rejection)
+
+    # 与 copy/fetch、archive 删源共用同一套系统目录/危险子路径判定：
+    # playbook 的白名单已能拦住，这里让 CLI 更早拒并给出明确报错。
+    for path in _clean_target_paths(clean_path, clean_dir):
+        if _denied_transfer_path(path) is not None:
+            return _reject(extra_vars, "禁止删除系统目录: {}".format(path))
 
     sensitive_path = _find_sensitive_clean_path(clean_path, clean_dir)
     if sensitive_path is not None:

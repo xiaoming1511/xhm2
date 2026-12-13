@@ -33,6 +33,7 @@ from common import remote_ops
 from common.remote_ops import (
     DENY_EXACT_PATHS,
     DENY_SYSTEM_PREFIXES,
+    DENY_SYSTEM_SUBPATHS,
     REJECT_REASON_KEY,
     _denied_transfer_path,
     _is_sensitive_path,
@@ -312,6 +313,28 @@ class CleanCliSemanticsTest(unittest.TestCase):
         rc, stderr = _call_guard(apply_clean_guard, extra, ["clean", "jar_a", "--yes"])
         self.assertEqual(rc, 2)
         self.assertIn("clean_age_days", stderr)
+
+    def test_system_and_dangerous_subpaths_rejected_early(self):
+        """CLI 层复用系统目录/危险子路径判定，playbook 之前就拒。"""
+        for path in ("/etc/passwd", "/var/spool/cron/root", "/var/spool/at/jobs/x"):
+            with self.subTest(clean_path=path):
+                extra = _clean_extra(clean_path=path)
+                rc, stderr = _call_guard(
+                    apply_clean_guard, extra, ["clean", "jar_a", path, "--yes"]
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn("禁止删除系统目录", stderr)
+                self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_normal_clean_paths_allowed(self):
+        for path in ("/tmp/*.tmp", "/var/tmp/x"):
+            with self.subTest(clean_path=path):
+                extra = _clean_extra(clean_path=path)
+                rc, _stderr = _call_guard(
+                    apply_clean_guard, extra, ["clean", "jar_a", path, "--yes"]
+                )
+                self.assertIsNone(rc)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
 
 
 class CleanCliRunTest(unittest.TestCase):
@@ -662,6 +685,9 @@ class PlaybookGuardTest(unittest.TestCase):
         self.assertIsInstance(docs, list)
         text = yaml.safe_dump(docs, allow_unicode=True)
         self.assertIn("_sensitive_path_re", text)
+        # 删源 assert 的系统根子路径与 /var/spool/(cron|at) 前缀匹配不能丢。
+        self.assertIn("/var/spool/(cron|at)", text)
+        self.assertIn("(/etc|/usr|/bin", text)
 
 
 class TransferGuardTest(unittest.TestCase):
@@ -996,6 +1022,67 @@ class TransferCliRunTest(unittest.TestCase):
         self.assertNotIn("--yes", extra_vars.values())
 
 
+class ArchiveRemoveSourceSubpathTest(unittest.TestCase):
+    """archive remove_source=true 是递归删除：系统根子路径与危险子路径都必须拒绝。"""
+
+    @staticmethod
+    def _argv(src):
+        return ["archive", "jara1", src, "/tmp/x.tar.gz", "--yes"]
+
+    def _assert_rejected(self, src):
+        extra = _archive_extra(src=src)
+        rc, stderr = _call_guard(apply_archive_guard, extra, self._argv(src))
+        self.assertEqual(rc, 2)
+        self.assertIn(REJECT_REASON_KEY, extra)
+        return stderr
+
+    def _assert_allowed(self, src):
+        extra = _archive_extra(src=src)
+        rc, _stderr = _call_guard(apply_archive_guard, extra, self._argv(src))
+        self.assertIsNone(rc)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_system_subpaths_rejected(self):
+        for src in (
+            "/etc/passwd",
+            "/usr/local/bin/x",
+            "/root/x",
+            "/boot/vmlinuz",
+            "/var/spool/cron/root",
+            "/var/spool/at/jobs/x",
+        ):
+            with self.subTest(src=src):
+                stderr = self._assert_rejected(src)
+                self.assertIn("拒绝删除系统目录", stderr)
+
+    def test_normal_sources_allowed(self):
+        for src in ("/tmp/x", "/projects/mpass/x", "/home/app/x", "/var/tmp/x"):
+            with self.subTest(src=src):
+                self._assert_allowed(src)
+
+    def test_double_slash_work_root_rejected(self):
+        """//var、//tmp 等双前导斜杠写法不能绕过 DENY_EXACT_PATHS。"""
+        for src in ("//var", "//tmp", "//projects", "//home", "//app", "//data", "//opt"):
+            with self.subTest(src=src):
+                self._assert_rejected(src)
+
+    def test_log_source_still_rejected_by_preexisting_guard(self):
+        """删源复用 validate_clean_args 的既有口径：含 log 的路径仍被拒（与本次无关）。"""
+        stderr = self._assert_rejected("/var/log/x")
+        self.assertIn("log", stderr)
+
+    def test_archive_without_remove_source_allows_system_source(self):
+        """只打包不删源是读操作：系统路径也不能顺手拒掉。"""
+        extra = _archive_extra(src="/etc/passwd", remove_source="false")
+        rc, _stderr = _call_guard(
+            apply_archive_guard,
+            extra,
+            ["archive", "jara1", "/etc/passwd", "/tmp/x.tar.gz", "--yes"],
+        )
+        self.assertIsNone(rc)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+
 class TransferSystemPathTest(unittest.TestCase):
     """copy/fetch 必须拒绝系统目录，且 --yes 不解锁；工作根整个不拒绝。"""
 
@@ -1064,6 +1151,103 @@ class TransferSystemPathTest(unittest.TestCase):
                     self._copy_extra(dest_path=path),
                     ["copy", "jara1", "/tmp/app.jar", "jarb1", path],
                 )
+
+    # --- 工作根下的危险子路径：/var/spool/cron、/var/spool/at ---
+
+    def _run_cli(self, argv):
+        """走完整 run()：返回 rc、_run_playbook mock 与 stderr。"""
+        stderr = io.StringIO()
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        run_mock = stack.enter_context(
+            mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+        )
+        stack.enter_context(mock.patch("common.audit.log_audit"))
+        stack.enter_context(mock.patch("sys.stdin.isatty", return_value=False))
+        stack.enter_context(redirect_stderr(stderr))
+        stack.enter_context(
+            mock.patch("common.host_target.normalize_host_token", side_effect=lambda t: t)
+        )
+        rc = remote_cmd.run(list(argv))
+        return rc, run_mock, stderr.getvalue()
+
+    @staticmethod
+    def _copy_argv(path):
+        return ["copy", "jara1", "/tmp/app.jar", "jarb1", path]
+
+    @staticmethod
+    def _fetch_argv(path):
+        return ["fetch", "jara1", path, "/tmp/ok.log"]
+
+    def test_dangerous_subpaths_rejected_copy_and_fetch(self):
+        """工作根放行，但 /var/spool/cron、/var/spool/at 及其子路径必须拒绝。"""
+        for path in (
+            "/var/spool/cron",
+            "/var/spool/cron/",
+            "/var/spool/cron/root",
+            "/var/spool/cron/crontabs/root",
+            "/var/spool/at",
+            "/var/spool/at/jobs/x",
+        ):
+            with self.subTest(direction="copy", path=path):
+                rc, run_mock, stderr = self._run_cli(self._copy_argv(path))
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn("系统目录", stderr)
+            with self.subTest(direction="fetch", path=path):
+                rc, run_mock, stderr = self._run_cli(self._fetch_argv(path))
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn("系统目录", stderr)
+
+    def test_dangerous_subpath_normalization_bypass_rejected(self):
+        """归一化（含双前导斜杠折叠）后再判定，写法变化不能绕过。"""
+        for path in (
+            "/var/./spool/../spool/cron/root",
+            "/tmp/../var/spool/cron/root",
+            "//var/spool/cron/root",
+            "/./var/spool/cron/root",
+        ):
+            with self.subTest(direction="copy", path=path):
+                rc, run_mock, stderr = self._run_cli(self._copy_argv(path))
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn("系统目录", stderr)
+            with self.subTest(direction="fetch", path=path):
+                rc, run_mock, stderr = self._run_cli(self._fetch_argv(path))
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn("系统目录", stderr)
+
+    def test_work_root_and_lookalikes_still_allowed(self):
+        """未误伤：工作根、/var 下日志/数据/邮箱，以及前缀近似但不是子路径的目录。"""
+        for path in (
+            "/tmp",
+            "/tmp/",
+            "/tmp/x",
+            "/projects/mpass/",
+            "/data/app.log",
+            "/home/app/x",
+            "/opt/app/x",
+            "/var",
+            "/var/",
+            "/var/log",
+            "/var/log/monitor/app.log",
+            "/var/log/x",
+            "/var/tmp/x",
+            "/var/lib/mysql/data",
+            "/var/spool/mail/app",
+            "/var/spool/cronx",  # 前缀近似但不是子路径
+            "/var/spool/att",  # 前缀近似但不是子路径
+        ):
+            with self.subTest(direction="copy", path=path):
+                rc, run_mock, _stderr = self._run_cli(self._copy_argv(path))
+                self.assertEqual(rc, 0)
+                run_mock.assert_called_once()
+            with self.subTest(direction="fetch", path=path):
+                rc, run_mock, _stderr = self._run_cli(self._fetch_argv(path))
+                self.assertEqual(rc, 0)
+                run_mock.assert_called_once()
 
     def test_normalization_bypass_rejected(self):
         # //etc 是重点：posixpath.normpath("//etc") 仍返回 "//etc"。
@@ -1184,11 +1368,34 @@ class TransferSystemPathTest(unittest.TestCase):
         self.assertEqual(_denied_transfer_path("\\etc"), "系统目录")
         self.assertIsNone(_denied_transfer_path("relative/path"))
 
+    def test_denied_transfer_path_dangerous_subpaths_direct(self):
+        self.assertEqual(len(DENY_SYSTEM_SUBPATHS), 2)
+        for path in (
+            "/var/spool/cron",
+            "/var/spool/cron/root",
+            "/var/spool/cron/crontabs/root",
+            "/var/spool/at",
+            "/var/spool/at/jobs/x",
+            "/var/./spool/../spool/cron/root",
+            "/tmp/../var/spool/cron/root",
+            "//var/spool/cron/root",
+            "/./var/spool/cron/root",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(_denied_transfer_path(path), "系统目录")
+        # 前缀近似但不是子路径，不能误拒。
+        for path in ("/var/spool/cronx", "/var/spool/att", "/var/spool/mail/app", "/var/log/x"):
+            with self.subTest(path=path):
+                self.assertIsNone(_denied_transfer_path(path))
+
     def test_system_prefixes_do_not_include_work_roots(self):
         self.assertEqual(len(DENY_SYSTEM_PREFIXES), 12)
         self.assertTrue(DENY_SYSTEM_PREFIXES <= DENY_EXACT_PATHS)
         for work_root in ("/tmp", "/projects", "/app", "/data", "/opt", "/home", "/var"):
             self.assertNotIn(work_root, DENY_SYSTEM_PREFIXES)
+        # 危险子路径不在工作根拒绝名单里（工作根本身继续放行）。
+        self.assertFalse(DENY_SYSTEM_SUBPATHS & DENY_EXACT_PATHS)
+        self.assertFalse(DENY_SYSTEM_SUBPATHS & DENY_SYSTEM_PREFIXES)
 
 
 if __name__ == "__main__":

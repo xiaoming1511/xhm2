@@ -52,16 +52,40 @@
     workdir: "/"
     # 归一化为字符串：-e 传引号或 JSON 非字符串值时不至于类型报错
     _cmd: "{{ cmd | default('') | string }}"
+    # 广播目标判定（与 common/remote_ops.is_broadcast_target 同口径）：
+    # 按 `,:&!` 分段，任一段为 all 或含 * ? [ 即视为广播范围。
+    # CLI（xhm remote cmd）在显式 --yes 后写入 _xhm_allow_broadcast=true；
+    # 直接调用 playbook 时该变量缺失，广播目标一律拒绝。
+    _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
+    _target_text: "{{ target | default('') | string | trim }}"
+    _target_tokens: "{{ _target_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _target_broadcast: >-
+      {{ _target_text | length == 0
+         or 'all' in (_target_tokens | map('lower') | list)
+         or (_target_text | regex_search('[*?[]')) is not none }}
+    # --limit / -l 同样能一次圈定全部主机（-l all、-l 'jar*'）：广播 limit
+    # 与广播 target 同口径，必须由 CLI/调用方显式 _xhm_allow_broadcast 放行。
+    # 空 limit 不算广播。
+    _limit_text: "{{ ansible_limit | default('') | string | trim }}"
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _limit_broadcast: >-
+      {{ _limit_text | length > 0
+         and ('all' in (_limit_tokens | map('lower') | list)
+              or (_limit_text | regex_search('[*?[]')) is not none) }}
 
   tasks:
     - name: "参数校验"
       ansible.builtin.assert:
         that:
           - _cmd | trim | length > 0
-          - target is not defined or (target | string | trim not in ['all', '*', ''])
+          - target is not defined or _allow_broadcast or not (_target_broadcast | bool)
+          - ansible_limit is not defined or _allow_broadcast or not (_limit_broadcast | bool)
         fail_msg: >-
           缺少必要参数或目标非法。用法: -e target=<主机/组> cmd='命令'；
-          禁止 target=all / *（任意命令不允许广播到全部主机，请用 -l 显式限定）
+          禁止 target=all / * / 通配符 / 含 all 的逗号列表，也禁止
+          -l all / -l 'jar*' 这类广播 limit（任意命令不允许广播到全部主机，
+          请用 -l 显式限定到具体主机；确需广播时由 xhm remote cmd 显式传
+          target 之前的 --yes 放行）
         success_msg: "参数校验通过"
         quiet: true
 

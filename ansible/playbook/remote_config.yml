@@ -51,6 +51,18 @@
     _backup: "{{ config_backup | default(true) | bool }}"
     _mode: "{{ config_mode | default('replace') | string | trim | lower }}"
 
+    # 广播目标判定（与 common/remote_ops.is_broadcast_target 同口径）：
+    # 按 `,:&!` 分段，任一段为 all 或含 * ? [ 即视为广播范围。
+    # CLI（xhm remote cfg）在显式 --yes 后写入 _xhm_allow_broadcast=true；
+    # 直接调用 playbook 时该变量缺失，广播目标一律拒绝。
+    _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
+    _target_text: "{{ target | default('') | string | trim }}"
+    _target_tokens: "{{ _target_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _target_broadcast: >-
+      {{ _target_text | length == 0
+         or 'all' in (_target_tokens | map('lower') | list)
+         or (_target_text | regex_search('[*?[]')) is not none }}
+
     # 评审 M8：config_path 原先完全由调用方给定，可写 ~/.ssh/authorized_keys、
     # ~/.bashrc 等，等于提供一条「被审计系统记为 Ansible 操作」的持久化通道。
     # 这里限制为业务配置目录白名单，并显式拒绝用户级启动/免密文件。
@@ -62,6 +74,20 @@
     _cfg_allow_re: "^({{ config_allow_prefixes | map('regex_escape') | join('|') }})($|/)"
 
   tasks:
+    # 批量改配置与 clean/archive 同属「必须显式表达意图」的操作：all / *
+    # / 通配符 / 含 all 的逗号列表（jar*、all,web1）必须由 CLI 显式 --yes
+    # 放行；直接调用 playbook（无 _xhm_allow_broadcast）一律拒绝。
+    # 旧实现没有这道闸，`remote cfg all ...` 会真的派发到全部主机。
+    - name: "广播目标校验"
+      ansible.builtin.assert:
+        that:
+          - _allow_broadcast or not (_target_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] target={{ _target_text }} 会作用于全部/大量主机，
+          批量改配置必须由 xhm remote cfg 显式传 --yes；禁止 all / * /
+          通配符 / 含 all 的逗号列表隐式作用于全部主机
+        quiet: true
+
     # OCR 批次二十九：模式与参数前置校验——typo（如 config_mode=apend）会让
     # 全部任务静默跳过而「修改完成提示」仍报成功；replace 缺 config_line、
     # append 缺 config_block、absent/insert* 缺 config_regexp 也只能靠深层

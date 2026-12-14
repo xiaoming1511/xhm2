@@ -476,10 +476,15 @@ def _reject(extra_vars: dict[str, object], message: str, code: int = 2) -> int:
 
 
 def is_broadcast_target(target: object) -> bool:
-    """目标是否等于 all/*（含 Ansible 通配符写法）。
+    """目标是否等于 all/*/~regex（含 Ansible 通配符/正则主机模式）。
 
     clean/archive 是破坏性操作，``all``、``*``、``jar*`` 这类广播目标
     必须由调用方显式 ``--yes`` 表达意图；交互环境也不例外。
+
+    ``~regex`` 是 Ansible 合法的正则主机模式（``~.`` 命中全部主机），与
+    ``*?[`` 同口径按广播处理：只看 Ansible 的 ``*?[`` 会把它整段漏过。
+    按 ``,:&!`` 分段后**段首**为 ``~`` 即视为广播（普通主机名里含 ``~``
+    不受影响）；宁可过度拦，也不能让 ``~.`` 静默广播到全部主机。
     """
     text = str(target or "").strip()
     if not text:
@@ -489,6 +494,8 @@ def is_broadcast_target(target: object) -> bool:
         if not token:
             continue
         if token.lower() == "all":
+            return True
+        if token.startswith("~"):
             return True
         if any(ch in token for ch in "*?["):
             return True
@@ -603,7 +610,8 @@ def _check_target_guard(
     """目标层面的安全校验（clean/archive 共用）。
 
     - target 必填；
-    - ``all`` / ``*`` / 通配符目标必须显式 ``--yes``（交互环境同样要求）；
+    - ``all`` / ``*`` / 通配符 / 段首 ``~``（Ansible 正则主机模式）目标必须
+      显式 ``--yes``（交互环境同样要求）；
     - 删除类操作解析清单得到目标主机数，超过上限即拒绝；清单拿不到时
       输出提示但继续（不能因清单问题让命令完全不可用）。
     """
@@ -641,8 +649,8 @@ def apply_broadcast_target_guard(extra_vars: dict[str, object], argv: Sequence[s
 
     ``remote cmd`` 一次可在整个清单上执行任意命令、``remote cfg`` 一次可批量
     改配置，与删除类操作一样属于「必须显式表达意图」的范围：target 命中
-    ``all`` / ``*`` / 通配符（``*?[``，按 ``,:&!`` 分段）时，未显式传
-    ``--yes`` 即拒绝（返回 2，写审计）。
+    ``all`` / ``*`` / 通配符（``*?[``）/ 段首 ``~``（Ansible 正则主机模式，
+    如 ``~.``），按 ``,:&!`` 分段，未显式传 ``--yes`` 即拒绝（返回 2，写审计）。
 
     确认只认**选项区**（target 之前）的 ``--yes`` / ``-y``：target 之后的
     ``-y`` / ``--yes`` 是远程命令载荷（``cmd all yum -y update``、
@@ -801,7 +809,8 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
       前置确认通过后仍写 ``confirm=false``，由 playbook 逐台 ``pause``
       （与 clean 的交互行为一致）。
 
-    另外，目标为 ``all``/``*``/通配符时无论是否删除源都要求显式 ``--yes``。
+    另外，目标为 ``all``/``*``/通配符/段首 ``~``（正则主机模式）时无论是否
+    删除源都要求显式 ``--yes``。
 
     Returns:
         None 表示继续执行，否则为应返回的退出码
@@ -830,7 +839,8 @@ def apply_clean_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int
       clean_path 推导 ``_clean_targets``，目录模式会被静默忽略，因此显式拒绝；
     - 删除目标命中 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径：拒绝
       （白名单含 /home，但 /home/*/.ssh/authorized_keys 不能被删）；
-    - 目标为 ``all`` / ``*`` / 通配符：必须显式 ``--yes``（交互环境同样要求）；
+    - 目标为 ``all`` / ``*`` / 通配符 / 段首 ``~``（正则主机模式）：
+      必须显式 ``--yes``（交互环境同样要求）；
     - ``--yes``：跳过逐台 ``pause``；
     - 非交互（cron/CI）且未显式 ``--yes``：拒绝执行并返回退出码 2。
       旧实现对非交互环境自动按 ``--yes`` 处理，cron 里一条 ``clean all``
@@ -936,9 +946,10 @@ def apply_transfer_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> 
     fetch 用 ``src_host`` + ``dest=local``），直接复用 :func:`_check_target_guard`
     会因为缺少 ``target`` 100% 误拒，因此按传输方向单独校验：
 
-    - ``src_host`` / ``dest_host`` 中存在且非空的值命中 ``all`` / ``*`` / 通配符
-      时，必须显式 ``--yes``：copy 一次广播写全机、fetch 一次广播读全机，
-      都属于「显式表达意图」的范围（``local`` 为控制机，不算广播）；
+    - ``src_host`` / ``dest_host`` 中存在且非空的值命中 ``all`` / ``*`` /
+      通配符 / 段首 ``~``（正则主机模式）时，必须显式 ``--yes``：copy 一次
+      广播写全机、fetch 一次广播读全机，都属于「显式表达意图」的范围
+      （``local`` 为控制机，不算广播）；
     - ``src_path`` / ``dest_path`` 命中 .ssh/.bashrc/.profile/.netrc 等用户级
       敏感路径一律拒绝：写入敏感位置与把敏感文件搬走同样危险。
 

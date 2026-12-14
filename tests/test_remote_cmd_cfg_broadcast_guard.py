@@ -12,6 +12,9 @@
 3. 非广播目标（jara1 / jar_a / IP）不受影响。
 4. playbook 侧（remote_command.yml / remote_config.yml）有与 CLI 同口径的
    第二道闸，并用 ``_xhm_allow_broadcast`` 放行 CLI 已确认的广播。
+5. cfg 的广播判定前置在 ``hosts: all`` 的 preflight play：target 匹配不到
+   任何主机（jarz*）时主 play 会被整体跳过，闸仍须执行并 rc=2；-l all /
+   -l 'jar*' 这类广播 limit 同样被拒。
 """
 
 import io
@@ -358,6 +361,9 @@ class PlaybookBroadcastGuardTest(unittest.TestCase):
         self.assertIn("_xhm_allow_broadcast", text)
         self.assertIn("_target_broadcast", text)
         self.assertIn("regex_findall", text)
+        # cfg 侧 -l 闸与 cmd 同口径，必须在 playbook 里也有广播 limit 判定。
+        self.assertIn("_limit_broadcast", text)
+        self.assertIn("广播 limit 校验", text)
 
     def test_remote_command_has_broadcast_guard(self):
         text = self._text("remote_command.yml")
@@ -373,7 +379,8 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
     """真实执行 playbook assert（临时 inventory + ansible_connection=local）。
 
     ``--syntax-check`` 不执行任务，验证不到 assert 语义；这里用两台 local
-    主机跑真实 assert，覆盖 all / jar* / all,web1 被拦与显式放行。
+    主机跑真实 assert，覆盖 all / jar* / all,web1 被拦与显式放行，以及 cfg
+    的 -l 广播 limit 与「target 匹配不到主机」场景。
     """
 
     def setUp(self):
@@ -431,6 +438,64 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         proc = self._run(
             "remote_config.yml",
             {**base, "target": "all", "_xhm_allow_broadcast": "true"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    # --- cfg 侧 -l 闸（与 remote_command.yml 同口径）----
+    def test_remote_config_broadcast_limit_rejected(self):
+        base = {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"}
+        # all / 通配符 limit 都是一次圈定全部主机；jara? 命中 jara1，
+        # 用来覆盖「通配符但确实匹配到主机」的形态（jar? 在清单里零命中，
+        # Ansible 会在渲染 play 前自己以非 0 退出，走不到 playbook 的闸）。
+        for limit in ("all", "jar*", "*", "jara?"):
+            proc = self._run("remote_config.yml", base, ("--limit", limit))
+            self.assertEqual(proc.returncode, 2, (limit, proc.stdout[-1000:]))
+            self.assertIn("广播", proc.stdout, limit)
+            self.assertIn("limit", proc.stdout, limit)
+
+    def test_remote_config_allow_flag_permits_broadcast_limit(self):
+        proc = self._run(
+            "remote_config.yml",
+            {
+                "target": "jara1",
+                "config_path": "/app/x.conf",
+                "config_line": "a=b",
+                "_xhm_allow_broadcast": "true",
+            },
+            ("--limit", "all"),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    def test_remote_config_normal_limit_runs(self):
+        base = {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"}
+        for limit in ("jara1", "jara1,jara2"):
+            proc = self._run("remote_config.yml", base, ("--limit", limit))
+            self.assertEqual(proc.returncode, 0, (limit, proc.stdout[-2000:]))
+
+    def test_remote_config_unmatched_target_still_guarded(self):
+        """target=jarz* 匹配不到任何主机：闸必须在主 play 之前执行（rc=2）。"""
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "jarz*", "config_path": "/app/x.conf", "config_line": "a=b"},
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("广播", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_config_missing_target_rejected(self):
+        """target 完全缺失：必须明确报错，不能退化成空目标/全部主机。"""
+        proc = self._run(
+            "remote_config.yml",
+            {"config_path": "/app/x.conf", "config_line": "a=b"},
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("target", proc.stdout)
+        self.assertIn("广播", proc.stdout)
+
+    def test_remote_config_normal_target_runs(self):
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"},
         )
         self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
 

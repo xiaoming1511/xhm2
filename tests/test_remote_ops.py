@@ -141,6 +141,7 @@ class BuiltinExtraVarsBuilderTest(unittest.TestCase):
         )
 
     def test_copy_builder(self):
+        """模式三（远端→远端）：没有 local 写法，形状保持不变。"""
         self.assertEqual(
             self._build("copy", ["src_host", "/src", "dest_host", "/dest"]),
             {
@@ -151,11 +152,95 @@ class BuiltinExtraVarsBuilderTest(unittest.TestCase):
             },
         )
 
+    def test_copy_builder_translates_literal_local_to_marker_and_localhost(self):
+        """模式一：``local`` 必须同时写成 ``src`` 标记与 ``localhost`` 主机名。
+
+        ``remote_copy.yml`` 的 ``_is_src_local`` 读的是 ``src``（不是
+        ``src_host``），而 ``hosts:``/``delegate_to:`` 只认真实主机名。
+        只给 ``src_host=local`` 会让模式一匹配不到主机、exit 0 且零文件。
+        """
+        for token in ("local", "LOCAL", " Local "):
+            with self.subTest(token=token):
+                self.assertEqual(
+                    self._build("copy", [token, "/tmp/app.jar", "jar_a", "/projects/"]),
+                    {
+                        "src_host": "localhost",
+                        "src": "local",
+                        "src_path": "/tmp/app.jar",
+                        "dest_host": "jar_a",
+                        "dest_path": "/projects/",
+                    },
+                )
+
+    def test_copy_builder_translates_local_destination(self):
+        """模式二：``dest=local`` 同理，否则会去 ssh 一个叫 ``local`` 的主机。"""
+        self.assertEqual(
+            self._build("copy", ["jar_a", "/logs/app.log", "local", "/tmp/logs/"]),
+            {
+                "src_host": "jar_a",
+                "src_path": "/logs/app.log",
+                "dest_host": "localhost",
+                "dest": "local",
+                "dest_path": "/tmp/logs/",
+            },
+        )
+
+    def test_copy_builder_does_not_translate_localhost_or_group(self):
+        """``localhost`` 是真实主机名，组名也原样保留：两者都不是 ``local``。"""
+        self.assertEqual(
+            self._build("copy", ["localhost", "/tmp/a", "jar_a", "/projects/"]),
+            {
+                "src_host": "localhost",
+                "src_path": "/tmp/a",
+                "dest_host": "jar_a",
+                "dest_path": "/projects/",
+            },
+        )
+        self.assertNotIn("src", self._build("copy", ["localhost", "/tmp/a", "jar_a", "/projects/"]))
+        self.assertEqual(
+            self._build("copy", ["jar_b", "/tmp/a", "localhost", "/projects/"]),
+            {
+                "src_host": "jar_b",
+                "src_path": "/tmp/a",
+                "dest_host": "localhost",
+                "dest_path": "/projects/",
+            },
+        )
+
     def test_fetch_builder_marks_destination_as_local(self):
+        """fetch 固定模式二：``dest=local``，并补上 ``delegate_to`` 需要的 dest_host。
+
+        ``delegate_to: "{{ dest_host }}"`` 在 ``when:`` 之前渲染，旧实现缺这个键
+        时 fetch 直接 ``'dest_host' is undefined``（连拉取分支都到不了）。
+        """
         self.assertEqual(
             self._build("fetch", ["src_host", "/src", "/dest"]),
-            {"src_host": "src_host", "src_path": "/src", "dest": "local", "dest_path": "/dest"},
+            {
+                "src_host": "src_host",
+                "src_path": "/src",
+                "dest": "local",
+                "dest_host": "localhost",
+                "dest_path": "/dest",
+            },
         )
+
+    def test_fetch_builder_translates_literal_local_source_host(self):
+        """``fetch local`` 的源主机名同样不能原样交给 Ansible 当主机匹配。"""
+        for token in ("local", "LOCAL"):
+            with self.subTest(token=token):
+                built = self._build("fetch", [token, "/src", "/dest"])
+                self.assertEqual(built["src_host"], "localhost")
+                # 不写 src 标记：fetch 始终是模式二，写 src=local 会额外触发模式一。
+                self.assertNotIn("src", built)
+                self.assertEqual(built["dest"], "local")
+                self.assertEqual(built["dest_host"], "localhost")
+
+    def test_fetch_builder_does_not_translate_localhost_or_group(self):
+        for src_host in ("localhost", "log"):
+            with self.subTest(src_host=src_host):
+                built = self._build("fetch", [src_host, "/src", "/dest"])
+                self.assertEqual(built["src_host"], src_host)
+                self.assertNotIn("src", built)
 
 
 class BroadcastTargetEmptyTokenTest(unittest.TestCase):

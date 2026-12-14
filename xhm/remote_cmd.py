@@ -144,16 +144,22 @@ def _run_playbook(op: RemoteOp, extra_vars: dict[str, object]) -> int:
     return run_command_streaming(cmd, env=env, timeout=timeout)
 
 
-def _split_own_flags(args: Sequence[str], guarded: bool) -> list[str]:
+def _split_own_flags(args: Sequence[str], *, guarded: bool, consume_flags: bool) -> list[str]:
     """按子命令语义剥离本入口自己的选项（``--yes`` / ``-y``）。
 
-    只有带 guard 的子命令（clean/archive/copy/fetch）才认这两个选项，且只剥离选项区
-    （首个位置参数之前）里的；其余 token 原样传递。这样
-    ``xhm remote cmd host echo --yes`` 不会静默少一个参数。
+    只有带 guard 的子命令才认这两个选项，且总是只剥离**选项区**（首个
+    位置参数之前）里的：这样 ``xhm remote cmd --yes all echo hi`` 的前导
+    ``--yes`` 不会变成 target，而 ``xhm remote cmd host echo --yes`` 的载荷
+    尾部 ``--yes`` 仍原样透传。
+
+    ``consume_flags``（clean/archive/copy/fetch）额外剥离载荷尾部的
+    ``--yes``/``-y``：这些子命令把它当自己的确认选项，留在载荷里会变成
+    路径/目标参数（如 ``fetch a /src --yes`` 把文件抓到 ``--yes``）。
 
     Args:
         args: 子命令之后的原始参数
         guarded: 该子命令是否挂了安全 guard
+        consume_flags: 是否把 ``--yes``/``-y`` 当本子命令自己的选项（全程剥离）
 
     Returns:
         过滤后的参数列表
@@ -163,7 +169,7 @@ def _split_own_flags(args: Sequence[str], guarded: bool) -> list[str]:
     kept: list[str] = []
     in_option_region = True
     for arg in args:
-        if in_option_region and arg in _OWN_FLAGS:
+        if arg in _OWN_FLAGS and (in_option_region or consume_flags):
             continue
         kept.append(arg)
         # k=v 额外变量仍属于选项区；第一个真正的目标/路径 token 结束选项区。
@@ -181,20 +187,15 @@ def _split_payload(op: RemoteOp, argv: Sequence[str]) -> tuple[list[str], list[s
     echo a=b、sh -c 'export X=1' 这类载荷误解析成 ansible extra vars。
     「哪些子命令收 k=v」由登记表的 allow_kv_extras 决定，不再写死集合。
 
-    后续遗留项：--yes/-y 只属于带 guard 的子命令（clean/archive/copy/fetch），
-    且只有这些子命令会被摘掉（选项区与载荷尾部都摘，因为用户习惯把 --yes
-    写在末尾）。不带 guard 的 cmd/cfg 原样透传，`remote cmd host echo --yes`
-    不会少一个参数。
+    后续遗留项：--yes/-y 只属于带 guard 的子命令，且只有把 --yes 当自己
+    选项的子命令（clean/archive/copy/fetch，``RemoteOp.strips_own_flags``）
+    会连同载荷尾部一起摘掉。cmd/cfg 也挂了 guard（广播目标校验），但
+    ``remote cmd host echo --yes`` 的 --yes 是命令载荷，必须原样透传：
+    它们只在选项区剥离前导 --yes，目标之后的 --yes 全部保留。
     """
     guarded = op.guard is not None
-    payload = _split_own_flags(argv[1:], guarded)
-    if guarded:
-        # 选项区之后的 --yes/-y 仍由 guard 从原始 argv 识别（用户习惯
-        # 把 --yes 写在末尾），但不能当成路径/目标。必须在下面
-        # allow_kv_extras=False 提前 return 之前过滤：copy/fetch 走的就是
-        # 那条路，否则 `fetch a /src --yes` 会把尾部 --yes 当成 dest_path，
-        # 把文件抓到名为 --yes 的文件里（min_args=3 也挡不住）。
-        payload = [arg for arg in payload if arg not in _OWN_FLAGS]
+    consume_flags = guarded and op.strips_own_flags
+    payload = _split_own_flags(argv[1:], guarded=guarded, consume_flags=consume_flags)
     if not op.allow_kv_extras:
         return payload, []
     positional = [arg for arg in payload if "=" not in arg or arg.startswith("-")]

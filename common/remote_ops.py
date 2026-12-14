@@ -58,6 +58,7 @@ __all__ = [
     "RemoteGuard",
     "RemoteOp",
     "apply_archive_guard",
+    "apply_broadcast_target_guard",
     "apply_clean_guard",
     "apply_transfer_guard",
     "available_remote_ops",
@@ -98,6 +99,7 @@ class RemoteOp(object):
         "min_args",
         "name",
         "playbook",
+        "strips_own_flags",
         "usage_args",
     )
 
@@ -112,6 +114,7 @@ class RemoteOp(object):
         allow_kv_extras: bool = False,
         description: str = "",
         guard: RemoteGuard | None = None,
+        strips_own_flags: bool = True,
     ) -> None:
         self.name = name
         self.playbook = playbook
@@ -121,6 +124,10 @@ class RemoteOp(object):
         self.allow_kv_extras = allow_kv_extras
         self.description = description
         self.guard = guard
+        #: 该子命令是否把 --yes/-y 当自己的确认选项（从载荷里剥离）。
+        #: cmd/cfg 也挂了 guard（广播目标校验），但 --yes 仍是远程命令/配置
+        #: 载荷的一部分，必须原样透传，因此登记为 False。
+        self.strips_own_flags = strips_own_flags
 
     def __repr__(self) -> str:  # pragma: no cover - 仅调试用
         return "RemoteOp(name={!r}, playbook={!r})".format(self.name, self.playbook)
@@ -173,6 +180,7 @@ def register_remote_op(
     allow_kv_extras: bool = False,
     description: str = "",
     guard: RemoteGuard | None = None,
+    strips_own_flags: bool = True,
     replace: bool = False,
 ) -> RemoteOp:
     """登记一种远程操作。
@@ -187,6 +195,10 @@ def register_remote_op(
             避免 ``echo a=b`` 这类载荷被当成 extra vars）
         description: 人类可读说明（用于用法表）
         guard: 执行前的安全校验回调，返回 None 继续、返回退出码则中止
+        strips_own_flags: 是否把 ``--yes`` / ``-y`` 当本子命令自己的选项并从
+            载荷里剥离。clean/archive/copy/fetch 为 True；cmd/cfg 虽也挂了
+            guard（广播目标校验），但 ``--yes`` 属于命令/配置载荷，必须透传，
+            因此登记为 False（仅剥离目标之前的选项区，见 ``_split_payload``）
         replace: 允许覆盖同名登记
 
     Raises:
@@ -205,6 +217,7 @@ def register_remote_op(
         allow_kv_extras=bool(allow_kv_extras),
         description=str(description or ""),
         guard=guard,
+        strips_own_flags=bool(strips_own_flags),
     )
     _REMOTE_OPS[key] = op
     return op
@@ -244,7 +257,8 @@ def remote_usage() -> str:
             "  clean/archive/copy/fetch 支持 --yes / -y 跳过确认；"
             "非交互环境（cron/CI）必须显式传 --yes。",
             "  target / src_host / dest_host 为 all 或 *（含通配符）时，"
-            "clean/archive/copy/fetch 必须显式传 --yes，交互环境也一样。",
+            "clean/archive/copy/fetch/cmd/cfg 必须显式传 --yes，交互环境也一样。",
+            "  cmd 的 --yes 仍作为命令参数原样透传给远程主机；cfg 的 --yes 只用于确认广播目标。",
             "  clean 两种写法二选一，不能混用：",
             "    xhm remote clean <target> <clean_path>        # 支持通配符与逗号分隔多路径",
             "    xhm remote clean <target> clean_dir=<目录> clean_pattern=<模式> [clean_age_days=N]",
@@ -600,6 +614,41 @@ def _check_target_guard(
     return None
 
 
+def apply_broadcast_target_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
+    """cmd / cfg 的广播目标校验（与 clean/archive/copy/fetch 同口径）。
+
+    ``remote cmd`` 一次可在整个清单上执行任意命令、``remote cfg`` 一次可批量
+    改配置，与删除类操作一样属于「必须显式表达意图」的范围：target 命中
+    ``all`` / ``*`` / 通配符（``*?[``，按 ``,:&!`` 分段）时，未显式传
+    ``--yes`` / ``-y`` 即拒绝（返回 2，写审计）。
+
+    与 clean/archive/copy/fetch 的差别只在参数语义：``cmd`` 的 ``--yes`` 同时
+    是远程命令载荷的一部分，必须原样透传（见 ``xhm/remote_cmd.py`` 的
+    ``_split_payload`` / ``RemoteOp.strips_own_flags``），这里只从**原始
+    argv** 识别确认意图，不修改载荷。
+
+    放行显式确认的广播目标时写入 ``_xhm_allow_broadcast=true``：playbook 侧
+    （remote_command.yml / remote_config.yml）据此放行，避免 CLI 与 playbook
+    两层判定对 ``--yes`` 打架；直接调用 playbook 时该变量缺失，广播目标仍被
+    playbook 自身拒绝。
+
+    Returns:
+        None 表示继续执行，否则为应返回的退出码
+    """
+    target = str(extra_vars.get("target") or "").strip()
+    if not target:
+        return _reject(extra_vars, "必须显式指定 target（禁止隐式作用于全部主机）")
+    if not is_broadcast_target(target):
+        return None
+    if not _has_yes(argv):
+        return _reject(
+            extra_vars,
+            "target={!r} 会作用于全部/大量主机，必须显式传 --yes".format(target),
+        )
+    extra_vars["_xhm_allow_broadcast"] = "true"
+    return None
+
+
 def _clean_target_paths(clean_path: str, clean_dir: str) -> list[str]:
     """clean 实际会删除的路径列表（clean_path 支持逗号分隔）。"""
     if clean_path:
@@ -894,6 +943,10 @@ register_remote_op(
     build_extra_vars=_build_cmd,
     usage_args="<target> <shell 命令...>",
     description="执行任意命令",
+    guard=apply_broadcast_target_guard,
+    # --yes 是远程命令载荷的一部分（`remote cmd host echo --yes`），不能剥离；
+    # 广播目标确认仍从原始 argv 识别（见 apply_broadcast_target_guard）。
+    strips_own_flags=False,
 )
 register_remote_op(
     "cfg",
@@ -903,6 +956,9 @@ register_remote_op(
     usage_args="<target> <config_path> <k=v...>",
     allow_kv_extras=True,
     description="改配置行/块",
+    guard=apply_broadcast_target_guard,
+    # 同 cmd：--yes 不剥离（目标之前的选项区仍会剥离，见 _split_payload）。
+    strips_own_flags=False,
 )
 register_remote_op(
     "copy",

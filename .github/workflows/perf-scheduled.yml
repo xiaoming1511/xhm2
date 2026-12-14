@@ -17,6 +17,14 @@ on:
     # 每周一 03:17 UTC（避开整点高峰）；cron 使用 UTC。
     - cron: "17 3 * * 1"
   workflow_dispatch:
+    inputs:
+      # 仅手动可用：为 true 时不跑阈值门禁，改为把本次实测值写成
+      # benchmarks/baseline.generated.json 并随 artifact 上传，用于刷新
+      # benchmarks/baseline.json。push/PR 永远不会进入这条分支。
+      write_baseline:
+        description: "生成 benchmark baseline 并上传 artifact（不启用阈值门禁）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,6 +61,8 @@ jobs:
       # 与 ci.yml 的 benchmark job 同一套判定规则：median > baseline × factor
       # 且绝对增量 > 1ms 才失败；算法性断言始终参与判定。
       - name: Run performance benchmarks
+        env:
+          WRITE_BASELINE: ${{ inputs.write_baseline }}
         run: |
           set -euo pipefail
           {
@@ -62,7 +72,14 @@ jobs:
             echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ -f benchmarks/baseline.json ]; then
+          if [ "${WRITE_BASELINE}" = "true" ]; then
+            # 手动刷新基线：只写文件并上传，不做阈值比较（旧基线本来就要被替换）。
+            echo "write_baseline=true：生成 baseline，跳过阈值门禁"
+            python3 -m benchmarks.run \
+              --json benchmarks/results.json \
+              --summary "$GITHUB_STEP_SUMMARY" \
+              --write-baseline benchmarks/baseline.generated.json
+          elif [ -f benchmarks/baseline.json ]; then
             python3 -m benchmarks.run \
               --json benchmarks/results.json \
               --summary "$GITHUB_STEP_SUMMARY" \
@@ -93,6 +110,7 @@ jobs:
           name: perf-scheduled-${{ github.run_id }}
           path: |
             benchmarks/results.json
+            benchmarks/baseline.generated.json
             benchmarks/profiles/
           if-no-files-found: ignore
           retention-days: 90

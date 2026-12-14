@@ -270,22 +270,83 @@ def _build_cfg(positional: Sequence[str]) -> dict[str, object]:
     return {"target": positional[0], "config_path": positional[1]}
 
 
+def _is_local_token(value: object) -> bool:
+    """位置参数是否表示「控制机」（字面量 ``local``，大小写不敏感）。
+
+    只认 ``local``。``localhost`` 是清单里可解析的真实主机名，语义上属于
+    「远端」，不能一起翻译：那样会改变模式三（远端→远端）的目标。
+    """
+    return str(value).strip().lower() == "local"
+
+
+def _translate_local_host(extra_vars: dict[str, object], host_key: str) -> None:
+    """把 ``local`` 主机参数改写成 Ansible 隐式主机 ``localhost``。
+
+    ``hosts:`` 与 ``delegate_to:`` 会把这些值直接当 Ansible 主机名用，而
+    ``local`` 并不是清单里的主机——不翻译就会去 ssh 一个叫 ``local`` 的主机
+    （``Could not resolve hostname local``）或因匹配不到主机而静默空跑
+    （exit 0、0 台主机）。只翻译字面量 ``local``：``localhost`` 是清单里可
+    解析的真实主机名，语义上属于「远端」，翻译它会改变模式三的目标。
+    """
+    if _is_local_token(extra_vars.get(host_key)):
+        extra_vars[host_key] = "localhost"
+
+
+def _localize_control_host(extra_vars: dict[str, object], host_key: str, marker_key: str) -> None:
+    """把 ``local`` 同时翻译成 playbook 的主机变量与 ``when`` 判定标记。
+
+    ``remote_copy.yml`` 用 **两个** 变量判定控制机侧：主机变量（``src_host`` /
+    ``dest_host``）给 Ansible 选主机，标记变量（``src`` / ``dest``）给 ``when``
+    判定 ``_is_src_local`` / ``_is_dest_local``。字面量 ``local`` 必须两处都写，
+    否则条件分支永远进不去（本函数原先只给主机变量，``src``/``dest`` 缺失）：
+    模式一退化成静默空跑，模式二则去 ssh ``local``。
+    """
+    if _is_local_token(extra_vars.get(host_key)):
+        extra_vars[marker_key] = "local"
+        _translate_local_host(extra_vars, host_key)
+
+
 def _build_copy(positional: Sequence[str]) -> dict[str, object]:
-    return {
+    """copy 的 extra vars：``<src_host> <src_path> <dest_host> <dest_path>``。
+
+    模式一（控制机→远端）、模式二（远端→控制机）的控制机侧都可以写
+    ``local``；这里把它翻译成 ``src``/``dest`` 标记 + ``localhost`` 主机名，
+    否则 playbook 的 ``_is_src_local`` / ``_is_dest_local`` 永远为假
+    （它读的是 ``src`` / ``dest``，而本函数原先只给主机变量）：模式一退化成
+    匹配不到 ``local`` 主机的静默空跑，模式二则去 ssh ``local``。
+    """
+    extra_vars: dict[str, object] = {
         "src_host": positional[0],
         "src_path": positional[1],
         "dest_host": positional[2],
         "dest_path": positional[3],
     }
+    _localize_control_host(extra_vars, "src_host", "src")
+    _localize_control_host(extra_vars, "dest_host", "dest")
+    return extra_vars
 
 
 def _build_fetch(positional: Sequence[str]) -> dict[str, object]:
-    return {
+    """fetch 的 extra vars：``<src_host> <src_path> <dest_path>``。
+
+    fetch 永远是「远端→控制机」，所以 ``dest=local`` 固定写死；但 ``dest_host``
+    也必须一起给：``delegate_to: "{{ dest_host }}"`` 在 ``when:`` 之前渲染，
+    缺失时模式一/三的任务在 fetch 上直接 fatal（``'dest_host' is undefined``），
+    连 ``_is_dest_local`` 的拉取分支都到不了。
+    """
+    extra_vars: dict[str, object] = {
         "src_host": positional[0],
         "src_path": positional[1],
         "dest": "local",
+        "dest_host": "localhost",
         "dest_path": positional[2],
     }
+    # fetch 的源按定义是远端主机；但仍接受 ``local`` 写法并翻译成 localhost，
+    # 避免同样被当成 ssh 主机名或匹配不到主机。**不写** ``src`` 标记：fetch
+    # 始终是模式二（``_is_dest_local``），写 ``src=local`` 会额外触发模式一的
+    # 分发任务。
+    _translate_local_host(extra_vars, "src_host")
+    return extra_vars
 
 
 def _build_clean(positional: Sequence[str]) -> dict[str, object]:

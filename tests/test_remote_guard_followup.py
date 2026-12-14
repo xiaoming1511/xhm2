@@ -850,7 +850,13 @@ class TransferGuardTest(unittest.TestCase):
 
 
 class TransferCliPayloadTest(unittest.TestCase):
-    """copy/fetch 的 ``--yes`` 位置：注册 guard 后前导 --yes 必须被摘掉。"""
+    """copy/fetch 的 ``--yes`` 位置：注册 guard 后前导 --yes 必须被摘掉。
+
+    期望形状按 playbook 的真实约定书写（2026-12 修复）：位置参数里的字面量
+    ``local`` 会同时翻译成 ``src``/``dest`` 标记与 ``localhost`` 主机名，
+    fetch 固定补 ``dest_host=localhost``。这不影响本类要守的语义——``--yes``
+    / ``-y`` 仍不得挤占位置参数槽位。
+    """
 
     @staticmethod
     def _payload(argv):
@@ -859,11 +865,17 @@ class TransferCliPayloadTest(unittest.TestCase):
         return remote_cmd._build_extra_vars(op, positional, extras)
 
     def test_copy_leading_yes_keeps_slot_order(self):
+        """前导 --yes 被摘掉：local/app.jar/jar_a//projects/ 仍各就各位。
+
+        修复后 src=local 会翻译成 ``src: local`` + ``src_host: localhost``
+        （playbook 用 src 判定模式、用 src_host 选主机），槽位顺序不变。
+        """
         extra = self._payload(["copy", "--yes", "local", "/tmp/a.jar", "jar_a", "/projects/"])
         self.assertEqual(
             extra,
             {
-                "src_host": "local",
+                "src_host": "localhost",
+                "src": "local",
                 "src_path": "/tmp/a.jar",
                 "dest_host": "jar_a",
                 "dest_path": "/projects/",
@@ -875,7 +887,8 @@ class TransferCliPayloadTest(unittest.TestCase):
         self.assertEqual(
             extra,
             {
-                "src_host": "local",
+                "src_host": "localhost",
+                "src": "local",
                 "src_path": "/tmp/a.jar",
                 "dest_host": "jar_a",
                 "dest_path": "/projects/",
@@ -887,14 +900,26 @@ class TransferCliPayloadTest(unittest.TestCase):
         extra = self._payload(["fetch", "--yes", "jar_a", "/remote/x", "/tmp/x"])
         self.assertEqual(
             extra,
-            {"src_host": "jar_a", "src_path": "/remote/x", "dest": "local", "dest_path": "/tmp/x"},
+            {
+                "src_host": "jar_a",
+                "src_path": "/remote/x",
+                "dest": "local",
+                "dest_host": "localhost",
+                "dest_path": "/tmp/x",
+            },
         )
 
     def test_fetch_trailing_yes_stripped(self):
         extra = self._payload(["fetch", "jar_a", "/remote/x", "/tmp/x", "--yes"])
         self.assertEqual(
             extra,
-            {"src_host": "jar_a", "src_path": "/remote/x", "dest": "local", "dest_path": "/tmp/x"},
+            {
+                "src_host": "jar_a",
+                "src_path": "/remote/x",
+                "dest": "local",
+                "dest_host": "localhost",
+                "dest_path": "/tmp/x",
+            },
         )
         self.assertNotIn("--yes", extra.values())
 
@@ -902,7 +927,13 @@ class TransferCliPayloadTest(unittest.TestCase):
         extra = self._payload(["fetch", "jar_a", "/remote/x", "/tmp/x", "-y"])
         self.assertEqual(
             extra,
-            {"src_host": "jar_a", "src_path": "/remote/x", "dest": "local", "dest_path": "/tmp/x"},
+            {
+                "src_host": "jar_a",
+                "src_path": "/remote/x",
+                "dest": "local",
+                "dest_host": "localhost",
+                "dest_path": "/tmp/x",
+            },
         )
         self.assertNotIn("-y", extra.values())
 
@@ -911,7 +942,8 @@ class TransferCliPayloadTest(unittest.TestCase):
         self.assertEqual(
             extra,
             {
-                "src_host": "local",
+                "src_host": "localhost",
+                "src": "local",
                 "src_path": "/tmp/a.jar",
                 "dest_host": "jar_a",
                 "dest_path": "/projects/",
@@ -957,15 +989,22 @@ class TransferCliRunTest(unittest.TestCase):
         return rc, run_mock, audit_mock, stderr.getvalue()
 
     def test_run_copy_leading_yes_does_not_shift_slots(self):
+        """前导 --yes 不占槽位；同时 ``local`` 已翻译成 playbook 的两处约定。"""
         rc, run_mock, _audit_mock, _stderr = self._run(
             ["copy", "--yes", "local", "/tmp/a.jar", "jar_a", "/projects/"]
         )
         self.assertEqual(rc, 0)
         extra_vars = run_mock.call_args[0][1]
-        self.assertEqual(extra_vars["src_host"], "local")
-        self.assertEqual(extra_vars["src_path"], "/tmp/a.jar")
-        self.assertEqual(extra_vars["dest_host"], "jar_a")
-        self.assertEqual(extra_vars["dest_path"], "/projects/")
+        self.assertEqual(
+            extra_vars,
+            {
+                "src_host": "localhost",
+                "src": "local",
+                "src_path": "/tmp/a.jar",
+                "dest_host": "jar_a",
+                "dest_path": "/projects/",
+            },
+        )
 
     def test_run_copy_broadcast_without_yes_rejected_and_audited(self):
         rc, run_mock, audit_mock, stderr = self._run(
@@ -988,6 +1027,8 @@ class TransferCliRunTest(unittest.TestCase):
         self.assertEqual(extra_vars["src_host"], "jar_a")
         self.assertEqual(extra_vars["src_path"], "/remote/x")
         self.assertEqual(extra_vars["dest_path"], "/tmp/x")
+        # fetch 需要 dest_host 供 delegate_to 渲染（模式一/三任务在 when 之前渲染）
+        self.assertEqual(extra_vars["dest_host"], "localhost")
         self.assertNotIn("--yes", extra_vars.values())
 
     def test_run_fetch_short_form_trailing_yes_rejected(self):

@@ -163,6 +163,12 @@ jobs:
       #   YAML/任务语法，不验证运行期主机解析。
       # - 其余 playbook 用 target/src_host/service 等变量选主机或渲染 name，
       #   同样只给 dummy 值。
+      # 注意：--syntax-check 只验证 YAML/任务语法，**不执行任务**，也不校验
+      # xhm 侧 builder 实际产出的 extra vars 形状。下面 remote_copy 的
+      # dummy 同时含 src=local 与 dest_host=localhost，看起来“能过”，但
+      # 「builder 只给 src_host/dest_host、playbook 却读 src/dest」这类契约
+      # 不一致只有真跑才会暴露（见 tests/smoke/test_remote_copy_smoke.py）。
+      # 不要为了修这类问题改这份 dummy，它本来就不负责该覆盖。
       - name: Ansible playbook syntax check
         working-directory: ansible
         run: |

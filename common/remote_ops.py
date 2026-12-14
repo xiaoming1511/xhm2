@@ -258,7 +258,9 @@ def remote_usage() -> str:
             "非交互环境（cron/CI）必须显式传 --yes。",
             "  target / src_host / dest_host 为 all 或 *（含通配符）时，"
             "clean/archive/copy/fetch/cmd/cfg 必须显式传 --yes，交互环境也一样。",
-            "  cmd 的 --yes 仍作为命令参数原样透传给远程主机；cfg 的 --yes 只用于确认广播目标。",
+            "  cmd/cfg 的广播确认只认 target 之前的 --yes / -y；"
+            "target 之后的 -y/--yes 属于命令/配置载荷，原样透传、不算确认"
+            "（如 remote cmd all yum -y update 会被拒绝）。",
             "  clean 两种写法二选一，不能混用：",
             "    xhm remote clean <target> <clean_path>        # 支持通配符与逗号分隔多路径",
             "    xhm remote clean <target> clean_dir=<目录> clean_pattern=<模式> [clean_age_days=N]",
@@ -446,6 +448,26 @@ def _has_yes(argv: Sequence[str]) -> bool:
     return "--yes" in argv or "-y" in argv
 
 
+def _has_yes_before_positional(argv: Sequence[str]) -> bool:
+    """**选项区**（首个位置参数之前）是否显式传了 --yes / -y。
+
+    只用于 cmd/cfg：它们的 target 是第一个位置参数，target 之后的
+    ``--yes`` / ``-y`` 属于远程命令/配置载荷（``yum -y update``、
+    ``apt-get --yes install``），是最常见的包管理器写法，绝不能当成
+    「我要广播」的确认。``k=v`` 额外变量仍属于选项区（与
+    ``xhm/remote_cmd.py`` 的 ``_split_own_flags`` 同口径），跨过它们继续
+    找确认选项，遇到第一个非选项 token（target）即停止。
+
+    ``argv[0]`` 是子命令名，跳过。
+    """
+    for arg in argv[1:]:
+        if arg in ("--yes", "-y"):
+            return True
+        if "=" not in arg:
+            return False
+    return False
+
+
 def _reject(extra_vars: dict[str, object], message: str, code: int = 2) -> int:
     """输出拒绝原因、把原因暂存到 extra_vars 供 run() 写审计，返回退出码。"""
     extra_vars[REJECT_REASON_KEY] = message
@@ -620,12 +642,19 @@ def apply_broadcast_target_guard(extra_vars: dict[str, object], argv: Sequence[s
     ``remote cmd`` 一次可在整个清单上执行任意命令、``remote cfg`` 一次可批量
     改配置，与删除类操作一样属于「必须显式表达意图」的范围：target 命中
     ``all`` / ``*`` / 通配符（``*?[``，按 ``,:&!`` 分段）时，未显式传
-    ``--yes`` / ``-y`` 即拒绝（返回 2，写审计）。
+    ``--yes`` 即拒绝（返回 2，写审计）。
 
-    与 clean/archive/copy/fetch 的差别只在参数语义：``cmd`` 的 ``--yes`` 同时
-    是远程命令载荷的一部分，必须原样透传（见 ``xhm/remote_cmd.py`` 的
-    ``_split_payload`` / ``RemoteOp.strips_own_flags``），这里只从**原始
-    argv** 识别确认意图，不修改载荷。
+    确认只认**选项区**（target 之前）的 ``--yes`` / ``-y``：target 之后的
+    ``-y`` / ``--yes`` 是远程命令载荷（``cmd all yum -y update``、
+    ``cmd all apt-get --yes install nginx``），包管理器最常用这两个 flag，
+    若按整条 argv 判定就把「安装/更新」误读成「我要广播」。因此拒绝条件用
+    :func:`_has_yes_before_positional` 而不是 clean/archive 用的
+    :func:`_has_yes`。
+
+    与 clean/archive/copy/fetch 的差别只在参数语义：``cmd`` 载荷里的
+    ``--yes`` / ``-y`` 必须原样透传（见 ``xhm/remote_cmd.py`` 的
+    ``_split_payload`` / ``RemoteOp.strips_own_flags``），这里只从**选项区**
+    识别确认意图，不修改载荷。
 
     放行显式确认的广播目标时写入 ``_xhm_allow_broadcast=true``：playbook 侧
     （remote_command.yml / remote_config.yml）据此放行，避免 CLI 与 playbook
@@ -640,10 +669,11 @@ def apply_broadcast_target_guard(extra_vars: dict[str, object], argv: Sequence[s
         return _reject(extra_vars, "必须显式指定 target（禁止隐式作用于全部主机）")
     if not is_broadcast_target(target):
         return None
-    if not _has_yes(argv):
+    if not _has_yes_before_positional(argv):
         return _reject(
             extra_vars,
-            "target={!r} 会作用于全部/大量主机，必须显式传 --yes".format(target),
+            "target={!r} 会作用于全部/大量主机，必须在 target 前显式传 --yes"
+            "（命令载荷里的 -y/--yes 不算广播确认）".format(target),
         )
     extra_vars["_xhm_allow_broadcast"] = "true"
     return None

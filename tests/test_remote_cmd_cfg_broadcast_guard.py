@@ -15,8 +15,12 @@
 """
 
 import io
+import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stderr
 from unittest import mock
@@ -32,12 +36,24 @@ from common.remote_ops import (
     REJECT_REASON_KEY,
     RemoteOp,
     _format_usage_line,
+    _has_yes_before_positional,
     apply_broadcast_target_guard,
     get_remote_op,
     is_broadcast_target,
 )
 
 _PLAYBOOK_DIR = os.path.join(_ROOT, "ansible", "playbook")
+
+
+def _ansible_playbook_bin():
+    """定位与当前解释器同环境的 ansible-playbook（venv 未激活也能找到）。"""
+    candidate = os.path.join(os.path.dirname(sys.executable), "ansible-playbook")
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        return candidate
+    return shutil.which("ansible-playbook")
+
+
+ANSIBLE_PLAYBOOK = _ansible_playbook_bin()
 
 #: 必须要求 --yes 的广播目标（覆盖大小写、纯通配符、前缀通配符、逗号列表）。
 BROADCAST_TARGETS = ["all", "ALL", "*", "jar*", "all,web1", "jar?"]
@@ -162,7 +178,7 @@ class CliBroadcastGuardTest(_CaptureMixin, unittest.TestCase):
 
     def test_cfg_broadcast_with_yes_runs(self):
         rc, run_mock, _audit_mock, _stderr = self._run_cli(
-            ["cfg", "all", "/app/x.conf", "config_line=evil=1", "--yes"]
+            ["cfg", "--yes", "all", "/app/x.conf", "config_line=evil=1"]
         )
         self.assertEqual(rc, 0)
         extra = run_mock.call_args[0][1]
@@ -179,12 +195,43 @@ class CliBroadcastGuardTest(_CaptureMixin, unittest.TestCase):
         self.assertEqual(extra["cmd"], "echo --yes")
         self.assertNotIn("_xhm_allow_broadcast", extra)
 
-    def test_cmd_broadcast_keeps_trailing_yes_as_payload_and_confirms(self):
-        rc, run_mock, _audit_mock, _stderr = self._run_cli(["cmd", "all", "echo", "--yes"])
+    def test_cmd_broadcast_trailing_yes_is_payload_not_confirmation(self):
+        """target 之后的 --yes 是命令载荷，不能当成广播确认（同 apt-get --yes）。"""
+        rc, run_mock, _audit_mock, stderr = self._run_cli(["cmd", "all", "echo", "--yes"])
+        self.assertEqual(rc, 2)
+        run_mock.assert_not_called()
+        self.assertIn("--yes", stderr)
+
+    def test_cmd_broadcast_package_manager_flags_rejected(self):
+        """包管理器 -y/--yes 是最常见的广播命令形态，绝不能被误读为确认。"""
+        for argv in (
+            ["cmd", "all", "yum", "-y", "update"],
+            ["cmd", "all", "apt-get", "-y", "install", "nginx"],
+            ["cmd", "jar*", "dnf", "-y", "upgrade"],
+            ["cmd", "all", "systemctl", "restart", "-y", "foo"],
+            ["cmd", "all", "apt-get", "--yes", "install", "nginx"],
+        ):
+            rc, run_mock, audit_mock, stderr = self._run_cli(argv)
+            self.assertEqual(rc, 2, argv)
+            run_mock.assert_not_called()
+            self.assertIn("--yes", stderr)
+            self.assertEqual(audit_mock.call_args.args[2], 2, argv)
+
+    def test_cmd_broadcast_confirmed_by_leading_yes_keeps_payload_flags(self):
+        rc, run_mock, _audit_mock, _stderr = self._run_cli(
+            ["cmd", "--yes", "all", "yum", "-y", "update"]
+        )
         self.assertEqual(rc, 0)
         extra = run_mock.call_args[0][1]
-        self.assertEqual(extra["cmd"], "echo --yes")
+        self.assertEqual(extra["cmd"], "yum -y update")
         self.assertEqual(extra["_xhm_allow_broadcast"], "true")
+
+    def test_cmd_non_broadcast_keeps_package_manager_flags(self):
+        rc, run_mock, _audit_mock, _stderr = self._run_cli(["cmd", "jar_a", "yum", "-y", "update"])
+        self.assertEqual(rc, 0)
+        extra = run_mock.call_args[0][1]
+        self.assertEqual(extra["cmd"], "yum -y update")
+        self.assertNotIn("_xhm_allow_broadcast", extra)
 
     def test_cmd_short_y_kept_in_payload(self):
         rc, run_mock, _audit_mock, _stderr = self._run_cli(["cmd", "jar_a", "echo", "-y"])
@@ -284,6 +331,16 @@ class HelperBranchTest(unittest.TestCase):
         line = _format_usage_line(self._bare_op(usage_args="<target>"))
         self.assertEqual(line, "  xhm remote noop    <target>")
 
+    def test_has_yes_before_positional(self):
+        """只有 target 之前的 --yes/-y 才算广播确认。"""
+        self.assertTrue(_has_yes_before_positional(["cmd", "--yes", "all", "yum", "-y"]))
+        self.assertTrue(_has_yes_before_positional(["cmd", "-y", "all"]))
+        self.assertTrue(_has_yes_before_positional(["cmd", "k=v", "--yes", "all"]))
+        self.assertFalse(_has_yes_before_positional(["cmd", "all", "yum", "-y"]))
+        self.assertFalse(_has_yes_before_positional(["cmd", "all", "echo", "--yes"]))
+        self.assertFalse(_has_yes_before_positional([]))
+        self.assertFalse(_has_yes_before_positional(["cmd"]))
+
 
 class PlaybookBroadcastGuardTest(unittest.TestCase):
     """playbook 侧第二道闸：YAML 可解析且含广播判定与显式确认放行。"""
@@ -306,8 +363,76 @@ class PlaybookBroadcastGuardTest(unittest.TestCase):
         text = self._text("remote_command.yml")
         self.assertIn("_xhm_allow_broadcast", text)
         self.assertIn("_target_broadcast", text)
+        self.assertIn("_limit_broadcast", text)
         # 旧实现只拦字面量 all/*/空串，必须已被广播判定取代。
         self.assertNotIn("not in ['all', '*', '']", text)
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK, "ansible-playbook 不可用")
+class PlaybookSemanticBroadcastTest(unittest.TestCase):
+    """真实执行 playbook assert（临时 inventory + ansible_connection=local）。
+
+    ``--syntax-check`` 不执行任务，验证不到 assert 语义；这里用两台 local
+    主机跑真实 assert，覆盖 all / jar* / all,web1 被拦与显式放行。
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="xhm_pb_guard_")
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        self.inventory = os.path.join(self.tmpdir, "hosts.ini")
+        with open(self.inventory, "w", encoding="utf-8") as handle:
+            handle.write("[all]\njara1 ansible_connection=local\nweb1 ansible_connection=local\n")
+
+    def _run(self, playbook, extra, extra_args=()):
+        # 去掉 PYTHONWARNINGS：coverage job 把它设为 error，而 ansible 依赖
+        # 自身会发 CryptographyDeprecationWarning，不能因此误判 playbook 失败。
+        env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}
+        cmd = [
+            ANSIBLE_PLAYBOOK,
+            "-i",
+            self.inventory,
+            os.path.join(_PLAYBOOK_DIR, playbook),
+            "-e",
+            json.dumps(extra, ensure_ascii=False),
+            *extra_args,
+        ]
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
+
+    def test_remote_command_broadcast_targets_rejected(self):
+        for target in ("all", "jar*", "all,web1"):
+            proc = self._run("remote_command.yml", {"target": target, "cmd": "true"})
+            self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1000:]))
+            self.assertIn("广播", proc.stdout, target)
+
+    def test_remote_command_allow_flag_permits_broadcast(self):
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "all", "cmd": "true", "_xhm_allow_broadcast": "true"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    def test_remote_command_normal_target_runs(self):
+        proc = self._run("remote_command.yml", {"target": "jara1", "cmd": "true"})
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    def test_remote_command_broadcast_limit_rejected(self):
+        """`-l all` 不再因 ansible_limit is defined 免检。"""
+        for extra in ({"target": "all", "cmd": "true"}, {"target": "jara1", "cmd": "true"}):
+            proc = self._run("remote_command.yml", extra, ("--limit", "all"))
+            self.assertEqual(proc.returncode, 2, (extra, proc.stdout[-1000:]))
+            self.assertIn("广播", proc.stdout)
+
+    def test_remote_config_broadcast_targets_rejected_and_allowed(self):
+        base = {"config_path": "/app/x.conf", "config_line": "a=b"}
+        for target in ("all", "jar*", "all,web1"):
+            proc = self._run("remote_config.yml", {**base, "target": target})
+            self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1000:]))
+            self.assertIn("广播", proc.stdout, target)
+        proc = self._run(
+            "remote_config.yml",
+            {**base, "target": "all", "_xhm_allow_broadcast": "true"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
 
 
 if __name__ == "__main__":

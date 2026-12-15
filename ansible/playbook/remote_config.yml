@@ -167,7 +167,7 @@
                 | intersect(ansible_play_hosts_all) | length) > 0
         fail_msg: >-
           [安全拦截] target={{ _target_text }} 在清单里解析不到可执行主机
-          （拼写错误？或与 -l/--limit 没有交集）
+          （拼写错误？与 -l/--limit 没有交集？IP 请改用 -l 指定）
         quiet: true
       run_once: true
 

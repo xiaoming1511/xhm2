@@ -20,6 +20,10 @@
 7. Ansible 正则主机模式 ``~regex``（``~.`` 命中全部主机）与 ``*?[`` 同口径
    按广播拦截：CLI 的 ``is_broadcast_target`` 与两个 playbook 的
    target/limit 判定都要覆盖。
+8. 空清单下 preflight 仍须运行（``hosts: all:localhost`` + 清单非空校验），
+   不能退化成 ``skipping: no hosts matched`` + rc=0；target 与 ``-l`` 完全
+   不相交时主 play 会被收敛成空集，目标可解析校验须与实际执行主机
+   （``ansible_play_hosts_all``）求交后拒绝。
 """
 
 import io
@@ -481,15 +485,18 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
                 "[all]\njara1 ansible_connection=local\nweb1 ansible_connection=local\n"
                 "[jar_a]\njara1\n"
             )
+        self.empty_inventory = os.path.join(self.tmpdir, "empty.ini")
+        with open(self.empty_inventory, "w", encoding="utf-8"):
+            pass
 
-    def _run(self, playbook, extra, extra_args=()):
+    def _run(self, playbook, extra, extra_args=(), inventory=None):
         # 去掉 PYTHONWARNINGS：coverage job 把它设为 error，而 ansible 依赖
         # 自身会发 CryptographyDeprecationWarning，不能因此误判 playbook 失败。
         env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}
         cmd = [
             ANSIBLE_PLAYBOOK,
             "-i",
-            self.inventory,
+            inventory or self.inventory,
             os.path.join(_PLAYBOOK_DIR, playbook),
             "-e",
             json.dumps(extra, ensure_ascii=False),
@@ -598,7 +605,7 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
             {"target": "jarz", "config_path": "/app/x.conf", "config_line": "a=b"},
         )
         self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
-        self.assertIn("解析不到任何主机", proc.stdout)
+        self.assertIn("解析不到可执行主机", proc.stdout)
         self.assertNotIn("skipping: no hosts matched", proc.stdout)
 
     def test_remote_config_group_target_runs(self):
@@ -622,7 +629,7 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
     def test_remote_command_typo_and_regex_target_rejected(self):
         proc = self._run("remote_command.yml", {"target": "jarz", "cmd": "true"})
         self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
-        self.assertIn("解析不到任何主机", proc.stdout)
+        self.assertIn("解析不到可执行主机", proc.stdout)
         self.assertNotIn("skipping: no hosts matched", proc.stdout)
         proc = self._run("remote_command.yml", {"target": "~.", "cmd": "true"})
         self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
@@ -643,6 +650,80 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         self.assertIn("limit-executed", proc.stdout)
         recap = proc.stdout.split("PLAY RECAP", 1)[-1]
         self.assertRegex(recap, r"jara1\s*:\s*ok=\d+")
+
+    # --- 清单为空 / target 与 -l 不相交（still-silent 边界）----
+    def test_remote_command_empty_inventory_rejected(self):
+        """空清单下 preflight 仍须执行并拒绝，不能 skipping + rc=0。"""
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "all", "cmd": "true"},
+            inventory=self.empty_inventory,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("清单里没有任何主机", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_config_empty_inventory_rejected(self):
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "all", "config_path": "/app/x.conf", "config_line": "a=b"},
+            inventory=self.empty_inventory,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("清单里没有任何主机", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_config_empty_inventory_allow_flag_still_rejected(self):
+        """放行标志不能绕过清单非空校验。"""
+        proc = self._run(
+            "remote_config.yml",
+            {
+                "target": "all",
+                "config_path": "/app/x.conf",
+                "config_line": "a=b",
+                "_xhm_allow_broadcast": "true",
+            },
+            inventory=self.empty_inventory,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("清单里没有任何主机", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_command_disjoint_target_and_limit_rejected(self):
+        """target 可解析但被 -l 完全排除：主 play 会空跑，闸必须拒绝。"""
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "web1", "cmd": "true"},
+            ("--limit", "jara1"),
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("可执行主机", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_config_disjoint_target_and_limit_rejected(self):
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "web1", "config_path": "/app/x.conf", "config_line": "a=b"},
+            ("--limit", "jara1"),
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("可执行主机", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_command_overlapping_target_and_limit_runs(self):
+        """target 与 -l 有交集时放行，且必须真的在交集主机上执行。"""
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "jar_a", "cmd": "echo overlap-executed"},
+            ("--limit", "jara1"),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+        self.assertIn("overlap-executed", proc.stdout)
+        self.assertIn("主机: jara1", proc.stdout)
+        recap = proc.stdout.split("PLAY RECAP", 1)[-1]
+        self.assertRegex(recap, r"jara1\s*:\s*ok=\d+")
+        self.assertNotRegex(recap, r"web1\s*:")
 
 
 if __name__ == "__main__":

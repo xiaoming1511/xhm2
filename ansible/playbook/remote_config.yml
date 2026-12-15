@@ -53,17 +53,21 @@
 # 根本不执行，广播闸形同虚设。
 #
 # 因此把判定前置到「只要 ansible-playbook 能启动就一定执行」的 play：
-#   - hosts 用 all 而不是 localhost：--limit 会作用到每个 play，`-l all` /
+#   - hosts 用 all:localhost：--limit 会作用到每个 play，`-l all` /
 #     `-l 'jar*'` 下隐式 localhost 不匹配任何 --limit，hosts: localhost 的
-#     preflight 会被整段跳过，-l 闸再次失效。hosts: all 在 --limit 命中至少
-#     一台清单主机时一定非空；--limit 一台都不命中时 ansible-playbook 自身
-#     以非 0 退出（"leaves us with no hosts to target"），同样不会静默成功。
+#     preflight 会被整段跳过，-l 闸再次失效；而只用 all 时清单为空会让
+#     preflight 自己也因 "skipping: no hosts matched" 被跳过，所有 assert
+#     都不执行。all:localhost 在非空清单下由 all 命中清单主机，空清单下仍
+#     能匹配隐式 localhost，让「清单非空校验」等断言真正运行。
+#   - 已知残留：空清单 + 显式 `-l <不存在的主机>` 组合下 limit 会把包括
+#     localhost 在内的所有主机排空，Ansible 没有任何 play 能运行，仍会
+#     rc=0；这是 Ansible 自身机制，playbook 内部无法拦截。
 #   - run_once：变量校验只执行一次，不按主机数重复。
 #   - connection: local：断言在控制机执行，不连接被管主机（清单里有不可达
 #     主机也不影响这道闸）。
 #   - any_errors_fatal：校验失败即中断整个 playbook，主 play 不会执行。
 - name: "远程配置文件修改前置校验（目标与广播范围）"
-  hosts: all
+  hosts: all:localhost
   become: false
   gather_facts: false
   connection: local
@@ -97,6 +101,20 @@
               or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none) }}
 
   tasks:
+    # 清单为空时 preflight 没有任何主机可跑，Ansible 只打印
+    # "skipping: no hosts matched" 并 rc=0，后面的闸一条都不执行。
+    # hosts 里的 `:localhost` 让本 play 在清单为空时仍有隐式 localhost 可跑，
+    # 使这条断言真正执行；groups['all'] 不含隐式 localhost，非空清单不受影响。
+    - name: "清单非空校验"
+      ansible.builtin.assert:
+        that:
+          - groups['all'] | default([]) | length > 0
+        fail_msg: >-
+          [安全拦截] 清单里没有任何主机（groups['all'] 为空），
+          无法确认目标主机，拒绝执行
+        quiet: true
+      run_once: true
+
     # 批量改配置与 clean/archive 同属「必须显式表达意图」的操作：all / *
     # / 通配符 / 段首 ~（Ansible 正则主机模式）/ 含 all 的逗号列表（jar*、
     # all,web1）必须由 CLI 显式 --yes 放行；直接调用 playbook（无
@@ -138,14 +156,18 @@
     # 判定完全失真。inventory_hostnames 只按清单主机名/组名匹配，不看
     # ansible_host，所以直接 -e target=<IP> 会解析到 0 台并被拒（IP 请改用
     # -l；xhm remote cfg 会先把 IP 换成别名，不受影响）。
+    # target 解析到主机但与被 --limit 过滤后的实际执行主机（ansible_play_hosts_all）
+    # 没有交集时（如 target=web1 -l jara1），主 play 同样会被收敛成空集并
+    # rc=0，故求交后再判断。
     - name: "目标可解析校验"
       ansible.builtin.assert:
         that:
           - _target_text | length == 0
-            or query('ansible.builtin.inventory_hostnames', _target_text) | length > 0
+            or (query('ansible.builtin.inventory_hostnames', _target_text)
+                | intersect(ansible_play_hosts_all) | length) > 0
         fail_msg: >-
-          [安全拦截] target={{ _target_text }} 在清单里解析不到任何主机
-          （拼写错误？IP 请改用 -l 指定）
+          [安全拦截] target={{ _target_text }} 在清单里解析不到可执行主机
+          （拼写错误？与 -l/--limit 没有交集？IP 请改用 -l 指定）
         quiet: true
       run_once: true
 

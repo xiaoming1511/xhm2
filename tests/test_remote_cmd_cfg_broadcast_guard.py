@@ -12,6 +12,14 @@
 3. 非广播目标（jara1 / jar_a / IP）不受影响。
 4. playbook 侧（remote_command.yml / remote_config.yml）有与 CLI 同口径的
    第二道闸，并用 ``_xhm_allow_broadcast`` 放行 CLI 已确认的广播。
+5. cfg 的广播判定前置在 ``hosts: all`` 的 preflight play：target 匹配不到
+   任何主机（jarz*）时主 play 会被整体跳过，闸仍须执行并 rc=2；-l all /
+   -l 'jar*' 这类广播 limit 同样被拒。
+6. 拼错的非通配符 target（jarz）解析不到主机时，preflight 的「目标可解析
+   校验」必须 rc=2，不能退化成 ``skipping: no hosts matched`` + rc=0。
+7. Ansible 正则主机模式 ``~regex``（``~.`` 命中全部主机）与 ``*?[`` 同口径
+   按广播拦截：CLI 的 ``is_broadcast_target`` 与两个 playbook 的
+   target/limit 判定都要覆盖。
 """
 
 import io
@@ -55,8 +63,9 @@ def _ansible_playbook_bin():
 
 ANSIBLE_PLAYBOOK = _ansible_playbook_bin()
 
-#: 必须要求 --yes 的广播目标（覆盖大小写、纯通配符、前缀通配符、逗号列表）。
-BROADCAST_TARGETS = ["all", "ALL", "*", "jar*", "all,web1", "jar?"]
+#: 必须要求 --yes 的广播目标（覆盖大小写、纯通配符、前缀通配符、逗号列表、
+#: Ansible 正则主机模式 ``~regex``）。
+BROADCAST_TARGETS = ["all", "ALL", "*", "jar*", "all,web1", "jar?", "~.", "~^jara"]
 #: 普通目标：不得受广播 guard 影响。
 NORMAL_TARGETS = ["jara1", "jar_a", "10.108.232.134"]
 
@@ -128,6 +137,17 @@ class BroadcastTargetGuardUnitTest(_CaptureMixin, unittest.TestCase):
         for target in BROADCAST_TARGETS:
             self.assertTrue(is_broadcast_target(target), target)
         for target in NORMAL_TARGETS:
+            self.assertFalse(is_broadcast_target(target), target)
+
+    def test_ansible_regex_host_pattern_is_broadcast(self):
+        """``~regex`` 是 Ansible 合法的多主机模式，必须与 ``*?[`` 同口径拦截。
+
+        只按 ``,:&!`` 分段后的**段首** ``~`` 判定：普通名字中间的 ``~``
+        不能被误伤（宁可过度拦，但不能把非模式目标当广播）。
+        """
+        for target in ("~.", "~^jara", "~.*", "jar_a:~.+", "all,~^web"):
+            self.assertTrue(is_broadcast_target(target), target)
+        for target in ("jar~a", "jar_a~b", "web~1"):
             self.assertFalse(is_broadcast_target(target), target)
 
     def test_cmd_and_cfg_keep_own_flags_in_payload(self):
@@ -259,6 +279,66 @@ class CliBroadcastGuardTest(_CaptureMixin, unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(run_mock.call_args[0][1]["target"], "all")
 
+    def test_regex_host_pattern_rejected_across_subcommands(self):
+        """``~regex`` 一次圈定全部主机：所有挂广播 guard 的子命令都要拒绝。
+
+        破坏性操作（archive/copy/fetch）不带 --yes 时最危险：``~.+`` 会
+        真的打包/传输/清理整个清单。
+        """
+        for argv in (
+            ["cfg", "~.", "/app/x.conf", "config_line=a=b"],
+            ["cmd", "~.", "whoami"],
+            ["cmd", "~^jara", "whoami"],
+            ["archive", "~.+", "/tmp/x", "/tmp/y"],
+            ["copy", "~.+", "/tmp/x", "jara1", "/tmp/y"],
+            ["fetch", "~.+", "/tmp/x", "/tmp/y"],
+        ):
+            rc, run_mock, audit_mock, stderr = self._run_cli(argv)
+            self.assertEqual(rc, 2, argv)
+            run_mock.assert_not_called()
+            self.assertIn("--yes", stderr, argv)
+            self.assertEqual(audit_mock.call_args.args[2], 2, argv)
+
+    def test_cfg_regex_target_with_leading_yes_runs(self):
+        rc, run_mock, _audit_mock, _stderr = self._run_cli(
+            ["cfg", "--yes", "~.", "/app/x.conf", "config_line=a=b"]
+        )
+        self.assertEqual(rc, 0)
+        extra = run_mock.call_args[0][1]
+        self.assertEqual(extra["target"], "~.")
+        self.assertEqual(extra["_xhm_allow_broadcast"], "true")
+
+    def test_ip_target_normalized_to_alias_before_playbook(self):
+        """IP 目标先经 normalize_host_token 换成别名，不触发「解析不到主机」。
+
+        playbook 的目标可解析校验只认清单主机名，不看 ansible_host；CLI 这条
+        链路必须把 10.108.232.134 换成 jara1 再交给 playbook。
+        """
+        fake_inventory = {
+            "hosts_addr_map": {"jara1": "10.108.232.134"},
+            "hosts_by_group": {},
+            "hosts": ["jara1"],
+        }
+        stderr = io.StringIO()
+        with ExitStack() as stack:
+            run_mock = stack.enter_context(
+                mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+            )
+            stack.enter_context(mock.patch.object(remote_cmd, "_audit_remote"))
+            stack.enter_context(mock.patch("sys.stdin.isatty", return_value=False))
+            stack.enter_context(
+                mock.patch(
+                    "common.host_target.get_raw_inventory",
+                    return_value=fake_inventory,
+                )
+            )
+            stack.enter_context(redirect_stderr(stderr))
+            rc = remote_cmd.run(["cfg", "10.108.232.134", "/app/x.conf", "config_line=a=b"])
+        self.assertEqual(rc, 0, stderr.getvalue())
+        extra = run_mock.call_args[0][1]
+        self.assertEqual(extra["target"], "jara1")
+        self.assertNotIn("_xhm_allow_broadcast", extra)
+
 
 class SplitPayloadBroadcastTest(unittest.TestCase):
     """--yes/-y 的剥离按子命令语义区分（cmd/cfg 只剥离选项区）。"""
@@ -358,6 +438,14 @@ class PlaybookBroadcastGuardTest(unittest.TestCase):
         self.assertIn("_xhm_allow_broadcast", text)
         self.assertIn("_target_broadcast", text)
         self.assertIn("regex_findall", text)
+        # cfg 侧 -l 闸与 cmd 同口径，必须在 playbook 里也有广播 limit 判定。
+        self.assertIn("_limit_broadcast", text)
+        self.assertIn("广播 limit 校验", text)
+        # 洞 1：可解析校验必须用 query()（lookup|list 会把字符串拆成单字符）；
+        # 洞 2：`~regex` 正则主机模式必须按广播拦截。
+        self.assertIn("目标可解析校验", text)
+        self.assertIn("inventory_hostnames", text)
+        self.assertIn("~", text)
 
     def test_remote_command_has_broadcast_guard(self):
         text = self._text("remote_command.yml")
@@ -366,6 +454,11 @@ class PlaybookBroadcastGuardTest(unittest.TestCase):
         self.assertIn("_limit_broadcast", text)
         # 旧实现只拦字面量 all/*/空串，必须已被广播判定取代。
         self.assertNotIn("not in ['all', '*', '']", text)
+        # cmd 的闸也必须在必执行的前置 play 里（主 play 匹配不到主机时会整体
+        # 跳过），并含目标可解析校验（query 而非 lookup）。
+        self.assertIn("远程命令执行前置校验", text)
+        self.assertIn("目标可解析校验", text)
+        self.assertIn("inventory_hostnames", text)
 
 
 @unittest.skipUnless(ANSIBLE_PLAYBOOK, "ansible-playbook 不可用")
@@ -373,7 +466,9 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
     """真实执行 playbook assert（临时 inventory + ansible_connection=local）。
 
     ``--syntax-check`` 不执行任务，验证不到 assert 语义；这里用两台 local
-    主机跑真实 assert，覆盖 all / jar* / all,web1 被拦与显式放行。
+    主机跑真实 assert，覆盖 all / jar* / all,web1 被拦与显式放行，cfg
+    的 -l 广播 limit、target 匹配不到主机、拼错 target 与 ``~regex``
+    正则主机模式，以及 cmd 的对应路径。
     """
 
     def setUp(self):
@@ -381,7 +476,11 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmpdir, True)
         self.inventory = os.path.join(self.tmpdir, "hosts.ini")
         with open(self.inventory, "w", encoding="utf-8") as handle:
-            handle.write("[all]\njara1 ansible_connection=local\nweb1 ansible_connection=local\n")
+            # jar_a 组用来覆盖「组名 target 能解析到主机」的正常路径。
+            handle.write(
+                "[all]\njara1 ansible_connection=local\nweb1 ansible_connection=local\n"
+                "[jar_a]\njara1\n"
+            )
 
     def _run(self, playbook, extra, extra_args=()):
         # 去掉 PYTHONWARNINGS：coverage job 把它设为 error，而 ansible 依赖
@@ -433,6 +532,117 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
             {**base, "target": "all", "_xhm_allow_broadcast": "true"},
         )
         self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    # --- cfg 侧 -l 闸（与 remote_command.yml 同口径）----
+    def test_remote_config_broadcast_limit_rejected(self):
+        base = {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"}
+        # all / 通配符 limit 都是一次圈定全部主机；jara? 命中 jara1，
+        # 用来覆盖「通配符但确实匹配到主机」的形态（jar? 在清单里零命中，
+        # Ansible 会在渲染 play 前自己以非 0 退出，走不到 playbook 的闸）。
+        for limit in ("all", "jar*", "*", "jara?"):
+            proc = self._run("remote_config.yml", base, ("--limit", limit))
+            self.assertEqual(proc.returncode, 2, (limit, proc.stdout[-1000:]))
+            self.assertIn("广播", proc.stdout, limit)
+            self.assertIn("limit", proc.stdout, limit)
+
+    def test_remote_config_allow_flag_permits_broadcast_limit(self):
+        proc = self._run(
+            "remote_config.yml",
+            {
+                "target": "jara1",
+                "config_path": "/app/x.conf",
+                "config_line": "a=b",
+                "_xhm_allow_broadcast": "true",
+            },
+            ("--limit", "all"),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    def test_remote_config_normal_limit_runs(self):
+        base = {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"}
+        for limit in ("jara1", "jara1,jara2"):
+            proc = self._run("remote_config.yml", base, ("--limit", limit))
+            self.assertEqual(proc.returncode, 0, (limit, proc.stdout[-2000:]))
+
+    def test_remote_config_unmatched_target_still_guarded(self):
+        """target=jarz* 匹配不到任何主机：闸必须在主 play 之前执行（rc=2）。"""
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "jarz*", "config_path": "/app/x.conf", "config_line": "a=b"},
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("广播", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_config_missing_target_rejected(self):
+        """target 完全缺失：必须明确报错，不能退化成空目标/全部主机。"""
+        proc = self._run(
+            "remote_config.yml",
+            {"config_path": "/app/x.conf", "config_line": "a=b"},
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("target", proc.stdout)
+        self.assertIn("广播", proc.stdout)
+
+    def test_remote_config_normal_target_runs(self):
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    def test_remote_config_typo_target_rejected(self):
+        """拼错的非通配符 target（jarz）：解析不到主机必须 rc=2，不能静默。"""
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "jarz", "config_path": "/app/x.conf", "config_line": "a=b"},
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("解析不到任何主机", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_config_group_target_runs(self):
+        proc = self._run(
+            "remote_config.yml",
+            {"target": "jar_a", "config_path": "/app/x.conf", "config_line": "a=b"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+
+    def test_remote_config_regex_target_and_limit_rejected(self):
+        """``~regex`` 是 Ansible 合法多主机模式，必须与通配符同口径拦截。"""
+        base = {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"}
+        proc = self._run("remote_config.yml", {**base, "target": "~."})
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("广播", proc.stdout)
+        for limit in ("~.", "~^jara"):
+            proc = self._run("remote_config.yml", base, ("--limit", limit))
+            self.assertEqual(proc.returncode, 2, (limit, proc.stdout[-1000:]))
+            self.assertIn("广播", proc.stdout, limit)
+
+    def test_remote_command_typo_and_regex_target_rejected(self):
+        proc = self._run("remote_command.yml", {"target": "jarz", "cmd": "true"})
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("解析不到任何主机", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+        proc = self._run("remote_command.yml", {"target": "~.", "cmd": "true"})
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("广播", proc.stdout)
+
+    def test_remote_command_regex_limit_rejected(self):
+        proc = self._run(
+            "remote_command.yml", {"target": "jara1", "cmd": "true"}, ("--limit", "~.")
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("广播", proc.stdout)
+
+    def test_remote_command_limit_without_target_executes(self):
+        """target 缺省 + -l 是 cmd 的合法用法，且必须真的在 limit 主机上执行。"""
+        proc = self._run("remote_command.yml", {"cmd": "echo limit-executed"}, ("--limit", "jara1"))
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+        self.assertIn("limit-executed", proc.stdout)
+        recap = proc.stdout.split("PLAY RECAP", 1)[-1]
+        self.assertRegex(recap, r"jara1\s*:\s*ok=\d+")
 
 
 if __name__ == "__main__":

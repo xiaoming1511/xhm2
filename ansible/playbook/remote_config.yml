@@ -31,7 +31,10 @@
 #   ansible-playbook remote_config.yml -e "target=jar_a config_path=/projects/mpass/bin/startup_cluster.sh config_regexp='^OLD_PARAM' config_mode=absent"
 #
 # 参数：
-#   target       — 目标主机组或IP（必填）
+#   target       — 目标主机组或别名（必填）；必须是清单里能解析到主机的名字。
+#                  直接调用 playbook 时 -e target=<IP> 解析不到主机（Ansible
+#                  的 hosts 模式不匹配 ansible_host 属性），请改用别名或 -l；
+#                  xhm remote cfg <IP> 会先把 IP 换成清单别名，不受影响。
 #   config_path  — 配置文件路径（必填）
 #   config_line  — 要写入的单行内容（与 config_block 二选一）
 #   config_block — 要写入的多行内容块
@@ -41,18 +44,35 @@
 #   config_marker— 插入标记（可选，用于 blockinfile）
 # ============================================================
 
-- name: "远程主机配置文件修改（Ansible 模块，无 sed/vi 审计）"
-  hosts: "{{ target }}"
+# ============================================================
+# Play 1: 目标 / 广播范围前置校验
+# ============================================================
+# 评审（cfg 侧补 -l 闸）：广播与 target 合法性原先只写在主 play 的 assert 里，
+# 而主 play 的 hosts 由 target 决定——target 匹配不到任何主机时（jarz*、
+# 拼错的组名），Ansible 只打印 "skipping: no hosts matched" 并 rc=0，assert
+# 根本不执行，广播闸形同虚设。
+#
+# 因此把判定前置到「只要 ansible-playbook 能启动就一定执行」的 play：
+#   - hosts 用 all 而不是 localhost：--limit 会作用到每个 play，`-l all` /
+#     `-l 'jar*'` 下隐式 localhost 不匹配任何 --limit，hosts: localhost 的
+#     preflight 会被整段跳过，-l 闸再次失效。hosts: all 在 --limit 命中至少
+#     一台清单主机时一定非空；--limit 一台都不命中时 ansible-playbook 自身
+#     以非 0 退出（"leaves us with no hosts to target"），同样不会静默成功。
+#   - run_once：变量校验只执行一次，不按主机数重复。
+#   - connection: local：断言在控制机执行，不连接被管主机（清单里有不可达
+#     主机也不影响这道闸）。
+#   - any_errors_fatal：校验失败即中断整个 playbook，主 play 不会执行。
+- name: "远程配置文件修改前置校验（目标与广播范围）"
+  hosts: all
+  become: false
   gather_facts: false
+  connection: local
+  any_errors_fatal: true
 
   vars:
-    config_mode: "replace"
-    config_backup: true
-    _backup: "{{ config_backup | default(true) | bool }}"
-    _mode: "{{ config_mode | default('replace') | string | trim | lower }}"
-
     # 广播目标判定（与 common/remote_ops.is_broadcast_target 同口径）：
-    # 按 `,:&!` 分段，任一段为 all 或含 * ? [ 即视为广播范围。
+    # 按 `,:&!` 分段，任一段为 all、段首为 ~（Ansible 正则主机模式，如
+    # `~.` 命中全部主机）、或含 * ? [ 即视为广播范围。
     # CLI（xhm remote cfg）在显式 --yes 后写入 _xhm_allow_broadcast=true；
     # 直接调用 playbook 时该变量缺失，广播目标一律拒绝。
     _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
@@ -61,7 +81,93 @@
     _target_broadcast: >-
       {{ _target_text | length == 0
          or 'all' in (_target_tokens | map('lower') | list)
-         or (_target_text | regex_search('[*?[]')) is not none }}
+         or (_target_text | regex_search('[*?[]')) is not none
+         or (_target_text | regex_search('(^|[,:&!])\s*~')) is not none }}
+
+    # --limit / -l 同样能一次圈定全部主机（-l all、-l 'jar*'、-l '~.'）：
+    # 广播 limit 与广播 target 同口径，必须由 CLI/调用方显式
+    # _xhm_allow_broadcast 放行。空 limit 不算广播。与 remote_command.yml 的
+    # 定义逐字一致，两侧不许出现口径分歧。
+    _limit_text: "{{ ansible_limit | default('') | string | trim }}"
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _limit_broadcast: >-
+      {{ _limit_text | length > 0
+         and ('all' in (_limit_tokens | map('lower') | list)
+              or (_limit_text | regex_search('[*?[]')) is not none
+              or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none) }}
+
+  tasks:
+    # 批量改配置与 clean/archive 同属「必须显式表达意图」的操作：all / *
+    # / 通配符 / 段首 ~（Ansible 正则主机模式）/ 含 all 的逗号列表（jar*、
+    # all,web1）必须由 CLI 显式 --yes 放行；直接调用 playbook（无
+    # _xhm_allow_broadcast）一律拒绝。
+    - name: "广播目标校验"
+      ansible.builtin.assert:
+        that:
+          - _target_text | length > 0
+          - _allow_broadcast or not (_target_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] target={{ _target_text | default('(未指定)', true) }}
+          会作用于全部/大量主机或为空：必须显式指定 target=<主机/组/别名>，
+          禁止 all / * / 通配符 / 正则（~）等广播写法隐式作用于全部主机；
+          批量改配置确需广播时由 xhm remote cfg 显式传 --yes 放行
+        quiet: true
+      run_once: true
+
+    # -l 与 target 同口径：`-l all` / `-l '*'` / `-l 'jar*'` / `-l '~.'`
+    # 也是一次圈定全部主机，未显式 --yes 一律拒绝。空 limit（未传 -l）不算广播。
+    - name: "广播 limit 校验"
+      ansible.builtin.assert:
+        that:
+          - _allow_broadcast or not (_limit_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] -l/--limit={{ _limit_text }} 是广播范围
+          （all / * / 通配符 / 正则（~）/ 含 all 的逗号列表），批量改配置
+          必须由 xhm remote cfg 显式传 --yes；请用 -l 限定到具体主机
+          （如 -l jara1、-l 'jara1,jara2'）
+        quiet: true
+      run_once: true
+
+    # 拼错的非通配符 target（jarz）不命中上面的广播判定，但主 play 的
+    # hosts: jarz 会匹配不到任何主机——Ansible 打印 "skipping: no hosts
+    # matched" 并 rc=0，运维会误以为配置改成功。这里要求 target 至少解析到
+    # 一台清单主机。
+    #
+    # 必须用 query() 而不是 lookup()：lookup('inventory_hostnames', x) 返回
+    # 逗号拼接的字符串，再 | list 会被拆成单字符（jara1 → 5 个字符），长度
+    # 判定完全失真。inventory_hostnames 只按清单主机名/组名匹配，不看
+    # ansible_host，所以直接 -e target=<IP> 会解析到 0 台并被拒（IP 请改用
+    # -l；xhm remote cfg 会先把 IP 换成别名，不受影响）。
+    - name: "目标可解析校验"
+      ansible.builtin.assert:
+        that:
+          - _target_text | length == 0
+            or query('ansible.builtin.inventory_hostnames', _target_text) | length > 0
+        fail_msg: >-
+          [安全拦截] target={{ _target_text }} 在清单里解析不到任何主机
+          （拼写错误？IP 请改用 -l 指定）
+        quiet: true
+      run_once: true
+
+# ============================================================
+# Play 2: 执行配置修改
+# ============================================================
+- name: "远程主机配置文件修改（Ansible 模块，无 sed/vi 审计）"
+  # target 缺失时不能退化成空模式（空 hosts 会报模板错误，或按 Ansible
+  # 语义退化为全部主机）：用不可能匹配的哨兵，与 remote_command.yml 一致。
+  # 正常情况下 Play 1 已先拒绝缺失/广播 target，这里只是兜底。
+  hosts: "{{ target | default('__no_target__') }}"
+  gather_facts: false
+
+  vars:
+    config_mode: "replace"
+    config_backup: true
+    _backup: "{{ config_backup | default(true) | bool }}"
+    _mode: "{{ config_mode | default('replace') | string | trim | lower }}"
+
+    # 广播 target / -l 判定在看门 play（Play 1）执行：Play 1 的 vars 不跨
+    # play 继承，且主 play 在 target 匹配不到主机时会被整体跳过，写在这里的
+    # assert 不会执行。
 
     # 评审 M8：config_path 原先完全由调用方给定，可写 ~/.ssh/authorized_keys、
     # ~/.bashrc 等，等于提供一条「被审计系统记为 Ansible 操作」的持久化通道。
@@ -74,19 +180,7 @@
     _cfg_allow_re: "^({{ config_allow_prefixes | map('regex_escape') | join('|') }})($|/)"
 
   tasks:
-    # 批量改配置与 clean/archive 同属「必须显式表达意图」的操作：all / *
-    # / 通配符 / 含 all 的逗号列表（jar*、all,web1）必须由 CLI 显式 --yes
-    # 放行；直接调用 playbook（无 _xhm_allow_broadcast）一律拒绝。
-    # 旧实现没有这道闸，`remote cfg all ...` 会真的派发到全部主机。
-    - name: "广播目标校验"
-      ansible.builtin.assert:
-        that:
-          - _allow_broadcast or not (_target_broadcast | bool)
-        fail_msg: >-
-          [安全拦截] target={{ _target_text }} 会作用于全部/大量主机，
-          批量改配置必须由 xhm remote cfg 显式传 --yes；禁止 all / * /
-          通配符 / 含 all 的逗号列表隐式作用于全部主机
-        quiet: true
+    # 广播 target / -l 的判定在 Play 1（见该 play 的头注释），这里不再重复。
 
     # OCR 批次二十九：模式与参数前置校验——typo（如 config_mode=apend）会让
     # 全部任务静默跳过而「修改完成提示」仍报成功；replace 缺 config_line、

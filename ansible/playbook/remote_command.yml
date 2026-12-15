@@ -26,7 +26,9 @@
 #
 # 参数：
 #   target   — 目标主机（组名 / 别名 / 逗号分隔列表）**必填**，或用 -l 指定
-#              IP 场景请用 -l 参数代替，Ansible 将自动匹配 ansible_host
+#              IP 场景请用 -l 参数代替，Ansible 将自动匹配 ansible_host；
+#              直接 -e target=<IP> 会因清单解析不到主机被前置校验拒绝
+#              （xhm remote cmd <IP> 会先把 IP 换成清单别名，不受影响）
 #   cmd      — 要执行的命令（必填）
 #   workdir  — 工作目录（可选，默认 /）
 #   strict_rc— 为 true 时任一主机退出码非 0 即判定 play 失败（默认 false）
@@ -40,20 +42,32 @@
 #   {% raw %}...{% endraw %} 包裹后传入。
 # ============================================================
 
-- name: "远程命令执行"
-  # OCR：default('all') 会把 target 缺失解析成全部清单主机，后续 assert
-  # 拦不住（且 target 写错时 play 因无匹配主机整体跳过、assert 不执行，
-  # 以 rc=0 静默成功）。改成不可能匹配的哨兵，配合下方断言拒绝 all/*。
-  hosts: "{{ target | default('__no_target__') }}"
+# ============================================================
+# Play 1: 目标 / 广播范围前置校验
+# ============================================================
+# 与 remote_config.yml 同形态：主 play 的 hosts 由 target 决定，target
+# 匹配不到任何主机时 Ansible 只打印 "skipping: no hosts matched" 并 rc=0，
+# 写进主 play 的 assert 根本不会执行——target 拼错（jarz）或 Ansible 正则
+# 主机模式（~.）都走这条静默成功路径。这里用 hosts: all 的 preflight 保证
+# 只要 ansible-playbook 能启动，target/limit/可解析性判定就一定执行。
+#   - hosts 用 all 而不是 localhost：--limit 作用于每个 play，隐式 localhost
+#     不匹配任何 --limit，hosts: localhost 的 preflight 会被 -l 整段跳过。
+#   - run_once：变量校验只执行一次。
+#   - connection: local / become: false：断言只在控制机执行。
+#   - any_errors_fatal：校验失败即中断整个 playbook，主 play 不会执行。
+- name: "远程命令执行前置校验（目标与广播范围）"
+  hosts: all
+  become: false
   gather_facts: false
-  any_errors_fatal: false
+  connection: local
+  any_errors_fatal: true
 
   vars:
-    workdir: "/"
     # 归一化为字符串：-e 传引号或 JSON 非字符串值时不至于类型报错
     _cmd: "{{ cmd | default('') | string }}"
     # 广播目标判定（与 common/remote_ops.is_broadcast_target 同口径）：
-    # 按 `,:&!` 分段，任一段为 all 或含 * ? [ 即视为广播范围。
+    # 按 `,:&!` 分段，任一段为 all、段首为 ~（Ansible 正则主机模式，如
+    # `~.` 命中全部主机）、或含 * ? [ 即视为广播范围。
     # CLI（xhm remote cmd）在显式 --yes 后写入 _xhm_allow_broadcast=true；
     # 直接调用 playbook 时该变量缺失，广播目标一律拒绝。
     _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
@@ -62,16 +76,19 @@
     _target_broadcast: >-
       {{ _target_text | length == 0
          or 'all' in (_target_tokens | map('lower') | list)
-         or (_target_text | regex_search('[*?[]')) is not none }}
-    # --limit / -l 同样能一次圈定全部主机（-l all、-l 'jar*'）：广播 limit
-    # 与广播 target 同口径，必须由 CLI/调用方显式 _xhm_allow_broadcast 放行。
-    # 空 limit 不算广播。
+         or (_target_text | regex_search('[*?[]')) is not none
+         or (_target_text | regex_search('(^|[,:&!])\s*~')) is not none }}
+    # --limit / -l 同样能一次圈定全部主机（-l all、-l 'jar*'、-l '~.'）：
+    # 广播 limit 与广播 target 同口径，必须由 CLI/调用方显式
+    # _xhm_allow_broadcast 放行。空 limit 不算广播。与 remote_config.yml 的
+    # 定义逐字一致，两侧不许出现口径分歧。
     _limit_text: "{{ ansible_limit | default('') | string | trim }}"
     _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
     _limit_broadcast: >-
       {{ _limit_text | length > 0
          and ('all' in (_limit_tokens | map('lower') | list)
-              or (_limit_text | regex_search('[*?[]')) is not none) }}
+              or (_limit_text | regex_search('[*?[]')) is not none
+              or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none) }}
 
   tasks:
     - name: "参数校验"
@@ -82,12 +99,13 @@
           - ansible_limit is not defined or _allow_broadcast or not (_limit_broadcast | bool)
         fail_msg: >-
           缺少必要参数或目标非法。用法: -e target=<主机/组> cmd='命令'；
-          禁止 target=all / * / 通配符 / 含 all 的逗号列表，也禁止
-          -l all / -l 'jar*' 这类广播 limit（任意命令不允许广播到全部主机，
-          请用 -l 显式限定到具体主机；确需广播时由 xhm remote cmd 显式传
-          target 之前的 --yes 放行）
+          禁止 target=all / * / 通配符 / 正则（~）/ 含 all 的逗号列表，也
+          禁止 -l all / -l 'jar*' / -l '~.' 这类广播 limit（任意命令不允许
+          广播到全部主机，请用 -l 显式限定到具体主机；确需广播时由
+          xhm remote cmd 显式传 target 之前的 --yes 放行）
         success_msg: "参数校验通过"
         quiet: true
+      run_once: true
 
     # 评审 H2：原 hosts 为 `target | default('all')`，漏写 target 时会在
     # **全部清单主机**上执行任意命令。现要求必须显式给出 target 或 -l，
@@ -101,7 +119,49 @@
           或使用 -l <主机/IP>。禁止隐式作用于全部清单主机。
         success_msg: "目标校验通过"
         quiet: true
+      run_once: true
 
+    # 拼错的非通配符 target（jarz）不命中广播判定，但主 play 的 hosts:
+    # jarz 会匹配不到任何主机——Ansible 打印 "skipping: no hosts matched"
+    # 并 rc=0，运维会误以为命令执行成功。这里要求 target 至少解析到一台
+    # 清单主机；target 缺省时（靠 -l 的合法用法）本断言不生效。
+    #
+    # 必须用 query() 而不是 lookup()：lookup('inventory_hostnames', x) 返回
+    # 逗号拼接的字符串，再 | list 会被拆成单字符（jara1 → 5 个字符），长度
+    # 判定完全失真。inventory_hostnames 只按清单主机名/组名匹配，不看
+    # ansible_host，所以直接 -e target=<IP> 会解析到 0 台并被拒（IP 请改用
+    # -l；xhm remote cmd 会先把 IP 换成别名，不受影响）。
+    - name: "目标可解析校验"
+      ansible.builtin.assert:
+        that:
+          - _target_text | length == 0
+            or query('ansible.builtin.inventory_hostnames', _target_text) | length > 0
+        fail_msg: >-
+          [安全拦截] target={{ _target_text }} 在清单里解析不到任何主机
+          （拼写错误？IP 请改用 -l 指定）
+        quiet: true
+      run_once: true
+
+# ============================================================
+# Play 2: 执行远程命令
+# ============================================================
+- name: "远程命令执行"
+  # target 存在时就是 target 本身；target 缺省时退化成 all，由 -l 指定的
+  # ansible_limit 收敛到 limit 内主机（target 缺省是 cmd 合法用法）。
+  # 安全性由 Play 1 前置校验兜底：target 缺省时必已校验 limit 存在且非广播，
+  # target 存在时必已校验可解析；校验失败 any_errors_fatal 会中止整个
+  # playbook，本 play 不会执行。
+  hosts: "{{ target | default('all') }}"
+  gather_facts: false
+  any_errors_fatal: false
+
+  vars:
+    workdir: "/"
+    # 归一化为字符串：-e 传引号或 JSON 非字符串值时不至于类型报错
+    # （Play 1 的 vars 不跨 play 继承，这里重新定义一次）
+    _cmd: "{{ cmd | default('') | string }}"
+
+  tasks:
     - name: "执行远程命令"
       ansible.builtin.shell:
         cmd: "{{ _cmd }}"

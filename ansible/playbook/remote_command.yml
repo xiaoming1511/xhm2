@@ -146,10 +146,12 @@
 # Play 2: 执行远程命令
 # ============================================================
 - name: "远程命令执行"
-  # OCR：default('all') 会把 target 缺失解析成全部清单主机，后续断言拦不住。
-  # 改成不可能匹配的哨兵，target 完全缺失时不会退化成全部主机；正常情况下
-  # 前置 play 已先拒绝非法/不可解析 target，这里只是兜底。
-  hosts: "{{ target | default('__no_target__') }}"
+  # target 存在时就是 target 本身；target 缺省时退化成 all，由 -l 指定的
+  # ansible_limit 收敛到 limit 内主机（target 缺省是 cmd 合法用法）。
+  # 安全性由 Play 1 前置校验兜底：target 缺省时必已校验 limit 存在且非广播，
+  # target 存在时必已校验可解析；校验失败 any_errors_fatal 会中止整个
+  # playbook，本 play 不会执行。
+  hosts: "{{ target | default('all') }}"
   gather_facts: false
   any_errors_fatal: false
 

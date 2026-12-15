@@ -635,10 +635,14 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
         self.assertIn("广播", proc.stdout)
 
-    def test_remote_command_limit_without_target_accepted(self):
-        """target 缺省 + -l 是 cmd 的合法用法（可解析校验不生效）。"""
-        proc = self._run("remote_command.yml", {"cmd": "true"}, ("--limit", "jara1"))
+    def test_remote_command_limit_without_target_executes(self):
+        """target 缺省 + -l 是 cmd 的合法用法，且必须真的在 limit 主机上执行。"""
+        proc = self._run("remote_command.yml", {"cmd": "echo limit-executed"}, ("--limit", "jara1"))
         self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+        self.assertIn("limit-executed", proc.stdout)
+        recap = proc.stdout.split("PLAY RECAP", 1)[-1]
+        self.assertRegex(recap, r"jara1\s*:\s*ok=\d+")
 
 
 if __name__ == "__main__":

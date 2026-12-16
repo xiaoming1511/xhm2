@@ -90,13 +90,16 @@
 
     # --limit / -l 同样能一次圈定全部主机（-l all、-l 'jar*'、-l '~.'）：
     # 广播 limit 与广播 target 同口径，必须由 CLI/调用方显式
-    # _xhm_allow_broadcast 放行。空 limit 不算广播。与 remote_command.yml 的
-    # 定义逐字一致，两侧不许出现口径分歧。
+    # _xhm_allow_broadcast 放行。空 limit 不算广播；非空但去掉分隔符和空白后
+    # 切不出任何非空 token（如 -l ','、-l ' , '、-l ', ,'）会被 Ansible 当成
+    # 广播主机模式，同样算广播。与 remote_command.yml 的定义逐字一致，两侧
+    # 不许出现口径分歧（`select | list` 用来滤掉切出来的空串 token）。
     _limit_text: "{{ ansible_limit | default('') | string | trim }}"
     _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
     _limit_broadcast: >-
       {{ _limit_text | length > 0
-         and ('all' in (_limit_tokens | map('lower') | list)
+         and (_limit_tokens | select | list | length == 0
+              or 'all' in (_limit_tokens | map('lower') | list)
               or (_limit_text | regex_search('[*?[]')) is not none
               or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none) }}
 
@@ -146,16 +149,19 @@
         quiet: true
       run_once: true
 
-    # 纯分隔符 target（","、":"、",,"、" , "）去掉分隔符后切不出任何 token：
-    # 上面的广播判定返回 False，「目标逐段可解析校验」的 loop 是空列表一条都
-    # 不跑，而 Play 2 的 hosts: "," 会被 Ansible 当成广播模式在全部主机上执行。
+    # 纯分隔符 target（","、":"、",,"、" , "，以及分隔符之间夹空白的
+    # ", ,"、": :"）去掉分隔符和空白后切不出任何非空 token：上面的广播判定
+    # 返回 False，「目标逐段可解析校验」的 loop 是空列表/空串一条都不跑，
+    # 而 Play 2 的 hosts: "," 会被 Ansible 当成广播模式在全部主机上执行。
+    # regex_findall 对夹空白形状会切出 ['']（长度 1 但元素为空串），必须用
+    # `select | list` 滤掉空串后再判长度。
     # _target_text 为空表示「没传 target」（靠 -l 的合法用法），不能误杀；
-    # 只有「非空但切不出任何 token」才拒绝，且不接受 _xhm_allow_broadcast
+    # 只有「非空但切不出任何非空 token」才拒绝，且不接受 _xhm_allow_broadcast
     # 放行（纯分隔符不是合法主机模式）。
     - name: "目标分隔符校验"
       ansible.builtin.assert:
         that:
-          - _target_text | length == 0 or _target_tokens | length > 0
+          - _target_text | length == 0 or _target_tokens | select | list | length > 0
         fail_msg: >-
           [安全拦截] target={{ _target_text }} 只包含分隔符或空白（, : & !），
           没有可解析的主机名，拒绝执行

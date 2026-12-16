@@ -24,11 +24,14 @@
    不能退化成 ``skipping: no hosts matched`` + rc=0；target 与 ``-l`` 完全
    不相交时主 play 会被收敛成空集，目标可解析校验须与实际执行主机
    （``ansible_play_hosts_all``）求交后拒绝。
-9. 纯分隔符 target（``","`` / ``":"`` / ``",,"`` / ``" , "``）：去掉分隔符
-   和空白后切不出任何 token，广播判定与逐段校验都会整体跳过，而 Play 2 的
-   hosts 会被 Ansible 当广播模式在全部主机上执行。CLI 须按广播拒绝，两个
-   playbook 须在 preflight 明确拒绝纯分隔符 target，但不能误杀「未传
-   target + -l」的合法路径。
+9. 纯分隔符 target（``","`` / ``":"`` / ``",,"`` / ``" , "``，以及分隔符
+   之间夹空白的 ``", ,"`` / ``": :"``）：去掉分隔符和空白后切不出任何非空
+   token，广播判定与逐段校验都会整体跳过，而 Play 2 的 hosts 会被 Ansible
+   当广播模式在全部主机上执行。CLI 须按广播拒绝，两个 playbook 须在
+   preflight 明确拒绝纯分隔符 target（`select | list` 滤掉空串 token），
+   但不能误杀「未传 target + -l」的合法路径。
+10. ``-l`` 侧同口径：``-l ','`` / ``-l ' , '`` / ``-l ', ,'`` 同样切不出
+    非空 token，``_limit_broadcast`` 必须判为广播并拒绝，不能退化成全量执行。
 """
 
 import io
@@ -78,7 +81,18 @@ BROADCAST_TARGETS = ["all", "ALL", "*", "jar*", "all,web1", "jar?", "~.", "~^jar
 #: 普通目标：不得受广播 guard 影响。
 NORMAL_TARGETS = ["jara1", "jar_a", "10.108.232.134"]
 #: 纯分隔符/空白 target：去掉分隔符和空白后为空，但会被 Ansible 当广播模式。
-SEPARATOR_ONLY_TARGETS = [",", ":", ",,", " , ", "&&", "!"]
+SEPARATOR_ONLY_TARGETS = [
+    ",",
+    ":",
+    ",,",
+    " , ",
+    ", ,",
+    ": :",
+    ",, ,,",
+    " ,\t, ",
+    "&&",
+    "!",
+]
 
 
 class _CaptureMixin(object):
@@ -584,6 +598,15 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 2, (extra, proc.stdout[-1000:]))
             self.assertIn("广播", proc.stdout)
 
+    def test_remote_command_separator_only_limit_rejected(self):
+        """`-l ','` / `-l ' , '` 切不出非空 token，仍会被 Ansible 当广播模式。"""
+        for limit in (",", " , ", ", ,", ": :", ",, ,,"):
+            proc = self._run("remote_command.yml", {"cmd": "true"}, ("--limit", limit))
+            self.assertEqual(proc.returncode, 2, (limit, proc.stdout[-1000:]))
+            self.assertIn("limit", proc.stdout, limit)
+            self.assertIn("广播", proc.stdout, limit)
+            self.assertNotIn("PLAY [远程命令执行]", proc.stdout, limit)
+
     def test_remote_config_broadcast_targets_rejected_and_allowed(self):
         base = {"config_path": "/app/x.conf", "config_line": "a=b"}
         for target in ("all", "jar*", "all,web1"):
@@ -607,6 +630,15 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 2, (limit, proc.stdout[-1000:]))
             self.assertIn("广播", proc.stdout, limit)
             self.assertIn("limit", proc.stdout, limit)
+
+    def test_remote_config_separator_only_limit_rejected(self):
+        base = {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"}
+        for limit in (",", " , ", ", ,", ": :", ",, ,,"):
+            proc = self._run("remote_config.yml", base, ("--limit", limit))
+            self.assertEqual(proc.returncode, 2, (limit, proc.stdout[-1000:]))
+            self.assertIn("广播", proc.stdout, limit)
+            self.assertIn("limit", proc.stdout, limit)
+            self.assertNotIn("PLAY [远程主机配置文件修改", proc.stdout, limit)
 
     def test_remote_config_allow_flag_permits_broadcast_limit(self):
         proc = self._run(
@@ -866,8 +898,8 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         self.assertNotIn("[web1]", main_play)
 
     def test_remote_command_separator_only_target_rejected(self):
-        """ "," / ":" / ",," / " , " 切不出 token：必须 rc=2，不能跑全部主机。"""
-        for target in (",", ":", ",,", " , "):
+        """分隔符/空白 target（含夹空白 ", ," / ": :"）切不出非空 token：必须 rc=2。"""
+        for target in (",", ":", ",,", " , ", ", ,", ": :", ",, ,,", " ,\t, "):
             proc = self._run("remote_command.yml", {"target": target, "cmd": "true"})
             self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1000:]))
             self.assertIn("只包含分隔符", proc.stdout, target)
@@ -876,7 +908,7 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
             self.assertNotIn("PLAY [远程命令执行]", proc.stdout, target)
 
     def test_remote_config_separator_only_target_rejected(self):
-        for target in (",", ":", ",,", " , "):
+        for target in (",", ":", ",,", " , ", ", ,", ": :", ",, ,,", " ,\t, "):
             proc = self._run(
                 "remote_config.yml",
                 {"target": target, "config_path": "/app/x.conf", "config_line": "a=b"},
@@ -896,7 +928,7 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
                 "PLAY [远程主机配置文件修改",
             ),
         ):
-            for target in (",", " , "):
+            for target in (",", " , ", ", ,", ": :"):
                 proc = self._run(
                     playbook,
                     {**base, "target": target, "_xhm_allow_broadcast": "true"},

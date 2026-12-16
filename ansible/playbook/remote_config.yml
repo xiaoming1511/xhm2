@@ -171,6 +171,28 @@
         quiet: true
       run_once: true
 
+    # 逗号/冒号分隔的 target 列表里只要有一段解析不到主机（如 jara1,jarz），
+    # Ansible 只打一条 "Could not match supplied host pattern" 警告就照常在
+    # 其余主机上执行——运维以为改/跑了 jarz，其实它被静默忽略。上面的
+    # 可解析校验只要求「至少命中一台」，拦不住这种局部拼错，所以逐段再校验
+    # 一次。`!` 排除段同样适用：`!jarz` 拼错会静默扩大范围（变成不排除任何
+    # 主机），必须拒绝。
+    #
+    # 不校验 _limit_tokens：`-l` 支持 IP（inventory_hostnames 不看
+    # ansible_host，IP 会解析成 0 台），逐段校验会把文档推荐的
+    # `-l <IP>` 用法误杀。
+    - name: "目标逐段可解析校验"
+      ansible.builtin.assert:
+        that:
+          - item | length == 0
+            or query('ansible.builtin.inventory_hostnames', item) | length > 0
+        fail_msg: >-
+          [安全拦截] target 中的 {{ item }} 在清单里解析不到任何主机
+          （拼写错误？IP 请改用 -l 指定）
+        quiet: true
+      loop: "{{ _target_tokens }}"
+      run_once: true
+
 # ============================================================
 # Play 2: 执行配置修改
 # ============================================================

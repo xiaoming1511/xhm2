@@ -12,9 +12,9 @@
 3. 非广播目标（jara1 / jar_a / IP）不受影响。
 4. playbook 侧（remote_command.yml / remote_config.yml）有与 CLI 同口径的
    第二道闸，并用 ``_xhm_allow_broadcast`` 放行 CLI 已确认的广播。
-5. cfg 的广播判定前置在 ``hosts: all`` 的 preflight play：target 匹配不到
-   任何主机（jarz*）时主 play 会被整体跳过，闸仍须执行并 rc=2；-l all /
-   -l 'jar*' 这类广播 limit 同样被拒。
+5. cfg 的广播判定前置在 ``hosts: all:localhost`` 的 preflight play：target
+   匹配不到任何主机（jarz*）时主 play 会被整体跳过，闸仍须执行并 rc=2；
+   -l all / -l 'jar*' 这类广播 limit 同样被拒。
 6. 拼错的非通配符 target（jarz）解析不到主机时，preflight 的「目标可解析
    校验」必须 rc=2，不能退化成 ``skipping: no hosts matched`` + rc=0。
 7. Ansible 正则主机模式 ``~regex``（``~.`` 命中全部主机）与 ``*?[`` 同口径
@@ -482,8 +482,9 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         with open(self.inventory, "w", encoding="utf-8") as handle:
             # jar_a 组用来覆盖「组名 target 能解析到主机」的正常路径。
             handle.write(
-                "[all]\njara1 ansible_connection=local\nweb1 ansible_connection=local\n"
-                "[jar_a]\njara1\n"
+                "[all]\njara1 ansible_connection=local\njara2 ansible_connection=local\n"
+                "web1 ansible_connection=local\n"
+                "[jar_a]\njara1\njara2\n"
             )
         self.empty_inventory = os.path.join(self.tmpdir, "empty.ini")
         with open(self.empty_inventory, "w", encoding="utf-8"):
@@ -724,6 +725,69 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         recap = proc.stdout.split("PLAY RECAP", 1)[-1]
         self.assertRegex(recap, r"jara1\s*:\s*ok=\d+")
         self.assertNotRegex(recap, r"web1\s*:")
+
+    # --- target 列表 / `!` 排除段局部拼错必须拒绝（不能静默忽略）----
+    def test_remote_command_partial_typo_in_target_list_rejected(self):
+        """jara1,jarz：jarz 解析不到主机不能只打 warning 后静默执行。"""
+        proc = self._run("remote_command.yml", {"target": "jara1,jarz", "cmd": "true"})
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("target 中的 jarz", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_config_partial_typo_in_target_list_rejected(self):
+        proc = self._run(
+            "remote_config.yml",
+            {
+                "target": "jara1,jarz",
+                "config_path": "/app/x.conf",
+                "config_line": "a=b",
+            },
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("target 中的 jarz", proc.stdout)
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+
+    def test_remote_command_typo_in_exclusion_rejected(self):
+        """!jarz 拼错会静默扩大执行范围，必须拒绝。"""
+        proc = self._run("remote_command.yml", {"target": "web1,!jarz", "cmd": "true"})
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("target 中的 jarz", proc.stdout)
+
+    def test_remote_command_exclusion_only_target_runs(self):
+        """!jara1 是合法排除写法：必须在 jara2 / web1 上执行且不含 jara1。"""
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "!jara1", "cmd": "echo exclusion-executed"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+        self.assertIn("主机: jara2", proc.stdout)
+        self.assertIn("主机: web1", proc.stdout)
+        self.assertNotIn("主机: jara1", proc.stdout)
+        # preflight play（hosts: all:localhost）本身会在 jara1 上记 ok，
+        # 故只断言主 play：jara1 不出现、jara2/web1 真的执行了命令。
+        main_play = proc.stdout.split("PLAY [远程命令执行]", 1)[1]
+        self.assertIn("ok: [jara2]", main_play)
+        self.assertIn("ok: [web1]", main_play)
+        self.assertNotIn("[jara1]", main_play)
+        recap = proc.stdout.split("PLAY RECAP", 1)[-1]
+        self.assertRegex(recap, r"jara1\s*:\s*ok=\d+\s+changed=0\b")
+        self.assertRegex(recap, r"jara2\s*:\s*ok=\d+\s+changed=1\b")
+        self.assertRegex(recap, r"web1\s*:\s*ok=\d+\s+changed=1\b")
+
+    def test_remote_command_valid_target_list_runs(self):
+        """jara1,jara2 每段都可解析，必须两台都真执行。"""
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "jara1,jara2", "cmd": "echo list-executed"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertNotIn("skipping: no hosts matched", proc.stdout)
+        self.assertIn("主机: jara1", proc.stdout)
+        self.assertIn("主机: jara2", proc.stdout)
+        recap = proc.stdout.split("PLAY RECAP", 1)[-1]
+        self.assertRegex(recap, r"jara1\s*:\s*ok=\d+")
+        self.assertRegex(recap, r"jara2\s*:\s*ok=\d+")
 
 
 if __name__ == "__main__":

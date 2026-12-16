@@ -142,6 +142,22 @@
         quiet: true
       run_once: true
 
+    # 纯分隔符 target（","、":"、",,"、" , "）去掉分隔符后切不出任何 token：
+    # 上面的广播判定返回 False，「目标逐段可解析校验」的 loop 是空列表一条都
+    # 不跑，而 Play 2 的 hosts: "," 会被 Ansible 当成广播模式在全部主机上执行。
+    # _target_text 为空表示「没传 target」（靠 -l 的合法用法），不能误杀；
+    # 只有「非空但切不出任何 token」才拒绝，且不接受 _xhm_allow_broadcast
+    # 放行（纯分隔符不是合法主机模式）。
+    - name: "目标分隔符校验"
+      ansible.builtin.assert:
+        that:
+          - _target_text | length == 0 or _target_tokens | length > 0
+        fail_msg: >-
+          [安全拦截] target={{ _target_text }} 只包含分隔符或空白（, : & !），
+          没有可解析的主机名，拒绝执行
+        quiet: true
+      run_once: true
+
     # 拼错的非通配符 target（jarz）不命中广播判定，但主 play 的 hosts:
     # jarz 会匹配不到任何主机——Ansible 打印 "skipping: no hosts matched"
     # 并 rc=0，运维会误以为命令执行成功。这里要求 target 至少解析到一台

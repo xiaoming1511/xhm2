@@ -485,21 +485,27 @@ def is_broadcast_target(target: object) -> bool:
     ``*?[`` 同口径按广播处理：只看 Ansible 的 ``*?[`` 会把它整段漏过。
     按 ``,:&!`` 分段后**段首**为 ``~`` 即视为广播（普通主机名里含 ``~``
     不受影响）；宁可过度拦，也不能让 ``~.`` 静默广播到全部主机。
+
+    纯分隔符/空白（``","``、``":"``、``",,"``、``" , "``、``"&&"``）去掉
+    分隔符和空白后为空，但非空 target 会被 Ansible 当作广播主机模式：切不出
+    任何段时逐段校验与广播判定都会整体跳过，因此同样按广播拦截。
     """
     text = str(target or "").strip()
     if not text:
         return False
+    has_token = False
     for token in re.split(r"[,:&!]", text):
         token = token.strip()
         if not token:
             continue
+        has_token = True
         if token.lower() == "all":
             return True
         if token.startswith("~"):
             return True
         if any(ch in token for ch in "*?["):
             return True
-    return False
+    return not has_token
 
 
 def _configured_max_targets() -> int:

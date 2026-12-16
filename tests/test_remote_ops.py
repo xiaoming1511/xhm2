@@ -244,9 +244,19 @@ class BuiltinExtraVarsBuilderTest(unittest.TestCase):
 
 
 class BroadcastTargetEmptyTokenTest(unittest.TestCase):
-    def test_empty_tokens_are_ignored(self):
-        self.assertFalse(is_broadcast_target(" , , "))
-        self.assertTrue(is_broadcast_target("jar_a,,all"))
+    def test_separator_only_targets_are_broadcast(self):
+        """纯分隔符/空白切不出任何 token，会被 Ansible 当广播主机模式。"""
+        for target in (",", ":", ",,", " , ", "&&", "!", "::,,", ",:&!,"):
+            self.assertTrue(is_broadcast_target(target), target)
+        # 带实际主机名（含排除段）的列表仍按普通目标处理。
+        for target in ("jar_a", "jar_a,,all", "!jara1", "jar_a,jar_b", "jar_a, ,jar_b"):
+            if target == "jar_a,,all":
+                self.assertTrue(is_broadcast_target(target), target)
+            else:
+                self.assertFalse(is_broadcast_target(target), target)
+        # 空串 / 纯空白属于「未传 target」，由缺失 target 校验单独处理。
+        for target in ("", "   ", None):
+            self.assertFalse(is_broadcast_target(target), repr(target))
 
 
 class ConfiguredMaxTargetsTest(unittest.TestCase):

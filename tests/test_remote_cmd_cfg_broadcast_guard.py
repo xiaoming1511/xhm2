@@ -24,6 +24,11 @@
    不能退化成 ``skipping: no hosts matched`` + rc=0；target 与 ``-l`` 完全
    不相交时主 play 会被收敛成空集，目标可解析校验须与实际执行主机
    （``ansible_play_hosts_all``）求交后拒绝。
+9. 纯分隔符 target（``","`` / ``":"`` / ``",,"`` / ``" , "``）：去掉分隔符
+   和空白后切不出任何 token，广播判定与逐段校验都会整体跳过，而 Play 2 的
+   hosts 会被 Ansible 当广播模式在全部主机上执行。CLI 须按广播拒绝，两个
+   playbook 须在 preflight 明确拒绝纯分隔符 target，但不能误杀「未传
+   target + -l」的合法路径。
 """
 
 import io
@@ -72,6 +77,8 @@ ANSIBLE_PLAYBOOK = _ansible_playbook_bin()
 BROADCAST_TARGETS = ["all", "ALL", "*", "jar*", "all,web1", "jar?", "~.", "~^jara"]
 #: 普通目标：不得受广播 guard 影响。
 NORMAL_TARGETS = ["jara1", "jar_a", "10.108.232.134"]
+#: 纯分隔符/空白 target：去掉分隔符和空白后为空，但会被 Ansible 当广播模式。
+SEPARATOR_ONLY_TARGETS = [",", ":", ",,", " , ", "&&", "!"]
 
 
 class _CaptureMixin(object):
@@ -162,6 +169,41 @@ class BroadcastTargetGuardUnitTest(_CaptureMixin, unittest.TestCase):
             self.assertFalse(op.strips_own_flags, name)
         for name in ("clean", "archive", "copy", "fetch"):
             self.assertTrue(get_remote_op(name).strips_own_flags, name)
+
+    def test_separator_only_target_is_broadcast(self):
+        """纯分隔符 target 切不出 token，CLI 须按广播拒绝（含 clean 等）。"""
+        for target in SEPARATOR_ONLY_TARGETS:
+            self.assertTrue(is_broadcast_target(target), target)
+            extra = {"target": target}
+            rc, stderr = self._call_guard(extra, ["cmd", target, "whoami"])
+            self.assertEqual(rc, 2, target)
+            self.assertIn("--yes", stderr, target)
+            self.assertIn(REJECT_REASON_KEY, extra, target)
+            self.assertNotIn("_xhm_allow_broadcast", extra, target)
+            # cfg 侧同口径。
+            extra = {"target": target}
+            rc, _stderr = self._call_guard(extra, ["cfg", target, "/app/x.conf"])
+            self.assertEqual(rc, 2, target)
+            self.assertIn(REJECT_REASON_KEY, extra, target)
+            # 破坏性操作同样拦截。
+            extra = {"target": target}
+            rc, _stderr = self._call_guard(extra, ["clean", target, "/tmp/x"])
+            self.assertEqual(rc, 2, target)
+            self.assertIn(REJECT_REASON_KEY, extra, target)
+
+    def test_separator_only_target_with_leading_yes_allowed_by_cli_guard(self):
+        """CLI 与既有广播同口径：target 前显式 --yes 才写放行标记（playbook 另行拒绝）。"""
+        for target in SEPARATOR_ONLY_TARGETS:
+            extra = {"target": target}
+            rc, stderr = self._call_guard(extra, ["cmd", "--yes", target, "whoami"])
+            self.assertIsNone(rc, target)
+            self.assertEqual(extra["_xhm_allow_broadcast"], "true", target)
+            self.assertEqual(stderr, "", target)
+            # target 之后的 --yes 是载荷，不算确认。
+            extra = {"target": target}
+            rc, stderr = self._call_guard(extra, ["cmd", target, "echo", "--yes"])
+            self.assertEqual(rc, 2, target)
+            self.assertIn(REJECT_REASON_KEY, extra, target)
 
 
 class CliBroadcastGuardTest(_CaptureMixin, unittest.TestCase):
@@ -261,6 +303,19 @@ class CliBroadcastGuardTest(_CaptureMixin, unittest.TestCase):
         rc, run_mock, _audit_mock, _stderr = self._run_cli(["cmd", "jar_a", "echo", "-y"])
         self.assertEqual(rc, 0)
         self.assertEqual(run_mock.call_args[0][1]["cmd"], "echo -y")
+
+    def test_separator_only_target_rejected_and_audited(self):
+        for target in SEPARATOR_ONLY_TARGETS:
+            for argv in (
+                ["cmd", target, "whoami"],
+                ["cfg", target, "/app/x.conf", "config_line=evil=1"],
+            ):
+                rc, run_mock, audit_mock, stderr = self._run_cli(argv)
+                self.assertEqual(rc, 2, argv)
+                run_mock.assert_not_called()
+                self.assertIn("--yes", stderr, argv)
+                self.assertEqual(audit_mock.call_args.args[2], 2, argv)
+                self.assertIn("guard 拒绝", audit_mock.call_args.kwargs["detail"], argv)
 
     def test_normal_targets_unaffected(self):
         for target in NORMAL_TARGETS:
@@ -788,6 +843,67 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         recap = proc.stdout.split("PLAY RECAP", 1)[-1]
         self.assertRegex(recap, r"jara1\s*:\s*ok=\d+")
         self.assertRegex(recap, r"jara2\s*:\s*ok=\d+")
+
+    # --- 纯分隔符 target：不得退化成广播执行 ---
+    def test_legal_target_forms_not_killed_by_separator_guard(self):
+        """纯分隔符闸不能误杀合法用法：普通列表、组名、排除段与放行的广播。"""
+        for target in ("jara1", "jara1,jara2", "jar_a", "web1,!jara1"):
+            proc = self._run("remote_command.yml", {"target": target, "cmd": "true"})
+            self.assertEqual(proc.returncode, 0, (target, proc.stdout[-1000:]))
+            self.assertNotIn("只包含分隔符", proc.stdout, target)
+        # all:!web1 仍是广播写法：无放行拒绝，带显式放行才在 jara1/jara2 执行。
+        proc = self._run("remote_command.yml", {"target": "all:!web1", "cmd": "true"})
+        self.assertEqual(proc.returncode, 2, proc.stdout[-1000:])
+        self.assertIn("广播", proc.stdout)
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "all:!web1", "cmd": "true", "_xhm_allow_broadcast": "true"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertIn("主机: jara1", proc.stdout)
+        self.assertIn("主机: jara2", proc.stdout)
+        main_play = proc.stdout.split("PLAY [远程命令执行]", 1)[1]
+        self.assertNotIn("[web1]", main_play)
+
+    def test_remote_command_separator_only_target_rejected(self):
+        """ "," / ":" / ",," / " , " 切不出 token：必须 rc=2，不能跑全部主机。"""
+        for target in (",", ":", ",,", " , "):
+            proc = self._run("remote_command.yml", {"target": target, "cmd": "true"})
+            self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1000:]))
+            self.assertIn("只包含分隔符", proc.stdout, target)
+            self.assertNotIn("skipping: no hosts matched", proc.stdout, target)
+            # 主 play 不能执行（preflight 自身的 RECAP 会有 failed=1）。
+            self.assertNotIn("PLAY [远程命令执行]", proc.stdout, target)
+
+    def test_remote_config_separator_only_target_rejected(self):
+        for target in (",", ":", ",,", " , "):
+            proc = self._run(
+                "remote_config.yml",
+                {"target": target, "config_path": "/app/x.conf", "config_line": "a=b"},
+            )
+            self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1000:]))
+            self.assertIn("只包含分隔符", proc.stdout, target)
+            self.assertNotIn("skipping: no hosts matched", proc.stdout, target)
+            self.assertNotIn("PLAY [远程主机配置文件修改", proc.stdout, target)
+
+    def test_separator_only_target_not_bypassed_by_allow_flag(self):
+        """纯分隔符不是合法主机模式，即使显式放行标记也必须拒绝。"""
+        for playbook, base, main_play in (
+            ("remote_command.yml", {"cmd": "true"}, "PLAY [远程命令执行]"),
+            (
+                "remote_config.yml",
+                {"config_path": "/app/x.conf", "config_line": "a=b"},
+                "PLAY [远程主机配置文件修改",
+            ),
+        ):
+            for target in (",", " , "):
+                proc = self._run(
+                    playbook,
+                    {**base, "target": target, "_xhm_allow_broadcast": "true"},
+                )
+                self.assertEqual(proc.returncode, 2, (playbook, target, proc.stdout[-1000:]))
+                self.assertIn("只包含分隔符", proc.stdout, target)
+                self.assertNotIn(main_play, proc.stdout, target)
 
 
 if __name__ == "__main__":

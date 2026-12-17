@@ -183,7 +183,10 @@
           # OCR 批次二十九：空条目原先被 `when: _p | length > 0` 静默跳过校验，
           # clean_path='' 时 _has_single 仍为真，后续 file 模块收到 path=""
           # 报出难懂的模块错误而不是 [安全拦截]。
-          when: _clean_targets | select('length') | list | length != _clean_targets | length
+          # OCR：`select` 不带参数是「过滤真值」；原写法 select('length')
+          # 引用了不存在的 test（ansible-core 无 length test），任何调用都
+          # 报 "No test named 'length'"，clean 完全不可用。
+          when: _clean_targets | select | list | length != _clean_targets | length
 
         - name: "校验清理路径白名单"
           ansible.builtin.assert:

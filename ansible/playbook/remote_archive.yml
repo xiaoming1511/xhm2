@@ -191,7 +191,13 @@
         dest: "{{ transfer_dest | regex_replace('/+$', '') }}/"
         # 未指定 mode 时 copy 本就沿用源文件权限，preserve 只是显式化。
         mode: preserve
-      delegate_to: "{{ transfer_to }}"
+      # Ansible 先渲染 delegate_to 再求值 when：transfer_to 未定义时直接
+      # "'transfer_to' is undefined"，即便 when 为假也会失败（默认用法必挂，
+      # 且失败发生在删除源之后）。用 default('localhost') 兜底——ansible-core
+      # 2.21.5 对空串 delegate_to 会在 when 求值前报 "Empty hostname"，
+      # 必须给一个语法合法的主机名；是否执行仍由 when 决定，传空串
+      # transfer_to="" 则会在上方「传输参数校验」assert 被拒。
+      delegate_to: "{{ transfer_to | default('localhost') }}"
       when:
         - transfer_to is defined
         - src_check.stat.exists

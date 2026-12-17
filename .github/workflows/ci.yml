@@ -81,6 +81,13 @@ jobs:
           # 测试/检查工具（所有 job 均 >= 3.13.17，python_version marker 全部满足）
           python -m pip install -r requirements-dev.txt
 
+      # remote_archive.yml 使用 ansible.builtin.archive，该模块由
+      # community.general 提供（ansible-core 内置的 routing 会重定向）；
+      # 回归测试真实执行该 playbook，缺集合会以 rc=4 失败。版本与 quality
+      # job 保持一致，避免集合升级改变行为。
+      - name: Install Ansible community collection
+        run: ansible-galaxy collection install community.general:14.1.0
+
       - name: Ruff check
         run: python -m ruff check .
 

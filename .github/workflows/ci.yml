@@ -393,6 +393,12 @@ jobs:
           python -m pip install --require-hashes -r requirements.lock
           python -m pip install -r requirements-dev.txt
 
+      # remote_archive.yml 使用 ansible.builtin.archive，该模块由
+      # community.general 提供（ansible-core 内置的 routing 会重定向）；
+      # clean/archive smoke 真实执行该 playbook，缺集合会以 rc=4 失败。
+      - name: Install Ansible community collection
+        run: ansible-galaxy collection install community.general:14.1.0
+
       # service 的 health check 已保证容器就绪，这里再用有界轮询兜底
       # （health check 与测试步骤之间仍可能有短暂窗口）。
       - name: Wait for smoke services

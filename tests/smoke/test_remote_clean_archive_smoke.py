@@ -1,0 +1,249 @@
+# -*- coding: utf-8 -*-
+"""clean / archive 真实链路 smoke：走 ``xhm remote`` 入口 → builder/guard → playbook。
+
+与 ``tests/test_remote_clean_archive_playbook.py`` 的分工：
+
+- 那份回归测试直接 ``ansible-playbook -e '{...}'``，验证 playbook 自身的
+  Jinja/Ansible 表达式（例如 ``select('length')``、``delegate_to`` 渲染顺序）；
+- 本文件走项目真实入口 ``xhm.remote_cmd.run()``，覆盖 ``common/remote_ops``
+  的 builder、``_normalize_targets``、clean/archive guard 与 playbook 的契约：
+  builder 产出的 extra vars 键名、guard 往 extra_vars 里写的 ``confirm``、
+  ``--yes`` 剥离、k=v 额外变量解析、目标名归一化，再到真实 ``ansible-playbook``。
+
+每个用例都断言**副作用**（文件是否被删/保留、压缩包是否落地且大小非 0、
+传输出现在目标目录、被拒绝时源与目标都未动），而不是只看退出码或文案——
+契约错位往往表现为 "rc=0 但零文件" 的静默空跑（见
+``tests/smoke/test_remote_copy_smoke.py`` 的血泪记录）。
+
+沿用 ``tests/smoke`` 的约定：``@h.smoke_only``（需要 ``XHM_SMOKE=1``），
+本机没有 ansible-playbook 时自动跳过；``remote_archive.yml`` 依赖
+``community.general`` 集合（``archive`` 模块），CI smoke job 已安装。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+import unittest
+import uuid
+from contextlib import ExitStack
+from unittest import mock
+
+from common import ansible_ops
+
+from . import smoke_helpers as h
+
+#: 压缩包源内容：断言归档里确实是这份数据。
+_PAYLOAD = "xhm-clean-archive-smoke-payload"
+
+
+@h.smoke_only
+class RemoteCleanArchiveSmokeTest(unittest.TestCase):
+    """真实 ``xhm remote clean`` / ``xhm remote archive`` 链路。"""
+
+    @classmethod
+    def setUpClass(cls):
+        if not ansible_ops.is_executable(ansible_ops.get_ansible_bin("playbook")):
+            raise unittest.SkipTest("未找到 ansible-playbook，跳过 clean/archive 真实链路 smoke")
+
+    def setUp(self):
+        self._stack = ExitStack()
+        self.addCleanup(self._stack.close)
+        # clean 白名单只含 /tmp、/projects、/app、/data、/opt/app、/home 等；
+        # macOS 默认临时目录 /var/folders/... 不在白名单，必须显式落在 /tmp。
+        self.tmpdir = tempfile.mkdtemp(prefix="xhm_clean_archive_smoke_", dir="/tmp")
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        # 每台测试主机用唯一名字，中转目录 /tmp/xhm_archive_transfer/<hostname>/
+        # 互不干扰，并在用例结束时兜底清理。
+        suffix = uuid.uuid4().hex[:10]
+        self.target_host = "xhm_smoke_ca_{}_a".format(suffix)
+        self.peer_host = "xhm_smoke_ca_{}_b".format(suffix)
+        for host in (self.target_host, self.peer_host):
+            self.addCleanup(shutil.rmtree, "/tmp/xhm_archive_transfer/{}".format(host), True)
+
+        self.inventory = os.path.join(self.tmpdir, "hosts.ini")
+        with open(self.inventory, "w", encoding="utf-8") as handle:
+            for host in (self.target_host, self.peer_host):
+                handle.write(
+                    "{} ansible_connection=local ansible_python_interpreter={}\n".format(
+                        host, sys.executable
+                    )
+                )
+
+        # _run_playbook 会读 framework.yaml 派生的真实清单；这里改为临时清单，
+        # 保证两台 local 主机可解析且不触碰真实主机。
+        self._stack.enter_context(
+            mock.patch.object(ansible_ops, "get_inventory_file", return_value=self.inventory)
+        )
+        # 审计不应写进运行者的真实 ~/.xhm：重定向到临时目录，保持 smoke 隔离。
+        self._stack.enter_context(
+            mock.patch("common.audit.audit_dir", return_value=os.path.join(self.tmpdir, "audit"))
+        )
+        self._stack.enter_context(
+            mock.patch.dict(
+                os.environ,
+                {
+                    "ANSIBLE_LOCALHOST_WARNING": "False",
+                    "ANSIBLE_INVENTORY_UNPARSED_WARNING": "False",
+                },
+            )
+        )
+
+    def _run(self, argv):
+        import xhm.remote_cmd as remote_cmd
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            rc = remote_cmd.run(list(argv))
+        return rc, stdout.getvalue() + stderr.getvalue()
+
+    def _make_file(self, relative, content=_PAYLOAD):
+        path = os.path.join(self.tmpdir, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def _assert_archive(self, dest, member_suffix="a.txt"):
+        """压缩包真实存在、非空，且包含预期成员。"""
+        self.assertTrue(os.path.isfile(dest), "压缩包不存在: {}".format(dest))
+        self.assertGreater(os.path.getsize(dest), 0, "压缩包为空: {}".format(dest))
+        with tarfile.open(dest, "r:gz") as archive:
+            names = archive.getnames()
+        self.assertTrue(
+            any(name.endswith(member_suffix) for name in names),
+            "压缩包里没有 {}: {}".format(member_suffix, names),
+        )
+
+    # --- clean ------------------------------------------------------------
+    def test_clean_single_path_removes_only_target(self):
+        target = self._make_file("single/target.txt")
+        neighbor = self._make_file("single/keep.txt")
+        rc, output = self._run(["clean", "--yes", self.target_host, target])
+        self.assertEqual(rc, 0, output[-2000:])
+        self.assertFalse(os.path.exists(target), "目标文件未被删除")
+        self.assertTrue(os.path.exists(neighbor), "旁边的文件被误删")
+
+    def test_clean_multi_paths_removes_all_listed(self):
+        first = self._make_file("multi/a.txt")
+        second = self._make_file("multi/b.txt")
+        neighbor = self._make_file("multi/keep.txt")
+        rc, output = self._run(["clean", "--yes", self.target_host, "{},{}".format(first, second)])
+        self.assertEqual(rc, 0, output[-2000:])
+        self.assertFalse(os.path.exists(first), "第一个文件未被删除")
+        self.assertFalse(os.path.exists(second), "第二个文件未被删除")
+        self.assertTrue(os.path.exists(neighbor), "未列出的文件被误删")
+
+    def test_clean_glob_removes_matches_and_keeps_others(self):
+        matched_a = self._make_file("glob/a.tmp")
+        matched_b = self._make_file("glob/b.tmp")
+        kept = self._make_file("glob/keep.txt")
+        rc, output = self._run(
+            ["clean", "--yes", self.target_host, os.path.join(self.tmpdir, "glob", "*.tmp")]
+        )
+        self.assertEqual(rc, 0, output[-2000:])
+        self.assertFalse(os.path.exists(matched_a), "匹配的 a.tmp 未被删除")
+        self.assertFalse(os.path.exists(matched_b), "匹配的 b.tmp 未被删除")
+        self.assertTrue(os.path.exists(kept), "不匹配的 keep.txt 被误删")
+
+    def test_clean_dir_with_pattern_removes_matches_and_keeps_others(self):
+        matched = self._make_file("dir/a.tmp")
+        kept = self._make_file("dir/keep.txt")
+        rc, output = self._run(
+            [
+                "clean",
+                "--yes",
+                self.target_host,
+                "clean_dir={}".format(os.path.join(self.tmpdir, "dir")),
+                "clean_pattern=*.tmp",
+            ]
+        )
+        self.assertEqual(rc, 0, output[-2000:])
+        self.assertFalse(os.path.exists(matched), "目录模式下匹配的 a.tmp 未被删除")
+        self.assertTrue(os.path.exists(kept), "目录模式下不匹配的 keep.txt 被误删")
+
+    def test_clean_empty_entry_rejected_without_deleting(self):
+        first = self._make_file("empty/a.txt")
+        second = self._make_file("empty/b.txt")
+        for clean_path in ("{},,{}".format(first, second), "{}, ".format(first)):
+            rc, output = self._run(["clean", "--yes", self.target_host, clean_path])
+            self.assertNotEqual(rc, 0, (clean_path, output[-2000:]))
+            self.assertIn("存在空条目", output, clean_path)
+            self.assertTrue(
+                os.path.exists(first), "被拒绝的清理仍删除了 a.txt: {}".format(clean_path)
+            )
+            self.assertTrue(
+                os.path.exists(second), "被拒绝的清理仍删除了 b.txt: {}".format(clean_path)
+            )
+
+    # --- archive ----------------------------------------------------------
+    def test_archive_default_usage_creates_archive_and_keeps_source(self):
+        src_dir = os.path.join(self.tmpdir, "arch_src")
+        self._make_file("arch_src/a.txt")
+        dest = os.path.join(self.tmpdir, "arch_out.tar.gz")
+        rc, output = self._run(["archive", self.target_host, src_dir, dest])
+        self.assertEqual(rc, 0, output[-2000:])
+        self._assert_archive(dest)
+        self.assertTrue(os.path.isdir(src_dir), "remove_source 默认 false，源目录不应被删除")
+        self.assertTrue(os.path.isfile(os.path.join(src_dir, "a.txt")), "源文件不应被删除")
+
+    def test_archive_remove_source_deletes_source_after_archiving(self):
+        src_dir = os.path.join(self.tmpdir, "remove_src")
+        self._make_file("remove_src/a.txt")
+        dest = os.path.join(self.tmpdir, "remove_out.tar.gz")
+        rc, output = self._run(
+            [
+                "archive",
+                "--yes",
+                self.target_host,
+                src_dir,
+                dest,
+                "remove_source=true",
+                "confirm=true",
+            ]
+        )
+        self.assertEqual(rc, 0, output[-2000:])
+        self._assert_archive(dest)
+        self.assertFalse(os.path.exists(src_dir), "remove_source=true 后源目录仍存在")
+
+    def test_archive_transfer_to_lands_archive_on_peer(self):
+        src_dir = os.path.join(self.tmpdir, "transfer_src")
+        self._make_file("transfer_src/a.txt")
+        dest = os.path.join(self.tmpdir, "transfer_out.tar.gz")
+        peer_dir = os.path.join(self.tmpdir, "received")
+        os.makedirs(peer_dir)
+        rc, output = self._run(
+            [
+                "archive",
+                self.target_host,
+                src_dir,
+                dest,
+                "transfer_to={}".format(self.peer_host),
+                "transfer_dest={}/".format(peer_dir),
+            ]
+        )
+        self.assertEqual(rc, 0, output[-2000:])
+        self._assert_archive(dest)
+        landed = os.path.join(peer_dir, os.path.basename(dest))
+        self._assert_archive(landed)
+        self.assertTrue(os.path.isdir(src_dir), "未要求 remove_source 时源目录不应被删除")
+
+    def test_archive_empty_transfer_to_rejected_without_creating_archive(self):
+        src_dir = os.path.join(self.tmpdir, "empty_transfer_src")
+        self._make_file("empty_transfer_src/a.txt")
+        dest = os.path.join(self.tmpdir, "empty_transfer_out.tar.gz")
+        rc, output = self._run(["archive", self.target_host, src_dir, dest, "transfer_to="])
+        self.assertNotEqual(rc, 0, output[-2000:])
+        self.assertIn("传输参数校验", output)
+        self.assertIn("transfer_to 不能为空", output)
+        self.assertFalse(os.path.exists(dest), "transfer_to 为空仍创建了压缩包")
+        self.assertTrue(os.path.isdir(src_dir), "被拒绝的 archive 不应删除源目录")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

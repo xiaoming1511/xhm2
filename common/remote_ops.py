@@ -601,6 +601,9 @@ def _resolve_target_token(
         (命中的主机集合, 是否解析成功)。解析失败时集合为空、标志为 False；
         ``all`` / 组名 / 主机名 / IP / 通配符各分支的匹配语义与原实现一致，
         通配符只匹配到空组时仍视为解析成功（避免误报未知目标）。
+        段首 ``~`` 按 Ansible 正则主机模式处理：剩余部分用 ``re.search``
+        匹配主机名与组名（命中的组按组内主机展开）；非法正则（``re.error``）
+        返回解析失败，由调用方按未知目标告警后继续（Ansible 自己会拒绝执行）。
     """
     if token.lower() == "all":
         return set(all_hosts), True
@@ -610,6 +613,16 @@ def _resolve_target_token(
         return {token}, True
     if token in addr_map.values():
         return {name for name, addr in addr_map.items() if addr == token}, True
+    if token.startswith("~"):
+        try:
+            pattern = re.compile(token[1:])
+        except re.error:
+            return set(), False
+        regex_hosts = {name for name in all_hosts if pattern.search(name)}
+        for group in hosts_by_group:
+            if pattern.search(group):
+                regex_hosts.update(_group_hosts(hosts_by_group, group))
+        return regex_hosts, True
     if any(ch in token for ch in "*?["):
         matched = False
         hosts: set[str] = set()

@@ -10,6 +10,10 @@
    压缩包落点 ``dest``）：广播传输与系统目录落点全部放行。修复后与
    ``apply_transfer_guard`` 同口径：广播目标必须 ``--yes``；敏感路径与系统
    目录（含 ``/var/spool/cron``、``/var/spool/at``）一律拒绝且 ``--yes`` 不解锁。
+3. ``_resolve_target_token`` 不认 ``~regex`` 正则主机模式：``~.`` 以「无法在
+   清单中解析」跳过目标数量校验，``max_targets`` 同样被 fail-open。修复后
+   段首 ``~`` 用 ``re.search`` 匹配主机名与组名（组按组内主机展开）并计入台数；
+   非法正则按「无法解析」告警后继续（Ansible 侧本就无法执行）。
 """
 
 import io
@@ -30,6 +34,7 @@ from common.remote_ops import (
     apply_archive_guard,
     apply_clean_guard,
     apply_transfer_guard,
+    is_broadcast_target,
 )
 
 
@@ -186,6 +191,100 @@ class TargetRangeCountTest(unittest.TestCase):
             apply_clean_guard,
             extra,
             ["clean", "--yes", "jarz", "/tmp/x"],
+            count_inventory=self.inventory,
+        )
+        self.assertIsNone(rc)
+        self.assertIn("跳过目标数量校验", stderr)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+
+class RegexTargetCountTest(unittest.TestCase):
+    """缺陷 ③：``~regex`` 主机模式必须展开计数，不能让 max_targets fail-open。"""
+
+    def setUp(self):
+        self.inventory = _inventory(200)
+
+    def _count(self, target):
+        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=self.inventory):
+            return _target_host_count(target)
+
+    def test_regex_target_counts_matching_hosts(self):
+        self.assertEqual(self._count("~."), (200, ""))
+        self.assertEqual(self._count("~^jara"), (200, ""))
+        self.assertEqual(self._count("~^jara1$"), (1, ""))
+        # 组名命中时按组内主机展开计数。
+        self.assertEqual(self._count("~^jar_a$"), (200, ""))
+        # 有效正则匹配不到任何主机时计数为 0（不报未知目标）。
+        self.assertEqual(self._count("~^no-such-host$"), (0, ""))
+
+    def test_regex_target_over_max_targets_rejected(self):
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "100"}):
+            extra = _clean_extra("~.")
+            rc, stderr = _call_guard(
+                apply_clean_guard,
+                extra,
+                ["clean", "--yes", "~.", "/tmp/x"],
+                count_inventory=self.inventory,
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("200 台主机", stderr)
+        self.assertIn("上限 100", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_regex_matching_one_host_allowed(self):
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "100"}):
+            extra = _clean_extra("~^jara1$")
+            rc, stderr = _call_guard(
+                apply_clean_guard,
+                extra,
+                ["clean", "--yes", "~^jara1$", "/tmp/x"],
+                count_inventory=self.inventory,
+            )
+        self.assertIsNone(rc)
+        self.assertEqual(stderr, "")
+        self.assertEqual(extra.get("confirm"), "true")
+
+    def test_regex_mixed_with_plain_targets(self):
+        self.assertEqual(self._count("~^jara1$,jara2"), (2, ""))
+        self.assertEqual(self._count("~^jara1$,jar_a"), (200, ""))
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "100"}):
+            extra = _clean_extra("~^jara1$,jar_a")
+            rc, stderr = _call_guard(
+                apply_clean_guard,
+                extra,
+                ["clean", "--yes", "~^jara1$,jar_a", "/tmp/x"],
+                count_inventory=self.inventory,
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("200 台主机", stderr)
+
+    def test_regex_target_still_requires_yes(self):
+        """``~`` 段仍被 is_broadcast_target 判为广播，广播确认闸不失守。"""
+        self.assertTrue(is_broadcast_target("~."))
+        self.assertTrue(is_broadcast_target("~^jara"))
+        extra = _clean_extra("~.")
+        rc, stderr = _call_guard(
+            apply_clean_guard,
+            extra,
+            ["clean", "~.", "/tmp/x"],
+            count_inventory=self.inventory,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("--yes", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_invalid_regex_warns_and_continues(self):
+        """非法正则按「无法解析」告警后继续：Ansible 侧根本不会执行到任何主机。"""
+        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=self.inventory):
+            count, warning = _target_host_count("~[")
+        self.assertIsNone(count)
+        self.assertIn("无法在清单中解析", warning)
+        self.assertIn("~[", warning)
+        extra = _clean_extra("~[")
+        rc, stderr = _call_guard(
+            apply_clean_guard,
+            extra,
+            ["clean", "--yes", "~[", "/tmp/x"],
             count_inventory=self.inventory,
         )
         self.assertIsNone(rc)

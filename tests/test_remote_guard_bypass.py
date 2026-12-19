@@ -13,7 +13,8 @@
 3. ``_resolve_target_token`` 不认 ``~regex`` 正则主机模式：``~.`` 以「无法在
    清单中解析」跳过目标数量校验，``max_targets`` 同样被 fail-open。修复后
    段首 ``~`` 用 ``re.search`` 匹配主机名与组名（组按组内主机展开）并计入台数；
-   非法正则按「无法解析」告警后继续（Ansible 侧本就无法执行）。
+   非法正则（Python ``re.error``）按 fail-closed 拒绝——Python 判非法时无法
+   预知 Ansible 实际匹配 0 台还是全部主机（如 ``~[`` 匹配全部），不能跳过校验。
 """
 
 import io
@@ -273,23 +274,44 @@ class RegexTargetCountTest(unittest.TestCase):
         self.assertIn("--yes", stderr)
         self.assertIn(REJECT_REASON_KEY, extra)
 
-    def test_invalid_regex_warns_and_continues(self):
-        """非法正则按「无法解析」告警后继续：Ansible 侧根本不会执行到任何主机。"""
-        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=self.inventory):
-            count, warning = _target_host_count("~[")
-        self.assertIsNone(count)
-        self.assertIn("无法在清单中解析", warning)
-        self.assertIn("~[", warning)
+    def test_invalid_regex_rejected_fail_closed(self):
+        """非法正则 fail-closed：Python 判非法时无法预知 Ansible 会匹配 0 台还是全部。
+
+        Ansible 对未闭合的 ``[`` 按字面前缀处理（``~[`` 前缀为空 → 匹配全部主机），
+        因此不能按「无法解析就告警跳过」放行。
+        """
+        for pattern in ("~[", "~[a", "~("):
+            with self.subTest(pattern=pattern):
+                with mock.patch(
+                    "common.inventory_utils.get_raw_inventory", return_value=self.inventory
+                ):
+                    with self.assertRaises(ValueError):
+                        _target_host_count(pattern)
+                extra = _clean_extra(pattern)
+                with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "100"}):
+                    rc, stderr = _call_guard(
+                        apply_clean_guard,
+                        extra,
+                        ["clean", "--yes", pattern, "/tmp/x"],
+                        count_inventory=self.inventory,
+                    )
+                self.assertEqual(rc, 2)
+                self.assertIn("正则无法解析", stderr)
+                self.assertIn("无法确认目标主机数", stderr)
+                self.assertIn("拒绝执行", stderr)
+                self.assertIn(REJECT_REASON_KEY, extra)
+        # 端到端复现口径：5 台清单、max_targets=2，~[ 必须返回 2 而不是放行。
+        small = _inventory(5)
         extra = _clean_extra("~[")
-        rc, stderr = _call_guard(
-            apply_clean_guard,
-            extra,
-            ["clean", "--yes", "~[", "/tmp/x"],
-            count_inventory=self.inventory,
-        )
-        self.assertIsNone(rc)
-        self.assertIn("跳过目标数量校验", stderr)
-        self.assertNotIn(REJECT_REASON_KEY, extra)
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+            rc, stderr = _call_guard(
+                apply_clean_guard,
+                extra,
+                ["clean", "--yes", "~[", "/tmp/x"],
+                count_inventory=small,
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn(REJECT_REASON_KEY, extra)
 
 
 class ArchiveTransferGuardTest(unittest.TestCase):

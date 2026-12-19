@@ -548,6 +548,15 @@ class _TargetRangeError(ValueError):
     """
 
 
+class _TargetRegexError(ValueError):
+    """目标 ``~regex`` 正则无法解析（Python ``re.error``）。
+
+    Python 判非法时无法预知 Ansible 实际匹配多少主机：未闭合的 ``[`` 在
+    Ansible 会按字面前缀处理（``~[`` 匹配全部主机），其余非法模式可能报错
+    或匹配 0 台。因此无法确认目标规模，必须 fail-closed 拒绝。
+    """
+
+
 def _split_target_tokens(text: str) -> list[str]:
     """按 ``,:&!`` 切分目标串，但不切方括号内的范围语法（``jara[1:3]``）。
 
@@ -603,7 +612,7 @@ def _resolve_target_token(
         通配符只匹配到空组时仍视为解析成功（避免误报未知目标）。
         段首 ``~`` 按 Ansible 正则主机模式处理：剩余部分用 ``re.search``
         匹配主机名与组名（命中的组按组内主机展开）；非法正则（``re.error``）
-        返回解析失败，由调用方按未知目标告警后继续（Ansible 自己会拒绝执行）。
+        抛 :class:`_TargetRegexError`，由调用方按 fail-closed 拒绝。
     """
     if token.lower() == "all":
         return set(all_hosts), True
@@ -616,8 +625,10 @@ def _resolve_target_token(
     if token.startswith("~"):
         try:
             pattern = re.compile(token[1:])
-        except re.error:
-            return set(), False
+        except re.error as exc:
+            raise _TargetRegexError(
+                "目标正则无法解析（{}）：{}，无法确认目标主机数，拒绝执行".format(token, exc)
+            ) from exc
         regex_hosts = {name for name in all_hosts if pattern.search(name)}
         for group in hosts_by_group:
             if pattern.search(group):
@@ -641,7 +652,8 @@ def _target_host_count(target: object) -> tuple[int | None, str]:
 
     ``[N:M]`` 范围语法先经 ``inventory_parser.expand_host_pattern`` 展开成
     主机名再逐个解析计数；范围展开失败（如超上限）抛 :class:`_TargetRangeError`，
-    由 :func:`_check_target_guard` 按 fail-closed 拒绝。
+    非法 ``~regex`` 抛 :class:`_TargetRegexError`，均由
+    :func:`_check_target_guard` 按 fail-closed 拒绝。
 
     Returns:
         (主机数, 提示)。清单不可用或目标无法解析时主机数为 None，
@@ -706,7 +718,7 @@ def _check_target_guard(
         )
     try:
         count, warning = _target_host_count(target)
-    except _TargetRangeError as exc:
+    except (_TargetRangeError, _TargetRegexError) as exc:
         return _reject(extra_vars, str(exc))
     if warning:
         sys.stderr.write("[!] {}\n".format(warning))

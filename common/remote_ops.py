@@ -539,6 +539,65 @@ def _group_hosts(hosts_by_group: dict[str, Any], group: str) -> set[str]:
     return {str(item.get("name")) for item in hosts_by_group.get(group, []) if item.get("name")}
 
 
+class _TargetRangeError(ValueError):
+    """目标范围语法无法展开（例如超过 expand_host_pattern 的展开上限）。
+
+    范围语法是本项目自己支持的输入（``jara[1:200]``），无法展开意味着
+    guard 无法确认实际目标主机数，必须 fail-closed 拒绝，不能按「解析不到
+    就跳过校验」放行。
+    """
+
+
+class _TargetRegexError(ValueError):
+    """目标 ``~regex`` 正则无法解析（Python ``re.error``）。
+
+    Python 判非法时无法预知 Ansible 实际匹配多少主机：未闭合的 ``[`` 在
+    Ansible 会按字面前缀处理（``~[`` 匹配全部主机），其余非法模式可能报错
+    或匹配 0 台。因此无法确认目标规模，必须 fail-closed 拒绝。
+    """
+
+
+def _split_target_tokens(text: str) -> list[str]:
+    """按 ``,:&!`` 切分目标串，但不切方括号内的范围语法（``jara[1:3]``）。
+
+    与 ``re.split(r"[,:&!]", text)`` 对普通 token 行为一致；区别只在
+    ``[N:M]`` 里的冒号不是列表分隔符，而是范围语法的一部分。
+    """
+    tokens: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth = max(0, depth - 1)
+        if depth == 0 and ch in ",:&!":
+            tokens.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    tokens.append("".join(buf))
+    return tokens
+
+
+def _expand_target_token(token: str) -> list[str]:
+    """把一个目标 token 的范围语法（``jara[1:3]``）展开成主机名列表。
+
+    复用 :func:`common.inventory_parser.expand_host_pattern`，不要另写正则；
+    展开超上限时其 ``ValueError`` 统一转成 :class:`_TargetRangeError`。
+    """
+    from common.inventory_parser import expand_host_pattern
+
+    try:
+        return expand_host_pattern(token)
+    except ValueError as exc:
+        raise _TargetRangeError(
+            "目标范围无法展开（{}），无法确认目标主机数，拒绝执行；请缩小 target 或调高上限".format(
+                exc
+            )
+        ) from exc
+
+
 def _resolve_target_token(
     token: str,
     all_hosts: set[str],
@@ -551,6 +610,9 @@ def _resolve_target_token(
         (命中的主机集合, 是否解析成功)。解析失败时集合为空、标志为 False；
         ``all`` / 组名 / 主机名 / IP / 通配符各分支的匹配语义与原实现一致，
         通配符只匹配到空组时仍视为解析成功（避免误报未知目标）。
+        段首 ``~`` 按 Ansible 正则主机模式处理：剩余部分用 ``re.search``
+        匹配主机名与组名（命中的组按组内主机展开）；非法正则（``re.error``）
+        抛 :class:`_TargetRegexError`，由调用方按 fail-closed 拒绝。
     """
     if token.lower() == "all":
         return set(all_hosts), True
@@ -560,6 +622,18 @@ def _resolve_target_token(
         return {token}, True
     if token in addr_map.values():
         return {name for name, addr in addr_map.items() if addr == token}, True
+    if token.startswith("~"):
+        try:
+            pattern = re.compile(token[1:])
+        except re.error as exc:
+            raise _TargetRegexError(
+                "目标正则无法解析（{}）：{}，无法确认目标主机数，拒绝执行".format(token, exc)
+            ) from exc
+        regex_hosts = {name for name in all_hosts if pattern.search(name)}
+        for group in hosts_by_group:
+            if pattern.search(group):
+                regex_hosts.update(_group_hosts(hosts_by_group, group))
+        return regex_hosts, True
     if any(ch in token for ch in "*?["):
         matched = False
         hosts: set[str] = set()
@@ -575,6 +649,11 @@ def _resolve_target_token(
 
 def _target_host_count(target: object) -> tuple[int | None, str]:
     """按清单解析目标包含的主机数。
+
+    ``[N:M]`` 范围语法先经 ``inventory_parser.expand_host_pattern`` 展开成
+    主机名再逐个解析计数；范围展开失败（如超上限）抛 :class:`_TargetRangeError`，
+    非法 ``~regex`` 抛 :class:`_TargetRegexError`，均由
+    :func:`_check_target_guard` 按 fail-closed 拒绝。
 
     Returns:
         (主机数, 提示)。清单不可用或目标无法解析时主机数为 None，
@@ -596,15 +675,16 @@ def _target_host_count(target: object) -> tuple[int | None, str]:
 
     selected: set[str] = set()
     unknown: list[str] = []
-    for raw_token in re.split(r"[,:&!]", text):
+    for raw_token in _split_target_tokens(text):
         token = raw_token.strip()
         if not token:
             continue
-        hosts, resolved = _resolve_target_token(token, all_hosts, hosts_by_group, addr_map)
-        if resolved:
-            selected.update(hosts)
-        else:
-            unknown.append(token)
+        for expanded in _expand_target_token(token):
+            hosts, resolved = _resolve_target_token(expanded, all_hosts, hosts_by_group, addr_map)
+            if resolved:
+                selected.update(hosts)
+            else:
+                unknown.append(expanded)
     if unknown:
         return None, "目标无法在清单中解析（{}），跳过目标数量校验".format(", ".join(unknown))
     return len(selected), ""
@@ -636,7 +716,10 @@ def _check_target_guard(
             "target={!r} 会作用于全部/大量主机，破坏性操作必须显式传 --yes"
             "（交互环境也不例外）".format(target),
         )
-    count, warning = _target_host_count(target)
+    try:
+        count, warning = _target_host_count(target)
+    except (_TargetRangeError, _TargetRegexError) as exc:
+        return _reject(extra_vars, str(exc))
     if warning:
         sys.stderr.write("[!] {}\n".format(warning))
         return None
@@ -802,6 +885,26 @@ def _confirm_archive_remove_source(
     return None
 
 
+def _reject_unsafe_paths(
+    extra_vars: dict[str, object], fields: Sequence[tuple[str, str]]
+) -> int | None:
+    """传输类路径两级校验：先敏感路径（含 --yes 也拒），再系统目录拒绝名单。
+
+    ``fields`` 为 ``(extra_vars 键, 报错标签)`` 列表；顺序与原 ``apply_transfer_guard``
+    一致：所有字段的敏感路径先判，再统一判系统目录。
+    """
+    for key, label in fields:
+        value = str(extra_vars.get(key) or "")
+        if _is_sensitive_path(value):
+            return _reject(extra_vars, "{}涉及敏感文件/目录: {}".format(label, value))
+    # 系统目录与 --yes 无关：--yes 只解锁广播目标，不能解锁系统目录。
+    for key, label in fields:
+        value = str(extra_vars.get(key) or "")
+        if _denied_transfer_path(value):
+            return _reject(extra_vars, "{}命中系统目录拒绝名单: {}".format(label, value))
+    return None
+
+
 def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
     """archive 子命令的安全校验（评审 H4 / 后续遗留项）。
 
@@ -818,6 +921,12 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     另外，目标为 ``all``/``*``/通配符/段首 ``~``（正则主机模式）时无论是否
     删除源都要求显式 ``--yes``。
 
+    ``transfer_to`` / ``transfer_dest``（压缩后把包复制到目标主机）与 copy 的
+    ``dest_host`` / ``dest_path`` 同口径：``transfer_to`` 广播必须显式
+    ``--yes``；``transfer_dest`` 与压缩包落点 ``dest`` 命中用户级敏感路径
+    或系统目录拒绝名单（含 ``/var/spool/cron``、``/var/spool/at``）一律拒绝，
+    ``--yes`` 不解锁。
+
     Returns:
         None 表示继续执行，否则为应返回的退出码
     """
@@ -826,6 +935,20 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     rc = _check_target_guard(extra_vars, argv, destructive=deletes_source)
     if rc is not None:
         return rc
+
+    transfer_to = str(extra_vars.get("transfer_to") or "").strip()
+    if transfer_to and is_broadcast_target(transfer_to) and not _has_yes(argv):
+        return _reject(
+            extra_vars,
+            "传输目标为广播范围（{!r}），必须显式传 --yes".format(transfer_to),
+        )
+    rc = _reject_unsafe_paths(
+        extra_vars,
+        (("transfer_dest", "传输目标路径"), ("dest", "归档输出路径")),
+    )
+    if rc is not None:
+        return rc
+
     if not deletes_source:
         return None
 
@@ -970,17 +1093,7 @@ def apply_transfer_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> 
                     extra_vars,
                     "{}目标为广播范围（{!r}），必须显式传 --yes".format(direction, value),
                 )
-    for key, label in (("src_path", "源路径"), ("dest_path", "目标路径")):
-        value = str(extra_vars.get(key) or "")
-        if _is_sensitive_path(value):
-            return _reject(extra_vars, "{}涉及敏感文件/目录: {}".format(label, value))
-    # 系统目录与 --yes 无关：--yes 只解锁广播目标，不能解锁系统目录。
-    for key, label in (("src_path", "源路径"), ("dest_path", "目标路径")):
-        value = str(extra_vars.get(key) or "")
-        denied = _denied_transfer_path(value)
-        if denied:
-            return _reject(extra_vars, "{}命中系统目录拒绝名单: {}".format(label, value))
-    return None
+    return _reject_unsafe_paths(extra_vars, (("src_path", "源路径"), ("dest_path", "目标路径")))
 
 
 register_remote_op(

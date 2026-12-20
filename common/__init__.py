@@ -13,28 +13,33 @@ xhm.common 以下全部模块沿用 AGENTS.md 规定的顶层绝对导入
   与脚本模式补位对称，保证 ``from common.*`` 全部可解析。
 """
 
+from __future__ import annotations
+
+import importlib
 import os
 import sys
+from typing import TYPE_CHECKING, Any
 
 _XHM_PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _XHM_PKG_DIR not in sys.path:
     sys.path.insert(0, _XHM_PKG_DIR)
 
-from common.utils import (  # noqa: E402  (sys.path 就绪后再导入)
-    ConfigParseError,
-    MySQLQueryError,
-    SCPTransferError,
-    SSHCommandError,
-    SSHConnectionError,
-    XhmError,
-    expand_target_hosts,
-    parallel_batch_execute,
-    parse_ips,
-    run_command,
-    run_remote_command,
-    safe_main,
-    safe_print,
-)
+if TYPE_CHECKING:  # 仅供静态检查：运行期由 __getattr__ 惰性加载 common.utils
+    from common.utils import (
+        ConfigParseError,
+        MySQLQueryError,
+        SCPTransferError,
+        SSHCommandError,
+        SSHConnectionError,
+        XhmError,
+        expand_target_hosts,
+        parallel_batch_execute,
+        parse_ips,
+        run_command,
+        run_remote_command,
+        safe_main,
+        safe_print,
+    )
 
 __all__ = [
     "ConfigParseError",
@@ -51,6 +56,32 @@ __all__ = [
     "safe_main",
     "safe_print",
 ]
+
+# 门面再导出走 PEP 562 模块级 __getattr__（惰性）：
+# 顶层 eager ``from common.utils import ...`` 会让任何 ``import common.X``
+# 连锁加载 common.utils → inventory_utils → yaml（本机 importtime 约 14ms），
+# 而 CLI 冷启动（如 ``python -m xhm version``）只需要 common.cli 的命令目录。
+# 首次访问具体名字时才加载 common.utils 并缓存到 globals()，外部用法
+# （``from common import XhmError`` / ``common.expand_target_hosts(...)``）不变。
+_LAZY_EXPORTS = frozenset(__all__)
+
+
+def __dir__() -> list[str]:
+    """暴露惰性导出名，保证 ``dir(common)`` / ``import *`` 可见。"""
+    return sorted(set(globals()) | _LAZY_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    """按需从 common.utils 取门面导出并缓存到模块全局。"""
+    if name not in _LAZY_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    utils = importlib.import_module("common.utils")
+    try:
+        value = getattr(utils, name)
+    except AttributeError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    globals()[name] = value
+    return value
 
 
 def _align_stdio_encoding() -> None:

@@ -272,7 +272,7 @@
         that:
           - config_path is match('^/')
           - "'..' not in config_path"
-          - config_path is not search('(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)')
+          - (config_path | lower) is not search('(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)')
           - config_path is search(_cfg_allow_re)
         fail_msg: >-
           [安全拦截] 不允许修改该路径: {{ config_path }}

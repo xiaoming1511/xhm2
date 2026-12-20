@@ -701,9 +701,12 @@ def _resolve_target_token(
         (命中的主机集合, 是否解析成功)。解析失败时集合为空、标志为 False；
         ``all`` / 组名 / 主机名 / IP / 通配符各分支的匹配语义与原实现一致，
         通配符只匹配到空组时仍视为解析成功（避免误报未知目标）。
-        段首 ``~`` 按 Ansible 正则主机模式处理：剩余部分用 ``re.search``
-        匹配主机名与组名（命中的组按组内主机展开）；非法正则（``re.error``）
-        抛 :class:`_TargetRegexError`，由调用方按 fail-closed 拒绝。
+        段首 ``~`` 按 Ansible 正则主机模式处理：剩余部分与 Ansible
+        ``_match_list`` 同口径用 ``re.match``（段首锚定）匹配主机名与组名
+        （命中的组按组内主机展开）。不能按段区分正向/排除使用不同函数：
+        ``re.search`` 对排除段是超集命中，会多排除、少算主机使 guard
+        fail-open。非法正则（``re.error``）抛 :class:`_TargetRegexError`，由
+        调用方按 fail-closed 拒绝。
     """
     if token.lower() == "all":
         return set(all_hosts), True
@@ -720,9 +723,9 @@ def _resolve_target_token(
             raise _TargetRegexError(
                 "目标正则无法解析（{}）：{}，无法确认目标主机数，拒绝执行".format(token, exc)
             ) from exc
-        regex_hosts = {name for name in all_hosts if pattern.search(name)}
+        regex_hosts = {name for name in all_hosts if pattern.match(name)}
         for group in hosts_by_group:
-            if pattern.search(group):
+            if pattern.match(group):
                 regex_hosts.update(_group_hosts(hosts_by_group, group))
         return regex_hosts, True
     if any(ch in token for ch in "*?["):

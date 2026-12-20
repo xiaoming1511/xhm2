@@ -12,9 +12,12 @@
    目录（含 ``/var/spool/cron``、``/var/spool/at``）一律拒绝且 ``--yes`` 不解锁。
 3. ``_resolve_target_token`` 不认 ``~regex`` 正则主机模式：``~.`` 以「无法在
    清单中解析」跳过目标数量校验，``max_targets`` 同样被 fail-open。修复后
-   段首 ``~`` 用 ``re.search`` 匹配主机名与组名（组按组内主机展开）并计入台数；
-   非法正则（Python ``re.error``）按 fail-closed 拒绝——Python 判非法时无法
-   预知 Ansible 实际匹配 0 台还是全部主机（如 ``~[`` 匹配全部），不能跳过校验。
+   段首 ``~`` 用与 Ansible ``_match_list`` 同口径的 ``re.match``（段首锚定）
+   匹配主机名与组名（组按组内主机展开）并计入台数；非法正则（Python
+   ``re.error``）按 fail-closed 拒绝——Python 判非法时无法预知 Ansible 实际
+   匹配 0 台还是全部主机（如 ``~[`` 匹配全部），不能跳过校验。排除段的
+   ``~regex`` 若用 ``re.search`` 会超集命中、多排除少算主机，导致
+   max_targets fail-open（见 :class:`RegexExclusionUndercountTest`）。
 4. 旧 ``_split_target_tokens`` 不按 Ansible ``split_host_pattern`` 切分：
    ``!local1`` 被解析成「选中 local1」而不是「排除 local1」，guard 只算 1 台；
    把 ``&``/``!`` 当下一段前缀保留也会把 ``!local1&local2`` 等段内运算符
@@ -32,6 +35,7 @@
 import io
 import os
 import sys
+import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stderr
 from unittest import mock
@@ -379,6 +383,153 @@ class RegexTargetCountTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("5 台主机", stderr)
         self.assertIn(REJECT_REASON_KEY, extra)
+
+
+class RegexExclusionUndercountTest(unittest.TestCase):
+    """缺陷 ⑥：``!~regex`` 排除段必须与 Ansible 同口径用 ``re.match``（段首锚定）。
+
+    Ansible ``_match_list`` 对 ``~regex`` 用 ``pattern.match(item)``；旧实现用
+    ``re.search``，对正向段是超集（最多多算），对 ``!`` 排除段却是超集命中 →
+    多排除 → 少算主机 → max_targets fail-open。下表 8 行以真实
+    ``ansible --list-hosts`` 为准，guard 计数不得少于 Ansible 实际台数。
+    """
+
+    _HOSTS = ["local{}".format(i) for i in range(1, 6)]
+    _INVENTORY = {
+        "hosts": _HOSTS,
+        "hosts_by_group": {
+            "local_grp": [{"name": host} for host in _HOSTS],
+            "grp_a": [{"name": host} for host in ("local1", "local2")],
+        },
+        "hosts_addr_map": {},
+    }
+    # (target, 真实 ansible --list-hosts 主机数)
+    _ANSIBLE_TABLE = (
+        ("!~grp", 3),
+        ("all:!~grp", 3),
+        ("!~_grp", 5),
+        ("all:!~_grp", 5),
+        ("!~_grp:local1", 1),
+        ("!~1", 5),
+        ("all:!~1", 5),
+        ("!~1:local1", 1),
+    )
+
+    def _count(self, target):
+        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=self._INVENTORY):
+            return _target_host_count(target)
+
+    def test_exclusion_regex_rows_match_or_overcount_ansible(self):
+        """8 行复核表：guard 计数必须 >= Ansible 实际台数（undercount 即 fail-open）。"""
+        for target, ansible_count in self._ANSIBLE_TABLE:
+            with self.subTest(target=target):
+                count, warning = self._count(target)
+                self.assertEqual(warning, "")
+                self.assertIsNotNone(count)
+                self.assertGreaterEqual(
+                    count,
+                    ansible_count,
+                    "target={!r} guard 计数 {} < Ansible 实际 {}（排除段 undercount）".format(
+                        target, count, ansible_count
+                    ),
+                )
+
+    def test_exclusion_regex_over_limit_rejected_e2e(self):
+        """端到端：5 台清单、max_targets=2，``!~_grp`` 必须 rc=2 而不是放行。"""
+        for target, expected in (("!~_grp", 5), ("!~grp", 3), ("!~1:local1", 1)):
+            with self.subTest(target=target):
+                extra = _clean_extra(target)
+                with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+                    rc, stderr = _call_guard(
+                        apply_clean_guard,
+                        extra,
+                        ["clean", "--yes", target, "/tmp/x"],
+                        count_inventory=self._INVENTORY,
+                    )
+                if expected > 2:
+                    self.assertEqual(rc, 2)
+                    self.assertIn("{} 台主机".format(expected), stderr)
+                    self.assertIn("上限 2", stderr)
+                    self.assertIn(REJECT_REASON_KEY, extra)
+                else:
+                    # 1 台在 limit=2 内：确认没有误拦。
+                    self.assertIsNone(rc)
+                    self.assertEqual(stderr, "")
+
+    def test_broadcast_classification_unchanged(self):
+        """``is_broadcast_target`` 只看段首 ``~``，与匹配语义无关，口径不变。"""
+        self.assertTrue(is_broadcast_target("!~_grp"))
+        self.assertTrue(is_broadcast_target("all:!~grp"))
+        # 按 `` ,:&! `` 分段后段首为 ``~`` 即广播，与匹配函数无关。
+        self.assertTrue(is_broadcast_target("local1,!~grp"))
+
+    def test_differential_against_ansible_inventory_manager(self):
+        """30+ 组 ``~regex`` × 操作符 × 分隔符与 ansible-core 交叉验证。
+
+        只断言 guard 计数 **不少于** Ansible 实际台数（undercount 是 fail-open，
+        不可接受）；overcount 是安全方向，允许但本组用例应恰好相等。
+        """
+        from ansible.inventory.manager import InventoryManager
+        from ansible.parsing.dataloader import DataLoader
+
+        ini = "\n".join(
+            [
+                "[local_grp]",
+                *self._HOSTS,
+                "[grp_a]",
+                "local1",
+                "local2",
+                "",
+            ]
+        )
+        regexes = (
+            "~grp",
+            "~_grp",
+            "~1",
+            "~local",
+            "~^local[12]$",
+            "~grp_a$",
+            "~local_grp",
+            "~^local5$",
+            "~[23]",
+            "~local[34]",
+        )
+        forms = (
+            "{r}",
+            "!{r}",
+            "&{r}",
+            "all:!{r}",
+            "all:&{r}",
+            "local1,{r}",
+            "local1:!{r}",
+            "local1,&{r}",
+        )
+        patterns = [form.format(r=regex) for regex in regexes for form in forms]
+        self.assertGreaterEqual(len(patterns), 30)
+        with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as fp:
+            fp.write(ini)
+            inventory_path = fp.name
+        try:
+            manager = InventoryManager(loader=DataLoader(), sources=[inventory_path])
+            for pattern in patterns:
+                with self.subTest(pattern=pattern):
+                    ansible_count = len(manager.get_hosts(pattern))
+                    with mock.patch(
+                        "common.inventory_utils.get_raw_inventory",
+                        return_value=self._INVENTORY,
+                    ):
+                        count, warning = _target_host_count(pattern)
+                    self.assertEqual(warning, "")
+                    self.assertIsNotNone(count)
+                    self.assertGreaterEqual(
+                        count,
+                        ansible_count,
+                        "pattern={!r} guard 计数 {} < Ansible 实际 {}".format(
+                            pattern, count, ansible_count
+                        ),
+                    )
+        finally:
+            os.unlink(inventory_path)
 
 
 class ExclusionTargetCountTest(unittest.TestCase):

@@ -443,6 +443,12 @@ DENY_SYSTEM_SUBPATHS = frozenset(
     }
 )
 
+#: 大小写折叠后的比对集合：拒绝名单常量是全小写，输入归一化后先 ``casefold()``
+#: 再与这些集合比对，避免 ``/ETC/hosts``、``/Etc/shadow`` 等大小写变体绕过。
+_DENY_EXACT_PATHS_CASEFOLD = frozenset(path.casefold() for path in DENY_EXACT_PATHS)
+_DENY_SYSTEM_PREFIXES_CASEFOLD = frozenset(path.casefold() for path in DENY_SYSTEM_PREFIXES)
+_DENY_SYSTEM_SUBPATHS_CASEFOLD = frozenset(path.casefold() for path in DENY_SYSTEM_SUBPATHS)
+
 
 def _has_yes(argv: Sequence[str]) -> bool:
     """命令行是否显式传了 --yes / -y。"""
@@ -957,10 +963,36 @@ def _clean_target_paths(clean_path: str, clean_dir: str) -> list[str]:
     return [clean_dir] if clean_dir else []
 
 
-def _is_sensitive_path(value: str) -> bool:
-    """是否命中 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径。"""
+#: 相对路径的统一拒绝文案：控制机 cwd 与被操作的远端目录无关，拼 cwd 也
+#: 判不准落点，只能 fail-closed 拒绝。
+_RELATIVE_PATH_REASON = "路径必须是绝对路径，无法确认相对路径的落点"
+
+
+def _normalize_guard_path(value: str) -> str:
+    """传输/清理路径的统一归一化：反斜杠转正斜杠并折算 ``//`` 双前导斜杠。
+
+    ``posixpath.normpath("//etc")`` 仍返回 ``"//etc"``（POSIX 保留双前导
+    斜杠），不折叠会绕过精确/前缀比对。
+    """
     normalized = posixpath.normpath(str(value).replace("\\", "/"))
-    return bool(SENSITIVE_PATH_RE.search(normalized))
+    if normalized.startswith("//"):
+        normalized = "/" + normalized.lstrip("/")
+    return normalized
+
+
+def _is_sensitive_path(value: str) -> bool:
+    """是否命中 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径。
+
+    相对路径一律 fail-closed（返回 True）：无法确认落点。绝对路径比对前先
+    ``casefold()``，防止 ``/Users/x/.SSH/id_rsa`` 这类大小写变体绕过。
+    """
+    raw = str(value)
+    if not raw:
+        return False
+    normalized = _normalize_guard_path(raw)
+    if not normalized.startswith("/"):
+        return True
+    return bool(SENSITIVE_PATH_RE.search(normalized.casefold()))
 
 
 def _denied_transfer_path(value: str) -> str | None:
@@ -968,6 +1000,9 @@ def _denied_transfer_path(value: str) -> str | None:
 
     命中返回拒绝原因片段（用于拼错误消息），否则返回 None。
 
+    - 相对路径（``../../etc/passwd``、``../etc``、``./../etc/shadow`` 等）
+      归一化后仍不以 ``/`` 开头：控制机 cwd 与被操作的远端目录无关，
+      拼 cwd 也判不准落点，一律 fail-closed 拒绝。
     - 命中 ``DENY_SYSTEM_PREFIXES``（12 个系统根）及其任意子路径拒绝：
       /etc、/etc/passwd、/etc/cron.d、/usr/local/bin/x、/boot/vmlinuz、
       /proc/self/environ、/root/.ssh 等。/etc、/etc/、/etc/.、/etc/../etc
@@ -977,18 +1012,23 @@ def _denied_transfer_path(value: str) -> str | None:
       ``dest_path=/projects`` 放部署文件同样正当。但工作根下的危险子路径
       （``DENY_SYSTEM_SUBPATHS``：/var/spool/cron、/var/spool/at）仍然拒绝——
       它们是代码执行/持久化通道，与日志/部署用途无关。
-    - 归一化先做，且要吃掉 POSIX 保留的双前导斜杠：``posixpath.normpath("//etc")``
-      返回 ``"//etc"``（不是 ``/etc``），不处理会绕过精确/前缀比对。
+    - 归一化先做，且要吃掉 POSIX 保留的双前导斜杠；比对前再 ``casefold()``，
+      ``/ETC/hosts``、``/Etc/shadow`` 等大小写变体同样命中（Linux 上 /ETC
+      是无效路径，拒绝无害）。
     """
-    normalized = posixpath.normpath(str(value).replace("\\", "/"))
-    if normalized.startswith("//"):  # POSIX 保留双前导斜杠
-        normalized = "/" + normalized.lstrip("/")
-    for prefix in DENY_SYSTEM_PREFIXES:
+    raw = str(value)
+    if not raw:
+        return None
+    normalized = _normalize_guard_path(raw)
+    if not normalized.startswith("/"):
+        return _RELATIVE_PATH_REASON
+    folded = normalized.casefold()
+    for prefix in _DENY_SYSTEM_PREFIXES_CASEFOLD:
         # "/" 只按精确命中处理，否则任何绝对路径都会被它前缀命中。
-        if normalized == prefix or (prefix != "/" and normalized.startswith(prefix + "/")):
+        if folded == prefix or (prefix != "/" and folded.startswith(prefix + "/")):
             return "系统目录"
-    for blocked in DENY_SYSTEM_SUBPATHS:
-        if normalized == blocked or normalized.startswith(blocked + "/"):
+    for blocked in _DENY_SYSTEM_SUBPATHS_CASEFOLD:
+        if folded == blocked or folded.startswith(blocked + "/"):
             return "系统目录"
     return None
 
@@ -1016,15 +1056,14 @@ def _validate_archive_remove_source(extra_vars: dict[str, object], src: str) -> 
     # （/etc/. 与 /etc 字面不等），会被当作普通目录放行。
     if not src.startswith("/") or ".." in src.split("/"):
         return _reject(extra_vars, "源路径必须是绝对路径且不含 '..': {}".format(src))
-    normalized = posixpath.normpath(str(src).replace("\\", "/"))
-    if normalized.startswith("//"):  # POSIX 保留双前导斜杠
-        normalized = "/" + normalized.lstrip("/")
+    normalized = _normalize_guard_path(src)
     # 系统根及其任意子路径：/etc/passwd、/usr/local/bin/x、/root/x、/boot/vmlinuz、
-    # /var/spool/cron/root……与传输 guard 共用同一套判定（含危险子路径）。
-    # 双前导斜杠已在上面折掉，两层（前缀/子路径与 DENY_EXACT_PATHS）共用 normalized。
+    # /var/spool/cron/root……与传输 guard 共用同一套判定（含危险子路径与大小写折叠）。
+    # 双前导斜杠已在 _normalize_guard_path 折掉，两层（前缀/子路径与
+    # DENY_EXACT_PATHS）共用 normalized，且两者都比对 casefold 后的结果。
     if _denied_transfer_path(normalized) is not None:
         return _reject(extra_vars, "拒绝删除系统目录: {}".format(src))
-    if normalized in DENY_EXACT_PATHS:
+    if normalized.casefold() in _DENY_EXACT_PATHS_CASEFOLD:
         return _reject(extra_vars, "拒绝删除系统/顶层目录: {}".format(src))
     # 与 remote_config.yml 的 .ssh/.bashrc/.profile/.netrc/.my.cnf 黑名单对齐：
     # /home 在 clean 白名单里，但 /home/*/.ssh/authorized_keys 不能被删源。
@@ -1062,11 +1101,20 @@ def _confirm_archive_remove_source(
 def _reject_unsafe_paths(
     extra_vars: dict[str, object], fields: Sequence[tuple[str, str]]
 ) -> int | None:
-    """传输类路径两级校验：先敏感路径（含 --yes 也拒），再系统目录拒绝名单。
+    """传输类路径三级校验：相对路径（含 --yes 也拒）、敏感路径、系统目录拒绝名单。
 
     ``fields`` 为 ``(extra_vars 键, 报错标签)`` 列表；顺序与原 ``apply_transfer_guard``
-    一致：所有字段的敏感路径先判，再统一判系统目录。
+    一致：先拦相对路径（无法确认落点），再判所有字段的敏感路径，最后统一判
+    系统目录。空值表示可选字段未提供（如未传 transfer_dest），交给 playbook
+    默认值/必填校验处理。
     """
+    for key, label in fields:
+        value = str(extra_vars.get(key) or "")
+        if value and not _normalize_guard_path(value).startswith("/"):
+            return _reject(
+                extra_vars,
+                "{}必须是绝对路径，无法确认相对路径的落点: {}".format(label, value),
+            )
     for key, label in fields:
         value = str(extra_vars.get(key) or "")
         if _is_sensitive_path(value):
@@ -1226,8 +1274,12 @@ def _validate_clean_scope(extra_vars: dict[str, object]) -> int | None:
     # 与 copy/fetch、archive 删源共用同一套系统目录/危险子路径判定：
     # playbook 的白名单已能拦住，这里让 CLI 更早拒并给出明确报错。
     for path in _clean_target_paths(clean_path, clean_dir):
-        if _denied_transfer_path(path) is not None:
+        reason = _denied_transfer_path(path)
+        if reason == "系统目录":
             return _reject(extra_vars, "禁止删除系统目录: {}".format(path))
+        if reason is not None:
+            # 相对路径等无法确认落点的目标同样 fail-closed，并给出具体原因。
+            return _reject(extra_vars, "禁止删除路径: {}（{}）".format(path, reason))
 
     sensitive_path = _find_sensitive_clean_path(clean_path, clean_dir)
     if sensitive_path is not None:

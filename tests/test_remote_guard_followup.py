@@ -1458,7 +1458,10 @@ class TransferSystemPathTest(unittest.TestCase):
         self.assertEqual(_denied_transfer_path("/etc/passwd"), "系统目录")
         self.assertEqual(_denied_transfer_path("//etc"), "系统目录")
         self.assertEqual(_denied_transfer_path("\\etc"), "系统目录")
-        self.assertIsNone(_denied_transfer_path("relative/path"))
+        relative = _denied_transfer_path("relative/path")
+        self.assertIsNotNone(relative)
+        self.assertIn("绝对路径", relative)
+        self.assertIn("无法确认相对路径的落点", relative)
 
     def test_denied_transfer_path_dangerous_subpaths_direct(self):
         self.assertEqual(len(DENY_SYSTEM_SUBPATHS), 2)

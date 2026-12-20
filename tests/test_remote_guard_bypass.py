@@ -403,6 +403,14 @@ class RegexExclusionUndercountTest(unittest.TestCase):
         },
         "hosts_addr_map": {},
     }
+    _UNGROUPED_INVENTORY = {
+        "hosts": [*_HOSTS, "solo1"],
+        "hosts_by_group": {
+            "local_grp": [{"name": host} for host in _HOSTS],
+            "grp_a": [{"name": host} for host in ("local1", "local2")],
+        },
+        "hosts_addr_map": {},
+    }
     # (target, 真实 ansible --list-hosts 主机数)
     _ANSIBLE_TABLE = (
         ("!~grp", 3),
@@ -415,9 +423,76 @@ class RegexExclusionUndercountTest(unittest.TestCase):
         ("!~1:local1", 1),
     )
 
-    def _count(self, target):
-        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=self._INVENTORY):
+    def _count(self, target, inventory=None):
+        inv = inventory if inventory is not None else self._INVENTORY
+        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=inv):
             return _target_host_count(target)
+
+    def test_regex_matching_implicit_all_and_ungrouped_groups(self):
+        """Ansible 隐式组 ``all`` / ``ungrouped`` 必须纳入 ``~regex`` 候选集合。
+
+        `solo1` 不属于任何普通组，是 `ungrouped` 成员；`~a`/`~al`/`~all`/`~^a`
+        命中隐式 `all` 组，`~u`/`~ungrouped`/`~^u` 命中隐式 `ungrouped` 组。
+        以真实 ``ansible --list-hosts`` 为准，guard 计数不得少于实际台数。
+        """
+        for target, ansible_count in (
+            ("~a", 6),
+            ("~al", 6),
+            ("~all", 6),
+            ("~^a", 6),
+            ("~u", 1),
+            ("~ungrouped", 1),
+            ("~^u", 1),
+            ("~^ungrouped", 1),
+            ("~solo", 1),
+            ("~^solo1$", 1),
+        ):
+            with self.subTest(target=target):
+                count, warning = self._count(target, self._UNGROUPED_INVENTORY)
+                self.assertEqual(warning, "")
+                self.assertIsNotNone(count)
+                self.assertGreaterEqual(
+                    count,
+                    ansible_count,
+                    "target={!r} guard 计数 {} < Ansible 实际 {}".format(
+                        target, count, ansible_count
+                    ),
+                )
+
+    def test_regex_implicit_groups_override_same_named_entries(self):
+        """显式同名 ``all``/``ungrouped`` 键不得遮蔽隐式组语义。"""
+        inventory = {
+            # 显式 all 只列了 5 台；隐式 all 仍是全部 6 台（含 solo1）。
+            "hosts": [*self._HOSTS, "solo1"],
+            "hosts_by_group": {
+                "all": [{"name": host} for host in self._HOSTS],
+                "ungrouped": [],
+                "local_grp": [{"name": host} for host in self._HOSTS],
+            },
+            "hosts_addr_map": {},
+        }
+        for target, expected in (("~all", 6), ("~a", 6), ("~u", 1)):
+            with self.subTest(target=target):
+                count, warning = self._count(target, inventory)
+                self.assertEqual(warning, "")
+                self.assertGreaterEqual(count, expected)
+
+    def test_regex_implicit_all_over_limit_rejected_e2e(self):
+        """端到端：5 台清单、max_targets=2，``~a`` 命中隐式 all 组必须 rc=2。"""
+        for target in ("~a", "~al", "~all", "~^a"):
+            with self.subTest(target=target):
+                extra = _clean_extra(target)
+                with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+                    rc, stderr = _call_guard(
+                        apply_clean_guard,
+                        extra,
+                        ["clean", "--yes", target, "/tmp/x"],
+                        count_inventory=self._INVENTORY,
+                    )
+                self.assertEqual(rc, 2)
+                self.assertIn("5 台主机", stderr)
+                self.assertIn("上限 2", stderr)
+                self.assertIn(REJECT_REASON_KEY, extra)
 
     def test_exclusion_regex_rows_match_or_overcount_ansible(self):
         """8 行复核表：guard 计数必须 >= Ansible 实际台数（undercount 即 fail-open）。"""
@@ -464,16 +539,20 @@ class RegexExclusionUndercountTest(unittest.TestCase):
         self.assertTrue(is_broadcast_target("local1,!~grp"))
 
     def test_differential_against_ansible_inventory_manager(self):
-        """30+ 组 ``~regex`` × 操作符 × 分隔符与 ansible-core 交叉验证。
+        """100+ 组 ``~regex`` × 操作符 × 分隔符与 ansible-core 交叉验证。
 
         只断言 guard 计数 **不少于** Ansible 实际台数（undercount 是 fail-open，
         不可接受）；overcount 是安全方向，允许但本组用例应恰好相等。
+        清单含一个不属于任何普通组的 `solo1`，用于覆盖隐式 `ungrouped` 组；
+        正则组包含只命中隐式 ``all``/``ungrouped`` 前缀的 ``~a``/``~al``/
+        ``~all``/``~u``/``~^a``。
         """
         from ansible.inventory.manager import InventoryManager
         from ansible.parsing.dataloader import DataLoader
 
         ini = "\n".join(
             [
+                "solo1",
                 "[local_grp]",
                 *self._HOSTS,
                 "[grp_a]",
@@ -493,6 +572,12 @@ class RegexExclusionUndercountTest(unittest.TestCase):
             "~^local5$",
             "~[23]",
             "~local[34]",
+            "~a",
+            "~al",
+            "~all",
+            "~u",
+            "~^a",
+            "~ungrouped",
         )
         forms = (
             "{r}",
@@ -505,7 +590,7 @@ class RegexExclusionUndercountTest(unittest.TestCase):
             "local1,&{r}",
         )
         patterns = [form.format(r=regex) for regex in regexes for form in forms]
-        self.assertGreaterEqual(len(patterns), 30)
+        self.assertGreaterEqual(len(patterns), 100)
         with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as fp:
             fp.write(ini)
             inventory_path = fp.name
@@ -516,7 +601,7 @@ class RegexExclusionUndercountTest(unittest.TestCase):
                     ansible_count = len(manager.get_hosts(pattern))
                     with mock.patch(
                         "common.inventory_utils.get_raw_inventory",
-                        return_value=self._INVENTORY,
+                        return_value=self._UNGROUPED_INVENTORY,
                     ):
                         count, warning = _target_host_count(pattern)
                     self.assertEqual(warning, "")

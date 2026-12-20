@@ -576,6 +576,34 @@ def _group_hosts(hosts_by_group: dict[str, Any], group: str) -> set[str]:
     return {str(item.get("name")) for item in hosts_by_group.get(group, []) if item.get("name")}
 
 
+def _regex_group_candidates(
+    all_hosts: set[str], hosts_by_group: dict[str, Any]
+) -> dict[str, set[str]]:
+    """构造 Ansible ``~regex`` 按名称匹配时的组候选（含隐式 ``all``/``ungrouped``）。
+
+    Ansible ``InventoryManager._enumerate_matches`` 在 ``self._inventory.groups``
+    上匹配组名，其中除清单里的普通组外，始终包含两个隐式组：
+
+    - ``all``：清单全部主机；
+    - ``ungrouped``：不属于任何普通组的主机（``all_hosts`` 减去各组主机并集）。
+
+    这两个隐式组不在 ``get_raw_inventory()["hosts_by_group"]`` 里，漏掉会让
+    ``~a``/``~al``/``~all``/``~^a`` 这类段首命中 ``all`` 的正则计成 0 台
+    （undercount，max_targets fail-open）。隐式组覆盖同名显式键，与 Ansible
+    内置组语义一致。
+    """
+    groups: dict[str, set[str]] = {
+        group: _group_hosts(hosts_by_group, group) for group in hosts_by_group
+    }
+    grouped: set[str] = set()
+    for group, members in groups.items():
+        if group not in ("all", "ungrouped"):
+            grouped.update(members)
+    groups["all"] = set(all_hosts)
+    groups["ungrouped"] = set(all_hosts) - grouped
+    return groups
+
+
 class _TargetRangeError(ValueError):
     """目标范围语法无法展开（例如超过 expand_host_pattern 的展开上限）。
 
@@ -703,8 +731,9 @@ def _resolve_target_token(
         通配符只匹配到空组时仍视为解析成功（避免误报未知目标）。
         段首 ``~`` 按 Ansible 正则主机模式处理：剩余部分与 Ansible
         ``_match_list`` 同口径用 ``re.match``（段首锚定）匹配主机名与组名
-        （命中的组按组内主机展开）。不能按段区分正向/排除使用不同函数：
-        ``re.search`` 对排除段是超集命中，会多排除、少算主机使 guard
+        （命中的组按组内主机展开，组候选含隐式 ``all``/``ungrouped``，见
+        :func:`_regex_group_candidates`）。不能按段区分正向/排除使用不同
+        函数：``re.search`` 对排除段是超集命中，会多排除、少算主机使 guard
         fail-open。非法正则（``re.error``）抛 :class:`_TargetRegexError`，由
         调用方按 fail-closed 拒绝。
     """
@@ -724,9 +753,10 @@ def _resolve_target_token(
                 "目标正则无法解析（{}）：{}，无法确认目标主机数，拒绝执行".format(token, exc)
             ) from exc
         regex_hosts = {name for name in all_hosts if pattern.match(name)}
-        for group in hosts_by_group:
+        candidates = _regex_group_candidates(all_hosts, hosts_by_group)
+        for group, members in candidates.items():
             if pattern.match(group):
-                regex_hosts.update(_group_hosts(hosts_by_group, group))
+                regex_hosts.update(members)
         return regex_hosts, True
     if any(ch in token for ch in "*?["):
         matched = False

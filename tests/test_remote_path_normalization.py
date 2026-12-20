@@ -403,6 +403,23 @@ class GuardHelperNormalizationTest(unittest.TestCase):
         self.assertIsNone(_denied_transfer_path("/var/spool/cronx"))
         self.assertIsNone(_denied_transfer_path("/VAR/SPOOL/CRONX"))
 
+    def test_nul_byte_paths_rejected_direct(self):
+        for path in ("/tmp/\x00etc", "/etc\x00/x", "\x00/tmp/x"):
+            with self.subTest(path=path):
+                reason = _denied_transfer_path(path)
+                self.assertIsNotNone(reason)
+                self.assertNotEqual(reason, "系统目录")
+                self.assertTrue(_is_sensitive_path(path))
+
+    def test_normal_paths_unchanged_by_nul_guard(self):
+        for path in ("/tmp/x", "/projects/app.jar"):
+            with self.subTest(path=path):
+                self.assertIsNone(_denied_transfer_path(path))
+                self.assertFalse(_is_sensitive_path(path))
+        # 用户级敏感路径仍由敏感名单拒绝（不因 NUL 判定改变分类）。
+        self.assertIsNone(_denied_transfer_path("/home/u/.ssh/id_rsa"))
+        self.assertTrue(_is_sensitive_path("/home/u/.ssh/id_rsa"))
+
 
 def _ansible_playbook_bin():
     candidate = os.path.join(os.path.dirname(sys.executable), "ansible-playbook")
@@ -516,7 +533,7 @@ class RemoteDoubleDotPathRealChainTest(unittest.TestCase):
                 "          ansible_connection: local\n"
             )
 
-    def _run_cli(self, *args):
+    def _cli_env(self):
         env = dict(os.environ)
         env["ANSIBLE_INVENTORY_BASE"] = self.inventory_base
         env["PYTHONPATH"] = _ROOT + os.pathsep + env.get("PYTHONPATH", "")
@@ -524,10 +541,13 @@ class RemoteDoubleDotPathRealChainTest(unittest.TestCase):
         env["PYTHONIOENCODING"] = "utf-8"
         env["XHM_PYTHONIO_ENCODING"] = "utf-8"
         env.pop("PYTHONWARNINGS", None)
+        return env
+
+    def _run_cli(self, *args):
         return subprocess.run(
             [sys.executable, "-m", "xhm", "remote", *args],
             cwd=_ROOT,
-            env=env,
+            env=self._cli_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -569,6 +589,33 @@ class RemoteDoubleDotPathRealChainTest(unittest.TestCase):
         proc = self._run_cli("clean", "local1", clean_target, "--yes")
         self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-3000:])
         self.assertFalse(os.path.exists(clean_target), "a..b.txt 未被清理")
+
+    def test_cli_fetch_nul_path_rejected(self):
+        dest = os.path.join(self.tmpdir, "nul_out")
+        # POSIX argv 不能携带 NUL 字节，在子进程内构造带 \x00 的 argv 调用同一
+        # ``xhm.remote_cmd.run`` 入口。
+        code = (
+            "import sys; from xhm.remote_cmd import run; "
+            "sys.exit(run(['fetch', 'local1', '/tmp/' + chr(0) + 'etc', sys.argv[1]]))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code, dest],
+            cwd=_ROOT,
+            env=self._cli_env(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
+        # 必须由 CLI guard 在 playbook 之前拒绝，而不是 playbook 运行出错。
+        self.assertIn("涉及敏感文件/目录", proc.stderr)
+        self.assertNotIn("[*]", proc.stdout)
+        self.assertFalse(
+            os.path.exists(os.path.join(dest, "local1")),
+            "含 NUL 字节的路径仍被放行并落地",
+        )
 
     def test_cli_copy_dotdot_traversal_rejected(self):
         src = self._make_file("copy_bad/my..file")

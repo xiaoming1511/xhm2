@@ -15,6 +15,15 @@
    段首 ``~`` 用 ``re.search`` 匹配主机名与组名（组按组内主机展开）并计入台数；
    非法正则（Python ``re.error``）按 fail-closed 拒绝——Python 判非法时无法
    预知 Ansible 实际匹配 0 台还是全部主机（如 ``~[`` 匹配全部），不能跳过校验。
+4. ``_split_target_tokens`` 把 ``!``（以及 ``&``）当普通分隔符丢掉：
+   ``!local1`` 被解析成「选中 local1」而不是「排除 local1」，guard 只算 1 台；
+   实际 Ansible 语义是「全集 − 排除集」= 4 台，``max_targets`` 被 fail-open。
+   修复后切分保留段首 ``!``/``&`` 前缀，计数按 Ansible 语义：
+   选中集合（无选中段时为全集）先求交集再减去排除集合。
+5. 解析不出的 token（含 ``!`` 后拼错的排除段、超出清单规模的范围展开）
+   原先「警告后继续」= 判不了就放行：``!typo`` 等于不排除任何主机、``jar_a,typo``
+   等于整组执行。修复后破坏性操作一律 fail-closed 拒绝（退出码 2），
+   ``max_targets=0``（不限制）时也一样拒绝。
 """
 
 import io
@@ -99,16 +108,22 @@ class TargetRangeCountTest(unittest.TestCase):
             [item.strip() for item in _split_target_tokens("jara[1:3],jar_a") if item.strip()],
             ["jara[1:3]", "jar_a"],
         )
-        # 括号外的分隔符照常切分，空段仍被丢弃。
+        # 括号外的分隔符照常切分，空段仍被丢弃；`&`/`!` 作为操作符前缀保留在
+        # 后一段上，调用方才能区分「选中」「交集（&）」与「排除（!）」。
         self.assertEqual(
             [item.strip() for item in _split_target_tokens("h1: h2 & h3!h4") if item.strip()],
-            ["h1", "h2", "h3", "h4"],
+            ["h1", "h2", "&h3", "!h4"],
+        )
+        self.assertEqual(
+            [item.strip() for item in _split_target_tokens("!jara1:!jara2") if item.strip()],
+            ["!jara1", "!jara2"],
         )
         # 畸形未闭合括号不崩，token 原样保留。
         self.assertEqual(_split_target_tokens("jara[1"), ["jara[1"])
 
     def test_existing_resolution_semantics_unchanged(self):
         """组名 / 通配符 / 主机 / all 等非范围目标口径不变。"""
+        self.assertEqual(self._count("jara[1:5]"), (5, ""))
         self.assertEqual(self._count("jar_a"), (200, ""))
         self.assertEqual(self._count("jara*"), (200, ""))
         self.assertEqual(self._count("*"), (200, ""))
@@ -180,8 +195,13 @@ class TargetRangeCountTest(unittest.TestCase):
         self.assertIn("缩小 target 或调高上限", stderr)
         self.assertIn(REJECT_REASON_KEY, extra)
 
-    def test_unknown_token_still_warns_and_continues(self):
-        """真拼错的 token 保持既有设计：报告警告后继续（非本次漏洞口径）。"""
+    def test_unknown_token_rejected_fail_closed(self):
+        """拼错的 token 不再「警告后继续」：_target_host_count 报 None，guard 拒绝。
+
+        旧行为返回 None + 警告后直接放行，相当于「判不了目标规模就跳过校验」；
+        ``!typo`` 这类排除段拼错时 Ansible 会忽略 typo 从而放大到全部主机，
+        因此破坏性操作必须按 fail-closed 返回退出码 2。
+        """
         with mock.patch("common.inventory_utils.get_raw_inventory", return_value=self.inventory):
             count, warning = _target_host_count("jarz")
         self.assertIsNone(count)
@@ -194,9 +214,11 @@ class TargetRangeCountTest(unittest.TestCase):
             ["clean", "--yes", "jarz", "/tmp/x"],
             count_inventory=self.inventory,
         )
-        self.assertIsNone(rc)
-        self.assertIn("跳过目标数量校验", stderr)
-        self.assertNotIn(REJECT_REASON_KEY, extra)
+        self.assertEqual(rc, 2)
+        self.assertIn("无法在清单中解析", stderr)
+        self.assertIn("jarz", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+        self.assertNotEqual(extra.get("confirm"), "true")
 
 
 class RegexTargetCountTest(unittest.TestCase):
@@ -311,6 +333,211 @@ class RegexTargetCountTest(unittest.TestCase):
                 count_inventory=small,
             )
         self.assertEqual(rc, 2)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+
+class ExclusionTargetCountTest(unittest.TestCase):
+    """缺陷 ④：``!`` 排除段按「全集 − 排除」计数，且排除段目标是广播口径。"""
+
+    def setUp(self):
+        self.inventory = _inventory(5)
+
+    def _count(self, target):
+        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=self.inventory):
+            return _target_host_count(target)
+
+    def test_exclusion_only_targets_subtract_from_all_hosts(self):
+        """5 台清单：``!jara1`` 实际在其余 4 台上执行，guard 必须算 4 而不是 1。"""
+        self.assertEqual(self._count("!jara1"), (4, ""))
+        self.assertEqual(self._count("!jara1:!jara2"), (3, ""))
+        self.assertEqual(self._count("!jar_a"), (0, ""))
+        # 与 all:!jara1 语义等价，口径必须一致。
+        self.assertEqual(self._count("all:!jara1"), (4, ""))
+
+    def test_exclusion_combines_with_select_and_intersection(self):
+        self.assertEqual(self._count("jara1,!jara2"), (1, ""))
+        self.assertEqual(self._count("!jara1,jara2"), (1, ""))
+        self.assertEqual(self._count("jara1,jara2,!jara1"), (1, ""))
+        self.assertEqual(self._count("!~^jara1$"), (4, ""))
+        # 交集按 Ansible 语义（& 前缀）计算：jara1 与 jara2 不相交 = 0 台。
+        self.assertEqual(self._count("jara1&jara2"), (0, ""))
+        self.assertEqual(self._count("jara1&jara1"), (1, ""))
+
+    def test_operator_only_token_is_unresolvable(self):
+        """只有操作符没有主机名（``!`` / ``&&``）不能当成 0 台放行。"""
+        for target in ("!", "&&"):
+            with self.subTest(target=target):
+                count, warning = self._count(target)
+                self.assertIsNone(count)
+                self.assertIn("无法在清单中解析", warning)
+
+    def test_exclusion_count_over_limit_rejected_by_clean_guard(self):
+        for target, expected in (("!jara1", 4), ("!jara1:!jara2", 3)):
+            with self.subTest(target=target):
+                extra = _clean_extra(target)
+                with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+                    rc, stderr = _call_guard(
+                        apply_clean_guard,
+                        extra,
+                        ["clean", "--yes", target, "/tmp/x"],
+                        count_inventory=self.inventory,
+                    )
+                self.assertEqual(rc, 2)
+                self.assertIn("{} 台主机".format(expected), stderr)
+                self.assertIn("上限 2", stderr)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertNotEqual(extra.get("confirm"), "true")
+
+    def test_exclusion_count_at_limit_allowed_by_clean_guard(self):
+        """``!jara1`` 算 4 台：limit=4 放行（旧实现按 1 台误放行，limit=3 区分）。"""
+        extra = _clean_extra("!jara1")
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "4"}):
+            rc, stderr = _call_guard(
+                apply_clean_guard,
+                extra,
+                ["clean", "--yes", "!jara1", "/tmp/x"],
+                count_inventory=self.inventory,
+            )
+        self.assertIsNone(rc)
+        self.assertEqual(stderr, "")
+        self.assertEqual(extra.get("confirm"), "true")
+
+    def test_exclusion_count_over_limit_rejected_by_archive_guard(self):
+        extra = _archive_extra(target="!jara1", remove_source="true")
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+            rc, stderr = _call_guard(
+                apply_archive_guard,
+                extra,
+                ["archive", "--yes", "!jara1", "/tmp/old", "/tmp/old.tar.gz"],
+                count_inventory=self.inventory,
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("4 台主机", stderr)
+        self.assertIn("上限 2", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_exclusion_only_target_requires_yes_like_all_exclusion(self):
+        """``!jara1`` 与 ``all:!jara1`` 同为广播口径：不安全确认必须拒绝。"""
+        self.assertTrue(is_broadcast_target("!jara1"))
+        self.assertTrue(is_broadcast_target("!jara1:!jara2"))
+        self.assertTrue(is_broadcast_target("&jara1"))
+        # 含选中段的列表不是广播，不能被误判。
+        for target in ("jara1,!jara2", "!jara1,jara2", "jar_a", "jar_a,jar_b"):
+            with self.subTest(target=target):
+                self.assertFalse(is_broadcast_target(target))
+        extra = _clean_extra("!jara1")
+        rc, stderr = _call_guard(
+            apply_clean_guard,
+            extra,
+            ["clean", "!jara1", "/tmp/x"],
+            count_inventory=self.inventory,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("--yes", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+
+class UnknownTokenFailClosedTest(unittest.TestCase):
+    """缺陷 ⑤：解析不出的 token（含 ``!`` 后）破坏性操作一律 fail-closed。"""
+
+    def setUp(self):
+        self.inventory = _inventory(5)
+        self.small = _inventory(25)
+
+    def _count(self, target, inventory=None):
+        inv = inventory if inventory is not None else self.inventory
+        with mock.patch("common.inventory_utils.get_raw_inventory", return_value=inv):
+            return _target_host_count(target)
+
+    def test_unknown_token_reported_for_select_and_exclusion(self):
+        for target, expected in (
+            ("jar_a,typo", "typo"),
+            ("!typo", "typo"),
+            ("!jar_a,typo", "typo"),
+            ("jara1,typo", "typo"),
+        ):
+            with self.subTest(target=target):
+                count, warning = self._count(target)
+                self.assertIsNone(count)
+                self.assertIn("无法在清单中解析", warning)
+                self.assertIn(expected, warning)
+
+    def test_range_expanding_past_inventory_is_unresolvable(self):
+        """25 台清单上的 ``jara[1:200]`` 展开出 175 个不存在的主机，必须拒绝。"""
+        count, warning = self._count("jara[1:200]", self.small)
+        self.assertIsNone(count)
+        self.assertIn("无法在清单中解析", warning)
+        self.assertIn("jara200", warning)
+        extra = _clean_extra("jara[1:200]")
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+            rc, stderr = _call_guard(
+                apply_clean_guard,
+                extra,
+                ["clean", "--yes", "jara[1:200]", "/tmp/x"],
+                count_inventory=self.small,
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("无法在清单中解析", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_clean_guard_rejects_unknown_token(self):
+        for target in ("jar_a,typo", "!typo", "jara1,typo"):
+            with self.subTest(target=target):
+                extra = _clean_extra(target)
+                with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+                    rc, stderr = _call_guard(
+                        apply_clean_guard,
+                        extra,
+                        ["clean", "--yes", target, "/tmp/x"],
+                        count_inventory=self.inventory,
+                    )
+                self.assertEqual(rc, 2)
+                self.assertIn("无法在清单中解析", stderr)
+                self.assertIn("typo", stderr)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertNotEqual(extra.get("confirm"), "true")
+
+    def test_archive_guard_rejects_unknown_token(self):
+        for target in ("jar_a,typo", "!typo"):
+            with self.subTest(target=target):
+                extra = _archive_extra(target=target, remove_source="true")
+                rc, stderr = _call_guard(
+                    apply_archive_guard,
+                    extra,
+                    ["archive", "--yes", target, "/tmp/old", "/tmp/old.tar.gz"],
+                    count_inventory=self.inventory,
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn("无法在清单中解析", stderr)
+                self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_unknown_token_rejected_even_when_limit_disabled(self):
+        """``max_targets=0``（不限制）只关闭数量上限，不关闭可解析性校验。"""
+        extra = _clean_extra("jar_a,typo")
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "0"}):
+            rc, stderr = _call_guard(
+                apply_clean_guard,
+                extra,
+                ["clean", "--yes", "jar_a,typo", "/tmp/x"],
+                count_inventory=self.inventory,
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("无法在清单中解析", stderr)
+        self.assertNotIn("上限", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+
+    def test_inventory_failure_rejected_fail_closed(self):
+        """清单解析失败同样属于判不了目标规模，破坏性操作不能再跳过校验。"""
+        extra = _clean_extra("jar_a")
+        stderr = io.StringIO()
+        with (
+            mock.patch("sys.stdin.isatty", return_value=False),
+            mock.patch("common.inventory_utils.get_raw_inventory", side_effect=OSError("boom")),
+            redirect_stderr(stderr),
+        ):
+            rc = apply_clean_guard(extra, ["clean", "--yes", "jar_a", "/tmp/x"])
+        self.assertEqual(rc, 2)
+        self.assertIn("清单解析失败", stderr.getvalue())
         self.assertIn(REJECT_REASON_KEY, extra)
 
 

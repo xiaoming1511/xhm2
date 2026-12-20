@@ -19,8 +19,10 @@ defaults:
 # --- 远程破坏性操作保护 ---
 remote:
   # clean/archive（含 remove_source=true）单次允许的目标主机数上限。
-  # 目标数按清单解析；清单不可用/目标无法解析时只告警并跳过数量校验。
-  # 0 表示不限制；也可用环境变量 XHM_REMOTE_MAX_TARGETS 临时覆盖。
+  # 目标数按清单解析（Ansible 主机模式语义，含 ! 排除段与 & 交集段）；
+  # 清单不可用/目标无法解析时 fail-closed 拒绝（退出码 2，不再跳过校验）。
+  # 0 表示不限制数量上限；目标无法解析仍拒绝。也可用环境变量
+  # XHM_REMOTE_MAX_TARGETS 临时覆盖。
   max_targets: 100
 
 # --- Ansible 清单 ---

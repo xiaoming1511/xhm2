@@ -475,6 +475,29 @@ def _reject(extra_vars: dict[str, object], message: str, code: int = 2) -> int:
     return code
 
 
+_TARGET_OPERATORS = frozenset({"!", "&"})
+
+
+def _split_target_operator(token: str) -> tuple[str, str]:
+    """拆分 token 的 ``!``（排除）/ ``&``（交集）前缀，返回 (操作符, 主体)。
+
+    无前缀时操作符为空串；主体去掉前缀后的空白（``"& h3"`` → ``("&", "h3")``）。
+    """
+    text = token.strip()
+    if text[:1] in _TARGET_OPERATORS:
+        return text[:1], text[1:].strip()
+    return "", text
+
+
+def _is_broadcast_body(body: str) -> bool:
+    """主机模式主体是否命中广播口径（all / 段首 ~ / 通配符 *?[）。"""
+    if body.lower() == "all":
+        return True
+    if body.startswith("~"):
+        return True
+    return any(ch in body for ch in "*?[")
+
+
 def is_broadcast_target(target: object) -> bool:
     """目标是否等于 all/*/~regex（含 Ansible 通配符/正则主机模式）。
 
@@ -489,23 +512,26 @@ def is_broadcast_target(target: object) -> bool:
     纯分隔符/空白（``","``、``":"``、``",,"``、``" , "``、``"&&"``）去掉
     分隔符和空白后为空，但非空 target 会被 Ansible 当作广播主机模式：切不出
     任何段时逐段校验与广播判定都会整体跳过，因此同样按广播拦截。
+
+    非空 token **全部**带 ``!``（排除）/ ``&``（交集）前缀时也按广播处理：
+    Ansible 对没有普通选中段的模式以全集为基数（``!local1`` = 全集去除
+    local1），与 ``all:!local1`` 语义等价，口径必须一致；含任一未加前缀的
+    选中段（``jar_a``、``jar_a,jar_b``、``jar_a,!web1``）则仍是普通列表。
     """
     text = str(target or "").strip()
     if not text:
         return False
-    has_token = False
-    for token in re.split(r"[,:&!]", text):
-        token = token.strip()
-        if not token:
-            continue
-        has_token = True
-        if token.lower() == "all":
+    tokens = [token for token in _split_target_tokens(text) if token]
+    if not tokens:
+        return True
+    has_select_token = False
+    for token in tokens:
+        op, body = _split_target_operator(token)
+        if not op:
+            has_select_token = True
+        if _is_broadcast_body(body):
             return True
-        if token.startswith("~"):
-            return True
-        if any(ch in token for ch in "*?["):
-            return True
-    return not has_token
+    return not has_select_token
 
 
 def _configured_max_targets() -> int:
@@ -558,25 +584,42 @@ class _TargetRegexError(ValueError):
 
 
 def _split_target_tokens(text: str) -> list[str]:
-    """按 ``,:&!`` 切分目标串，但不切方括号内的范围语法（``jara[1:3]``）。
+    """按 ``,:&!`` 切分目标串，并保留 ``&`` / ``!`` 操作符前缀。
 
-    与 ``re.split(r"[,:&!]", text)`` 对普通 token 行为一致；区别只在
-    ``[N:M]`` 里的冒号不是列表分隔符，而是范围语法的一部分。
+    与 ``re.split(r"[,:&!]", text)`` 的区别有两处：
+
+    - ``[N:M]`` 里的冒号不是列表分隔符，而是范围语法的一部分；
+    - ``&`` / ``!`` 不是普通分隔符：它们作为**下一个 token 的前缀**保留
+      （``"h1: h2 & h3!h4"`` → ``["h1", "h2", "&h3", "!h4"]``），调用方据此
+      区分「选中」「交集」「排除」，与 Ansible ``order_patterns`` 一致
+      （``!local1`` 表示「全集 − local1」而不是选中 local1）。
+
+    每个 token 去掉首尾空白；连续分隔符/纯分隔符产生的空段以空串保留，
+    由调用方跳过。
     """
     tokens: list[str] = []
     buf: list[str] = []
+    prefix = ""
     depth = 0
+
+    def flush() -> None:
+        nonlocal prefix
+        tokens.append(prefix + "".join(buf).strip())
+        buf.clear()
+        prefix = ""
+
     for ch in text:
         if ch == "[":
             depth += 1
         elif ch == "]":
             depth = max(0, depth - 1)
         if depth == 0 and ch in ",:&!":
-            tokens.append("".join(buf))
-            buf = []
+            flush()
+            if ch in "&!":
+                prefix = ch
         else:
             buf.append(ch)
-    tokens.append("".join(buf))
+    flush()
     return tokens
 
 
@@ -647,17 +690,76 @@ def _resolve_target_token(
     return set(), False
 
 
-def _target_host_count(target: object) -> tuple[int | None, str]:
-    """按清单解析目标包含的主机数。
+def _collect_target_sets(
+    text: str,
+    all_hosts: set[str],
+    hosts_by_group: dict[str, Any],
+    addr_map: dict[str, Any],
+) -> tuple[set[str] | None, list[set[str]], list[set[str]], list[str]]:
+    """把目标串解析成 (选中集合, 交集集合列表, 排除集合列表, 未知 token)。
 
-    ``[N:M]`` 范围语法先经 ``inventory_parser.expand_host_pattern`` 展开成
-    主机名再逐个解析计数；范围展开失败（如超上限）抛 :class:`_TargetRangeError`，
-    非法 ``~regex`` 抛 :class:`_TargetRegexError`，均由
-    :func:`_check_target_guard` 按 fail-closed 拒绝。
+    选中集合为 None 表示没有显式选中段，Ansible 语义以全集 ``all`` 为基数。
+    每个 token（含 ``!`` / ``&`` 前缀后的主体）先展开范围再解析；解析不出的
+    主机名/模式收进 ``unknown``，由调用方 fail-closed 拒绝。
+    """
+    selected: set[str] | None = None
+    intersections: list[set[str]] = []
+    exclusions: list[set[str]] = []
+    unknown: list[str] = []
+    for raw_token in _split_target_tokens(text):
+        token = raw_token.strip()
+        if not token:
+            continue
+        op, body = _split_target_operator(token)
+        if not body:
+            unknown.append(token)
+            continue
+        for expanded in _expand_target_token(body):
+            hosts, resolved = _resolve_target_token(expanded, all_hosts, hosts_by_group, addr_map)
+            if not resolved:
+                unknown.append(expanded)
+            elif op == "!":
+                exclusions.append(hosts)
+            elif op == "&":
+                intersections.append(hosts)
+            else:
+                if selected is None:
+                    selected = set()
+                selected.update(hosts)
+    return selected, intersections, exclusions, unknown
+
+
+def _apply_target_sets(
+    selected: set[str] | None,
+    intersections: Sequence[set[str]],
+    exclusions: Sequence[set[str]],
+    all_hosts: set[str],
+) -> set[str]:
+    """按 Ansible 语义合成最终主机集合：选中（无则全集）→ 交集 → 排除。"""
+    result = set(all_hosts if selected is None else selected)
+    for hosts in intersections:
+        result &= hosts
+    for hosts in exclusions:
+        result -= hosts
+    return result
+
+
+def _target_host_count(target: object) -> tuple[int | None, str]:
+    """按清单解析目标包含的主机数（Ansible 主机模式语义）。
+
+    - ``!`` 排除段与 ``&`` 交集段按 Ansible ``order_patterns`` 合成：
+      选中段并集（没有选中段时基数为全集）→ 依次与 ``&`` 取交集 →
+      依次减去 ``!``；因此 ``!local1`` 在 5 台清单上计数 4。
+    - ``[N:M]`` 范围语法先经 ``inventory_parser.expand_host_pattern`` 展开成
+      主机名再逐个解析计数；展开失败（如超上限）抛 :class:`_TargetRangeError`，
+      非法 ``~regex`` 抛 :class:`_TargetRegexError`，均由
+      :func:`_check_target_guard` 按 fail-closed 拒绝。
+    - 任何解析不出的 token（含 ``!`` / ``&`` 后的主体、只有操作符没有主机名、
+      范围展开出清单外主机）返回 None + 原因，由调用方 fail-closed 拒绝。
 
     Returns:
-        (主机数, 提示)。清单不可用或目标无法解析时主机数为 None，
-        提示说明原因；调用方输出提示后继续执行（只报告，不因此拒绝）。
+        (主机数, 原因)。清单不可用或目标无法解析时主机数为 None，
+        原因说明为什么无法确认目标主机数。
     """
     text = str(target or "").strip()
     if not text:
@@ -667,27 +769,20 @@ def _target_host_count(target: object) -> tuple[int | None, str]:
 
         inventory = get_raw_inventory()
     except (ImportError, XhmError, OSError, ValueError, TypeError, KeyError) as exc:
-        return None, "清单解析失败，跳过目标数量校验: {}".format(exc)
+        return None, "清单解析失败，无法确认目标主机数，拒绝执行: {}".format(exc)
 
     all_hosts = {str(name) for name in (inventory.get("hosts") or [])}
     hosts_by_group: dict[str, Any] = inventory.get("hosts_by_group") or {}
     addr_map: dict[str, Any] = inventory.get("hosts_addr_map") or {}
 
-    selected: set[str] = set()
-    unknown: list[str] = []
-    for raw_token in _split_target_tokens(text):
-        token = raw_token.strip()
-        if not token:
-            continue
-        for expanded in _expand_target_token(token):
-            hosts, resolved = _resolve_target_token(expanded, all_hosts, hosts_by_group, addr_map)
-            if resolved:
-                selected.update(hosts)
-            else:
-                unknown.append(expanded)
+    selected, intersections, exclusions, unknown = _collect_target_sets(
+        text, all_hosts, hosts_by_group, addr_map
+    )
     if unknown:
-        return None, "目标无法在清单中解析（{}），跳过目标数量校验".format(", ".join(unknown))
-    return len(selected), ""
+        return None, "目标无法在清单中解析（{}），无法确认目标主机数，拒绝执行".format(
+            ", ".join(unknown)
+        )
+    return len(_apply_target_sets(selected, intersections, exclusions, all_hosts)), ""
 
 
 def _check_target_guard(
@@ -696,10 +791,10 @@ def _check_target_guard(
     """目标层面的安全校验（clean/archive 共用）。
 
     - target 必填；
-    - ``all`` / ``*`` / 通配符 / 段首 ``~``（Ansible 正则主机模式）目标必须
-      显式 ``--yes``（交互环境同样要求）；
-    - 删除类操作解析清单得到目标主机数，超过上限即拒绝；清单拿不到时
-      输出提示但继续（不能因清单问题让命令完全不可用）。
+    - ``all`` / ``*`` / 通配符 / 段首 ``~``（Ansible 正则主机模式）目标以及
+      全部由 ``!`` / ``&`` 前缀段组成的目标必须显式 ``--yes``（交互环境同样要求）；
+    - 删除类操作解析清单得到目标主机数，超过上限即拒绝；目标无法解析或
+      清单不可用时同样 fail-closed 拒绝（判不了目标规模不能放行）。
     """
     target = str(extra_vars.get("target") or "").strip()
     if not target:
@@ -721,8 +816,7 @@ def _check_target_guard(
     except (_TargetRangeError, _TargetRegexError) as exc:
         return _reject(extra_vars, str(exc))
     if warning:
-        sys.stderr.write("[!] {}\n".format(warning))
-        return None
+        return _reject(extra_vars, warning)
     limit = _configured_max_targets()
     if limit and count is not None and count > limit:
         return _reject(

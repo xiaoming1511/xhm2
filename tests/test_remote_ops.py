@@ -246,10 +246,24 @@ class BuiltinExtraVarsBuilderTest(unittest.TestCase):
 class BroadcastTargetEmptyTokenTest(unittest.TestCase):
     def test_separator_only_targets_are_broadcast(self):
         """纯分隔符/空白切不出任何 token，会被 Ansible 当广播主机模式。"""
-        for target in (",", ":", ",,", " , ", "&&", "!", "::,,", ",:&!,"):
+        for target in (
+            ",",
+            ":",
+            ",,",
+            " , ",
+            "&&",
+            "!",
+            "::,,",
+            ",:&!,",
+            # 非空 token 全是 `!`/`&` 前缀段：Ansible 视为全集基础上的排除/交集，
+            # 与 all:!jara1 同为广播口径，必须 --yes。
+            "!jara1",
+            "!jara1:!jara2",
+            "&jara1",
+        ):
             self.assertTrue(is_broadcast_target(target), target)
-        # 带实际主机名（含排除段）的列表仍按普通目标处理。
-        for target in ("jar_a", "jar_a,,all", "!jara1", "jar_a,jar_b", "jar_a, ,jar_b"):
+        # 带实际选中主机名的列表仍按普通目标处理（不被误判广播）。
+        for target in ("jar_a", "jar_a,,all", "jar_a,jar_b", "jar_a, ,jar_b", "jara1,!jara2"):
             if target == "jar_a,,all":
                 self.assertTrue(is_broadcast_target(target), target)
             else:

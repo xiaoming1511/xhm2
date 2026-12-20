@@ -34,6 +34,8 @@ import uuid
 from contextlib import ExitStack
 from unittest import mock
 
+import yaml
+
 from common import ansible_ops
 
 from . import smoke_helpers as h
@@ -63,23 +65,45 @@ class RemoteCleanArchiveSmokeTest(unittest.TestCase):
         suffix = uuid.uuid4().hex[:10]
         self.target_host = "xhm_smoke_ca_{}_a".format(suffix)
         self.peer_host = "xhm_smoke_ca_{}_b".format(suffix)
-        for host in (self.target_host, self.peer_host):
+        self.group_name = "xhm_smoke_ca_{}_grp".format(suffix)
+        self.extra_hosts = ["xhm_smoke_ca_{}_e{}".format(suffix, i) for i in range(1, 4)]
+        all_hosts = [self.target_host, self.peer_host, *self.extra_hosts]
+        for host in all_hosts:
             self.addCleanup(shutil.rmtree, "/tmp/xhm_archive_transfer/{}".format(host), True)
 
-        self.inventory = os.path.join(self.tmpdir, "hosts.ini")
+        # 清单必须是 all.children.<组>.hosts 形状：load_inventory_file 只解析
+        # all.children（顶层 all.hosts 会解析成 0 个组）；主机必须带
+        # ansible_connection=local，否则 playbook 会走 ssh 连真实地址。
+        self.inventory = os.path.join(self.tmpdir, "hosts.yml")
+        host_vars = {
+            host: {
+                "ansible_connection": "local",
+                "ansible_python_interpreter": sys.executable,
+            }
+            for host in all_hosts
+        }
         with open(self.inventory, "w", encoding="utf-8") as handle:
-            for host in (self.target_host, self.peer_host):
-                handle.write(
-                    "{} ansible_connection=local ansible_python_interpreter={}\n".format(
-                        host, sys.executable
-                    )
-                )
+            yaml.safe_dump(
+                {"all": {"children": {self.group_name: {"hosts": host_vars}}}},
+                handle,
+                sort_keys=False,
+            )
 
         # _run_playbook 会读 framework.yaml 派生的真实清单；这里改为临时清单，
-        # 保证两台 local 主机可解析且不触碰真实主机。
+        # 保证 5 台 local 主机可解析且不触碰真实主机。
         self._stack.enter_context(
             mock.patch.object(ansible_ops, "get_inventory_file", return_value=self.inventory)
         )
+        # guard 读的是 inventory_utils.ANSIBLE_INVENTORY_FILE（不是
+        # ansible_ops.get_inventory_file）；两处都要指向临时清单并清掉 raw
+        # 缓存，否则 guard 会去读仓库里的真实 hosts.yml，临时主机名会被判为
+        # 解析不出而 fail-closed 拒绝。
+        from common import inventory_utils
+
+        self._stack.enter_context(
+            mock.patch.object(inventory_utils, "ANSIBLE_INVENTORY_FILE", self.inventory)
+        )
+        self._stack.enter_context(mock.patch.object(inventory_utils, "_raw_inventory_cache", None))
         # 审计不应写进运行者的真实 ~/.xhm：重定向到临时目录，保持 smoke 隔离。
         self._stack.enter_context(
             mock.patch("common.audit.audit_dir", return_value=os.path.join(self.tmpdir, "audit"))
@@ -180,6 +204,43 @@ class RemoteCleanArchiveSmokeTest(unittest.TestCase):
             self.assertTrue(
                 os.path.exists(second), "被拒绝的清理仍删除了 b.txt: {}".format(clean_path)
             )
+
+    def test_clean_exclusion_target_over_limit_rejected_without_deleting(self):
+        """``!<host>`` 是「全集 − 1」= 4 台：limit=2 必须被 guard 拒绝，文件保留。
+
+        旧实现把 ``!host`` 当选中 host 计数（1 台），guard 放行后 Ansible
+        实际在其余 4 台上删除文件（rc=0、文件消失）。
+        """
+        target = self._make_file("exclusion/target.txt")
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+            rc, output = self._run(["clean", "--yes", "!{}".format(self.target_host), target])
+        self.assertEqual(rc, 2, output[-2000:])
+        self.assertIn("4 台主机", output)
+        self.assertIn("上限 2", output)
+        self.assertTrue(os.path.exists(target), "被拒绝的 clean 仍删除了文件")
+
+    def test_clean_exclusion_target_within_limit_executes_on_other_hosts(self):
+        """limit=4 时 ``!<host>`` 放行并在其余 4 台上执行（被排除主机不执行）。"""
+        target = self._make_file("exclusion_ok/target.txt")
+        with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "4"}):
+            rc, output = self._run(["clean", "--yes", "!{}".format(self.target_host), target])
+        self.assertEqual(rc, 0, output[-2000:])
+        self.assertFalse(os.path.exists(target), "放行的 clean 未删除目标文件")
+        recap = output.split("PLAY RECAP", 1)[-1]
+        self.assertNotIn(self.target_host, recap)
+        for host in [self.peer_host, *self.extra_hosts]:
+            self.assertIn(host, recap)
+
+    def test_clean_unknown_token_rejected_without_deleting(self):
+        """拼错的 token（``<组>,typo`` / ``!typo``）必须 fail-closed，不能警告后继续。"""
+        for target in ("{},typo".format(self.group_name), "!typo"):
+            with self.subTest(target=target):
+                path = self._make_file("unknown/{}.txt".format(uuid.uuid4().hex[:8]))
+                with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+                    rc, output = self._run(["clean", "--yes", target, path])
+                self.assertEqual(rc, 2, (target, output[-2000:]))
+                self.assertIn("无法在清单中解析", output, target)
+                self.assertTrue(os.path.exists(path), "被拒绝的 clean 仍删除了文件")
 
     # --- archive ----------------------------------------------------------
     def test_archive_default_usage_creates_archive_and_keeps_source(self):

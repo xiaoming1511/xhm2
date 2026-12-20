@@ -86,10 +86,12 @@ class CleanArgsTest(unittest.TestCase):
     def test_confirm_flag(self):
         import xhm.remote_cmd as remote_cmd
 
-        extra = {"target": "g", "clean_path": "/tmp/*.tmp"}
+        # 目标改用清单中可解析的组名：解析不出的 target 现在 fail-closed 拒绝
+        # （见 test_remote_guard_bypass.UnknownTokenFailClosedTest）。
+        extra = {"target": "jar_a", "clean_path": "/tmp/*.tmp"}
         # 非交互环境不再自动确认，必须显式 --yes（见 test_security_fixes）
         self.assertIsNone(
-            remote_cmd._apply_clean_guard(extra, ["clean", "g", "/tmp/*.tmp", "--yes"])
+            remote_cmd._apply_clean_guard(extra, ["clean", "jar_a", "/tmp/*.tmp", "--yes"])
         )
         self.assertEqual(extra["confirm"], "true")
 

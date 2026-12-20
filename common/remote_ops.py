@@ -1101,10 +1101,16 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     或系统目录拒绝名单（含 ``/var/spool/cron``、``/var/spool/at``）一律拒绝，
     ``--yes`` 不解锁。
 
+    带 ``transfer_to`` 时源文件内容会被读出并推到其他主机，因此 ``src`` 与
+    fetch 的 ``src_path`` 同口径：命中用户级敏感路径或系统目录拒绝名单一律
+    拒绝且 ``--yes`` 不解锁；不带 ``transfer_to`` 的纯本机归档保留原有行为
+    （系统路径仍可打包）。
+
     Returns:
         None 表示继续执行，否则为应返回的退出码
     """
     deletes_source = _archive_remove_source(extra_vars)
+    src = str(extra_vars.get("src") or "")
 
     rc = _check_target_guard(extra_vars, argv, destructive=deletes_source)
     if rc is not None:
@@ -1123,10 +1129,18 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     if rc is not None:
         return rc
 
+    if transfer_to:
+        # fetch 读不出来的系统/敏感路径不能经 archive + transfer_to 读出来外送。
+        rc = _reject_unsafe_paths(
+            extra_vars,
+            (("src", "带 transfer_to 时源路径（与 fetch 的 src_path 同口径）"),),
+        )
+        if rc is not None:
+            return rc
+
     if not deletes_source:
         return None
 
-    src = str(extra_vars.get("src") or "")
     rc = _validate_archive_remove_source(extra_vars, src)
     if rc is not None:
         return rc

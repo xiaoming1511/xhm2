@@ -90,6 +90,30 @@
         quiet: true
       when: transfer_to is defined
 
+    # 带 transfer_to 时压缩包会推到其他主机，src 读到的内容会离开本机：
+    # 与 fetch 的 src_path 同口径拒绝系统目录与用户级敏感路径（与 CLI guard
+    # 对齐，直接调用 playbook 也 fail-closed；不带 transfer_to 的本机归档
+    # 保持原行为，系统路径仍可打包）。
+    - name: "传输源路径校验"
+      ansible.builtin.assert:
+        that:
+          - _src_norm is match('^/')
+          - "'..' not in _src_norm"
+          - _src_norm not in ['/']
+          # 与传输 guard 的 DENY_SYSTEM_PREFIXES 对齐：12 个系统根及其子路径。
+          - _src_norm is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          # 工作根下的代码执行/持久化通道（crontab / at 任务）同样拒绝。
+          - _src_norm is not match('^/var/spool/(cron|at)(/|$)')
+          - _src_norm is not search(_sensitive_path_re)
+        fail_msg: >-
+          [安全拦截] 带 transfer_to 时源路径与 fetch 的 src_path 同口径校验失败:
+          {{ _src_norm }}（禁止系统目录及其子路径、/var/spool/cron、
+          /var/spool/at 与 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
+        quiet: true
+      when:
+        - transfer_to is defined
+        - src_check.stat.exists
+
     - name: "源不存在则跳过"
       ansible.builtin.debug:
         msg: "[跳过] {{ inventory_hostname }}: {{ src }} 不存在"

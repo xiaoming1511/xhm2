@@ -1234,5 +1234,91 @@ class ArchiveTransferGuardTest(unittest.TestCase):
         self.assertIn("系统目录", stderr)
 
 
+class ArchiveTransferSourceGuardTest(unittest.TestCase):
+    """带 transfer_to 时 src 会被读出并推到别的主机：必须与 fetch 的 src_path 同口径。"""
+
+    def _run(self, extra, argv, *, stderr=None):
+        return _call_guard(
+            apply_archive_guard, extra, argv, count_inventory=_inventory(2), stderr=stderr
+        )
+
+    def _argv(self, src, *flags):
+        return [
+            "archive",
+            "jara1",
+            src,
+            "/tmp/old.tar.gz",
+            "transfer_to=jara2",
+            "transfer_dest=/tmp/arch/",
+            *flags,
+        ]
+
+    def test_transfer_to_rejects_system_source_paths_even_with_yes(self):
+        for src in (
+            "/etc/hosts",
+            "/etc/passwd",
+            "/etc/cron.d",
+            "/usr/local/bin/x",
+            "/boot/vmlinuz",
+            "/proc/self/environ",
+            "/root/x",
+            "//etc/hosts",
+            "/var/spool/cron",
+            "/var/spool/cron/root",
+            "/var/spool/at/jobs/x",
+        ):
+            for flags in ((), ("--yes",)):
+                with self.subTest(src=src, flags=flags):
+                    extra = _archive_extra(
+                        src=src, transfer_to="local2", transfer_dest="/tmp/arch/"
+                    )
+                    rc, stderr = self._run(extra, self._argv(src, *flags))
+                    self.assertEqual(rc, 2)
+                    self.assertIn(REJECT_REASON_KEY, extra)
+                    self.assertIn("transfer_to", stderr)
+                    self.assertIn("fetch", stderr)
+                    self.assertIn("系统目录", stderr)
+
+    def test_transfer_to_rejects_sensitive_source_paths_even_with_yes(self):
+        for src in (
+            "/root/.ssh",
+            "/root/.ssh/id_rsa",
+            "/home/app/.ssh/authorized_keys",
+            "/home/app/.bashrc",
+            "/home/app/.profile",
+            "/home/app/.netrc",
+            "/home/app/.my.cnf",
+        ):
+            for flags in ((), ("--yes",)):
+                with self.subTest(src=src, flags=flags):
+                    extra = _archive_extra(
+                        src=src, transfer_to="local2", transfer_dest="/tmp/arch/"
+                    )
+                    rc, stderr = self._run(extra, self._argv(src, *flags))
+                    self.assertEqual(rc, 2)
+                    self.assertIn(REJECT_REASON_KEY, extra)
+                    self.assertIn("transfer_to", stderr)
+                    self.assertIn("fetch", stderr)
+                    self.assertIn("敏感", stderr)
+
+    def test_transfer_to_allows_work_root_source_without_yes(self):
+        for src in ("/tmp/x", "/projects/mpass/x", "/home/app/x", "/var/tmp/x"):
+            with self.subTest(src=src):
+                extra = _archive_extra(src=src, transfer_to="local2", transfer_dest="/tmp/arch/")
+                rc, _stderr = self._run(extra, self._argv(src))
+                self.assertIsNone(rc)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_without_transfer_to_still_allows_system_source(self):
+        for src in ("/etc/passwd", "/root/.ssh"):
+            with self.subTest(src=src):
+                extra = _archive_extra(src=src, remove_source="false")
+                rc, _stderr = self._run(
+                    extra, ["archive", "jara1", src, "/tmp/old.tar.gz", "--yes"]
+                )
+                self.assertIsNone(rc)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
+
 if __name__ == "__main__":
     unittest.main()

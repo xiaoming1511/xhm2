@@ -267,11 +267,14 @@
           （config_line / config_block / config_regexp），用法见文件头注释
         quiet: true
 
+    # '..' 按 '/' 切段判定，含 '..' 的合法文件名（如 app..conf）不误拒；
+    # playbook 层不解析 '..'，含 '..' 段一律拒绝（fail-closed，与 CLI 的
+    # normpath 口径刻意不对称）。
     - name: "配置文件路径白名单校验"
       ansible.builtin.assert:
         that:
           - config_path is match('^/')
-          - "'..' not in config_path"
+          - "'..' not in config_path.split('/')"
           - (config_path | lower) is not search('(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)')
           - config_path is search(_cfg_allow_re)
         fail_msg: >-

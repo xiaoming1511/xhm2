@@ -317,6 +317,66 @@ class TransferAllowedPathsPreservedTest(unittest.TestCase):
         self.assertNotIn(REJECT_REASON_KEY, extra)
 
 
+class DoubleDotSegmentGuardTest(unittest.TestCase):
+    """#124 回归：'..' 按路径段判定，文件名含 '..' 的合法路径不得被误拒。"""
+
+    def test_transfer_guard_allows_double_dot_in_filename(self):
+        for path in ("/tmp/my..file", "/tmp/a..b/f.txt", "/tmp/out..tgz"):
+            with self.subTest(side="src", path=path):
+                extra = _copy_extra(src_path=path)
+                rc, stderr = _call_transfer_guard(
+                    extra, ["copy", "jara1", path, "jarb1", "/projects/"]
+                )
+                self.assertIsNone(rc, stderr)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+            with self.subTest(side="dest", path=path):
+                extra = _copy_extra(dest_path=path)
+                rc, stderr = _call_transfer_guard(
+                    extra, ["copy", "jara1", "/tmp/my..file", "jarb1", path]
+                )
+                self.assertIsNone(rc, stderr)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_archive_guard_allows_double_dot_in_names(self):
+        extra = {
+            "target": "jara1",
+            "src": "/tmp/my..file",
+            "dest": "/tmp/out..tgz",
+            "remove_source": "false",
+            "transfer_to": "local2",
+            "transfer_dest": "/tmp/recv..dir/",
+        }
+        argv = [
+            "archive",
+            "jara1",
+            "/tmp/my..file",
+            "/tmp/out..tgz",
+            "transfer_to=local2",
+            "transfer_dest=/tmp/recv..dir/",
+        ]
+        rc, stderr = _call_guard_with_target_count(apply_archive_guard, extra, argv)
+        self.assertIsNone(rc, stderr)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_clean_guard_allows_double_dot_in_filename(self):
+        extra = {"target": "jara1", "clean_path": "/tmp/a..b.txt"}
+        rc, stderr = _call_guard_with_target_count(
+            apply_clean_guard, extra, ["clean", "jara1", "/tmp/a..b.txt", "--yes"]
+        )
+        self.assertIsNone(rc, stderr)
+        self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_transfer_guard_still_rejects_dotdot_traversal(self):
+        for path in ("/tmp/../etc/hosts", "../../etc/passwd"):
+            with self.subTest(path=path):
+                extra = _copy_extra(src_path=path)
+                rc, _stderr = _call_transfer_guard(
+                    extra, ["copy", "jara1", path, "jarb1", "/projects/"]
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn(REJECT_REASON_KEY, extra)
+
+
 class GuardHelperNormalizationTest(unittest.TestCase):
     """底层判定函数的直接断言（空值、相对路径、大小写、近似前缀）。"""
 
@@ -433,6 +493,122 @@ class RemoteFetchPathRealChainTest(unittest.TestCase):
         proc = self._run_cli("/etc/hosts", dest)
         self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
         self.assertIn("系统目录", proc.stderr)
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK, "ansible-playbook 不可用")
+class RemoteDoubleDotPathRealChainTest(unittest.TestCase):
+    """真实链路：#124 回归，CLI 放行含 '..' 的合法文件名、拒绝 '..' 路径段。"""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="xhm_dotdot_e2e_", dir="/tmp")
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        self.inventory_base = os.path.join(self.tmpdir, "inv")
+        os.makedirs(self.inventory_base)
+        with open(os.path.join(self.inventory_base, "hosts.yml"), "w", encoding="utf-8") as fh:
+            fh.write(
+                "all:\n"
+                "  children:\n"
+                "    grp_a:\n"
+                "      hosts:\n"
+                "        local1:\n"
+                "          ansible_connection: local\n"
+                "        local2:\n"
+                "          ansible_connection: local\n"
+            )
+
+    def _run_cli(self, *args):
+        env = dict(os.environ)
+        env["ANSIBLE_INVENTORY_BASE"] = self.inventory_base
+        env["PYTHONPATH"] = _ROOT + os.pathsep + env.get("PYTHONPATH", "")
+        env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["XHM_PYTHONIO_ENCODING"] = "utf-8"
+        env.pop("PYTHONWARNINGS", None)
+        return subprocess.run(
+            [sys.executable, "-m", "xhm", "remote", *args],
+            cwd=_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+
+    def _make_file(self, relative, content="payload"):
+        path = os.path.join(self.tmpdir, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def test_copy_fetch_archive_clean_double_dot_names_succeed(self):
+        src = self._make_file("src/my..file")
+
+        copy_dest = os.path.join(self.tmpdir, "copy_out..dir") + "/"
+        proc = self._run_cli("copy", "local", src, "local1", copy_dest)
+        self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-3000:])
+        copy_landed = os.path.join(copy_dest, "my..file")
+        self.assertTrue(os.path.isfile(copy_landed), copy_landed)
+        with open(copy_landed, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "payload")
+
+        fetch_dest = os.path.join(self.tmpdir, "fetch_out..dir")
+        proc = self._run_cli("fetch", "local1", src, fetch_dest)
+        self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-3000:])
+        fetch_landed = os.path.join(fetch_dest, "local1", "my..file")
+        self.assertTrue(os.path.isfile(fetch_landed), fetch_landed)
+
+        archive_dest = os.path.join(self.tmpdir, "archive_out", "out..tgz")
+        os.makedirs(os.path.dirname(archive_dest), exist_ok=True)
+        proc = self._run_cli("archive", "local1", src, archive_dest)
+        self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-3000:])
+        self.assertTrue(os.path.isfile(archive_dest), archive_dest)
+
+        clean_target = self._make_file("clean/a..b.txt")
+        proc = self._run_cli("clean", "local1", clean_target, "--yes")
+        self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-3000:])
+        self.assertFalse(os.path.exists(clean_target), "a..b.txt 未被清理")
+
+    def test_cli_copy_dotdot_traversal_rejected(self):
+        src = self._make_file("copy_bad/my..file")
+        dest = os.path.join(self.tmpdir, "copy_bad_out") + "/"
+        nested = os.path.join(self.tmpdir, "copy_bad_dotdot", "sub")
+        os.makedirs(nested, exist_ok=True)
+        # /tmp/../etc/hosts 归一化后是 /etc/hosts，../../etc/passwd 是相对路径，
+        # 均被 CLI guard 在 playbook 之前拒绝。
+        for bad in ("/tmp/../etc/hosts", "../../etc/passwd"):
+            with self.subTest(src_path=bad):
+                proc = self._run_cli("copy", "local", bad, "local1", dest)
+                self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
+                self.assertNotIn("[完成]", proc.stdout)
+        # <dir>/.. 经 CLI normpath 后仍在工作根内，CLI 放行，playbook 段判定拒绝。
+        proc = self._run_cli("copy", "local", src, "local1", nested + "/..")
+        self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
+        self.assertIn("[安全拦截]", proc.stdout)
+        self.assertFalse(os.path.exists(dest))
+
+    def test_cli_fetch_and_archive_dotdot_traversal_rejected(self):
+        src = self._make_file("bad_op/src.txt")
+        nested = os.path.join(self.tmpdir, "bad_op_dotdot", "sub")
+        os.makedirs(nested, exist_ok=True)
+        fetch_dest = os.path.join(self.tmpdir, "bad_fetch_out")
+        for bad in ("/tmp/../etc/hosts", "../../etc/passwd"):
+            with self.subTest(op="fetch", path=bad):
+                proc = self._run_cli("fetch", "local1", bad, fetch_dest)
+                self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
+                self.assertFalse(os.path.exists(os.path.join(fetch_dest, "local1")))
+            with self.subTest(op="archive-dest", path=bad):
+                proc = self._run_cli("archive", "local1", src, bad)
+                self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
+        with self.subTest(op="fetch", path="<dir>/.."):
+            proc = self._run_cli("fetch", "local1", src, nested + "/..")
+            self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
+            self.assertIn("[安全拦截]", proc.stdout)
+        with self.subTest(op="archive-dest", path="<dir>/.."):
+            proc = self._run_cli("archive", "local1", src, nested + "/..")
+            self.assertEqual(proc.returncode, 2, proc.stdout[-3000:] + proc.stderr[-3000:])
+            self.assertIn("[安全拦截]", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -74,11 +74,17 @@
   tasks:
     # CLI guard 对 dest/transfer_dest 与 src 同口径（绝对路径、无 '..'、
     # 非系统目录/敏感路径），绕过 CLI 直接调 playbook 同样在 stat 之前拦截。
+    # 所有 '..' 判定一律按 '/' 切段（split('/')），不能做子串匹配：my..file、
+    # out..tgz 等含 '..' 的合法文件名不能误拒（#124 回归）。
+    # 口径说明（刻意采用 A：playbook 比 CLI 严）：playbook 层不解析 '..'，
+    # 含 '..' 段一律拒绝；CLI 层已用 posixpath.normpath，解析后仍在工作根
+    # 内的 /tmp/x/logs/../logs/error.log 由 CLI 放行，但原样传入本 playbook
+    # 时仍被拒（fail-closed；不回写归一化路径，避免软链目录下改变真实落点）。
     - name: "归档输出路径校验"
       ansible.builtin.assert:
         that:
           - _dest_key is match('^/')
-          - "'..' not in _dest_key"
+          - "'..' not in _dest_key.split('/')"
           - _dest_key not in ['/']
           - _dest_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
           - _dest_key is not match('^/var/spool/(cron|at)(/|$)')
@@ -119,7 +125,7 @@
           - transfer_to | string | trim | length > 0
           - transfer_dest | string | trim | length > 0
           - _transfer_dest_key is match('^/')
-          - "'..' not in _transfer_dest_key"
+          - "'..' not in _transfer_dest_key.split('/')"
           - _transfer_dest_key not in ['/']
           - _transfer_dest_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
           - _transfer_dest_key is not match('^/var/spool/(cron|at)(/|$)')
@@ -142,7 +148,7 @@
       ansible.builtin.assert:
         that:
           - _src_key is match('^/')
-          - "'..' not in _src_key"
+          - "'..' not in _src_key.split('/')"
           - _src_key not in ['/']
           # 与传输 guard 的 DENY_SYSTEM_PREFIXES 对齐：12 个系统根及其子路径。
           - _src_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
@@ -185,7 +191,7 @@
       ansible.builtin.assert:
         that:
           - _src_key is match('^/')
-          - "'..' not in _src_key"
+          - "'..' not in _src_key.split('/')"
           - _src_key not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
                              '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
                              '/projects', '/app', '/data', '/opt']

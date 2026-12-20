@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "metadata": {
-    "generated_at": "2026-12-14T03:03:49.897163+00:00",
+    "generated_at": "2026-12-20T14:25:03.390434+00:00",
     "environment": {
       "python": "3.13.17",
-      "platform": "Linux-6.8.0-1073-azure-x86_64-with-glibc2.35",
+      "platform": "Linux-6.8.0-1077-azure-x86_64-with-glibc2.35",
       "machine": "x86_64",
       "processor": "x86_64"
     },
-    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/49202617509",
+    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/50637118146",
     "method": "median of repeated runs after warmup; generated from a GitHub Actions ubuntu-22.04 / Python 3.13.17 benchmark job",
-    "notes": "重采原因：runner 磁盘 I/O 抖动使旧基线（run 48957272770，commit 98a0339）在 2026-12-13 连续误报，尤其 task_scheduler.append 出现 109x 并直接红（同 run attempt 2 即恢复 0.90x），确认是 runner 抖动而非代码回归。故在 CI ubuntu-22.04 / Python 3.13.17 上整体重采（run 49202617509，commit 2c3595f）；13 条用例全部重建，factor 沿用 benchmarks/cases.py 的 3.0/4.0；peak_kib 仅参考，不参与门禁。"
+    "notes": "本次仅重采 cli.startup.version/cli.startup.help 两条（来源 run 50637118146，commit 05174fc，ubuntu-22.04 / Python 3.13.17）：common 包门面再导出改为 PEP 562 惰性加载，CLI 冷启动消除 common.utils→inventory_utils→yaml 连锁导入，两条中位数由 85.95/82.02ms 降至 41.55/42.30ms。其余 11 条保持 2026-12-14 旧基线（run 49202617509，commit 2c3595f）原值不动：这些用例无代码变化，且该次 run 的 runner 整体偏慢（同批用例较旧基线 +20%~+58%），整体重采会把慢机器固化为基线、变相放宽门禁。factor 沿用 benchmarks/cases.py 的 3.0/4.0 未改；peak_kib 仅参考，不参与门禁。"
   },
   "cases": {
     "framework_config.get.scalar x1000": {
@@ -69,11 +69,11 @@
       "peak_kib": 73.757
     },
     "cli.startup.version": {
-      "median_ms": 85.945048,
+      "median_ms": 41.546582,
       "factor": 4.0
     },
     "cli.startup.help": {
-      "median_ms": 82.023077,
+      "median_ms": 42.300661,
       "factor": 4.0
     }
   }

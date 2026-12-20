@@ -34,6 +34,7 @@
 | `task_scheduler.should_run_task x3` | 任务选择/状态推进（200 任务稳态） | 近期跳过、未知/过期/未来时间戳执行、`cron=0` 执行 |
 | `cli.startup.version` | `python -m xhm version` 端到端启动 | 退出码 0 且输出等于包版本 |
 | `cli.startup.help` | `python -m xhm help` 端到端启动 | 退出码 0 且渲染出命令目录 |
+| —（仅算法性断言） | `common` 包门面惰性再导出 | `import common.command_catalog` 不加载 `common.utils`/`yaml` |
 
 算法性断言比绝对时间更稳：它们验证实现语义（有没有重复读盘、有没有退化成
 全量重写、并行是否真的生效），不随 runner 快慢漂移。

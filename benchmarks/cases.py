@@ -993,6 +993,32 @@ def check_cli_startup() -> str:
     return "version={}，help 渲染出命令目录且退出码 0".format(output)
 
 
+def check_cli_lazy_facade() -> str:
+    """CLI 冷启动路径不得在 import 期加载门面重依赖（common.utils/yaml）。
+
+    回归检测：``common/__init__.py`` 若回退为顶层 eager
+    ``from common.utils import ...``，``import common.command_catalog`` 会连锁
+    加载 ``common.utils`` → ``common.inventory_utils`` → ``yaml``，本断言在
+    全新解释器中直接失败（不依赖机器速度）。
+    """
+    probe = (
+        "import sys\n"
+        "import common.command_catalog\n"
+        "loaded = [m for m in ('common.utils', 'common.inventory_utils', 'yaml')"
+        " if m in sys.modules]\n"
+        "if loaded:\n"
+        "    raise SystemExit('unexpected eager imports: %r' % (loaded,))\n"
+        "from common import XhmError\n"
+        "import common, common.utils\n"
+        "if common.XhmError is not common.utils.XhmError:\n"
+        "    raise SystemExit('facade identity mismatch')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe], cwd=_ROOT, capture_output=True)
+    if proc.returncode != 0:
+        raise AssertionError("CLI 冷启动惰性门面检查失败: {!r}".format(proc.stderr[-200:]))
+    return "import common.command_catalog 未加载 common.utils/inventory_utils/yaml；from common import XhmError 与 utils 同一对象"
+
+
 #: 全部机器无关断言：名称 -> 检查函数（返回详情字符串，失败抛异常）。
 CHECKS: List[Tuple[str, Callable[[], str]]] = [
     ("framework_config 热缓存不重复读盘", check_config_hot_cache),
@@ -1006,4 +1032,5 @@ CHECKS: List[Tuple[str, Callable[[], str]]] = [
     ("report 格式一/二内容正确", check_report_generation),
     ("task_scheduler 任务选择语义正确", check_scheduler_task_selection),
     ("CLI 启动与命令目录渲染成功", check_cli_startup),
+    ("CLI 冷启动门面惰性导出", check_cli_lazy_facade),
 ]

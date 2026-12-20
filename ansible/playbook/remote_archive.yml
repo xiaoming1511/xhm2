@@ -49,11 +49,46 @@
       {{ (src | default("") | regex_replace("/+", "/")
       | regex_replace("/[.]/", "/") | regex_replace("/[.]$", "")
       | regex_replace("/$", "")) or "/" }}
+    # 名单比对键：拒绝名单/敏感路径正则都是小写，比对前统一折成小写，避免
+    # /ETC、/VAR/SPOOL/CRON、/home/u/.SSH 等大小写变体绕过（与 CLI 的
+    # casefold 判定对齐）。_src_norm 本身保留原始大小写，因为 remove_source
+    # 的 file state=absent 直接以它为真实路径，折小写会在区分大小写的文件系统
+    # 上删错路径。
+    _src_key: "{{ _src_norm | lower }}"
     # 与 remote_config.yml 的 .ssh/.bashrc/.profile/.netrc/.my.cnf 黑名单对齐：
     # remove_source 递归删除时不得命中用户级敏感路径。
     _sensitive_path_re: '(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)'
+    # dest / transfer_dest 与 src 同口径归一化 + 小写比对键（CLI 的
+    # _reject_unsafe_paths 对两者做相对路径/敏感路径/系统目录校验）。
+    _dest_norm: >-
+      {{ (dest | default("") | string | regex_replace("/+", "/")
+      | regex_replace("/[.]/", "/") | regex_replace("/[.]$", "")
+      | regex_replace("/$", "")) or "/" }}
+    _dest_key: "{{ _dest_norm | lower }}"
+    _transfer_dest_norm: >-
+      {{ (transfer_dest | default("") | string | regex_replace("/+", "/")
+      | regex_replace("/[.]/", "/") | regex_replace("/[.]$", "")
+      | regex_replace("/$", "")) or "/" }}
+    _transfer_dest_key: "{{ _transfer_dest_norm | lower }}"
 
   tasks:
+    # CLI guard 对 dest/transfer_dest 与 src 同口径（绝对路径、无 '..'、
+    # 非系统目录/敏感路径），绕过 CLI 直接调 playbook 同样在 stat 之前拦截。
+    - name: "归档输出路径校验"
+      ansible.builtin.assert:
+        that:
+          - _dest_key is match('^/')
+          - "'..' not in _dest_key"
+          - _dest_key not in ['/']
+          - _dest_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          - _dest_key is not match('^/var/spool/(cron|at)(/|$)')
+          - _dest_key is not search(_sensitive_path_re)
+        fail_msg: >-
+          [安全拦截] 归档输出路径 dest 不合法或命中敏感路径: {{ _dest_norm }}
+          （要求绝对路径、无 '..'，禁止系统目录及其子路径、/var/spool/cron、
+          /var/spool/at 与 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
+        quiet: true
+
     - name: "检查源路径是否存在"
       ansible.builtin.stat:
         path: "{{ src }}"
@@ -83,10 +118,16 @@
         that:
           - transfer_to | string | trim | length > 0
           - transfer_dest | string | trim | length > 0
-          - (transfer_dest | string | regex_replace('/+$', '')) | length > 1
+          - _transfer_dest_key is match('^/')
+          - "'..' not in _transfer_dest_key"
+          - _transfer_dest_key not in ['/']
+          - _transfer_dest_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          - _transfer_dest_key is not match('^/var/spool/(cron|at)(/|$)')
+          - _transfer_dest_key is not search(_sensitive_path_re)
         fail_msg: >-
           [参数校验失败] transfer_to 不能为空；transfer_dest 归一化后
-          必须是根目录以外的绝对路径（当前: {{ transfer_dest | default('') }}）
+          必须是根目录以外的绝对路径，且不得命中系统目录或敏感路径
+          （当前: {{ transfer_dest | default('') }}）
         quiet: true
       when: transfer_to is defined
 
@@ -94,25 +135,26 @@
     # 与 fetch 的 src_path 同口径拒绝系统目录与用户级敏感路径（与 CLI guard
     # 对齐，直接调用 playbook 也 fail-closed；不带 transfer_to 的本机归档
     # 保持原行为，系统路径仍可打包）。
+    # 独立于源路径是否存在：与 CLI guard 同口径，非法/敏感路径在 stat 之前
+    # 就 fail-closed（Linux 上 /ETC 不存在、stat 失败会跳过校验，导致
+    # playbook 放行而 CLI 拒绝的不对称）。
     - name: "传输源路径校验"
       ansible.builtin.assert:
         that:
-          - _src_norm is match('^/')
-          - "'..' not in _src_norm"
-          - _src_norm not in ['/']
+          - _src_key is match('^/')
+          - "'..' not in _src_key"
+          - _src_key not in ['/']
           # 与传输 guard 的 DENY_SYSTEM_PREFIXES 对齐：12 个系统根及其子路径。
-          - _src_norm is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          - _src_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
           # 工作根下的代码执行/持久化通道（crontab / at 任务）同样拒绝。
-          - _src_norm is not match('^/var/spool/(cron|at)(/|$)')
-          - _src_norm is not search(_sensitive_path_re)
+          - _src_key is not match('^/var/spool/(cron|at)(/|$)')
+          - _src_key is not search(_sensitive_path_re)
         fail_msg: >-
           [安全拦截] 带 transfer_to 时源路径与 fetch 的 src_path 同口径校验失败:
           {{ _src_norm }}（禁止系统目录及其子路径、/var/spool/cron、
           /var/spool/at 与 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
         quiet: true
-      when:
-        - transfer_to is defined
-        - src_check.stat.exists
+      when: transfer_to is defined
 
     - name: "源不存在则跳过"
       ansible.builtin.debug:
@@ -142,16 +184,16 @@
     - name: "删除源前置校验"
       ansible.builtin.assert:
         that:
-          - _src_norm is match('^/')
-          - "'..' not in _src_norm"
-          - _src_norm not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
-                              '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
-                              '/projects', '/app', '/data', '/opt']
+          - _src_key is match('^/')
+          - "'..' not in _src_key"
+          - _src_key not in ['/', '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot',
+                             '/dev', '/proc', '/sys', '/root', '/var', '/home', '/tmp',
+                             '/projects', '/app', '/data', '/opt']
           # 系统根的子路径同样拒绝：/etc/passwd、/usr/local/bin/x、/root/x、/boot/vmlinuz……
-          - _src_norm is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          - _src_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
           # 工作根下的代码执行/持久化通道（crontab / at 任务）不能随工作根放行。
-          - _src_norm is not match('^/var/spool/(cron|at)(/|$)')
-          - _src_norm is not search(_sensitive_path_re)
+          - _src_key is not match('^/var/spool/(cron|at)(/|$)')
+          - _src_key is not search(_sensitive_path_re)
         fail_msg: >-
           [安全拦截] remove_source=true 时源路径不合法或命中敏感路径: {{ _src_norm }}
           （禁止系统/顶层目录及其子路径、/var/spool/cron、/var/spool/at，
@@ -159,7 +201,6 @@
         quiet: true
       when:
         - remove_source | default(false) | bool
-        - src_check.stat.exists
 
     - name: "[确认] 即将递归删除源"
       ansible.builtin.pause:

@@ -163,6 +163,9 @@
         # 评审 H2：唯一防线原来是「关键字 log + 逐台 YES」，路径本身不受限，
         # clean_path=/etc 或 clean_dir=/projects 都能通过。现增加：
         #   绝对路径 / 无 '..' / 不在系统目录黑名单 / 命中允许前缀白名单。
+        # 名单/敏感正则比对前先 lower（与 CLI guard 的 casefold 对齐），
+        # 防止 /tmp/x/.SSH、/home/u/.Bashrc 等大小写变体绕过；_p 本身保留
+        # 原始大小写（后续 file state=absent 直接以它为真实路径）。
         - name: "计算待校验路径列表"
           ansible.builtin.set_fact:
             _clean_targets: >-
@@ -193,8 +196,8 @@
             that:
               - _p is match('^/')
               - "'..' not in _p"
-              - _p not in _clean_deny_exact
-              - _p is not search(_sensitive_path_re)
+              - (_p | lower) not in _clean_deny_exact
+              - (_p | lower) is not search(_sensitive_path_re)
               - _p is search(_allow_re)
             fail_msg: >-
               [安全拦截] 路径不在允许清理范围内或命中敏感路径: {{ _p }}

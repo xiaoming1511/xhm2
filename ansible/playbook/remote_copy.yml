@@ -46,6 +46,21 @@
     # 比较表达式本身即布尔值；2.19+ 模板不再做隐式真值转换，必须保持原生 bool
     _is_src_local: "{{ src is defined and src == 'local' }}"
     _is_dest_local: "{{ dest is defined and dest == 'local' }}"
+    # 与 CLI 传输 guard 同口径的路径校验（绕过 CLI 直接调 playbook 也
+    # fail-closed）：归一化去掉尾斜杠/重复斜杠/中间 '/.'，比对键再 lower，
+    # 防止 /ETC、/Users/x/.SSH 等大小写变体绕过小写名单；原始变量保留给
+    # stat/fetch/copy 作为真实路径使用。
+    _sensitive_path_re: '(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)'
+    _src_path_norm: >-
+      {{ (src_path | default("") | string | regex_replace("/+", "/")
+      | regex_replace("/[.]/", "/") | regex_replace("/[.]$", "")
+      | regex_replace("/$", "")) or "/" }}
+    _src_path_key: "{{ _src_path_norm | lower }}"
+    _dest_path_norm: >-
+      {{ (dest_path | default("") | string | regex_replace("/+", "/")
+      | regex_replace("/[.]/", "/") | regex_replace("/[.]$", "")
+      | regex_replace("/$", "")) or "/" }}
+    _dest_path_key: "{{ _dest_path_norm | lower }}"
 
   pre_tasks:
     # OCR 批次二十八：必填参数前置校验——缺失时 delegate_to: "{{ dest_host }}"
@@ -61,6 +76,31 @@
         fail_msg: >-
           [参数校验失败] src_path/dest_path 必填；模式一/三还需 dest_host
           （用法见文件头部注释）
+        quiet: true
+
+    # CLI 的 apply_transfer_guard（copy/fetch 共用）会对 src_path/dest_path
+    # 拒相对路径、系统目录及其子路径、/var/spool/(cron|at) 与用户级敏感路径；
+    # playbook 原先只校验非空，直接调用可绕过。这里补上同口径的第二道闸。
+    - name: "传输路径安全校验"
+      ansible.builtin.assert:
+        that:
+          - _src_path_key is match('^/')
+          - "'..' not in _src_path_key"
+          - _src_path_key not in ['/']
+          - _src_path_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          - _src_path_key is not match('^/var/spool/(cron|at)(/|$)')
+          - _src_path_key is not search(_sensitive_path_re)
+          - _dest_path_key is match('^/')
+          - "'..' not in _dest_path_key"
+          - _dest_path_key not in ['/']
+          - _dest_path_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
+          - _dest_path_key is not match('^/var/spool/(cron|at)(/|$)')
+          - _dest_path_key is not search(_sensitive_path_re)
+        fail_msg: >-
+          [安全拦截] 传输路径校验失败: src_path={{ _src_path_norm }}，
+          dest_path={{ _dest_path_norm }}（要求绝对路径、无 '..'，禁止系统
+          目录及其子路径、/var/spool/cron、/var/spool/at 与
+          .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
         quiet: true
 
   tasks:

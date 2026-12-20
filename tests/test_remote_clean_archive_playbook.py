@@ -35,7 +35,14 @@ _PLAYBOOK_DIR = os.path.join(_ROOT, "ansible", "playbook")
 
 
 def _ansible_playbook_bin():
-    """定位与当前解释器同环境的 ansible-playbook（venv 未激活也能找到）。"""
+    """定位与当前解释器同环境的 ansible-playbook（venv 未激活也能找到）。
+
+    优先尊重显式 ``XHM_ANSIBLE_PLAYBOOK_BIN``（CI/多版本共存场景可指定），
+    否则找当前解释器同目录的 ansible-playbook，最后回退 PATH。
+    """
+    override = os.environ.get("XHM_ANSIBLE_PLAYBOOK_BIN", "").strip()
+    if override and os.path.isfile(override) and os.access(override, os.X_OK):
+        return override
     candidate = os.path.join(os.path.dirname(sys.executable), "ansible-playbook")
     if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
         return candidate
@@ -142,6 +149,18 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
         self.assertFalse(os.path.exists(matched))
         self.assertTrue(os.path.exists(kept))
 
+    def test_clean_case_variant_sensitive_path_rejected(self):
+        """绕过 CLI 直接调 playbook：.SSH 大小写变体也必须命中敏感名单。"""
+        sensitive_dir = os.path.join(self.tmpdir, ".SSH")
+        secret = self._make_file(".SSH/authorized_keys", "ssh-rsa test")
+        proc = self._run(
+            "remote_clean.yml",
+            {"target": _HOST, "clean_path": sensitive_dir, "confirm": "true"},
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("[安全拦截]", proc.stdout)
+        self.assertTrue(os.path.exists(secret), "大小写变体敏感路径被删除")
+
     def test_clean_empty_entry_still_rejected(self):
         first = self._make_file("empty/a.txt")
         second = self._make_file("empty/b.txt")
@@ -236,6 +255,39 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
                     "被拒绝的 archive 仍把压缩包传到对端",
                 )
 
+    def test_archive_transfer_to_case_variant_system_source_rejected(self):
+        """绕过 CLI 直接调 playbook：大小写变体系统源（/ETC）必须同样被拒。
+
+        PR #123 的 CLI guard 已按 casefold 比对，但 playbook 的
+        「传输源路径校验」仍拿原始大小写匹配小写名单：macOS（大小写不敏感
+        文件系统）上 /ETC 指向 /etc，assert 直接放行并一路跑到打包阶段；
+        Linux（大小写敏感）上 /ETC 不存在，原 when 里的 stat.exists 又会把
+        整个 assert 跳过而 rc=0。这里断言无论路径是否存在都先被安全拦截。
+        """
+        dest = os.path.join(self.tmpdir, "case_src_out.tar.gz")
+        transfer_dest = os.path.join(self.tmpdir, "case_src_received") + "/"
+        for src in ("/ETC", "/Etc/shadow", "/VAR/SPOOL/CRON/root"):
+            with self.subTest(src=src):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {
+                        "target": _HOST,
+                        "src": src,
+                        "dest": dest,
+                        "transfer_to": _PEER,
+                        "transfer_dest": transfer_dest,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (src, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout, src)
+                self.assertIn("transfer_to", proc.stdout, src)
+                self.assertIn("fetch", proc.stdout, src)
+                self.assertFalse(os.path.exists(dest), "被拒绝的 archive 仍创建了压缩包")
+                self.assertFalse(
+                    os.path.exists(os.path.join(transfer_dest, os.path.basename(dest))),
+                    "被拒绝的 archive 仍把压缩包传到对端",
+                )
+
     def test_archive_empty_transfer_to_rejected(self):
         src_dir = os.path.join(self.tmpdir, "empty_transfer_src")
         self._make_file("empty_transfer_src/a.txt", "hello")
@@ -253,6 +305,68 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
         self.assertIn("transfer_to 不能为空", proc.stdout)
         self.assertFalse(os.path.exists(dest))
         self.assertTrue(os.path.isdir(src_dir))
+
+    def test_archive_path_guards_reject_bad_dest_and_transfer_dest(self):
+        """dest / transfer_dest 与 CLI 同口径：系统目录与相对路径直接拒绝。"""
+        src_dir = os.path.join(self.tmpdir, "dest_guard_src")
+        self._make_file("dest_guard_src/a.txt", "hello")
+        cases = (
+            {"dest": "/ETC/out.tgz"},
+            {"dest": "relative/out.tgz"},
+            {
+                "dest": os.path.join(self.tmpdir, "dest_guard_out.tar.gz"),
+                "transfer_to": _PEER,
+                "transfer_dest": "/ETC/",
+            },
+            {
+                "dest": os.path.join(self.tmpdir, "dest_guard_out.tar.gz"),
+                "transfer_to": _PEER,
+                "transfer_dest": "relative/dest/",
+            },
+        )
+        for extra in cases:
+            with self.subTest(extra=extra):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {"target": _HOST, "src": src_dir, **extra},
+                )
+                self.assertEqual(proc.returncode, 2, (extra, proc.stdout[-2000:]))
+                expected = "参数校验失败" if "transfer_to" in extra else "安全拦截"
+                self.assertIn(expected, proc.stdout)
+                self.assertNotIn("[完成]", proc.stdout)
+                self.assertFalse(os.path.exists(extra["dest"]))
+
+    # --- remote_copy.yml（copy/fetch 共用 playbook） -----------------------
+    def test_copy_direct_playbook_case_variant_source_rejected(self):
+        """copy playbook 原先无路径校验；补闸后大小写变体系统路径必须被拒。"""
+        dest = os.path.join(self.tmpdir, "copy_guard_dest") + "/"
+        proc = self._run(
+            "remote_copy.yml",
+            {
+                "src": "local",
+                "src_host": _HOST,
+                "src_path": "/ETC",
+                "dest_host": _PEER,
+                "dest_path": dest,
+            },
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("[安全拦截]", proc.stdout)
+        self.assertFalse(os.path.exists(dest))
+
+    # --- remote_config.yml ------------------------------------------------
+    def test_config_case_variant_sensitive_path_rejected(self):
+        """config_path 的 .SSH 大小写变体也必须命中敏感名单。"""
+        proc = self._run(
+            "remote_config.yml",
+            {
+                "target": _HOST,
+                "config_path": "/app/.SSH/authorized_keys",
+                "config_line": "x",
+            },
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("[安全拦截]", proc.stdout)
 
 
 if __name__ == "__main__":

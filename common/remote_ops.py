@@ -42,6 +42,7 @@ playbook 名对应 ``common.ansible_ops.PLAYBOOK_FILES`` 里的键，playbook �
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import os
 import posixpath
 import re
@@ -489,6 +490,11 @@ def _split_target_operator(token: str) -> tuple[str, str]:
     return "", text
 
 
+def _has_executable_token(tokens: Sequence[str]) -> bool:
+    """是否至少有一个不是纯分隔符（``:,&!``）的主机模式 token。"""
+    return any(bool(token.strip(":,&!")) for token in tokens)
+
+
 def _is_broadcast_body(body: str) -> bool:
     """主机模式主体是否命中广播口径（all / 段首 ~ / 通配符 *?[）。"""
     if body.lower() == "all":
@@ -517,12 +523,17 @@ def is_broadcast_target(target: object) -> bool:
     Ansible 对没有普通选中段的模式以全集为基数（``!local1`` = 全集去除
     local1），与 ``all:!local1`` 语义等价，口径必须一致；含任一未加前缀的
     选中段（``jar_a``、``jar_a,jar_b``、``jar_a,!web1``）则仍是普通列表。
+
+    切分按 Ansible ``split_host_pattern``：``&``/``!`` 只按**段首**分类，
+    段内出现时整段是一个字面主机模式（``!local1&local2``、``!all&all``）
+    同样按广播拦截。纯分隔符段（``"::,,"``、``",:&!,"``）不构成可执行
+    主机模式，保守按广播处理（与旧行为一致）。
     """
     text = str(target or "").strip()
     if not text:
         return False
     tokens = [token for token in _split_target_tokens(text) if token]
-    if not tokens:
+    if not _has_executable_token(tokens):
         return True
     has_select_token = False
     for token in tokens:
@@ -583,43 +594,80 @@ class _TargetRegexError(ValueError):
     """
 
 
+_TARGET_COLON_TOKEN_RE = re.compile(r"(?:[^\s:\[\]]|\[[^\]]*\])+")
+_TARGET_ADDRESS_RANGE_RE = re.compile(
+    r"\[(?:[a-z]:[a-z]|[0-9a-f]+:[0-9a-f]+)(?::[0-9]+)?\]", re.IGNORECASE
+)
+_TARGET_HOSTNAME_LABEL = (
+    r"(?:\w|\[(?:[a-z]:[a-z]|[0-9]+:[0-9]+)(?::[0-9]+)?\])"
+    r"(?:[\w_-]|\[(?:[a-z]:[a-z]|[0-9]+:[0-9]+)(?::[0-9]+)?\])*(?<![_-])"
+)
+_TARGET_HOSTNAME_RE = re.compile(
+    r"^{0}(?:\.{0})*$".format(_TARGET_HOSTNAME_LABEL),
+    re.IGNORECASE,
+)
+_TARGET_BRACKET_PORT_RE = re.compile(r"^\[(.+)\]:([0-9]+)$")
+_TARGET_HOSTPORT_RE = re.compile(r"^((?:[^:\[\]]|\[[^\]]*\])*):([0-9]+)$")
+
+
+def _is_target_address(text: str) -> bool:
+    """降级判定 ``parse_address(..., allow_ranges=True)`` 是否可解析。"""
+    for candidate in (text, _TARGET_ADDRESS_RANGE_RE.sub("0", text)):
+        try:
+            ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        return True
+    return bool(_TARGET_HOSTNAME_RE.match(text))
+
+
+def _is_single_target_address(text: str) -> bool:
+    """整段是否是一个 IPv4/IPv6/``host:port``/``host[1:3]`` 主机模式。"""
+    match = _TARGET_BRACKET_PORT_RE.match(text)
+    if not match:
+        match = _TARGET_HOSTPORT_RE.match(text)
+    host = match.group(1) if match else text
+    return _is_target_address(host)
+
+
+def _split_target_tokens_fallback(text: str) -> list[str]:
+    """ansible-core 不可导入时的降级切分：等价于 ``split_host_pattern``。"""
+    if "," in text:
+        patterns = text.split(",")
+    elif _is_single_target_address(text):
+        patterns = [text]
+    else:
+        patterns = _TARGET_COLON_TOKEN_RE.findall(text)
+    return [pattern.strip() for pattern in patterns if pattern.strip()]
+
+
+def _ansible_split_host_pattern(text: str) -> list[str] | None:
+    """调用 ansible-core 的 ``split_host_pattern``；缺少 Python 包时返回 None。"""
+    try:
+        from ansible.inventory.manager import split_host_pattern
+    except ImportError:
+        return None
+    return [str(token) for token in split_host_pattern(text)]
+
+
 def _split_target_tokens(text: str) -> list[str]:
-    """按 ``,:&!`` 切分目标串，并保留 ``&`` / ``!`` 操作符前缀。
+    """按 Ansible ``split_host_pattern`` 切分目标串（``&``/``!`` 不参与切分）。
 
-    与 ``re.split(r"[,:&!]", text)`` 的区别有两处：
+    规则与 ansible-core ``ansible/inventory/manager.py`` 一致：
 
-    - ``[N:M]`` 里的冒号不是列表分隔符，而是范围语法的一部分；
-    - ``&`` / ``!`` 不是普通分隔符：它们作为**下一个 token 的前缀**保留
-      （``"h1: h2 & h3!h4"`` → ``["h1", "h2", "&h3", "!h4"]``），调用方据此
-      区分「选中」「交集」「排除」，与 Ansible ``order_patterns`` 一致
-      （``!local1`` 表示「全集 − local1」而不是选中 local1）。
+    1. 含 ``,`` 时直接按 ``,`` 切；
+    2. 否则先 ``parse_address(..., allow_ranges=True)`` 试一次（IPv4/IPv6、
+       ``host:port``、``host[1:3]`` 整段为一个模式）；
+    3. 解析失败才按 ``:`` 切（``[N:M]`` 括号内冒号保留）。
 
-    每个 token 去掉首尾空白；连续分隔符/纯分隔符产生的空段以空串保留，
-    由调用方跳过。
+    ``&``/``!`` 只在 ``order_patterns`` 里按**段首**分类；写在段内
+    （``!local1&local2``、``!all&all``、``local1&local2,local3``）时整段是
+    一个字面主机模式，解析不到由调用方 fail-closed 拒绝。空段按 Ansible
+    行为丢弃。缺少 ansible Python 包时走等价降级实现。
     """
-    tokens: list[str] = []
-    buf: list[str] = []
-    prefix = ""
-    depth = 0
-
-    def flush() -> None:
-        nonlocal prefix
-        tokens.append(prefix + "".join(buf).strip())
-        buf.clear()
-        prefix = ""
-
-    for ch in text:
-        if ch == "[":
-            depth += 1
-        elif ch == "]":
-            depth = max(0, depth - 1)
-        if depth == 0 and ch in ",:&!":
-            flush()
-            if ch in "&!":
-                prefix = ch
-        else:
-            buf.append(ch)
-    flush()
+    tokens = _ansible_split_host_pattern(text)
+    if tokens is None:
+        return _split_target_tokens_fallback(text)
     return tokens
 
 
@@ -706,10 +754,7 @@ def _collect_target_sets(
     intersections: list[set[str]] = []
     exclusions: list[set[str]] = []
     unknown: list[str] = []
-    for raw_token in _split_target_tokens(text):
-        token = raw_token.strip()
-        if not token:
-            continue
+    for token in _split_target_tokens(text):
         op, body = _split_target_operator(token)
         if not body:
             unknown.append(token)
@@ -747,15 +792,17 @@ def _apply_target_sets(
 def _target_host_count(target: object) -> tuple[int | None, str]:
     """按清单解析目标包含的主机数（Ansible 主机模式语义）。
 
-    - ``!`` 排除段与 ``&`` 交集段按 Ansible ``order_patterns`` 合成：
-      选中段并集（没有选中段时基数为全集）→ 依次与 ``&`` 取交集 →
-      依次减去 ``!``；因此 ``!local1`` 在 5 台清单上计数 4。
+    - 目标切分按 Ansible ``split_host_pattern``，``!`` 排除段与 ``&`` 交集段
+      按 ``order_patterns`` 只认段首前缀并合成：选中段并集（没有选中段时
+      基数为全集）→ 依次与 ``&`` 取交集 → 依次减去 ``!``；因此 ``!local1``
+      在 5 台清单上计数 4，而 ``!local1&local2`` 段内 ``&`` 是字面主机名。
     - ``[N:M]`` 范围语法先经 ``inventory_parser.expand_host_pattern`` 展开成
       主机名再逐个解析计数；展开失败（如超上限）抛 :class:`_TargetRangeError`，
       非法 ``~regex`` 抛 :class:`_TargetRegexError`，均由
       :func:`_check_target_guard` 按 fail-closed 拒绝。
-    - 任何解析不出的 token（含 ``!`` / ``&`` 后的主体、只有操作符没有主机名、
-      范围展开出清单外主机）返回 None + 原因，由调用方 fail-closed 拒绝。
+    - 任何解析不出的 token（含段内 ``&``/``!`` 的字面主机模式、只有操作符
+      没有主机名、范围展开出清单外主机）返回 None + 原因，由调用方
+      fail-closed 拒绝。
 
     Returns:
         (主机数, 原因)。清单不可用或目标无法解析时主机数为 None，

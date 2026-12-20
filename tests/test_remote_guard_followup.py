@@ -599,12 +599,19 @@ class TargetCountTest(unittest.TestCase):
             # 逗号列表：h1 + g2(h3) = 2，重复的 h1 不重复计数
             self.assertEqual(_target_host_count("h1,g2"), (2, ""))
             self.assertEqual(_target_host_count("h1,h1"), (1, ""))
-            # 冒号仍是并集分隔符；`&` 是交集前缀、`!` 是排除前缀（见
-            # test_remote_guard_bypass 的排除段/未知 token 回归）：
-            # g1(&)h3 两者无交集 → 0 台；h1!h2 选中 h1 后排除 h2 → 1 台。
+            # 冒号仍是并集分隔符；`&` 是交集前缀、`!` 是排除前缀，但按
+            # Ansible split_host_pattern 只在**段首**生效。`g1&h3` / `h1!h2`
+            # 整段是一个字面主机名，解析不到 fail-closed 拒绝（见
+            # test_remote_guard_bypass 的复核表与差分测试）。
             self.assertEqual(_target_host_count("g1:g2"), (3, ""))
-            self.assertEqual(_target_host_count("g1&h3"), (0, ""))
-            self.assertEqual(_target_host_count("h1!h2"), (1, ""))
+            count, warning = _target_host_count("g1&h3")
+            self.assertIsNone(count)
+            self.assertIn("无法在清单中解析", warning)
+            self.assertIn("g1&h3", warning)
+            count, warning = _target_host_count("h1!h2")
+            self.assertIsNone(count)
+            self.assertIn("无法在清单中解析", warning)
+            self.assertIn("h1!h2", warning)
 
     def test_all_and_wildcard_variants(self):
         """all / * / 组通配 / 主机通配都展开为并集。"""

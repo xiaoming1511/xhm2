@@ -242,6 +242,25 @@ class RemoteCleanArchiveSmokeTest(unittest.TestCase):
                 self.assertIn("无法在清单中解析", output, target)
                 self.assertTrue(os.path.exists(path), "被拒绝的 clean 仍删除了文件")
 
+    def test_clean_embedded_operator_target_rejected_without_deleting(self):
+        """段内 ``&``/``!`` 是字面主机模式，解析不到必须 rc=2 且保留文件。
+
+        ``!<host>&<host>`` 与 ``!all&all`` 在 Ansible 里各是一个 pattern
+        （首字符 ``!`` 排除、主体字面匹配不到 → 实际回退全部主机）；旧实现
+        把它们误算成 1 或 0 台放行，max_targets=2 下仍会在 5 台上删除文件。
+        """
+        for target in (
+            "!{}&{}".format(self.target_host, self.peer_host),
+            "!all&all",
+        ):
+            with self.subTest(target=target):
+                path = self._make_file("embedded_op/{}.txt".format(uuid.uuid4().hex[:8]))
+                with mock.patch.dict(os.environ, {"XHM_REMOTE_MAX_TARGETS": "2"}):
+                    rc, output = self._run(["clean", "--yes", target, path])
+                self.assertEqual(rc, 2, (target, output[-2000:]))
+                self.assertIn("无法在清单中解析", output, target)
+                self.assertTrue(os.path.exists(path), "被拒绝的 clean 仍删除了文件")
+
     # --- archive ----------------------------------------------------------
     def test_archive_default_usage_creates_archive_and_keeps_source(self):
         src_dir = os.path.join(self.tmpdir, "arch_src")

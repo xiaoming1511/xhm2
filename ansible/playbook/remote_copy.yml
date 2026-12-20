@@ -81,17 +81,23 @@
     # CLI 的 apply_transfer_guard（copy/fetch 共用）会对 src_path/dest_path
     # 拒相对路径、系统目录及其子路径、/var/spool/(cron|at) 与用户级敏感路径；
     # playbook 原先只校验非空，直接调用可绕过。这里补上同口径的第二道闸。
+    # '..' 按 '/' 切段判定（split('/')），不能做子串匹配：my..file、app..jar
+    # 等含 '..' 的文件名合法，子串判定会误拒（#124 回归）。
+    # 口径说明（刻意采用 A：playbook 比 CLI 严）：playbook 层不解析 '..'，
+    # 含 '..' 段一律拒绝；CLI 层已用 posixpath.normpath，解析后仍在工作根
+    # 内的 /tmp/x/logs/../logs/error.log 由 CLI 放行，但原样传入本 playbook
+    # 时仍被拒（fail-closed；不回写归一化路径，避免软链目录下改变真实落点）。
     - name: "传输路径安全校验"
       ansible.builtin.assert:
         that:
           - _src_path_key is match('^/')
-          - "'..' not in _src_path_key"
+          - "'..' not in _src_path_key.split('/')"
           - _src_path_key not in ['/']
           - _src_path_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
           - _src_path_key is not match('^/var/spool/(cron|at)(/|$)')
           - _src_path_key is not search(_sensitive_path_re)
           - _dest_path_key is match('^/')
-          - "'..' not in _dest_path_key"
+          - "'..' not in _dest_path_key.split('/')"
           - _dest_path_key not in ['/']
           - _dest_path_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
           - _dest_path_key is not match('^/var/spool/(cron|at)(/|$)')

@@ -161,6 +161,37 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
         self.assertIn("[安全拦截]", proc.stdout)
         self.assertTrue(os.path.exists(secret), "大小写变体敏感路径被删除")
 
+    def test_clean_double_dot_filename_allowed_and_removed(self):
+        """段判定后 a..b.txt 等含 '..' 的合法文件名可正常清理（修复非放宽）。"""
+        target = self._make_file("clean_legit/a..b.txt", "x")
+        proc = self._run(
+            "remote_clean.yml",
+            {"target": _HOST, "clean_path": target, "confirm": "true"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertFalse(os.path.exists(target))
+        self.assertIn("[完成]", proc.stdout)
+
+    def test_clean_dotdot_traversal_still_rejected(self):
+        """'..' 作为路径段一律拒绝（含解析后仍在允许前缀内的路径）。"""
+        kept = self._make_file("clean_bad/keep.txt", "x")
+        nested = os.path.join(self.tmpdir, "clean_bad", "sub")
+        os.makedirs(nested, exist_ok=True)
+        paths = (
+            "../../etc/passwd",
+            nested + "/..",
+            os.path.join(self.tmpdir, "clean_bad", "logs", "..", "keep.txt"),
+        )
+        for path in paths:
+            with self.subTest(clean_path=path):
+                proc = self._run(
+                    "remote_clean.yml",
+                    {"target": _HOST, "clean_path": path, "confirm": "true"},
+                )
+                self.assertEqual(proc.returncode, 2, (path, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+        self.assertTrue(os.path.exists(kept))
+
     def test_clean_empty_entry_still_rejected(self):
         first = self._make_file("empty/a.txt")
         second = self._make_file("empty/b.txt")
@@ -336,7 +367,240 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
                 self.assertNotIn("[完成]", proc.stdout)
                 self.assertFalse(os.path.exists(extra["dest"]))
 
+    def test_archive_paths_with_double_dot_names_allowed(self):
+        """src/dest/transfer_dest 含 '..' 子串的合法文件名与目录必须放行。"""
+        src = self._make_file("archive_legit/my..file", "payload")
+        out_dir = os.path.join(self.tmpdir, "archive_legit_out")
+        os.makedirs(out_dir, exist_ok=True)
+
+        dest = os.path.join(out_dir, "out..tgz")
+        proc = self._run("remote_archive.yml", {"target": _HOST, "src": src, "dest": dest})
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertTrue(os.path.isfile(dest))
+
+        transfer_dest = os.path.join(self.tmpdir, "recv..dir") + "/"
+        dest_transfer = os.path.join(out_dir, "out2..tgz")
+        proc = self._run(
+            "remote_archive.yml",
+            {
+                "target": _HOST,
+                "src": src,
+                "dest": dest_transfer,
+                "transfer_to": _PEER,
+                "transfer_dest": transfer_dest,
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertTrue(os.path.isfile(dest_transfer))
+        self.assertTrue(os.path.isfile(os.path.join(transfer_dest, "out2..tgz")))
+
+        remove_src = self._make_file("archive_remove_legit/drop..me.txt", "payload")
+        dest_remove = os.path.join(out_dir, "out3..tgz")
+        proc = self._run(
+            "remote_archive.yml",
+            {
+                "target": _HOST,
+                "src": remove_src,
+                "dest": dest_remove,
+                "remove_source": "true",
+                "confirm": "true",
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertTrue(os.path.isfile(dest_remove))
+        self.assertFalse(os.path.exists(remove_src))
+
+    def test_archive_dotdot_traversal_rejected(self):
+        """dest / transfer_dest / 带 transfer_to 的 src 含 '..' 段均须拒绝。"""
+        src_dir = os.path.join(self.tmpdir, "archive_bad_src")
+        self._make_file("archive_bad_src/a.txt", "hello")
+        nested = os.path.join(self.tmpdir, "archive_bad_dotdot", "sub")
+        os.makedirs(nested, exist_ok=True)
+        dest_ok = os.path.join(self.tmpdir, "archive_bad_out.tar.gz")
+        transfer_dest_ok = os.path.join(self.tmpdir, "archive_bad_recv") + "/"
+        bad_paths = ("/tmp/../etc/hosts", "../../etc/passwd", nested + "/..")
+        for bad in bad_paths:
+            with self.subTest(field="dest", path=bad):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {"target": _HOST, "src": src_dir, "dest": bad},
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+            with self.subTest(field="src+transfer_to", path=bad):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {
+                        "target": _HOST,
+                        "src": bad,
+                        "dest": dest_ok,
+                        "transfer_to": _PEER,
+                        "transfer_dest": transfer_dest_ok,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+                self.assertFalse(os.path.exists(dest_ok))
+                self.assertFalse(
+                    os.path.exists(os.path.join(transfer_dest_ok, os.path.basename(dest_ok)))
+                )
+            with self.subTest(field="transfer_dest", path=bad):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {
+                        "target": _HOST,
+                        "src": src_dir,
+                        "dest": dest_ok,
+                        "transfer_to": _PEER,
+                        "transfer_dest": bad,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("参数校验失败", proc.stdout)
+                self.assertNotIn("[完成]", proc.stdout)
+                self.assertFalse(os.path.exists(dest_ok))
+
+    def test_archive_remove_source_dotdot_traversal_rejected(self):
+        """remove_source=true 时源路径含 '..' 段（即使解析后）也必须拒绝。"""
+        nested = os.path.join(self.tmpdir, "archive_rm_dotdot", "sub")
+        os.makedirs(nested, exist_ok=True)
+        kept = self._make_file("archive_remove_kept/a.txt", "hello")
+        dest = os.path.join(self.tmpdir, "archive_rm_out.tar.gz")
+        for bad in ("/tmp/../etc/hosts", "../../etc/passwd", nested + "/.."):
+            with self.subTest(src=bad):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {
+                        "target": _HOST,
+                        "src": bad,
+                        "dest": dest,
+                        "remove_source": "true",
+                        "confirm": "true",
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+        self.assertTrue(os.path.exists(kept))
+        self.assertTrue(os.path.isdir(nested))
+
     # --- remote_copy.yml（copy/fetch 共用 playbook） -----------------------
+    def test_copy_paths_with_double_dot_names_allowed(self):
+        """my..file / a..b/f.txt 与含 '..' 的 dest_path 目录必须放行并落地。"""
+        cases = (("copy_legit/my..file", "my..file"), ("copy_legit/a..b/f.txt", "f.txt"))
+        for relative, basename in cases:
+            with self.subTest(src=relative):
+                src = self._make_file(relative, "payload")
+                dest = os.path.join(self.tmpdir, "copy_out..dir_" + basename) + "/"
+                proc = self._run(
+                    "remote_copy.yml",
+                    {
+                        "src": "local",
+                        "src_host": _HOST,
+                        "src_path": src,
+                        "dest_host": _PEER,
+                        "dest_path": dest,
+                    },
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+                landed = os.path.join(dest, basename)
+                self.assertTrue(os.path.isfile(landed), landed)
+                with open(landed, encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), "payload")
+
+    def test_fetch_paths_with_double_dot_filename_allowed(self):
+        """fetch 的 src_path 为 my..file、dest_path 含 '..' 目录必须放行并落地。"""
+        src = self._make_file("fetch_legit/my..file", "payload")
+        dest = os.path.join(self.tmpdir, "fetch_out..dir")
+        proc = self._run(
+            "remote_copy.yml",
+            {
+                "src_host": _HOST,
+                "src_path": src,
+                "dest": "local",
+                "dest_host": _HOST,
+                "dest_path": dest,
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        landed = os.path.join(dest, _HOST, "my..file")
+        self.assertTrue(os.path.isfile(landed), landed)
+        with open(landed, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "payload")
+
+    def test_copy_dotdot_traversal_rejected(self):
+        """copy 的 src_path/dest_path 含 '..' 段（相对/可解析）均须拒绝。"""
+        src_ok = self._make_file("copy_bad/good.txt", "x")
+        dest_ok = os.path.join(self.tmpdir, "copy_bad_out") + "/"
+        nested = os.path.join(self.tmpdir, "copy_bad_dotdot", "sub")
+        os.makedirs(nested, exist_ok=True)
+        bad_paths = ("/tmp/../etc/hosts", "../../etc/passwd", nested + "/..")
+        for bad in bad_paths:
+            with self.subTest(field="src_path", path=bad):
+                proc = self._run(
+                    "remote_copy.yml",
+                    {
+                        "src": "local",
+                        "src_host": _HOST,
+                        "src_path": bad,
+                        "dest_host": _PEER,
+                        "dest_path": dest_ok,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+            with self.subTest(field="dest_path", path=bad):
+                proc = self._run(
+                    "remote_copy.yml",
+                    {
+                        "src": "local",
+                        "src_host": _HOST,
+                        "src_path": src_ok,
+                        "dest_host": _PEER,
+                        "dest_path": bad,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+        self.assertFalse(os.path.exists(dest_ok))
+        self.assertTrue(os.path.exists(src_ok))
+
+    def test_fetch_dotdot_traversal_rejected(self):
+        """fetch 的 src_path/dest_path 含 '..' 段（相对/可解析）均须拒绝。"""
+        src_ok = self._make_file("fetch_bad/good.txt", "x")
+        dest_ok = os.path.join(self.tmpdir, "fetch_bad_out")
+        nested = os.path.join(self.tmpdir, "fetch_bad_dotdot", "sub")
+        os.makedirs(nested, exist_ok=True)
+        bad_paths = ("/tmp/../etc/hosts", "../../etc/passwd", nested + "/..")
+        for bad in bad_paths:
+            with self.subTest(field="src_path", path=bad):
+                proc = self._run(
+                    "remote_copy.yml",
+                    {
+                        "src_host": _HOST,
+                        "src_path": bad,
+                        "dest": "local",
+                        "dest_host": _HOST,
+                        "dest_path": dest_ok,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+            with self.subTest(field="dest_path", path=bad):
+                proc = self._run(
+                    "remote_copy.yml",
+                    {
+                        "src_host": _HOST,
+                        "src_path": src_ok,
+                        "dest": "local",
+                        "dest_host": _HOST,
+                        "dest_path": bad,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (bad, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+        self.assertFalse(os.path.exists(dest_ok))
+        self.assertTrue(os.path.exists(src_ok))
+
     def test_copy_direct_playbook_case_variant_source_rejected(self):
         """copy playbook 原先无路径校验；补闸后大小写变体系统路径必须被拒。"""
         dest = os.path.join(self.tmpdir, "copy_guard_dest") + "/"
@@ -362,6 +626,19 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
             {
                 "target": _HOST,
                 "config_path": "/app/.SSH/authorized_keys",
+                "config_line": "x",
+            },
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("[安全拦截]", proc.stdout)
+
+    def test_config_dotdot_traversal_rejected(self):
+        """config_path 的 '..' 路径段仍按段判定拒绝（不因改为 split 而放宽）。"""
+        proc = self._run(
+            "remote_config.yml",
+            {
+                "target": _HOST,
+                "config_path": "/app/../tmp/xhm_nonexistent_dotdot_config",
                 "config_line": "x",
             },
         )

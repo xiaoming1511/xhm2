@@ -983,12 +983,16 @@ def _normalize_guard_path(value: str) -> str:
 def _is_sensitive_path(value: str) -> bool:
     """是否命中 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径。
 
-    相对路径一律 fail-closed（返回 True）：无法确认落点。绝对路径比对前先
+    相对路径一律 fail-closed（返回 True）：无法确认落点。含 NUL 字节的路径
+    同样 fail-closed（POSIX 路径非法，Ansible 传参会截断）。绝对路径比对前先
     ``casefold()``，防止 ``/Users/x/.SSH/id_rsa`` 这类大小写变体绕过。
     """
     raw = str(value)
     if not raw:
         return False
+    # NUL 字节在 POSIX 路径里非法，Ansible 传参也会在此截断；统一 fail-closed。
+    if "\x00" in raw:
+        return True
     normalized = _normalize_guard_path(raw)
     if not normalized.startswith("/"):
         return True
@@ -1012,6 +1016,8 @@ def _denied_transfer_path(value: str) -> str | None:
       ``dest_path=/projects`` 放部署文件同样正当。但工作根下的危险子路径
       （``DENY_SYSTEM_SUBPATHS``：/var/spool/cron、/var/spool/at）仍然拒绝——
       它们是代码执行/持久化通道，与日志/部署用途无关。
+    - 含 NUL 字节（``/tmp/\\x00etc``、``/etc\\x00/x``）：POSIX 路径非法，
+      Ansible 传参也会截断，直接返回 ``"路径含 NUL 字节"`` 拒绝。
     - 归一化先做，且要吃掉 POSIX 保留的双前导斜杠；比对前再 ``casefold()``，
       ``/ETC/hosts``、``/Etc/shadow`` 等大小写变体同样命中（Linux 上 /ETC
       是无效路径，拒绝无害）。
@@ -1019,6 +1025,10 @@ def _denied_transfer_path(value: str) -> str | None:
     raw = str(value)
     if not raw:
         return None
+    # NUL 字节在 POSIX 路径里非法，Ansible 传参也会在此截断；返回独立原因串
+    # （不是「系统目录」），避免与系统目录分支混用。
+    if "\x00" in raw:
+        return "路径含 NUL 字节"
     normalized = _normalize_guard_path(raw)
     if not normalized.startswith("/"):
         return _RELATIVE_PATH_REASON

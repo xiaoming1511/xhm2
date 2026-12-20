@@ -47,8 +47,9 @@ class RemoteCopyLocalModesSmokeTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not ansible_ops.is_executable(ansible_ops.get_ansible_bin("playbook")):
-            raise unittest.SkipTest("未找到 ansible-playbook，跳过真实传输 smoke")
+        exe = ansible_ops.get_ansible_bin("playbook")
+        if not ansible_ops.is_executable(exe):
+            raise unittest.SkipTest("未找到 ansible-playbook（{}），跳过真实传输 smoke".format(exe))
 
     def setUp(self):
         self._stack = ExitStack()

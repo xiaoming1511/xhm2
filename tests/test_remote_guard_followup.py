@@ -179,10 +179,21 @@ class BroadcastTargetTest(unittest.TestCase):
     """遗留项 2：all/* 与通配符目标必须显式 --yes。"""
 
     def test_detection(self):
-        for target in ("all", "ALL", "*", "all:!monitor", "jar*", "jar?", "jara1,all"):
+        for target in (
+            "all",
+            "ALL",
+            "*",
+            "all:!monitor",
+            "!monitor",
+            "!monitor:!log",
+            "&monitor",
+            "jar*",
+            "jar?",
+            "jara1,all",
+        ):
             with self.subTest(target=target):
                 self.assertTrue(is_broadcast_target(target))
-        for target in ("", None, "jar_a", "jara1", "10.108.232.134"):
+        for target in ("", None, "jar_a", "jara1", "10.108.232.134", "jara1,!monitor"):
             with self.subTest(target=target):
                 self.assertFalse(is_broadcast_target(target))
 
@@ -554,7 +565,7 @@ class AuditTest(unittest.TestCase):
 
 
 class TargetCountTest(unittest.TestCase):
-    """遗留项 2：清单可解析时校验目标数量上限，拿不到则报告并放行。"""
+    """遗留项 2：清单可解析时校验目标数量上限；解析不出则 fail-closed 拒绝。"""
 
     _FAKE_INVENTORY = {
         "hosts": ["h1", "h2", "h3"],
@@ -588,10 +599,19 @@ class TargetCountTest(unittest.TestCase):
             # 逗号列表：h1 + g2(h3) = 2，重复的 h1 不重复计数
             self.assertEqual(_target_host_count("h1,g2"), (2, ""))
             self.assertEqual(_target_host_count("h1,h1"), (1, ""))
-            # 冒号/&/! 与逗号等价，都是分隔符
+            # 冒号仍是并集分隔符；`&` 是交集前缀、`!` 是排除前缀，但按
+            # Ansible split_host_pattern 只在**段首**生效。`g1&h3` / `h1!h2`
+            # 整段是一个字面主机名，解析不到 fail-closed 拒绝（见
+            # test_remote_guard_bypass 的复核表与差分测试）。
             self.assertEqual(_target_host_count("g1:g2"), (3, ""))
-            self.assertEqual(_target_host_count("g1&h3"), (3, ""))
-            self.assertEqual(_target_host_count("h1!h2"), (2, ""))
+            count, warning = _target_host_count("g1&h3")
+            self.assertIsNone(count)
+            self.assertIn("无法在清单中解析", warning)
+            self.assertIn("g1&h3", warning)
+            count, warning = _target_host_count("h1!h2")
+            self.assertIsNone(count)
+            self.assertIn("无法在清单中解析", warning)
+            self.assertIn("h1!h2", warning)
 
     def test_all_and_wildcard_variants(self):
         """all / * / 组通配 / 主机通配都展开为并集。"""
@@ -622,7 +642,8 @@ class TargetCountTest(unittest.TestCase):
         self.assertIn("ghost", warning)
         self.assertIn("other", warning)
 
-    def test_unknown_target_reports_instead_of_rejecting(self):
+    def test_unknown_target_reports_none_for_caller_to_reject(self):
+        """函数层仍返回 (None, 原因)，由 guard 层 fail-closed 拒绝。"""
         with mock.patch(
             "common.inventory_utils.get_raw_inventory", return_value=self._FAKE_INVENTORY
         ):
@@ -653,16 +674,19 @@ class TargetCountTest(unittest.TestCase):
             )
         self.assertIsNone(rc)
 
-    def test_unresolvable_count_warns_and_continues(self):
+    def test_unresolvable_count_rejected_fail_closed(self):
+        """guard 收到 None + 原因必须拒绝，不再「警告后继续」放行。"""
         extra = _clean_extra()
         rc, stderr = _call_guard(
             apply_clean_guard,
             extra,
             ["clean", "jar_a", "--yes"],
-            count=(None, "目标无法在清单中解析，跳过目标数量校验"),
+            count=(None, "目标无法在清单中解析（typo），无法确认目标主机数，拒绝执行"),
         )
-        self.assertIsNone(rc)
-        self.assertIn("跳过目标数量校验", stderr)
+        self.assertEqual(rc, 2)
+        self.assertIn("无法在清单中解析", stderr)
+        self.assertIn(REJECT_REASON_KEY, extra)
+        self.assertNotEqual(extra.get("confirm"), "true")
 
 
 class PlaybookGuardTest(unittest.TestCase):

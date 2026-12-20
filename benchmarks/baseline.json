@@ -1,79 +1,79 @@
 {
   "schema_version": 1,
   "metadata": {
-    "generated_at": "2026-12-14T03:03:49.897163+00:00",
+    "generated_at": "2026-12-20T14:25:03.390434+00:00",
     "environment": {
       "python": "3.13.17",
-      "platform": "Linux-6.8.0-1073-azure-x86_64-with-glibc2.35",
+      "platform": "Linux-6.8.0-1077-azure-x86_64-with-glibc2.35",
       "machine": "x86_64",
       "processor": "x86_64"
     },
-    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/49202617509",
+    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/50637118146",
     "method": "median of repeated runs after warmup; generated from a GitHub Actions ubuntu-22.04 / Python 3.13.17 benchmark job",
-    "notes": "重采原因：runner 磁盘 I/O 抖动使旧基线（run 48957272770，commit 98a0339）在 2026-12-13 连续误报，尤其 task_scheduler.append 出现 109x 并直接红（同 run attempt 2 即恢复 0.90x），确认是 runner 抖动而非代码回归。故在 CI ubuntu-22.04 / Python 3.13.17 上整体重采（run 49202617509，commit 2c3595f）；13 条用例全部重建，factor 沿用 benchmarks/cases.py 的 3.0/4.0；peak_kib 仅参考，不参与门禁。"
+    "notes": "重采原因：common 包门面再导出改为 PEP 562 惰性加载，CLI 冷启动消除 common.utils→inventory_utils→yaml 连锁导入，cli.startup.version/help 在 CI 上约 86/82ms → 42/42ms。本次按 perf-scheduled.yml write_baseline=true 在 CI ubuntu-22.04 / Python 3.13.17 整体重采（run 50637118146，commit 05174fc），13 条用例 median_ms/peak_kib 逐条核对与该 run 的 results.json 一致；factor 沿用 benchmarks/cases.py 的 3.0/4.0 未改；peak_kib 仅参考，不参与门禁。"
   },
   "cases": {
     "framework_config.get.scalar x1000": {
-      "median_ms": 0.323391,
+      "median_ms": 0.430255,
       "factor": 3.0,
       "peak_kib": 0.118
     },
     "framework_config.get.section x100": {
-      "median_ms": 0.331683,
+      "median_ms": 0.443008,
       "factor": 3.0,
       "peak_kib": 0.219
     },
     "task_scheduler.append": {
-      "median_ms": 0.285194,
+      "median_ms": 0.350816,
       "factor": 4.0,
       "peak_kib": 5.563
     },
     "mysql_stream.parse_20k_rows": {
-      "median_ms": 13.274003,
+      "median_ms": 17.878842,
       "factor": 3.0,
       "peak_kib": 431.097
     },
     "lazy_module.cached_attr x1000": {
-      "median_ms": 0.137434,
+      "median_ms": 0.172001,
       "factor": 3.0,
       "peak_kib": 0.117
     },
     "command_catalog.lookup x1000": {
-      "median_ms": 0.105647,
+      "median_ms": 0.133839,
       "factor": 3.0,
       "peak_kib": 0.047
     },
     "del_redis.parallel_nodes": {
-      "median_ms": 20.813671,
+      "median_ms": 20.781744,
       "factor": 3.0,
       "peak_kib": 29.186
     },
     "parallel_batch_execute.8x10ms": {
-      "median_ms": 20.835825,
+      "median_ms": 20.840952,
       "factor": 3.0,
       "peak_kib": 24.756
     },
     "gonghao.analyze_realtime_20k": {
-      "median_ms": 20.131848,
+      "median_ms": 24.155803,
       "factor": 3.0,
       "peak_kib": 1801.423
     },
     "report.dpzs_generate_5k": {
-      "median_ms": 3.457179,
+      "median_ms": 4.244978,
       "factor": 3.0,
       "peak_kib": 20.521
     },
     "task_scheduler.should_run_task x3": {
-      "median_ms": 0.497159,
+      "median_ms": 0.783964,
       "factor": 4.0,
       "peak_kib": 73.757
     },
     "cli.startup.version": {
-      "median_ms": 85.945048,
+      "median_ms": 41.546582,
       "factor": 4.0
     },
     "cli.startup.help": {
-      "median_ms": 82.023077,
+      "median_ms": 42.300661,
       "factor": 4.0
     }
   }

@@ -211,6 +211,31 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(dest))
         self.assertFalse(os.path.exists(src_dir))
 
+    def test_archive_transfer_to_system_source_rejected(self):
+        """直接调 playbook 带 transfer_to 也必须 fail-closed，不能把系统文件打包外送。"""
+        dest = os.path.join(self.tmpdir, "sys_src_out.tar.gz")
+        transfer_dest = os.path.join(self.tmpdir, "sys_src_received") + "/"
+        for src in ("/etc/hosts", "/etc/passwd"):
+            with self.subTest(src=src):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {
+                        "target": _HOST,
+                        "src": src,
+                        "dest": dest,
+                        "transfer_to": _PEER,
+                        "transfer_dest": transfer_dest,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (src, proc.stdout[-2000:]))
+                self.assertIn("transfer_to", proc.stdout)
+                self.assertIn("fetch", proc.stdout)
+                self.assertFalse(os.path.exists(dest), "被拒绝的 archive 仍创建了压缩包")
+                self.assertFalse(
+                    os.path.exists(os.path.join(transfer_dest, os.path.basename(dest))),
+                    "被拒绝的 archive 仍把压缩包传到对端",
+                )
+
     def test_archive_empty_transfer_to_rejected(self):
         src_dir = os.path.join(self.tmpdir, "empty_transfer_src")
         self._make_file("empty_transfer_src/a.txt", "hello")

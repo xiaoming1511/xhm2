@@ -313,6 +313,42 @@ class RemoteCleanArchiveSmokeTest(unittest.TestCase):
         self._assert_archive(landed)
         self.assertTrue(os.path.isdir(src_dir), "未要求 remove_source 时源目录不应被删除")
 
+    def test_archive_transfer_to_system_or_sensitive_source_rejected(self):
+        """带 transfer_to 时 fetch 读不到的系统/敏感路径也不能被 archive 打包推到对端。"""
+        peer_dir = os.path.join(self.tmpdir, "rejected_received")
+        os.makedirs(peer_dir, exist_ok=True)
+        sensitive_ssh = os.path.join(self.tmpdir, "sensitive", ".ssh")
+        os.makedirs(sensitive_ssh, exist_ok=True)
+        self._make_file("sensitive/.ssh/id_rsa", "fake-key")
+        dest = os.path.join(self.tmpdir, "rejected_out.tar.gz")
+        for src in ("/etc/hosts", sensitive_ssh):
+            with self.subTest(src=src):
+                rc, output = self._run(
+                    [
+                        "archive",
+                        self.target_host,
+                        src,
+                        dest,
+                        "transfer_to={}".format(self.peer_host),
+                        "transfer_dest={}/".format(peer_dir),
+                    ]
+                )
+                self.assertEqual(rc, 2, (src, output[-2000:]))
+                self.assertIn("transfer_to", output)
+                self.assertIn("fetch", output)
+                self.assertFalse(os.path.exists(dest), "被拒绝的 archive 仍创建了压缩包")
+                self.assertFalse(
+                    os.path.exists(os.path.join(peer_dir, os.path.basename(dest))),
+                    "被拒绝的 archive 仍把压缩包传到对端",
+                )
+
+    def test_archive_without_transfer_to_still_allows_system_source(self):
+        """不带 transfer_to 的纯本机打包仍允许系统文件（既有用法不能被一刀切拒掉）。"""
+        dest = os.path.join(self.tmpdir, "local_system_out.tar.gz")
+        rc, output = self._run(["archive", self.target_host, "/etc/passwd", dest])
+        self.assertEqual(rc, 0, output[-2000:])
+        self.assertTrue(os.path.isfile(dest), "不带 transfer_to 的 /etc/passwd 本机归档被误拒")
+
     def test_archive_empty_transfer_to_rejected_without_creating_archive(self):
         src_dir = os.path.join(self.tmpdir, "empty_transfer_src")
         self._make_file("empty_transfer_src/a.txt")

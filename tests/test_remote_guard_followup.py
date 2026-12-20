@@ -1136,8 +1136,8 @@ class ArchiveRemoveSourceSubpathTest(unittest.TestCase):
         stderr = self._assert_rejected("/var/log/x")
         self.assertIn("log", stderr)
 
-    def test_archive_without_remove_source_allows_system_source(self):
-        """只打包不删源是读操作：系统路径也不能顺手拒掉。"""
+    def test_archive_without_remove_source_or_transfer_allows_system_source(self):
+        """只打包不删源、不带 transfer_to 是纯本机读操作：系统路径不能顺手拒掉。"""
         extra = _archive_extra(src="/etc/passwd", remove_source="false")
         rc, _stderr = _call_guard(
             apply_archive_guard,
@@ -1146,6 +1146,33 @@ class ArchiveRemoveSourceSubpathTest(unittest.TestCase):
         )
         self.assertIsNone(rc)
         self.assertNotIn(REJECT_REASON_KEY, extra)
+
+    def test_archive_transfer_to_rejects_system_source_same_as_fetch(self):
+        """带 transfer_to 时内容会落到别的主机，src 必须与 fetch 的 src_path 同口径拒绝。"""
+        for src in ("/etc/hosts", "/root/.ssh", "/var/spool/cron"):
+            with self.subTest(src=src):
+                extra = _archive_extra(
+                    src=src,
+                    remove_source="false",
+                    transfer_to="local2",
+                    transfer_dest="/tmp/arch/",
+                )
+                rc, stderr = _call_guard(
+                    apply_archive_guard,
+                    extra,
+                    [
+                        "archive",
+                        "jara1",
+                        src,
+                        "/tmp/x.tar.gz",
+                        "transfer_to=local2",
+                        "transfer_dest=/tmp/arch/",
+                    ],
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertIn("transfer_to", stderr)
+                self.assertIn("fetch", stderr)
 
 
 class TransferSystemPathTest(unittest.TestCase):

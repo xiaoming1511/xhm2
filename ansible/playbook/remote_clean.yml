@@ -45,6 +45,108 @@
 #   confirm       — 设为 true 跳过确认提示（可选，自动化场景使用）
 # ============================================================
 
+# ============================================================
+# Play 1: 目标 / 广播范围前置校验
+# ============================================================
+# 主 play 的 hosts 是 `target | default('all')`：target 缺省或为广播写法时
+# 会一次作用于整个清单；主 play 匹配不到主机时还会被 Ansible 整体跳过
+# （"skipping: no hosts matched" + rc=0），写在主 play 里的 assert 不会执行。
+# 因此把广播闸前置到 `hosts: all:localhost` 的 preflight：非空清单由 all
+# 命中，空清单仍命中隐式 localhost，--limit 也无法把 all:localhost 同时排空。
+#   - run_once：只校验一次；
+#   - connection: local / become: false：断言只在控制机执行，不连被管主机；
+#   - any_errors_fatal：校验失败即中断整个 playbook，主 play 不会删除任何文件。
+#   - 放行变量 _xhm_allow_broadcast 仅由 CLI 在显式 --yes 后写入；直接调用
+#     playbook 时缺失，广播目标一律拒绝。
+- name: "远程清理前置校验（目标与广播范围）"
+  hosts: all:localhost
+  become: false
+  gather_facts: false
+  connection: local
+  any_errors_fatal: true
+
+  vars:
+    _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
+    _target_text: "{{ target | default('') | string | trim }}"
+    _limit_text: "{{ ansible_limit | default('') | string | trim }}"
+    _target_tokens: "{{ _target_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _target_prefixed_tokens: >-
+      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    # hosts: target | default('all')：target 缺省时主 play 主机模式是 all，
+    # 但 -l 存在时会收窄到 limit；按实际生效范围（target 缺省时取 limit，
+    # 两者都缺省才是 all）判定是否广播。
+    _scope_text: >-
+      {{ _target_text if (_target_text | length) > 0
+         else (_limit_text if (_limit_text | length) > 0 else 'all') }}
+    _scope_tokens: "{{ _scope_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _scope_prefixed_tokens: >-
+      {{ _scope_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _scope_broadcast: >-
+      {{ 'all' in (_scope_tokens | map('lower') | list)
+         or (_scope_text | regex_search('[*?[]')) is not none
+         or (_scope_text | regex_search('(^|[,:&!])\s*~')) is not none
+         or ((_scope_prefixed_tokens | length) > 0
+             and (_scope_prefixed_tokens | reject('match', '[!&]') | list | length) == 0) }}
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _limit_prefixed_tokens: >-
+      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _limit_broadcast: >-
+      {{ _limit_text | length > 0
+         and (_limit_tokens | select | list | length == 0
+              or 'all' in (_limit_tokens | map('lower') | list)
+              or (_limit_text | regex_search('[*?[]')) is not none
+              or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or ((_limit_prefixed_tokens | length) > 0
+                  and (_limit_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
+
+  tasks:
+    - name: "清单非空校验"
+      ansible.builtin.assert:
+        that:
+          - groups['all'] | default([]) | length > 0
+        fail_msg: >-
+          [安全拦截] 清单里没有任何主机（groups['all'] 为空），
+          无法确认目标主机，拒绝执行
+        quiet: true
+      run_once: true
+
+    - name: "目标分隔符校验"
+      ansible.builtin.assert:
+        that:
+          - _target_text | length == 0 or _target_tokens | select | list | length > 0
+        fail_msg: >-
+          [安全拦截] target={{ _target_text }} 只包含分隔符或空白（, : & !），
+          没有可解析的主机名，拒绝执行
+        quiet: true
+      run_once: true
+
+    # 广播目标（all / 通配符 *?[ / 段首 ~ 正则主机模式 / 全部 !& 前缀段）与
+    # 广播 limit 必须由 CLI 显式 --yes（写入 _xhm_allow_broadcast=true）放行。
+    - name: "广播目标校验"
+      ansible.builtin.assert:
+        that:
+          - _allow_broadcast or not (_scope_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] 清理范围 {{ _scope_text }} 是广播目标
+          （all / * / 通配符 / 正则（~）/ 全排除段）：请显式指定具体目标主机；
+          批量清理确需广播时由 xhm remote clean 显式传 --yes 放行
+        quiet: true
+      run_once: true
+
+    - name: "广播 limit 校验"
+      ansible.builtin.assert:
+        that:
+          - _allow_broadcast or not (_limit_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] -l/--limit={{ _limit_text }} 是广播范围
+          （all / * / 通配符 / 正则（~）/ 全排除段）：请用 -l 限定到具体主机；
+          批量清理确需广播时由 xhm remote clean 显式传 --yes 放行
+        quiet: true
+      run_once: true
+
 - name: "清理远程主机文件"
   hosts: "{{ target | default('all') }}"
   gather_facts: false

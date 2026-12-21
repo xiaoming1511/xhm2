@@ -33,6 +33,111 @@
 #   cleanup    — 是否清理中转文件（可选，默认 true；false 保留）
 # ============================================================
 
+# ============================================================
+# Play 1: 传输目标 / 广播范围前置校验
+# ============================================================
+# 主 play 的 hosts 是 `src_host | default('localhost')`：src_host/dest_host
+# 为 all、通配符、段首 ~ 正则或全排除段（!web1 / &jara1）时，一次传输会
+# 广播到全部主机；主 play 匹配不到主机时 Ansible 还会静默 skipping + rc=0，
+# 写在主 play 里的 assert 根本不会跑。前置到 hosts: all:localhost 的
+# preflight 保证广播闸一定执行。
+#   - run_once：只校验一次；connection: local / become: false：只在控制机执行；
+#   - any_errors_fatal：校验失败即中断整个 playbook，主 play 不会传输任何文件；
+#   - 放行变量 _xhm_allow_broadcast 仅由 CLI 在显式 --yes 后写入；直接调用
+#     playbook 时缺失，广播目标一律拒绝。
+- name: "统一文件传输前置校验（目标与广播范围）"
+  hosts: all:localhost
+  become: false
+  gather_facts: false
+  connection: local
+  any_errors_fatal: true
+
+  vars:
+    _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
+    _src_host_text: "{{ src_host | default('') | string | trim }}"
+    _dest_host_text: "{{ dest_host | default('') | string | trim }}"
+    _limit_text: "{{ ansible_limit | default('') | string | trim }}"
+    _src_host_tokens: "{{ _src_host_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _src_host_prefixed_tokens: >-
+      {{ _src_host_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _src_host_broadcast: >-
+      {{ _src_host_text | length > 0
+         and ('all' in (_src_host_tokens | map('lower') | list)
+              or (_src_host_text | regex_search('[*?[]')) is not none
+              or (_src_host_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or ((_src_host_prefixed_tokens | length) > 0
+                  and (_src_host_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
+    _dest_host_tokens: "{{ _dest_host_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _dest_host_prefixed_tokens: >-
+      {{ _dest_host_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _dest_host_broadcast: >-
+      {{ _dest_host_text | length > 0
+         and ('all' in (_dest_host_tokens | map('lower') | list)
+              or (_dest_host_text | regex_search('[*?[]')) is not none
+              or (_dest_host_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or ((_dest_host_prefixed_tokens | length) > 0
+                  and (_dest_host_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _limit_prefixed_tokens: >-
+      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _limit_broadcast: >-
+      {{ _limit_text | length > 0
+         and (_limit_tokens | select | list | length == 0
+              or 'all' in (_limit_tokens | map('lower') | list)
+              or (_limit_text | regex_search('[*?[]')) is not none
+              or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or ((_limit_prefixed_tokens | length) > 0
+                  and (_limit_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
+
+  tasks:
+    - name: "清单非空校验"
+      ansible.builtin.assert:
+        that:
+          - groups['all'] | default([]) | length > 0
+        fail_msg: >-
+          [安全拦截] 清单里没有任何主机（groups['all'] 为空），
+          无法确认目标主机，拒绝执行
+        quiet: true
+      run_once: true
+
+    - name: "目标分隔符校验"
+      ansible.builtin.assert:
+        that:
+          - _src_host_text | length == 0 or _src_host_tokens | select | list | length > 0
+          - _dest_host_text | length == 0 or _dest_host_tokens | select | list | length > 0
+        fail_msg: >-
+          [安全拦截] src_host/dest_host 只包含分隔符或空白（, : & !），
+          没有可解析的主机名，拒绝执行
+        quiet: true
+      run_once: true
+
+    - name: "广播目标校验"
+      ansible.builtin.assert:
+        that:
+          - _allow_broadcast or not (_src_host_broadcast | bool)
+          - _allow_broadcast or not (_dest_host_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] 传输主机 src_host={{ _src_host_text | default('(未指定)', true) }} /
+          dest_host={{ _dest_host_text | default('(未指定)', true) }} 是广播范围
+          （all / * / 通配符 / 正则（~）/ 全排除段）：请显式指定具体主机；
+          批量传输确需广播时由 xhm remote copy/fetch 显式传 --yes 放行
+        quiet: true
+      run_once: true
+
+    - name: "广播 limit 校验"
+      ansible.builtin.assert:
+        that:
+          - _allow_broadcast or not (_limit_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] -l/--limit={{ _limit_text }} 是广播范围
+          （all / * / 通配符 / 正则（~）/ 全排除段）：请用 -l 限定到具体主机；
+          批量传输确需广播时由 xhm remote copy/fetch 显式传 --yes 放行
+        quiet: true
+      run_once: true
+
 - name: "统一文件传输"
   hosts: "{{ src_host | default('localhost') }}"
   gather_facts: false

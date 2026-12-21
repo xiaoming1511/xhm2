@@ -34,6 +34,122 @@
 #   transfer_dest — 传输到目标主机的目录（可选，默认 /tmp/）
 # ============================================================
 
+# ============================================================
+# Play 1: 目标 / 广播范围前置校验
+# ============================================================
+# 主 play 的 hosts 由 target 决定；target 缺省/广播写法会作用于整个清单，
+# 且主 play 匹配不到主机时 Ansible 只打印 "skipping: no hosts matched" + rc=0，
+# 写在主 play 里的 assert 不会执行。这里用 hosts: all:localhost 的 preflight
+# 保证广播闸一定执行（空清单也能命中隐式 localhost）。
+#   - run_once：只校验一次；connection: local / become: false：只在控制机执行；
+#   - any_errors_fatal：校验失败即中断整个 playbook，主 play 不会打包/删源；
+#   - transfer_to 是归档推送目标，广播形态（all / 通配符 / 正则 / 全排除段）
+#     同样需要显式放行；CLI 在 --yes 确认后写入 _xhm_allow_broadcast=true。
+- name: "远程归档前置校验（目标与广播范围）"
+  hosts: all:localhost
+  become: false
+  gather_facts: false
+  connection: local
+  any_errors_fatal: true
+
+  vars:
+    _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
+    _target_text: "{{ target | default('') | string | trim }}"
+    _limit_text: "{{ ansible_limit | default('') | string | trim }}"
+    _target_tokens: "{{ _target_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _target_prefixed_tokens: >-
+      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _target_broadcast: >-
+      {{ _target_text | length == 0
+         or 'all' in (_target_tokens | map('lower') | list)
+         or (_target_text | regex_search('[*?[]')) is not none
+         or (_target_text | regex_search('(^|[,:&!])\s*~')) is not none
+         or ((_target_prefixed_tokens | length) > 0
+             and (_target_prefixed_tokens | reject('match', '[!&]') | list | length) == 0) }}
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _limit_prefixed_tokens: >-
+      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _limit_broadcast: >-
+      {{ _limit_text | length > 0
+         and (_limit_tokens | select | list | length == 0
+              or 'all' in (_limit_tokens | map('lower') | list)
+              or (_limit_text | regex_search('[*?[]')) is not none
+              or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or ((_limit_prefixed_tokens | length) > 0
+                  and (_limit_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
+    _transfer_to_text: "{{ transfer_to | default('') | string | trim }}"
+    _transfer_to_tokens: "{{ _transfer_to_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _transfer_to_prefixed_tokens: >-
+      {{ _transfer_to_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+         | map('trim') | select | list }}
+    _transfer_to_broadcast: >-
+      {{ _transfer_to_text | length > 0
+         and ('all' in (_transfer_to_tokens | map('lower') | list)
+              or (_transfer_to_text | regex_search('[*?[]')) is not none
+              or (_transfer_to_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or ((_transfer_to_prefixed_tokens | length) > 0
+                  and (_transfer_to_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
+
+  tasks:
+    - name: "清单非空校验"
+      ansible.builtin.assert:
+        that:
+          - groups['all'] | default([]) | length > 0
+        fail_msg: >-
+          [安全拦截] 清单里没有任何主机（groups['all'] 为空），
+          无法确认目标主机，拒绝执行
+        quiet: true
+      run_once: true
+
+    - name: "目标分隔符校验"
+      ansible.builtin.assert:
+        that:
+          - _target_text | length == 0 or _target_tokens | select | list | length > 0
+        fail_msg: >-
+          [安全拦截] target={{ _target_text }} 只包含分隔符或空白（, : & !），
+          没有可解析的主机名，拒绝执行
+        quiet: true
+      run_once: true
+
+    - name: "广播目标校验"
+      ansible.builtin.assert:
+        that:
+          - _target_text | length > 0
+          - _allow_broadcast or not (_target_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] 归档目标 {{ _target_text | default('(未指定)', true) }}
+          为空或是广播范围（all / * / 通配符 / 正则（~）/ 全排除段）：
+          请显式指定具体目标主机；批量归档确需广播时由 xhm remote archive
+          显式传 --yes 放行
+        quiet: true
+      run_once: true
+
+    - name: "广播 limit 校验"
+      ansible.builtin.assert:
+        that:
+          - _allow_broadcast or not (_limit_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] -l/--limit={{ _limit_text }} 是广播范围
+          （all / * / 通配符 / 正则（~）/ 全排除段）：请用 -l 限定到具体主机；
+          批量归档确需广播时由 xhm remote archive 显式传 --yes 放行
+        quiet: true
+      run_once: true
+
+    - name: "广播 transfer_to 校验"
+      ansible.builtin.assert:
+        that:
+          - _transfer_to_text | length == 0
+            or _transfer_to_tokens | select | list | length > 0
+          - _allow_broadcast or not (_transfer_to_broadcast | bool)
+        fail_msg: >-
+          [安全拦截] transfer_to={{ _transfer_to_text }} 只包含分隔符或是
+          广播范围（all / * / 通配符 / 正则（~）/ 全排除段）：
+          请显式指定接收主机；确需广播传输时由 xhm remote archive 显式传 --yes 放行
+        quiet: true
+      run_once: true
+
 - name: "远程主机文件压缩（Ansible archive 模块，无 tar 审计）"
   hosts: "{{ target }}"
   gather_facts: false

@@ -229,10 +229,22 @@ class RemoteCleanArchiveSmokeTest(unittest.TestCase):
             rc, output = self._run(["clean", "--yes", "!{}".format(self.target_host), target])
         self.assertEqual(rc, 0, output[-2000:])
         self.assertFalse(os.path.exists(target), "放行的 clean 未删除目标文件")
+        # 前置校验 play（hosts: all:localhost、run_once）会在首台主机上执行
+        # 校验任务并进入 PLAY RECAP，因此被排除主机在 recap 中并非完全不出现；
+        # 但它只能有前置校验任务的 ok 计数，不能像其他主机那样叠加主动作 play
+        # 的任务计数。
         recap = output.split("PLAY RECAP", 1)[-1]
-        self.assertNotIn(self.target_host, recap)
+
+        def _ok_count(host):
+            line = next(
+                item for item in recap.splitlines() if item.strip().startswith("{} ".format(host))
+            )
+            return int(line.split("ok=", 1)[1].split()[0])
+
+        target_ok = _ok_count(self.target_host)
+        self.assertGreater(target_ok, 0, output[-2000:])
         for host in [self.peer_host, *self.extra_hosts]:
-            self.assertIn(host, recap)
+            self.assertGreater(_ok_count(host), target_ok, output[-2000:])
 
     def test_clean_unknown_token_rejected_without_deleting(self):
         """拼错的 token（``<组>,typo`` / ``!typo``）必须 fail-closed，不能警告后继续。"""

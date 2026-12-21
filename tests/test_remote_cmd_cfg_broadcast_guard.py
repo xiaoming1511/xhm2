@@ -840,11 +840,23 @@ class PlaybookSemanticBroadcastTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
         self.assertIn("target 中的 jarz", proc.stdout)
 
-    def test_remote_command_exclusion_only_target_runs(self):
-        """!jara1 是合法排除写法：必须在 jara2 / web1 上执行且不含 jara1。"""
+    def test_remote_command_exclusion_only_target_rejected_unless_allow_flag(self):
+        """``!jara1`` 以全集为基数是广播：无放行拒绝；带 _xhm_allow_broadcast 才跑。"""
         proc = self._run(
             "remote_command.yml",
             {"target": "!jara1", "cmd": "echo exclusion-executed"},
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("广播", proc.stdout)
+        self.assertNotIn("PLAY [远程命令执行]", proc.stdout)
+        self.assertNotIn("exclusion-executed", proc.stdout)
+        proc = self._run(
+            "remote_command.yml",
+            {
+                "target": "!jara1",
+                "cmd": "echo exclusion-executed",
+                "_xhm_allow_broadcast": "true",
+            },
         )
         self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
         self.assertNotIn("skipping: no hosts matched", proc.stdout)

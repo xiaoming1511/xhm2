@@ -885,31 +885,35 @@ def _check_target_guard(
     target = str(extra_vars.get("target") or "").strip()
     if not target:
         return _reject(extra_vars, "必须显式指定 target（禁止隐式作用于全部主机）")
-    if not destructive:
-        if is_broadcast_target(target) and not _has_yes(argv):
+    broadcast = is_broadcast_target(target)
+    if broadcast and not _has_yes(argv):
+        if not destructive:
             return _reject(
                 extra_vars, "target={!r} 会作用于全部/大量主机，必须显式传 --yes".format(target)
             )
-        return None
-    if is_broadcast_target(target) and not _has_yes(argv):
         return _reject(
             extra_vars,
             "target={!r} 会作用于全部/大量主机，破坏性操作必须显式传 --yes"
             "（交互环境也不例外）".format(target),
         )
-    try:
-        count, warning = _target_host_count(target)
-    except (_TargetRangeError, _TargetRegexError) as exc:
-        return _reject(extra_vars, str(exc))
-    if warning:
-        return _reject(extra_vars, warning)
-    limit = _configured_max_targets()
-    if limit and count is not None and count > limit:
-        return _reject(
-            extra_vars,
-            "目标解析出 {} 台主机，超过单次操作上限 {}（remote.max_targets / "
-            "XHM_REMOTE_MAX_TARGETS）；请缩小 target 或显式调高上限".format(count, limit),
-        )
+    if destructive:
+        try:
+            count, warning = _target_host_count(target)
+        except (_TargetRangeError, _TargetRegexError) as exc:
+            return _reject(extra_vars, str(exc))
+        if warning:
+            return _reject(extra_vars, warning)
+        limit = _configured_max_targets()
+        if limit and count is not None and count > limit:
+            return _reject(
+                extra_vars,
+                "目标解析出 {} 台主机，超过单次操作上限 {}（remote.max_targets / "
+                "XHM_REMOTE_MAX_TARGETS）；请缩小 target 或显式调高上限".format(count, limit),
+            )
+    if broadcast:
+        # 显式 --yes 已确认广播目标：写放行标记供 playbook 侧第二道闸使用。
+        # 只有全部校验都通过后才写，拒绝路径不能残留放行标记。
+        extra_vars["_xhm_allow_broadcast"] = "true"
     return None
 
 
@@ -1169,13 +1173,26 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     """
     deletes_source = _archive_remove_source(extra_vars)
     src = str(extra_vars.get("src") or "")
+    # 后续任一路径/确认校验拒绝时，回滚 _check_target_guard 写入的放行标记：
+    # 拒绝路径不能残留 _xhm_allow_broadcast。
+    had_allow = "_xhm_allow_broadcast" in extra_vars
+    prior_allow = extra_vars.get("_xhm_allow_broadcast")
+
+    def _rollback_allow() -> None:
+        if had_allow:
+            extra_vars["_xhm_allow_broadcast"] = prior_allow
+        else:
+            extra_vars.pop("_xhm_allow_broadcast", None)
 
     rc = _check_target_guard(extra_vars, argv, destructive=deletes_source)
     if rc is not None:
+        _rollback_allow()
         return rc
 
     transfer_to = str(extra_vars.get("transfer_to") or "").strip()
-    if transfer_to and is_broadcast_target(transfer_to) and not _has_yes(argv):
+    transfer_broadcast = bool(transfer_to) and is_broadcast_target(transfer_to)
+    if transfer_broadcast and not _has_yes(argv):
+        _rollback_allow()
         return _reject(
             extra_vars,
             "传输目标为广播范围（{!r}），必须显式传 --yes".format(transfer_to),
@@ -1185,6 +1202,7 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
         (("transfer_dest", "传输目标路径"), ("dest", "归档输出路径")),
     )
     if rc is not None:
+        _rollback_allow()
         return rc
 
     if transfer_to:
@@ -1194,15 +1212,25 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
             (("src", "带 transfer_to 时源路径（与 fetch 的 src_path 同口径）"),),
         )
         if rc is not None:
+            _rollback_allow()
             return rc
 
     if not deletes_source:
+        if transfer_broadcast:
+            extra_vars["_xhm_allow_broadcast"] = "true"
         return None
 
     rc = _validate_archive_remove_source(extra_vars, src)
     if rc is not None:
+        _rollback_allow()
         return rc
-    return _confirm_archive_remove_source(extra_vars, argv, src)
+    rc = _confirm_archive_remove_source(extra_vars, argv, src)
+    if rc is not None:
+        _rollback_allow()
+        return rc
+    if transfer_broadcast:
+        extra_vars["_xhm_allow_broadcast"] = "true"
+    return None
 
 
 def apply_clean_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
@@ -1335,15 +1363,24 @@ def apply_transfer_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> 
     Returns:
         None 表示继续执行，否则为应返回的退出码
     """
-    if not _has_yes(argv):
-        for key, direction in (("src_host", "源"), ("dest_host", "目的")):
-            value = str(extra_vars.get(key) or "").strip()
-            if value and is_broadcast_target(value):
+    has_yes = _has_yes(argv)
+    broadcast_confirmed = False
+    for key, direction in (("src_host", "源"), ("dest_host", "目的")):
+        value = str(extra_vars.get(key) or "").strip()
+        if value and is_broadcast_target(value):
+            if not has_yes:
                 return _reject(
                     extra_vars,
                     "{}目标为广播范围（{!r}），必须显式传 --yes".format(direction, value),
                 )
-    return _reject_unsafe_paths(extra_vars, (("src_path", "源路径"), ("dest_path", "目标路径")))
+            broadcast_confirmed = True
+    rc = _reject_unsafe_paths(extra_vars, (("src_path", "源路径"), ("dest_path", "目标路径")))
+    if rc is not None:
+        return rc
+    if broadcast_confirmed:
+        # 显式 --yes 已确认广播主机：写放行标记供 playbook 侧第二道闸使用。
+        extra_vars["_xhm_allow_broadcast"] = "true"
+    return None
 
 
 register_remote_op(

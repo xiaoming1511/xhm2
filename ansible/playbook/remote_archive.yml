@@ -56,39 +56,39 @@
     _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
     _target_text: "{{ target | default('') | string | trim }}"
     _limit_text: "{{ ansible_limit | default('') | string | trim }}"
-    _target_tokens: "{{ _target_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _target_tokens: "{{ _target_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
     _target_prefixed_tokens: >-
-      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
          | map('trim') | select | list }}
     _target_broadcast: >-
       {{ _target_text | length == 0
          or 'all' in (_target_tokens | map('lower') | list)
          or (_target_text | regex_search('[*?[]')) is not none
-         or (_target_text | regex_search('(^|[,:&!])\s*~')) is not none
+         or (_target_text | regex_search('(^|[,:&!\s])\s*~')) is not none
          or ((_target_prefixed_tokens | length) > 0
              and (_target_prefixed_tokens | reject('match', '[!&]') | list | length) == 0) }}
-    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
     _limit_prefixed_tokens: >-
-      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
          | map('trim') | select | list }}
     _limit_broadcast: >-
       {{ _limit_text | length > 0
          and (_limit_tokens | select | list | length == 0
               or 'all' in (_limit_tokens | map('lower') | list)
               or (_limit_text | regex_search('[*?[]')) is not none
-              or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or (_limit_text | regex_search('(^|[,:&!\s])\s*~')) is not none
               or ((_limit_prefixed_tokens | length) > 0
                   and (_limit_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
     _transfer_to_text: "{{ transfer_to | default('') | string | trim }}"
-    _transfer_to_tokens: "{{ _transfer_to_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _transfer_to_tokens: "{{ _transfer_to_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
     _transfer_to_prefixed_tokens: >-
-      {{ _transfer_to_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+      {{ _transfer_to_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
          | map('trim') | select | list }}
     _transfer_to_broadcast: >-
       {{ _transfer_to_text | length > 0
          and ('all' in (_transfer_to_tokens | map('lower') | list)
               or (_transfer_to_text | regex_search('[*?[]')) is not none
-              or (_transfer_to_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or (_transfer_to_text | regex_search('(^|[,:&!\s])\s*~')) is not none
               or ((_transfer_to_prefixed_tokens | length) > 0
                   and (_transfer_to_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
 

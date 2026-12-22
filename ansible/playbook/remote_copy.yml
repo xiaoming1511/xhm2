@@ -57,38 +57,38 @@
     _src_host_text: "{{ src_host | default('') | string | trim }}"
     _dest_host_text: "{{ dest_host | default('') | string | trim }}"
     _limit_text: "{{ ansible_limit | default('') | string | trim }}"
-    _src_host_tokens: "{{ _src_host_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
+    _src_host_tokens: "{{ _src_host_text | regex_findall('[^,:&!\\s\\]]+') | map('trim') | list }}"
     _src_host_prefixed_tokens: >-
-      {{ _src_host_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
+      {{ _src_host_text | regex_findall('\s*[!&]?\s*[^,:&!\s\]]+')
          | map('trim') | select | list }}
     _src_host_broadcast: >-
       {{ _src_host_text | length > 0
          and ('all' in (_src_host_tokens | map('lower') | list)
               or (_src_host_text | regex_search('[*?[]')) is not none
-              or (_src_host_text | regex_search('(^|[,:&!\s])\s*~')) is not none
+              or (_src_host_text | regex_search('(^|[,:&!\s\]])\s*~')) is not none
               or ((_src_host_prefixed_tokens | length) > 0
                   and (_src_host_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
-    _dest_host_tokens: "{{ _dest_host_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
+    _dest_host_tokens: "{{ _dest_host_text | regex_findall('[^,:&!\\s\\]]+') | map('trim') | list }}"
     _dest_host_prefixed_tokens: >-
-      {{ _dest_host_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
+      {{ _dest_host_text | regex_findall('\s*[!&]?\s*[^,:&!\s\]]+')
          | map('trim') | select | list }}
     _dest_host_broadcast: >-
       {{ _dest_host_text | length > 0
          and ('all' in (_dest_host_tokens | map('lower') | list)
               or (_dest_host_text | regex_search('[*?[]')) is not none
-              or (_dest_host_text | regex_search('(^|[,:&!\s])\s*~')) is not none
+              or (_dest_host_text | regex_search('(^|[,:&!\s\]])\s*~')) is not none
               or ((_dest_host_prefixed_tokens | length) > 0
                   and (_dest_host_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
-    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!\\s\\]]+') | map('trim') | list }}"
     _limit_prefixed_tokens: >-
-      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
+      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!\s\]]+')
          | map('trim') | select | list }}
     _limit_broadcast: >-
       {{ _limit_text | length > 0
          and (_limit_tokens | select | list | length == 0
               or 'all' in (_limit_tokens | map('lower') | list)
               or (_limit_text | regex_search('[*?[]')) is not none
-              or (_limit_text | regex_search('(^|[,:&!\s])\s*~')) is not none
+              or (_limit_text | regex_search('(^|[,:&!\s\]])\s*~')) is not none
               or ((_limit_prefixed_tokens | length) > 0
                   and (_limit_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
 

@@ -699,6 +699,127 @@ class PlaybookBroadcastSemanticTest(unittest.TestCase):
         self.assertNotIn("[安全拦截]", proc.stdout)
         self.assertTrue(os.path.isfile(os.path.join(dest, "app.jar")))
 
+    # --- `]` 分隔符：Ansible split_host_pattern 也按 `]` 切 -----------------
+    def test_bracket_separated_broadcast_targets_rejected(self):
+        """`web1]all` / `web1]~.` 等 `]` 并集不得绕过广播闸（fail-open）。"""
+        # clean：修复前切出 ['web1]all']，`all` 与段首 `~` 漏网，文件被删
+        for target, name in (("web1]all", "target_web1_all.txt"), ("web1]~.", "target_tilde.txt")):
+            with self.subTest(playbook="clean", target=target):
+                path = self._make_file("clean_br/{}".format(name))
+                proc = self._run(
+                    "remote_clean.yml",
+                    {"target": target, "clean_path": path, "confirm": "true"},
+                )
+                self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1500:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+                self.assertNotIn("[完成]", proc.stdout)
+                self.assertTrue(
+                    os.path.exists(path), "target={!r} 绕过广播闸删除了文件".format(target)
+                )
+
+        # clean：无 target + --limit 'web1]all'（limit 漏判也要拦）
+        with self.subTest(playbook="clean", limit="web1]all"):
+            path = self._make_file("clean_br/limit_web1_all.txt")
+            proc = self._run(
+                "remote_clean.yml",
+                {"clean_path": path, "confirm": "true"},
+                ("--limit", "web1]all"),
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout[-1500:])
+            self.assertIn("[安全拦截]", proc.stdout)
+            self.assertNotIn("[完成]", proc.stdout)
+            self.assertTrue(os.path.exists(path), "--limit web1]all 绕过广播闸删除了文件")
+
+        # command：target='web1]all'
+        with self.subTest(playbook="cmd", target="web1]all"):
+            proc = self._run(
+                "remote_command.yml",
+                {"target": "web1]all", "cmd": "echo SHOULD_NOT_RUN"},
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout[-1500:])
+            self.assertIn("广播", proc.stdout)
+            self.assertNotIn("SHOULD_NOT_RUN", proc.stdout)
+            self.assertNotIn("PLAY [远程命令执行]", proc.stdout)
+
+        # command：-l 'web1]all'（无 target）
+        with self.subTest(playbook="cmd", limit="web1]all"):
+            proc = self._run(
+                "remote_command.yml",
+                {"cmd": "echo SHOULD_NOT_RUN"},
+                ("--limit", "web1]all"),
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout[-1500:])
+            self.assertIn("广播", proc.stdout)
+            self.assertNotIn("SHOULD_NOT_RUN", proc.stdout)
+            self.assertNotIn("PLAY [远程命令执行]", proc.stdout)
+
+        # config：target='web1]all'
+        with self.subTest(playbook="cfg", target="web1]all"):
+            proc = self._run(
+                "remote_config.yml",
+                {"target": "web1]all", "config_path": "/app/x.conf", "config_line": "a=b"},
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout[-1500:])
+            self.assertIn("[安全拦截]", proc.stdout)
+            self.assertNotIn("PLAY [远程主机配置文件修改", proc.stdout)
+
+        # archive：transfer_to='web1]all' 不得打包推送
+        with self.subTest(playbook="archive", transfer_to="web1]all"):
+            src_dir = os.path.join(self.tmpdir, "archive_br_src")
+            os.makedirs(src_dir, exist_ok=True)
+            self._make_file("archive_br_src/a.txt")
+            dest = os.path.join(self.tmpdir, "archive_br_out.tgz")
+            transfer_dest = os.path.join(self.tmpdir, "archive_br_recv") + "/"
+            proc = self._run(
+                "remote_archive.yml",
+                {
+                    "target": "jara1",
+                    "src": src_dir,
+                    "dest": dest,
+                    "transfer_to": "web1]all",
+                    "transfer_dest": transfer_dest,
+                },
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout[-1500:])
+            self.assertIn("[安全拦截]", proc.stdout)
+            self.assertIn("广播", proc.stdout)
+            self.assertFalse(os.path.exists(dest))
+
+        # copy：src_host / dest_host
+        src = self._make_file("copy_br_src/app.jar", "payload")
+        dest_root = os.path.join(self.tmpdir, "copy_br_dest")
+        for field, hosts in (
+            ("src_host", {"src_host": "web1]all", "dest_host": "jara2"}),
+            ("dest_host", {"src_host": "jara1", "dest_host": "web1]all"}),
+        ):
+            with self.subTest(playbook="copy", field=field, hosts=hosts):
+                dest = os.path.join(dest_root, "{}_br".format(field)) + "/"
+                proc = self._run(
+                    "remote_copy.yml",
+                    {
+                        "src": "local",
+                        **hosts,
+                        "src_path": src,
+                        "dest_path": dest,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (hosts, proc.stdout[-1500:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+                self.assertIn("广播", proc.stdout)
+                self.assertFalse(os.path.exists(dest), hosts)
+
+    def test_bracket_legal_union_not_over_rejected(self):
+        """补齐 `]` 切分后，合法空白并集仍须放行且真执行。"""
+        for target in ("jara1 jara2", "web1 web2"):
+            with self.subTest(playbook="cmd", target=target):
+                proc = self._run(
+                    "remote_command.yml",
+                    {"target": target, "cmd": "echo BR_LEGAL_RAN"},
+                )
+                self.assertEqual(proc.returncode, 0, (target, proc.stdout[-1500:]))
+                self.assertNotIn("[安全拦截]", proc.stdout)
+                self.assertIn("BR_LEGAL_RAN", proc.stdout)
+
     # --- clean -----------------------------------------------------------
     def test_clean_broadcast_targets_and_limits_rejected(self):
         for target in BROADCAST_TARGETS:

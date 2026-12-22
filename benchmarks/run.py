@@ -18,7 +18,8 @@
 
 判定规则（抗抖动）：
 
-- 每项 warmup 后多轮重复，取中位数；
+- 每项做两次独立 pass，每次 warmup 后多轮重复取中位数，判定/报告值取
+  两次中位数中的较小者（min-of-two），压低单次整段抖动造成的误报；
 - 只有 ``median > baseline * factor`` **且** 绝对增量 ``> min-delta-ms``
   （默认 1ms）才判为回归——微基准噪声不足以让 job 变红；
 - ``factor`` 默认 3，基线可为单个用例覆盖（fsync 类纯噪声项用 4）；
@@ -230,6 +231,11 @@ def _summary_markdown(
         )
     lines.append("")
     lines.append(
+        "`median (ms)` 为两次独立 pass 中位数中的较小者（min-of-two，各自 warmup 后多轮"
+        "重复取中位数）；两次中位数见 `results.json` 的 `pass_medians` 字段。"
+    )
+    lines.append("")
+    lines.append(
         "`peak (KiB)` 由 tracemalloc 在计时样本之外单独测量，仅统计 Python 分配，"
         "**不参与回归判定**；子进程用例（CLI 启动）记为 `-`。"
     )
@@ -295,7 +301,8 @@ def _write_baseline(path: str, env: Dict[str, str], results: List[Dict[str, Any]
             "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "environment": env,
             "method": (
-                "median of repeated runs after warmup; generated from a GitHub Actions "
+                "min of two independent passes; each pass is the median of repeated runs "
+                "after warmup; generated from a GitHub Actions "
                 "ubuntu-22.04 / Python 3.13.17 benchmark job"
             ),
         },

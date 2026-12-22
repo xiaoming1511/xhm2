@@ -16,7 +16,7 @@ import re
 # 模块查找要逐条比对（也把仓库根挤到后面，脚本模式反而更容易命中旧副本）。
 import sys
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 while _HERE in sys.path:
@@ -393,6 +393,40 @@ def _finish_select_prepare(
     }
 
 
+def _validate_dump_tables(task: dict[str, Any], label: str) -> list[str] | tuple[str, ...] | None:
+    """规范化并校验 dump 任务的 tables（必须为字符串数组）。
+
+    Returns:
+        规范化后的表名列表/元组；配置非法或表名校验失败返回 None。
+    """
+    # OCR 批次二十七：tables 先规范化并强制校验为字符串数组——裸字符串
+    # "t1,t2" 会被逐字符迭代（validate_table_names 按元素正则匹配、
+    # ", ".join("t1") 得到 "t, 1"），int/None 元素则直接抛 TypeError 且
+    # 报错里没有任务号。配置写错时在准备阶段给出明确错误。
+    raw_tables: Any = task.get("tables") or []
+    tables: Any = [raw_tables] if isinstance(raw_tables, str) else raw_tables
+    if not isinstance(tables, (list, tuple)) or not all(isinstance(t, str) for t in tables):
+        safe_print(
+            "[!] {} 配置错误: tables 必须是字符串数组（当前: {!r}）".format(
+                label, task.get("tables")
+            )
+        )
+        return None
+    if not validate_table_names(cast(list[str], tables), label):
+        return None
+    return cast(list[str] | tuple[str, ...], tables)
+
+
+def _validate_dump_output_path(final_output_path: str, label: str) -> str | None:
+    """校验 dump 输出路径白名单；通过时返回 realpath，否则返回 None。"""
+    from modules.sql.execute_sql.config import ALLOWED_OUTPUT_DIRS
+
+    allowed_dirs = list(ALLOWED_OUTPUT_DIRS or [])
+    if not validate_path_whitelist(final_output_path, allowed_dirs, label):
+        return None
+    return os.path.realpath(final_output_path)
+
+
 def _prepare_dump(
     index: int,
     task: dict[str, Any],
@@ -402,43 +436,27 @@ def _prepare_dump(
 ) -> dict[str, Any] | None:
     """准备 dump 任务：校验表名、输出路径。"""
     _, final_output_path = _render_task_values(index, task, time_params)
-    # OCR 批次二十七：tables 先规范化并强制校验为字符串数组——裸字符串
-    # "t1,t2" 会被逐字符迭代（validate_table_names 按元素正则匹配、
-    # ", ".join("t1") 得到 "t, 1"），int/None 元素则直接抛 TypeError 且
-    # 报错里没有任务号。配置写错时在准备阶段给出明确错误。
-    tables = task.get("tables") or []
-    if isinstance(tables, str):
-        tables = [tables]
-    if not isinstance(tables, (list, tuple)) or not all(isinstance(t, str) for t in tables):
-        safe_print(
-            "[!] {} 配置错误: tables 必须是字符串数组（当前: {!r}）".format(
-                label, task.get("tables")
-            )
-        )
-        return None
-    if not validate_table_names(tables, label):
+    tables = _validate_dump_tables(task, label)
+    if tables is None:
         return None
     # 库名会作为位置参数传给 mysqldump，必须先于执行校验（评审 P1-2）
     if not validate_database_name(task.get("database") or "", label):
         return None
-    from modules.sql.execute_sql.config import ALLOWED_OUTPUT_DIRS
-
-    allowed_dirs = list(ALLOWED_OUTPUT_DIRS or [])
-    if not validate_path_whitelist(final_output_path, allowed_dirs, label):
+    resolved_path = _validate_dump_output_path(final_output_path, label)
+    if resolved_path is None:
         return None
-    final_output_path = os.path.realpath(final_output_path)
     from modules.sql.execute_sql.config import DEFAULT_DATABASE, DEFAULT_TIMEOUT
 
     timeout = to_int_setting(task.get("timeout"), DEFAULT_TIMEOUT, "timeout", label)
     dump_desc = "mysqldump {}: {}".format(
         task.get("database") or DEFAULT_DATABASE, ", ".join(tables) if tables else "ALL TABLES"
     )
-    output_dir = os.path.dirname(final_output_path)
+    output_dir = os.path.dirname(resolved_path)
     if output_dir:
         ensure_dir(output_dir)
     return {
         "type": "dump",
-        "output_path": final_output_path,
+        "output_path": resolved_path,
         "timeout": timeout,
         "label": label,
         "sql_masked": dump_desc,

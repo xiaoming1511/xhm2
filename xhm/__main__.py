@@ -79,6 +79,34 @@ def _align_stdio_encoding() -> None:
     align_stdio_encoding()
 
 
+def _print_command_detail(name: str) -> int:
+    """打印单条命令详情；未知命令写 stderr 并返回退出码 2。"""
+    spec = get_command_spec(name)
+    if spec is None:
+        sys.stderr.write("[!] 未知命令: {}\n".format(name))
+        return 2
+    print("{} — {}".format(spec.name, spec.help_text))
+    if spec.aliases:
+        print("别名: {}".format(", ".join(spec.aliases)))
+    if spec.module:
+        print("模块: {}".format(spec.module))
+    print("\n详细参数请执行: xhm {} --help".format(spec.name))
+    return 0
+
+
+def _print_grouped_commands() -> None:
+    """按分组顺序打印全部命令表（空分组跳过）。"""
+    for group in _GROUP_ORDER:
+        rows = commands_in_group(group)
+        if not rows:
+            continue
+        print(group)
+        for spec in rows:
+            label = spec.name if not spec.aliases else "{}, {}".format(spec.name, spec.aliases[0])
+            print("  {} {}".format(_pad(label, 30), spec.help_text))
+        print()
+
+
 def _cmd_help(argv: Sequence[str]) -> int:
     """打印分组命令表。
 
@@ -97,30 +125,12 @@ def _cmd_help(argv: Sequence[str]) -> int:
         return _check_catalog()
 
     if argv and not str(argv[0]).startswith("-"):
-        spec = get_command_spec(argv[0])
-        if spec is None:
-            sys.stderr.write("[!] 未知命令: {}\n".format(argv[0]))
-            return 2
-        print("{} — {}".format(spec.name, spec.help_text))
-        if spec.aliases:
-            print("别名: {}".format(", ".join(spec.aliases)))
-        if spec.module:
-            print("模块: {}".format(spec.module))
-        print("\n详细参数请执行: xhm {} --help".format(spec.name))
-        return 0
+        return _print_command_detail(argv[0])
 
     print("xhm 自动化运维框架 {}".format(_version()))
     print("用法: xhm <command> [args...]\n")
 
-    for group in _GROUP_ORDER:
-        rows = commands_in_group(group)
-        if not rows:
-            continue
-        print(group)
-        for spec in rows:
-            label = spec.name if not spec.aliases else "{}, {}".format(spec.name, spec.aliases[0])
-            print("  {} {}".format(_pad(label, 30), spec.help_text))
-        print()
+    _print_grouped_commands()
 
     print("提示: `xhm <command> --help` 查看单个命令的完整参数。")
     print("      脚本模式等价于 `python3 <模块路径>.py <args>`，参数完全一致。")

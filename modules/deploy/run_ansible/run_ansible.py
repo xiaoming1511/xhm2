@@ -413,6 +413,27 @@ def _run_batch_mode(
         _sys.exit(exit_code)
 
 
+def _resolve_interactive_target(ip_input: str, inv_data: dict[str, Any]) -> str | None:
+    """解析交互模式输入的目标；解析失败时打印拦截提示并返回 None。"""
+    target_alias = parse_ip_input(ip_input, inv_data)
+    if not target_alias:
+        safe_print("\n[错误] 解析失败，已拦截。")
+        return None
+    safe_print("目标解析为: {}".format(target_alias))
+    return target_alias
+
+
+def _print_interactive_result(ok: bool, output: str) -> None:
+    """打印交互模式单次执行结果（成功显示输出/兜底文案，失败显示原因）。"""
+    # 评审：交互模式下 _execute_ansible 返回值被丢弃——run_command
+    # capture_output=True，playbook 输出不落终端；选完 start/stop 后
+    # 既看不到服务状态也看不到失败原因，失败时循环继续问下一步。
+    if ok:
+        safe_print(output or "[i] 执行完成（无输出）")
+    else:
+        safe_print("[!] 执行失败: {}".format((output or "").strip() or "无输出"))
+
+
 def _run_interactive_mode(inv_data: dict[str, Any]) -> None:
     """交互模式执行"""
     # 评审 P3-11：非 TTY（cron、管道、CI、</dev/null）下 input() 抛 EOFError，
@@ -442,22 +463,13 @@ def _run_interactive_mode(inv_data: dict[str, Any]) -> None:
             if not ip_input:
                 continue
 
-            target_alias = parse_ip_input(ip_input, inv_data)
+            target_alias = _resolve_interactive_target(ip_input, inv_data)
             if not target_alias:
-                safe_print("\n[错误] 解析失败，已拦截。")
                 continue
 
-            safe_print("目标解析为: {}".format(target_alias))
-
             jars = get_jars_input(action, target_alias, inv_data)
-            # 评审：交互模式下 _execute_ansible 返回值被丢弃——run_command
-            # capture_output=True，playbook 输出不落终端；选完 start/stop 后
-            # 既看不到服务状态也看不到失败原因，失败时循环继续问下一步。
             ok_i, output_i = _execute_ansible(action, target_alias, jars)
-            if ok_i:
-                safe_print(output_i or "[i] 执行完成（无输出）")
-            else:
-                safe_print("[!] 执行失败: {}".format((output_i or "").strip() or "无输出"))
+            _print_interactive_result(ok_i, output_i)
 
             if input("\n回车继续，输入 q 退出: ").strip().lower() == "q":
                 break

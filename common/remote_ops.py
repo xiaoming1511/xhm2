@@ -483,6 +483,21 @@ def _reject(extra_vars: dict[str, object], message: str, code: int = 2) -> int:
 
 
 _TARGET_OPERATORS = frozenset({"!", "&"})
+#: 与 playbook ``*_prefixed_tokens`` 逐字一致的切分正则（``\s*[!&]?\s*...``）：
+#: 把 ``& jara1`` / ``! web1`` 这类「操作符 + 空白」粘成一个带前缀 token。
+_TARGET_PREFIXED_TOKEN_RE = re.compile(r"\s*[!&]?\s*[^,:&!\s\]]+")
+
+
+def _all_target_tokens_prefixed(text: str) -> bool:
+    """目标串的 prefixed token 是否非空且全部以 ``!`` / ``&`` 开头。
+
+    逐字等价于 5 个 remote playbook 的 ``_target_prefixed_tokens`` 全前缀判定：
+    ``regex_findall('\\s*[!&]?\\s*[^,:&!\\s\\]]+') | map('trim') | select``
+    后拒绝匹配 ``[!&]`` 的条数为 0。用同一正则保证两侧不产生新口径分歧。
+    """
+    tokens = [token.strip() for token in _TARGET_PREFIXED_TOKEN_RE.findall(text)]
+    tokens = [token for token in tokens if token]
+    return bool(tokens) and all(token[0] in _TARGET_OPERATORS for token in tokens)
 
 
 def _split_target_operator(token: str) -> tuple[str, str]:
@@ -530,6 +545,14 @@ def is_broadcast_target(target: object) -> bool:
     local1），与 ``all:!local1`` 语义等价，口径必须一致；含任一未加前缀的
     选中段（``jar_a``、``jar_a,jar_b``、``jar_a,!web1``）则仍是普通列表。
 
+    操作符与主体之间带空白（``& jara1``、``! web1``）时，Ansible
+    ``split_host_pattern`` 会切成 ``['&', 'jara1']`` 把主体当成普通选中段，
+    但 playbook 的 ``_target_prefixed_tokens`` 正则会把它们粘成一个带前缀
+    token 判广播。本函数在 ``split_host_pattern`` 之前先用与 playbook
+    **逐字相同**的正则 ``\\s*[!&]?\\s*[^,:&!\\s\\]]+`` 做同一全前缀判定，
+    对齐方向与 playbook 一致（fail-closed，判广播、要求 ``--yes``），
+    绝不放宽任何一侧。
+
     切分按 Ansible ``split_host_pattern``：``&``/``!`` 只按**段首**分类，
     段内出现时整段是一个字面主机模式（``!local1&local2``、``!all&all``）
     同样按广播拦截。纯分隔符段（``"::,,"``、``",:&!,"``）不构成可执行
@@ -538,6 +561,8 @@ def is_broadcast_target(target: object) -> bool:
     text = str(target or "").strip()
     if not text:
         return False
+    if _all_target_tokens_prefixed(text):
+        return True
     tokens = [token for token in _split_target_tokens(text) if token]
     if not _has_executable_token(tokens):
         return True

@@ -3,7 +3,9 @@
 
 设计约束（详见 ``docs/BENCHMARKS.md``）：
 
-- 只用 :func:`time.perf_counter`；每项 warmup 后多轮重复，取中位数；
+- 只用 :func:`time.perf_counter`；每项做两次独立 pass，每次 warmup 后多轮
+  重复取中位数，最终报告/判定值取两次中位数中的较小者（min-of-two，压低
+  单次整段被调度/IO 抖动抬高的误报）；
 - 不连网络、MySQL、Redis、SSH：外部边界 mock，落盘用临时目录/临时文件；
 - 除绝对耗时外，每个用例尽量配一条「算法性断言」（缓存命中、追加而非
   全量重写、并行加速比等），这类断言不随机器快慢漂移，比时间阈值更稳。
@@ -103,8 +105,9 @@ class Case:
         name: 用例名（也是基线文件的键，改名等同新增用例）。
         description: 人可读说明。
         make: 返回 ``(work, cleanup)`` 的工厂；cleanup 可为 None。
-        warmup: 预热轮数。
-        repeats: 计时轮数。
+        warmup: 每次 pass 的预热轮数。
+        repeats: 每次 pass 的计时轮数（单 pass 的样本数不变）。
+        runs: 独立 pass 次数（默认 2）；判定值取各 pass 中位数的最小值。
         factor: 该用例的阈值倍数（默认 3；纯噪声项可放到 4）。
         measure_memory: 是否测量 ``peak_kib``；子进程类用例的 tracemalloc
             只覆盖父进程分配，应置 False（记 null 并附原因）。
@@ -118,22 +121,39 @@ class Case:
         *,
         warmup: int = 5,
         repeats: int = 21,
+        runs: int = 2,
         factor: float = 3.0,
         measure_memory: bool = True,
     ) -> None:
+        if runs < 1:
+            raise ValueError("runs 必须 >= 1")
         self.name = name
         self.description = description
         self.make = make
         self.warmup = warmup
         self.repeats = repeats
+        self.runs = runs
         self.factor = factor
         self.measure_memory = measure_memory
 
     def run(self) -> Dict[str, Any]:
-        """执行用例，返回统计结果。"""
+        """执行用例，返回统计结果。
+
+        做 ``runs`` 次相互独立的 pass（每次各自 warmup + ``repeats`` 轮计时），
+        每个 pass 各取中位数，最终 ``median_ms`` 取各 pass 中位数中的较小者
+        （min-of-two）。其余统计字段（mean/min/max/stdev/samples_ms）全部来自
+        被选中的那个 pass，单 pass 样本数与 ``repeats`` 的语义保持不变；各 pass
+        的中位数另存于 ``pass_medians``，被选中的下标存于 ``selected_pass``，
+        便于事后判断哪一次被抖动抬高。
+        """
         work, cleanup = self.make()
         try:
-            samples = _sample(work, self.warmup, self.repeats)
+            pass_samples: List[List[float]] = [
+                _sample(work, self.warmup, self.repeats) for _ in range(self.runs)
+            ]
+            pass_medians = [statistics.median(samples) for samples in pass_samples]
+            selected_pass = min(range(len(pass_medians)), key=pass_medians.__getitem__)
+            samples = pass_samples[selected_pass]
             # 峰值测量放在计时样本之后，避免 tracemalloc 开销扰动 median_ms。
             if self.measure_memory:
                 peak_kib, peak_note = _measure_peak_kib(work)
@@ -150,12 +170,15 @@ class Case:
             "description": self.description,
             "factor": self.factor,
             "repeats": self.repeats,
+            "runs": self.runs,
             "median_ms": statistics.median(samples),
             "mean_ms": statistics.fmean(samples),
             "min_ms": min(samples),
             "max_ms": max(samples),
             "stdev_ms": statistics.pstdev(samples) if len(samples) > 1 else 0.0,
             "samples_ms": samples,
+            "pass_medians": pass_medians,
+            "selected_pass": selected_pass,
             "peak_kib": peak_kib,
             "peak_kib_note": peak_note,
         }

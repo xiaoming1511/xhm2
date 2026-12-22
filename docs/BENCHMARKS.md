@@ -74,10 +74,17 @@ python3 -m benchmarks.run --baseline benchmarks/baseline.json
 python3 -m benchmarks.profile --output-dir benchmarks/profiles --top 20
 ```
 
-每项在 warmup 后重复多轮，表中给出 **中位数**、最小值、最大值与总体标准差。
+每项做**两次独立 pass**：每次 pass 各自 warmup 后重复 `repeats` 轮计时，
+各取一个中位数；报告与门禁使用的 **中位数** 取两次 pass 中位数中的较小者
+（min-of-two）。表中同一行的最小值、最大值与总体标准差来自被选中的那个
+pass（即 `median_ms` 对应的那组样本），单 pass 样本数与 `repeats` 语义保持
+不变。两次 pass 各自的中位数与选中下标另写入结果 JSON 的 `pass_medians`
+与 `selected_pass`（`runs` 记录 pass 次数），便于判断哪一次被调度/IO 抖动
+整体抬高；既有 `median_ms` 等字段全部保留，向后兼容。
+
 表格另有一列 `peak(KiB)`：在计时样本之外单独执行一次 `work()`，用
-`tracemalloc` 记录 Python 峰值分配（见下节）。单次运行通常只需数秒
-（当前 13 条用例 + 11 条断言，本地约 2–3 秒）。
+`tracemalloc` 记录 Python 峰值分配（见下节）。单次运行通常只需数秒到十余秒
+（当前 13 条用例 + 11 条断言，本地约 5 秒）。
 
 ## 内存指标（report-only）
 
@@ -133,7 +140,12 @@ gh run download <run-id> --name perf-scheduled-<run-id> -D /tmp/perf
 
 ## 阈值方法（为什么不会因机器抖动误报）
 
-1. **中位数 + 多轮重复**：降低单次调度抖动的影响。
+1. **中位数 + 多轮重复 + 两次独立 pass 取较小值（min-of-two）**：每次 pass
+   内部先 warmup 再多轮重复取中位数，压低单样本抖动；再做两次独立 pass 取
+   两次中位数中的较小者，降低整段 pass 被 runner 调度/IO 抖动整体抬高的概率
+   （同一 commit、同一 runner 标签 5 次 dispatch 整体速度可相差 0.70x–1.32x，
+   单次 median 会被整段抬高而误报）。这只是测量与取值方式的抗抖动，不放宽
+   `factor`、不改门禁公式，也不动 `benchmarks/baseline.json`。
 2. **阈值来自 ubuntu runner 实测值，而不是开发机**：`benchmarks/baseline.json`
    的两阶段生成方式见下节。
 3. **倍数阈值 + 绝对增量双条件**：只有同时满足
@@ -231,8 +243,9 @@ job 实测值，不能在开发机（macOS/不同 CPU）上生成后直接提交
 
 - 绝对阈值只能防「数量级」回退，微秒级波动不参与门禁（由算法性断言兜底）。
 - 依赖 `fsync`、线程调度的用例在不同 runner 上有一定离散度，已用较宽
-  `factor` 与多轮中位数抑制；若 CI 长期在阈值边缘抖动，应改为固定 runner
-  或进一步放宽该项 `factor`，而不是压缩测试轮数。
+  `factor`、多轮中位数与两次 pass 取较小值抑制；若 CI 长期在阈值边缘抖动，
+  应改为固定 runner 或进一步放宽该项 `factor`，而不是压缩测试轮数或彻底
+  关闭门禁（两次 pass 都慢的真实回归仍会判红）。
 - CLI 启动用例走子进程，测量的是「解释器启动 + 包导入 + 命令分发」的整体
   耗时；子进程无法被父进程的 cProfile 捕获，因此剖析集合不包含这两条用例。
 - `benchmarks/results.json` 与 `benchmarks/profiles/` 是 CI/本地运行产物，

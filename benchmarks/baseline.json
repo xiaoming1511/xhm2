@@ -1,25 +1,25 @@
 {
   "schema_version": 1,
   "metadata": {
-    "generated_at": "2026-12-20T14:25:03.390434+00:00",
+    "generated_at": "2026-12-22T02:45:00.000000+00:00",
     "environment": {
       "python": "3.13.17",
       "platform": "Linux-6.8.0-1077-azure-x86_64-with-glibc2.35",
       "machine": "x86_64",
       "processor": "x86_64"
     },
-    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/50637118146",
+    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/50956504271",
     "method": "median of repeated runs after warmup; generated from a GitHub Actions ubuntu-22.04 / Python 3.13.17 benchmark job",
-    "notes": "本次仅重采 cli.startup.version/cli.startup.help 两条（来源 run 50637118146，commit 05174fc，ubuntu-22.04 / Python 3.13.17）：common 包门面再导出改为 PEP 562 惰性加载，CLI 冷启动消除 common.utils→inventory_utils→yaml 连锁导入，两条中位数由 85.95/82.02ms 降至 41.55/42.30ms。其余 11 条保持 2026-12-14 旧基线（run 49202617509，commit 2c3595f）原值不动：这些用例无代码变化，且该次 run 的 runner 整体偏慢（同批用例较旧基线 +20%~+58%），整体重采会把慢机器固化为基线、变相放宽门禁。factor 沿用 benchmarks/cases.py 的 3.0/4.0 未改；peak_kib 仅参考，不参与门禁。"
+    "notes": "2026-12-22 重采：除 cli.startup.* 两条外的 11 条基线改由 2026-12-22 的 6 次实测决定（5 次 workflow_dispatch write_baseline：50956015379/50956190314/50956204900/50956469051/50956504271，外加 2026-12-21 的 schedule run 50781512387），取 6 次 median_ms 的中位数，并只允许下调（若新值高于旧值则保留旧值）。11 条中 9 条下调（-0.28% ~ -11.75%），task_scheduler.append 与 report.dpzs_generate_5k 保留旧值。这 6 次 run 呈明显双峰：50956015379/50956204900 是慢 runner（相对旧基线 +30%~+60%），50956504271 是快 runner（相对旧基线 -30% 左右），取中位数是为了不被任一极端机器带偏；同时 50956469051 的数值与旧基线几乎一致，说明旧基线本身并非慢机器采样。factor 沿用 benchmarks/cases.py 的 3.0/4.0 未改；peak_kib 仅参考，不参与门禁。cli.startup.version/help 两条未参与本次重采，保持 2026-12-20 的值（41.5466/42.3007）。"
   },
   "cases": {
     "framework_config.get.scalar x1000": {
-      "median_ms": 0.323391,
+      "median_ms": 0.307802,
       "factor": 3.0,
       "peak_kib": 0.118
     },
     "framework_config.get.section x100": {
-      "median_ms": 0.331683,
+      "median_ms": 0.317279,
       "factor": 3.0,
       "peak_kib": 0.219
     },
@@ -29,32 +29,32 @@
       "peak_kib": 5.563
     },
     "mysql_stream.parse_20k_rows": {
-      "median_ms": 13.274003,
+      "median_ms": 12.251262,
       "factor": 3.0,
       "peak_kib": 431.097
     },
     "lazy_module.cached_attr x1000": {
-      "median_ms": 0.137434,
+      "median_ms": 0.125013,
       "factor": 3.0,
       "peak_kib": 0.117
     },
     "command_catalog.lookup x1000": {
-      "median_ms": 0.105647,
+      "median_ms": 0.09711,
       "factor": 3.0,
       "peak_kib": 0.047
     },
     "del_redis.parallel_nodes": {
-      "median_ms": 20.813671,
+      "median_ms": 20.733286,
       "factor": 3.0,
       "peak_kib": 29.186
     },
     "parallel_batch_execute.8x10ms": {
-      "median_ms": 20.835825,
+      "median_ms": 20.777311,
       "factor": 3.0,
       "peak_kib": 24.756
     },
     "gonghao.analyze_realtime_20k": {
-      "median_ms": 20.131848,
+      "median_ms": 17.765538,
       "factor": 3.0,
       "peak_kib": 1801.423
     },
@@ -64,7 +64,7 @@
       "peak_kib": 20.521
     },
     "task_scheduler.should_run_task x3": {
-      "median_ms": 0.497159,
+      "median_ms": 0.469437,
       "factor": 4.0,
       "peak_kib": 73.757
     },

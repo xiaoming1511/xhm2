@@ -203,41 +203,32 @@ def _validate_batch_request(
     return None
 
 
-def _run_batch_mode(
-    args: argparse.Namespace, formatter: Any, inventory_data: dict[str, Any]
+def _abort_unresolved_target(args: argparse.Namespace, formatter: Any) -> None:
+    """target 解析为空时中止批量操作：记录错误并按 formatter 退出码退出。
+
+    评审：target 解析为空时（无法解析的别名/IP）原实现把 None 传下去，
+    不带 target extra-var——动作会作用于整个清单，而批处理报告仍打印
+    解析出的 target，运维以为操作是主机级的。空解析一律中止。
+    """
+    message = "目标 [{}] 解析结果为空，已中止（不允许把显式指定的目标悄悄放大到整个清单）".format(
+        args.target
+    )
+    formatter.add_error(message)
+    if not getattr(formatter, "json_mode", False):
+        _sys.stderr.write("[-] {}\n".format(message))
+    exit_code = formatter.output_result()
+    if exit_code:
+        _sys.exit(exit_code)
+
+
+def _report_batch_outcome(
+    args: argparse.Namespace,
+    formatter: Any,
+    target: str | None,
+    ok: bool,
+    output: str,
 ) -> None:
-    """Run one batch management request and print formatted output."""
-    target = None
-    if args.target:
-        target = parse_target_input(args.target, inventory_data)
-        # 评审：target 解析为空时（无法解析的别名/IP）原实现把 None 传下去，
-        # 不带 target extra-var——动作会作用于整个清单，而批处理报告仍打印
-        # 解析出的 target，运维以为操作是主机级的。空解析一律中止。
-        if not target:
-            message = (
-                "目标 [{}] 解析结果为空，已中止（不允许把显式指定的目标悄悄放大到整个清单）".format(
-                    args.target
-                )
-            )
-            formatter.add_error(message)
-            if not getattr(formatter, "json_mode", False):
-                _sys.stderr.write("[-] {}\n".format(message))
-            exit_code = formatter.output_result()
-            if exit_code:
-                _sys.exit(exit_code)
-            return
-    formatter.info(
-        "批量 {} {}: target={} cluster={}".format(
-            args.service, args.action, target or "-", args.cluster or "-"
-        )
-    )
-    ok, output = _execute_ansible(
-        args.service,
-        args.action,
-        target,
-        args.cluster,
-        batch_mode=True,
-    )
+    """输出批量管理结果：失败走 error 通道，成功走 success。"""
     # OCR 批次二十七：失败分支不再调用 formatter.success()——原实现无论
     # ok 都先走 success()（文本模式打 "[+] 执行结果" 的成功标记），且
     # data 载荷只在 JSON 模式可见，文本模式没有任何诊断。失败改走
@@ -260,6 +251,31 @@ def _run_batch_mode(
             formatter.set_data(payload)
     else:
         formatter.success("执行结果", data=payload)
+
+
+def _run_batch_mode(
+    args: argparse.Namespace, formatter: Any, inventory_data: dict[str, Any]
+) -> None:
+    """Run one batch management request and print formatted output."""
+    target = None
+    if args.target:
+        target = parse_target_input(args.target, inventory_data)
+        if not target:
+            _abort_unresolved_target(args, formatter)
+            return
+    formatter.info(
+        "批量 {} {}: target={} cluster={}".format(
+            args.service, args.action, target or "-", args.cluster or "-"
+        )
+    )
+    ok, output = _execute_ansible(
+        args.service,
+        args.action,
+        target,
+        args.cluster,
+        batch_mode=True,
+    )
+    _report_batch_outcome(args, formatter, target, ok, output)
     # 启停失败必须非零退出：原实现无论 ok 都走 success()，退出码恒为 0，
     # 批量脚本 `xhm manage-service ... && 下一步` 会在服务没起来的情况下继续。
     exit_code = formatter.output_result()

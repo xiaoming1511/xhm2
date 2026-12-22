@@ -75,7 +75,8 @@
 
   vars:
     # 广播目标判定（与 common/remote_ops.is_broadcast_target 同口径）：
-    # 按 `,:&!` 分段，任一段为 all、段首为 ~（Ansible 正则主机模式，如
+    # 按 `,:&!` 与空白分段（Ansible split_host_pattern 把空白也当分隔符，
+    # 如 `web1 all` 等价于 web1 ∪ all），任一段为 all、段首为 ~（Ansible 正则主机模式，如
     # `~.` 命中全部主机）、或含 * ? [ 即视为广播范围。
     # 全部非空段都带 !（排除）/ &（交集）前缀同样是广播：Ansible 对没有
     # 普通选中段的模式以全集为基数（`!web1` = 全集减 web1），与 all:!web1
@@ -85,18 +86,18 @@
     # 直接调用 playbook 时该变量缺失，广播目标一律拒绝。
     _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
     _target_text: "{{ target | default('') | string | trim }}"
-    _target_tokens: "{{ _target_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _target_tokens: "{{ _target_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
     # 保留段首 !/& 的切分：`regex_findall('[!&]?[^,:&!]+')` 遇 `, !web1`
     # （分隔符后有空白）会把空白切成独立 token，带 `\s*` 前缀才能把操作符
     # 归到紧随其后的主体上；trim 后再 select 滤掉空串。
     _target_prefixed_tokens: >-
-      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
          | map('trim') | select | list }}
     _target_broadcast: >-
       {{ _target_text | length == 0
          or 'all' in (_target_tokens | map('lower') | list)
          or (_target_text | regex_search('[*?[]')) is not none
-         or (_target_text | regex_search('(^|[,:&!])\s*~')) is not none
+         or (_target_text | regex_search('(^|[,:&!\s])\s*~')) is not none
          or ((_target_prefixed_tokens | length) > 0
              and (_target_prefixed_tokens | reject('match', '[!&]') | list | length) == 0) }}
 
@@ -107,16 +108,16 @@
     # 广播主机模式，同样算广播。与 remote_command.yml 的定义逐字一致，两侧
     # 不许出现口径分歧（`select | list` 用来滤掉切出来的空串 token）。
     _limit_text: "{{ ansible_limit | default('') | string | trim }}"
-    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!]+') | map('trim') | list }}"
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
     _limit_prefixed_tokens: >-
-      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!]+')
+      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
          | map('trim') | select | list }}
     _limit_broadcast: >-
       {{ _limit_text | length > 0
          and (_limit_tokens | select | list | length == 0
               or 'all' in (_limit_tokens | map('lower') | list)
               or (_limit_text | regex_search('[*?[]')) is not none
-              or (_limit_text | regex_search('(^|[,:&!])\s*~')) is not none
+              or (_limit_text | regex_search('(^|[,:&!\s])\s*~')) is not none
               or ((_limit_prefixed_tokens | length) > 0
                   and (_limit_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
 

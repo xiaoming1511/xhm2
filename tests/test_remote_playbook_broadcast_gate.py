@@ -485,6 +485,220 @@ class PlaybookBroadcastSemanticTest(unittest.TestCase):
         self.assertNotIn("主机: jara2", main_play)
         self.assertNotIn("主机: web1", main_play)
 
+    # --- 空白分隔符：Ansible split_host_pattern 把空白也当分隔符 ----------
+    def test_whitespace_separated_broadcast_targets_rejected(self):
+        """`web1 all` / `jara1 ~.` 等空白并集不得绕过广播闸（fail-open）。"""
+        # clean：修复前切出 ['web1 all'] / ['jara1 ~.']，'all' 与段首 ~ 漏网
+        for target, name in (("web1 all", "target_web1_all.txt"), ("jara1 ~.", "target_tilde.txt")):
+            with self.subTest(playbook="clean", target=target):
+                path = self._make_file("clean_ws/{}".format(name))
+                proc = self._run(
+                    "remote_clean.yml",
+                    {"target": target, "clean_path": path, "confirm": "true"},
+                )
+                self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1500:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+                self.assertNotIn("[完成]", proc.stdout)
+                self.assertTrue(
+                    os.path.exists(path), "target={!r} 绕过广播闸删除了文件".format(target)
+                )
+
+        # command：target='web1 all' 与 target='jara1 ~.'
+        for target in ("web1 all", "jara1 ~."):
+            with self.subTest(playbook="cmd", target=target):
+                proc = self._run(
+                    "remote_command.yml",
+                    {"target": target, "cmd": "echo SHOULD_NOT_RUN"},
+                )
+                self.assertEqual(proc.returncode, 2, (target, proc.stdout[-1500:]))
+                self.assertIn("广播", proc.stdout)
+                self.assertNotIn("SHOULD_NOT_RUN", proc.stdout)
+                self.assertNotIn("PLAY [远程命令执行]", proc.stdout)
+
+        # command：-l 'web1 all' / -l 'jara1 ~.'（无 target）
+        for limit in ("web1 all", "jara1 all", "jara1 ~."):
+            with self.subTest(playbook="cmd", limit=limit):
+                proc = self._run(
+                    "remote_command.yml",
+                    {"cmd": "echo SHOULD_NOT_RUN"},
+                    ("--limit", limit),
+                )
+                self.assertEqual(proc.returncode, 2, (limit, proc.stdout[-1500:]))
+                self.assertIn("广播", proc.stdout)
+                self.assertNotIn("SHOULD_NOT_RUN", proc.stdout)
+
+        # config：target / limit 空白并集
+        for extra, extra_args, label in (
+            (
+                {"target": "web1 all", "config_path": "/app/x.conf", "config_line": "a=b"},
+                (),
+                "target=web1 all",
+            ),
+            (
+                {"target": "jara1 ~.", "config_path": "/app/x.conf", "config_line": "a=b"},
+                (),
+                "target=jara1 ~.",
+            ),
+            (
+                {"target": "jara1", "config_path": "/app/x.conf", "config_line": "a=b"},
+                ("--limit", "web1 all"),
+                "limit=web1 all",
+            ),
+        ):
+            with self.subTest(playbook="cfg", case=label):
+                proc = self._run("remote_config.yml", extra, extra_args)
+                self.assertEqual(proc.returncode, 2, (label, proc.stdout[-1500:]))
+                self.assertIn("广播", proc.stdout)
+                self.assertNotIn("PLAY [远程主机配置文件修改", proc.stdout)
+
+        # archive：transfer_to='web1 all' 不得打包推送
+        src_dir = os.path.join(self.tmpdir, "archive_ws_src")
+        os.makedirs(src_dir, exist_ok=True)
+        self._make_file("archive_ws_src/a.txt")
+        dest = os.path.join(self.tmpdir, "archive_ws_out.tgz")
+        transfer_dest = os.path.join(self.tmpdir, "archive_ws_recv") + "/"
+        for transfer_to in ("web1 all", "jara1 ~."):
+            with self.subTest(playbook="archive", transfer_to=transfer_to):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {
+                        "target": "jara1",
+                        "src": src_dir,
+                        "dest": dest,
+                        "transfer_to": transfer_to,
+                        "transfer_dest": transfer_dest,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (transfer_to, proc.stdout[-1500:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+                self.assertIn("广播", proc.stdout)
+                self.assertFalse(os.path.exists(dest), transfer_to)
+
+        # copy：src_host / dest_host 空白并集
+        src = self._make_file("copy_ws_src/app.jar", "payload")
+        dest_root = os.path.join(self.tmpdir, "copy_ws_dest")
+        for field, hosts in (
+            ("src_host", {"src_host": "web1 all", "dest_host": "jara2"}),
+            ("src_host", {"src_host": "jara1 ~.", "dest_host": "jara2"}),
+            ("dest_host", {"src_host": "jara1", "dest_host": "web1 all"}),
+            ("dest_host", {"src_host": "jara1", "dest_host": "jara1 ~."}),
+        ):
+            with self.subTest(playbook="copy", field=field, hosts=hosts):
+                dest = (
+                    os.path.join(dest_root, "{}_".format(field) + str(abs(hash(str(hosts))))) + "/"
+                )
+                proc = self._run(
+                    "remote_copy.yml",
+                    {
+                        "src": "local",
+                        **hosts,
+                        "src_path": src,
+                        "dest_path": dest,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (hosts, proc.stdout[-1500:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+                self.assertIn("广播", proc.stdout)
+                self.assertFalse(os.path.exists(dest), hosts)
+
+    def test_whitespace_legal_union_and_existing_legal_patterns_not_over_rejected(self):
+        """补齐空白切分后，合法空白并集与原有合法写法不得被误杀。"""
+        # command：target='web1 web2' 是合法空白并集，只跑 web1/web2
+        proc = self._run(
+            "remote_command.yml",
+            {"target": "web1 web2", "cmd": "echo WS_LEGAL_RAN"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-1500:])
+        self.assertNotIn("[安全拦截]", proc.stdout)
+        self.assertIn("WS_LEGAL_RAN", proc.stdout)
+        main_play = proc.stdout.split("PLAY [远程命令执行]", 1)[1]
+        self.assertIn("主机: web1", main_play)
+        self.assertIn("主机: web2", main_play)
+        self.assertNotIn("主机: jara1", main_play)
+        self.assertNotIn("主机: jara2", main_play)
+
+        for target in ("jara1", "web1,web2", "web1,!web2", "jar_a,!web1"):
+            with self.subTest(playbook="cmd", target=target):
+                proc = self._run(
+                    "remote_command.yml",
+                    {"target": target, "cmd": "echo LEGAL_RAN"},
+                )
+                self.assertEqual(proc.returncode, 0, (target, proc.stdout[-1500:]))
+                self.assertNotIn("[安全拦截]", proc.stdout)
+                self.assertIn("LEGAL_RAN", proc.stdout)
+
+        # -l 'jara1' 与 -l 'web1 web2'（合法空白并集）均放行
+        for limit in ("jara1", "web1 web2"):
+            with self.subTest(playbook="cmd", limit=limit):
+                proc = self._run(
+                    "remote_command.yml",
+                    {"cmd": "echo LEGAL_LIMIT_RAN"},
+                    ("--limit", limit),
+                )
+                self.assertEqual(proc.returncode, 0, (limit, proc.stdout[-1500:]))
+                self.assertNotIn("[安全拦截]", proc.stdout)
+                self.assertIn("LEGAL_LIMIT_RAN", proc.stdout)
+
+        # clean：合法空白并集 target / -l
+        path = self._make_file("clean_ws_legal/union.txt")
+        proc = self._run(
+            "remote_clean.yml",
+            {"target": "web1 web2", "clean_path": path, "confirm": "true"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-1500:])
+        self.assertFalse(os.path.exists(path))
+        for target in ("jara1", "web1,web2", "web1,!web2", "jar_a,!web1"):
+            with self.subTest(playbook="clean", target=target):
+                path = self._make_file("clean_ws_legal/{}.txt".format(abs(hash(target))))
+                proc = self._run(
+                    "remote_clean.yml",
+                    {"target": target, "clean_path": path, "confirm": "true"},
+                )
+                self.assertEqual(proc.returncode, 0, (target, proc.stdout[-1500:]))
+                self.assertFalse(os.path.exists(path), target)
+        path = self._make_file("clean_ws_legal/limit_host.txt")
+        proc = self._run(
+            "remote_clean.yml",
+            {"clean_path": path, "confirm": "true"},
+            ("--limit", "jara1"),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-1500:])
+        self.assertFalse(os.path.exists(path))
+
+        # archive：合法空白并集 target
+        src_dir = os.path.join(self.tmpdir, "archive_ws_legal_src")
+        os.makedirs(src_dir, exist_ok=True)
+        self._make_file("archive_ws_legal_src/a.txt")
+        dest = os.path.join(self.tmpdir, "archive_ws_legal.tgz")
+        proc = self._run(
+            "remote_archive.yml",
+            {
+                "target": "web1 web2",
+                "src": src_dir,
+                "dest": dest,
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-1500:])
+        self.assertNotIn("[安全拦截]", proc.stdout)
+        self.assertTrue(os.path.isfile(dest))
+
+        # copy：合法空白并集 src_host
+        src = self._make_file("copy_ws_legal_src/app.jar", "payload")
+        dest = os.path.join(self.tmpdir, "copy_ws_legal_dest") + "/"
+        proc = self._run(
+            "remote_copy.yml",
+            {
+                "src": "local",
+                "src_host": "jara1 jara2",
+                "dest_host": "jara2",
+                "src_path": src,
+                "dest_path": dest,
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout[-1500:])
+        self.assertNotIn("[安全拦截]", proc.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "app.jar")))
+
     # --- clean -----------------------------------------------------------
     def test_clean_broadcast_targets_and_limits_rejected(self):
         for target in BROADCAST_TARGETS:

@@ -202,6 +202,80 @@ class GuardAllowFlagTest(_FakeInventoryMixin, unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertNotIn("_xhm_allow_broadcast", extra)
 
+    def test_archive_rejection_restores_preset_allow_flag(self):
+        """调用方预置的 _xhm_allow_broadcast 在校验拒绝后必须还原为原值。"""
+        cases = (
+            {
+                "target": "jara1",
+                "argv": [
+                    "archive",
+                    "jara1",
+                    "/tmp/old",
+                    "/tmp/old.tar.gz",
+                    "transfer_to=jara2",
+                    "transfer_dest=/etc/",
+                ],
+            },
+            {
+                # 广播目标 + --yes：_check_target_guard 会先把标记改成 "true"，
+                # 拒绝时仍须还原成调用方预置的原值，而不是删除或残留 "true"。
+                "target": "all",
+                "argv": [
+                    "archive",
+                    "--yes",
+                    "all",
+                    "/tmp/old",
+                    "/tmp/old.tar.gz",
+                    "transfer_to=jara2",
+                    "transfer_dest=/etc/",
+                ],
+            },
+        )
+        for case in cases:
+            with self.subTest(target=case["target"]):
+                extra = {
+                    "target": case["target"],
+                    "src": "/tmp/old",
+                    "dest": "/tmp/old.tar.gz",
+                    "remove_source": "false",
+                    "transfer_to": "jara2",
+                    "transfer_dest": "/etc/",
+                    "_xhm_allow_broadcast": "preset",
+                }
+                rc, stderr = self._call_guard(apply_archive_guard, extra, case["argv"])
+                self.assertEqual(rc, 2)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertIn("系统目录", stderr)
+                self.assertEqual(extra["_xhm_allow_broadcast"], "preset")
+
+    def test_archive_guard_writes_allow_flag_on_remove_source_transfer_broadcast(self):
+        """删源路径（remove_source=true）确认通过后同样要写广播放行标记。"""
+        extra = {
+            "target": "jara1",
+            "src": "/tmp/old",
+            "dest": "/tmp/old.tar.gz",
+            "remove_source": "true",
+            "transfer_to": "all",
+            "transfer_dest": "/tmp/recv/",
+        }
+        rc, stderr = self._call_guard(
+            apply_archive_guard,
+            extra,
+            [
+                "archive",
+                "--yes",
+                "jara1",
+                "/tmp/old",
+                "/tmp/old.tar.gz",
+                "remove_source=true",
+                "transfer_to=all",
+                "transfer_dest=/tmp/recv/",
+            ],
+        )
+        self.assertIsNone(rc, stderr)
+        self.assertEqual(extra["_xhm_allow_broadcast"], "true")
+        self.assertEqual(extra["confirm"], "true")
+
     def test_transfer_guard_writes_allow_flag_on_confirmed_broadcast(self):
         cases = (
             ({"src_host": "all", "dest_host": "jara2"}, "copy"),

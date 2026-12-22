@@ -32,8 +32,10 @@
    ``max_targets=0``（不限制）时也一样拒绝。
 """
 
+import fnmatch
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -46,8 +48,12 @@ if _ROOT not in sys.path:
 
 from common.remote_ops import (
     REJECT_REASON_KEY,
+    _group_hosts,
+    _regex_group_candidates,
+    _resolve_target_token,
     _split_target_tokens,
     _target_host_count,
+    _TargetRegexError,
     apply_archive_guard,
     apply_clean_guard,
     apply_transfer_guard,
@@ -1038,6 +1044,242 @@ class AnsibleSplitDifferentialTest(unittest.TestCase):
                     self.assertEqual(
                         _target_host_count(pattern), (self._expected_count(pattern), "")
                     )
+
+
+class ResolveTargetTokenDifferentialTest(unittest.TestCase):
+    """拆分 ``_resolve_target_token`` 前后的逐 token 差分测试（零行为变化证据）。
+
+    参考实现保留拆分前逐字逻辑；对覆盖全部分支的 token 列表逐条断言
+    ``(命中集合, 是否解析成功)`` 完全一致，非法正则抛同类型同消息的
+    :class:`_TargetRegexError`。可由 Ansible 表达的直接/正则/通配符 token
+    再与 ``ansible.inventory.manager.InventoryManager`` 真实语义交叉验证，
+    确认 ``~regex`` 用 ``re.match``（段首锚定）且组候选含隐式
+    ``all``/``ungrouped``。
+    """
+
+    _HOSTS = {"local1", "local2", "local3", "local4", "local5", "solo1"}
+    _HOSTS_BY_GROUP = {
+        "local_grp": [{"name": "local{}".format(i)} for i in range(1, 6)],
+        "grp_a": [{"name": "local1"}, {"name": "local2"}],
+        "empty_grp": [],
+    }
+    _ADDR_MAP = {
+        "local1": "10.0.0.1",
+        "local2": "10.0.0.2",
+        "local3": "10.0.0.3",
+        "local4": "10.0.0.4",
+        "local5": "10.0.0.5",
+    }
+    _TOKENS = (
+        # all / 组名 / 主机 / IP
+        "all",
+        "ALL",
+        "local_grp",
+        "grp_a",
+        "empty_grp",
+        "local1",
+        "solo1",
+        "10.0.0.1",
+        "10.0.0.2",
+        "10.9.9.9",
+        # 段首 ~ 正则（含隐式 all/ungrouped 组与段首锚定用例）
+        "~grp",
+        "~_grp",
+        "~1",
+        "~local",
+        "~^local[12]$",
+        "~grp_a$",
+        "~local_grp",
+        "~^local5$",
+        "~[23]",
+        "~local[34]",
+        "~a",
+        "~al",
+        "~all",
+        "~u",
+        "~^a",
+        "~ungrouped",
+        "~^u",
+        "~^ungrouped",
+        "~solo",
+        "~^solo1$",
+        "~no-such-host",
+        "~.",
+        "~",
+        # 通配符
+        "*",
+        "local*",
+        "local?",
+        "local[12]",
+        "grp_*",
+        "empty_*",
+        "nomatch*",
+        # 未知 / 空串
+        "typo",
+        "no-such-host",
+        "",
+        # 非法正则（应抛 _TargetRegexError）
+        "~(",
+        "~)",
+        "~*",
+        "~[",
+    )
+
+    @staticmethod
+    def _reference_resolve_target_token(token, all_hosts, hosts_by_group, addr_map):
+        """拆分前 ``_resolve_target_token`` 的逐字参考实现。"""
+        if token.lower() == "all":
+            return set(all_hosts), True
+        if token in hosts_by_group:
+            return _group_hosts(hosts_by_group, token), True
+        if token in all_hosts or token in addr_map:
+            return {token}, True
+        if token in addr_map.values():
+            return {name for name, addr in addr_map.items() if addr == token}, True
+        if token.startswith("~"):
+            try:
+                pattern = re.compile(token[1:])
+            except re.error as exc:
+                raise _TargetRegexError(
+                    "目标正则无法解析（{}）：{}，无法确认目标主机数，拒绝执行".format(token, exc)
+                ) from exc
+            regex_hosts = {name for name in all_hosts if pattern.match(name)}
+            candidates = _regex_group_candidates(all_hosts, hosts_by_group)
+            for group, members in candidates.items():
+                if pattern.match(group):
+                    regex_hosts.update(members)
+            return regex_hosts, True
+        if any(ch in token for ch in "*?["):
+            matched = False
+            hosts = set()
+            for group in fnmatch.filter(hosts_by_group, token):
+                hosts.update(_group_hosts(hosts_by_group, group))
+                matched = True
+            for name in fnmatch.filter(all_hosts, token):
+                hosts.add(name)
+                matched = True
+            return hosts, matched
+        return set(), False
+
+    def _resolve(self, token):
+        return _resolve_target_token(token, set(self._HOSTS), self._HOSTS_BY_GROUP, self._ADDR_MAP)
+
+    def test_tokens_match_pre_split_reference(self):
+        for token in self._TOKENS:
+            with self.subTest(token=token):
+                try:
+                    expected = self._reference_resolve_target_token(
+                        token, set(self._HOSTS), self._HOSTS_BY_GROUP, self._ADDR_MAP
+                    )
+                except _TargetRegexError as exc:
+                    with self.assertRaises(_TargetRegexError) as ctx:
+                        self._resolve(token)
+                    self.assertEqual(str(ctx.exception), str(exc))
+                else:
+                    self.assertEqual(self._resolve(token), expected)
+
+    def test_expected_outcomes_by_category(self):
+        """显式断言各分类的 (命中集合, 是否解析成功)，防止参考实现与实现同错。"""
+        expected = {
+            "all": (set(self._HOSTS), True),
+            "ALL": (set(self._HOSTS), True),
+            "local_grp": ({"local1", "local2", "local3", "local4", "local5"}, True),
+            "grp_a": ({"local1", "local2"}, True),
+            "empty_grp": (set(), True),
+            "local1": ({"local1"}, True),
+            "solo1": ({"solo1"}, True),
+            "10.0.0.1": ({"local1"}, True),
+            "10.0.0.2": ({"local2"}, True),
+            "10.9.9.9": (set(), False),
+            # 隐式 all / ungrouped 组与段首锚定：~a 命中 all，~u 命中 ungrouped。
+            "~a": (set(self._HOSTS), True),
+            "~u": ({"solo1"}, True),
+            "~^local[12]$": ({"local1", "local2"}, True),
+            "~no-such-host": (set(), True),
+            "~": (set(self._HOSTS), True),
+            "*": (set(self._HOSTS), True),
+            "local*": ({"local1", "local2", "local3", "local4", "local5"}, True),
+            "local?": ({"local1", "local2", "local3", "local4", "local5"}, True),
+            "local[12]": ({"local1", "local2"}, True),
+            "grp_*": ({"local1", "local2"}, True),
+            "empty_*": (set(), True),
+            "nomatch*": (set(), False),
+            "typo": (set(), False),
+            "": (set(), False),
+        }
+        for token, want in expected.items():
+            with self.subTest(token=token):
+                self.assertEqual(self._resolve(token), want)
+        for token in ("~(", "~)", "~*", "~["):
+            with self.subTest(token=token):
+                with self.assertRaises(_TargetRegexError):
+                    self._resolve(token)
+
+    def test_cross_validate_with_ansible_inventory_manager(self):
+        """与 ansible-core 真实语义交叉验证直接命中 / ~regex / 通配符。"""
+        from ansible.inventory.manager import InventoryManager
+        from ansible.parsing.dataloader import DataLoader
+
+        ini = "\n".join(
+            [
+                "solo1",
+                "[local_grp]",
+                "local1",
+                "local2",
+                "local3",
+                "local4",
+                "local5",
+                "[grp_a]",
+                "local1",
+                "local2",
+                "",
+            ]
+        )
+        tokens = (
+            "all",
+            "local_grp",
+            "grp_a",
+            "local1",
+            "solo1",
+            "~grp",
+            "~_grp",
+            "~1",
+            "~local",
+            "~^local[12]$",
+            "~grp_a$",
+            "~local_grp",
+            "~^local5$",
+            "~local[34]",
+            "~a",
+            "~al",
+            "~all",
+            "~u",
+            "~^a",
+            "~ungrouped",
+            "~^u",
+            "~^ungrouped",
+            "~solo",
+            "~^solo1$",
+            "~.",
+            "~",
+            "*",
+            "local*",
+            "local?",
+            "grp_*",
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as fp:
+            fp.write(ini)
+            inventory_path = fp.name
+        try:
+            manager = InventoryManager(loader=DataLoader(), sources=[inventory_path])
+            for token in tokens:
+                with self.subTest(token=token):
+                    expected = {host.name for host in manager.get_hosts(token)}
+                    hosts, resolved = self._resolve(token)
+                    self.assertTrue(resolved)
+                    self.assertEqual(hosts, expected)
+        finally:
+            os.unlink(inventory_path)
 
 
 class ArchiveTransferGuardTest(unittest.TestCase):

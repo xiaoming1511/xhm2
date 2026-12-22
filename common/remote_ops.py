@@ -723,6 +723,74 @@ def _expand_target_token(token: str) -> list[str]:
         ) from exc
 
 
+def _resolve_direct_target(
+    token: str,
+    all_hosts: set[str],
+    hosts_by_group: dict[str, Any],
+    addr_map: dict[str, Any],
+) -> set[str] | None:
+    """解析直接命中的目标 token（``all`` / 组名 / 主机名 / 地址 / 地址值）。
+
+    命中返回主机集合（空组也返回空集），未命中返回 ``None`` 交由后续分支。
+    """
+    if token.lower() == "all":
+        return set(all_hosts)
+    if token in hosts_by_group:
+        return _group_hosts(hosts_by_group, token)
+    if token in all_hosts or token in addr_map:
+        return {token}
+    if token in addr_map.values():
+        return {name for name, addr in addr_map.items() if addr == token}
+    return None
+
+
+def _resolve_regex_target(
+    token: str,
+    all_hosts: set[str],
+    hosts_by_group: dict[str, Any],
+) -> set[str]:
+    """解析段首 ``~`` 的 Ansible 正则主机模式，返回命中的主机集合。
+
+    剩余部分与 Ansible ``_match_list`` 同口径用 ``re.match``（段首锚定）匹配
+    主机名与组名（命中的组按组内主机展开，组候选含隐式 ``all``/``ungrouped``，
+    见 :func:`_regex_group_candidates`）。非法正则（``re.error``）抛
+    :class:`_TargetRegexError`，由调用方按 fail-closed 拒绝。
+    """
+    try:
+        pattern = re.compile(token[1:])
+    except re.error as exc:
+        raise _TargetRegexError(
+            "目标正则无法解析（{}）：{}，无法确认目标主机数，拒绝执行".format(token, exc)
+        ) from exc
+    regex_hosts = {name for name in all_hosts if pattern.match(name)}
+    candidates = _regex_group_candidates(all_hosts, hosts_by_group)
+    for group, members in candidates.items():
+        if pattern.match(group):
+            regex_hosts.update(members)
+    return regex_hosts
+
+
+def _resolve_wildcard_target(
+    token: str,
+    all_hosts: set[str],
+    hosts_by_group: dict[str, Any],
+) -> tuple[set[str], bool]:
+    """解析含 ``*?[`` 的通配符目标，返回 (命中集合, 是否解析成功)。
+
+    匹配组名与主机名并取并集；只匹配到空组时仍视为解析成功（``matched`` 为
+    ``True``），避免误报未知目标。
+    """
+    matched = False
+    hosts: set[str] = set()
+    for group in fnmatch.filter(hosts_by_group, token):
+        hosts.update(_group_hosts(hosts_by_group, group))
+        matched = True
+    for name in fnmatch.filter(all_hosts, token):
+        hosts.add(name)
+        matched = True
+    return hosts, matched
+
+
 def _resolve_target_token(
     token: str,
     all_hosts: set[str],
@@ -743,37 +811,13 @@ def _resolve_target_token(
         fail-open。非法正则（``re.error``）抛 :class:`_TargetRegexError`，由
         调用方按 fail-closed 拒绝。
     """
-    if token.lower() == "all":
-        return set(all_hosts), True
-    if token in hosts_by_group:
-        return _group_hosts(hosts_by_group, token), True
-    if token in all_hosts or token in addr_map:
-        return {token}, True
-    if token in addr_map.values():
-        return {name for name, addr in addr_map.items() if addr == token}, True
+    direct = _resolve_direct_target(token, all_hosts, hosts_by_group, addr_map)
+    if direct is not None:
+        return direct, True
     if token.startswith("~"):
-        try:
-            pattern = re.compile(token[1:])
-        except re.error as exc:
-            raise _TargetRegexError(
-                "目标正则无法解析（{}）：{}，无法确认目标主机数，拒绝执行".format(token, exc)
-            ) from exc
-        regex_hosts = {name for name in all_hosts if pattern.match(name)}
-        candidates = _regex_group_candidates(all_hosts, hosts_by_group)
-        for group, members in candidates.items():
-            if pattern.match(group):
-                regex_hosts.update(members)
-        return regex_hosts, True
+        return _resolve_regex_target(token, all_hosts, hosts_by_group), True
     if any(ch in token for ch in "*?["):
-        matched = False
-        hosts: set[str] = set()
-        for group in fnmatch.filter(hosts_by_group, token):
-            hosts.update(_group_hosts(hosts_by_group, group))
-            matched = True
-        for name in fnmatch.filter(all_hosts, token):
-            hosts.add(name)
-            matched = True
-        return hosts, matched
+        return _resolve_wildcard_target(token, all_hosts, hosts_by_group)
     return set(), False
 
 

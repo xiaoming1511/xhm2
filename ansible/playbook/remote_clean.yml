@@ -69,9 +69,9 @@
     _allow_broadcast: "{{ _xhm_allow_broadcast | default(false) | bool }}"
     _target_text: "{{ target | default('') | string | trim }}"
     _limit_text: "{{ ansible_limit | default('') | string | trim }}"
-    _target_tokens: "{{ _target_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
+    _target_tokens: "{{ _target_text | regex_findall('[^,:&!\\s\\]]+') | map('trim') | list }}"
     _target_prefixed_tokens: >-
-      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
+      {{ _target_text | regex_findall('\s*[!&]?\s*[^,:&!\s\]]+')
          | map('trim') | select | list }}
     # hosts: target | default('all')：target 缺省时主 play 主机模式是 all，
     # 但 -l 存在时会收窄到 limit；按实际生效范围（target 缺省时取 limit，
@@ -79,26 +79,26 @@
     _scope_text: >-
       {{ _target_text if (_target_text | length) > 0
          else (_limit_text if (_limit_text | length) > 0 else 'all') }}
-    _scope_tokens: "{{ _scope_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
+    _scope_tokens: "{{ _scope_text | regex_findall('[^,:&!\\s\\]]+') | map('trim') | list }}"
     _scope_prefixed_tokens: >-
-      {{ _scope_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
+      {{ _scope_text | regex_findall('\s*[!&]?\s*[^,:&!\s\]]+')
          | map('trim') | select | list }}
     _scope_broadcast: >-
       {{ 'all' in (_scope_tokens | map('lower') | list)
          or (_scope_text | regex_search('[*?[]')) is not none
-         or (_scope_text | regex_search('(^|[,:&!\s])\s*~')) is not none
+         or (_scope_text | regex_search('(^|[,:&!\s\]])\s*~')) is not none
          or ((_scope_prefixed_tokens | length) > 0
              and (_scope_prefixed_tokens | reject('match', '[!&]') | list | length) == 0) }}
-    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!\\s]+') | map('trim') | list }}"
+    _limit_tokens: "{{ _limit_text | regex_findall('[^,:&!\\s\\]]+') | map('trim') | list }}"
     _limit_prefixed_tokens: >-
-      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!\s]+')
+      {{ _limit_text | regex_findall('\s*[!&]?\s*[^,:&!\s\]]+')
          | map('trim') | select | list }}
     _limit_broadcast: >-
       {{ _limit_text | length > 0
          and (_limit_tokens | select | list | length == 0
               or 'all' in (_limit_tokens | map('lower') | list)
               or (_limit_text | regex_search('[*?[]')) is not none
-              or (_limit_text | regex_search('(^|[,:&!\s])\s*~')) is not none
+              or (_limit_text | regex_search('(^|[,:&!\s\]])\s*~')) is not none
               or ((_limit_prefixed_tokens | length) > 0
                   and (_limit_prefixed_tokens | reject('match', '[!&]') | list | length) == 0)) }}
 

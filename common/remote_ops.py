@@ -1185,6 +1185,54 @@ def _reject_unsafe_paths(
     return None
 
 
+def _is_archive_transfer_broadcast(transfer_to: str) -> bool:
+    """``transfer_to`` 是否命中广播范围（空值表示不传输，不算广播）。"""
+    return bool(transfer_to) and is_broadcast_target(transfer_to)
+
+
+def _rollback_allow(extra_vars: dict[str, object], had_allow: bool, prior_allow: object) -> None:
+    """回滚 ``_check_target_guard`` 写入的 ``_xhm_allow_broadcast`` 放行标记。
+
+    拒绝路径不能残留放行标记；调用方预置过该键时必须还原为原值而非删除。
+    """
+    if had_allow:
+        extra_vars["_xhm_allow_broadcast"] = prior_allow
+    else:
+        extra_vars.pop("_xhm_allow_broadcast", None)
+
+
+def _validate_archive_transfer(
+    extra_vars: dict[str, object], argv: Sequence[str], transfer_to: str
+) -> int | None:
+    """archive 传输相关校验；通过返回 None，否则返回应返回的退出码。
+
+    判定顺序与原实现一致：先拦未确认的广播传输，再按
+    ``transfer_dest``/``dest`` 顺序做路径三级校验，最后带 ``transfer_to``
+    时按 fetch 的 ``src_path`` 同口径校验 ``src``（不删源也要拦，防止读出来外送）。
+    """
+    if _is_archive_transfer_broadcast(transfer_to) and not _has_yes(argv):
+        return _reject(
+            extra_vars,
+            "传输目标为广播范围（{!r}），必须显式传 --yes".format(transfer_to),
+        )
+    rc = _reject_unsafe_paths(
+        extra_vars,
+        (("transfer_dest", "传输目标路径"), ("dest", "归档输出路径")),
+    )
+    if rc is not None:
+        return rc
+
+    if transfer_to:
+        # fetch 读不出来的系统/敏感路径不能经 archive + transfer_to 读出来外送。
+        rc = _reject_unsafe_paths(
+            extra_vars,
+            (("src", "带 transfer_to 时源路径（与 fetch 的 src_path 同口径）"),),
+        )
+        if rc is not None:
+            return rc
+    return None
+
+
 def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> int | None:
     """archive 子命令的安全校验（评审 H4 / 后续遗留项）。
 
@@ -1222,42 +1270,17 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
     had_allow = "_xhm_allow_broadcast" in extra_vars
     prior_allow = extra_vars.get("_xhm_allow_broadcast")
 
-    def _rollback_allow() -> None:
-        if had_allow:
-            extra_vars["_xhm_allow_broadcast"] = prior_allow
-        else:
-            extra_vars.pop("_xhm_allow_broadcast", None)
-
     rc = _check_target_guard(extra_vars, argv, destructive=deletes_source)
     if rc is not None:
-        _rollback_allow()
+        _rollback_allow(extra_vars, had_allow, prior_allow)
         return rc
 
     transfer_to = str(extra_vars.get("transfer_to") or "").strip()
-    transfer_broadcast = bool(transfer_to) and is_broadcast_target(transfer_to)
-    if transfer_broadcast and not _has_yes(argv):
-        _rollback_allow()
-        return _reject(
-            extra_vars,
-            "传输目标为广播范围（{!r}），必须显式传 --yes".format(transfer_to),
-        )
-    rc = _reject_unsafe_paths(
-        extra_vars,
-        (("transfer_dest", "传输目标路径"), ("dest", "归档输出路径")),
-    )
+    transfer_broadcast = _is_archive_transfer_broadcast(transfer_to)
+    rc = _validate_archive_transfer(extra_vars, argv, transfer_to)
     if rc is not None:
-        _rollback_allow()
+        _rollback_allow(extra_vars, had_allow, prior_allow)
         return rc
-
-    if transfer_to:
-        # fetch 读不出来的系统/敏感路径不能经 archive + transfer_to 读出来外送。
-        rc = _reject_unsafe_paths(
-            extra_vars,
-            (("src", "带 transfer_to 时源路径（与 fetch 的 src_path 同口径）"),),
-        )
-        if rc is not None:
-            _rollback_allow()
-            return rc
 
     if not deletes_source:
         if transfer_broadcast:
@@ -1266,11 +1289,11 @@ def apply_archive_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> i
 
     rc = _validate_archive_remove_source(extra_vars, src)
     if rc is not None:
-        _rollback_allow()
+        _rollback_allow(extra_vars, had_allow, prior_allow)
         return rc
     rc = _confirm_archive_remove_source(extra_vars, argv, src)
     if rc is not None:
-        _rollback_allow()
+        _rollback_allow(extra_vars, had_allow, prior_allow)
         return rc
     if transfer_broadcast:
         extra_vars["_xhm_allow_broadcast"] = "true"

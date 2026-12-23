@@ -1,79 +1,79 @@
 {
   "schema_version": 1,
   "metadata": {
-    "generated_at": "2026-12-22T02:45:00.000000+00:00",
+    "generated_at": "2026-12-23T10:52:00.000000+00:00",
     "environment": {
       "python": "3.13.17",
       "platform": "Linux-6.8.0-1077-azure-x86_64-with-glibc2.35",
       "machine": "x86_64",
       "processor": "x86_64"
     },
-    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/50956504271",
-    "method": "median of repeated runs after warmup; generated from a GitHub Actions ubuntu-22.04 / Python 3.13.17 benchmark job",
-    "notes": "2026-12-22 重采：除 cli.startup.* 两条外的 11 条基线改由 2026-12-22 的 6 次实测决定（5 次 workflow_dispatch write_baseline：50956015379/50956190314/50956204900/50956469051/50956504271，外加 2026-12-21 的 schedule run 50781512387），取 6 次 median_ms 的中位数，并只允许下调（若新值高于旧值则保留旧值）。11 条中 9 条下调（-0.28% ~ -11.75%），task_scheduler.append 与 report.dpzs_generate_5k 保留旧值。这 6 次 run 呈明显双峰：50956015379/50956204900 是慢 runner（相对旧基线 +30%~+60%），50956504271 是快 runner（相对旧基线 -30% 左右），取中位数是为了不被任一极端机器带偏；同时 50956469051 的数值与旧基线几乎一致，说明旧基线本身并非慢机器采样。factor 沿用 benchmarks/cases.py 的 3.0/4.0 未改；peak_kib 仅参考，不参与门禁。cli.startup.version/help 两条未参与本次重采，保持 2026-12-20 的值（41.5466/42.3007）。"
+    "source_run": "https://github.com/xiaoming1511/xhm2/actions/runs/51313400138",
+    "method": "median across 4 same-day runs of min-of-two (two independent passes, each median of repeated runs after warmup; reported value is the smaller pass median); generated from GitHub Actions ubuntu-22.04 / Python 3.13.17 benchmark job",
+    "notes": "2026-12-23 按 min-of-two 新口径重采（PR #135 后首次）：在 master b724ee1 上同日 4 次 workflow_dispatch write_baseline 采样（51312939091/51313087722/51313223147/51313400138），每条 case 取 4 次 median_ms 的中位数作候选值，只允许下调：候选值低于旧值的 13 条全部下调（-1.67% ~ -41.49%）；不存在上调项。4 次 run 呈双峰：51312939091 为慢 runner（各 case 普遍比另三次高约 1.4~1.6 倍，如 scalar 0.320 vs 0.209~0.219），另三次快 runner 互差约 5% 以内；取 4 次中位数后慢 run 只影响中间两值平均，候选值与快 runner 中位数相差 <1%，未剔除也未被带偏。旧基线（2026-12-22，单 pass 口径）数值与本次慢 runner 接近，故新口径下整体回落约 25%~40%，这与 min-of-two 口径变化及 PR #125 惰性导入（cli.startup.* 从 41.5/42.3ms 降至 24.3/24.9ms）一致。factor 沿用 benchmarks/cases.py 的 3.0/4.0 未改，门禁公式未动；peak_kib 沿用旧值仅作参考、不参与门禁；median_ms 以外仅更新 metadata。"
   },
   "cases": {
     "framework_config.get.scalar x1000": {
-      "median_ms": 0.307802,
+      "median_ms": 0.217379,
       "factor": 3.0,
       "peak_kib": 0.118
     },
     "framework_config.get.section x100": {
-      "median_ms": 0.317279,
+      "median_ms": 0.224745,
       "factor": 3.0,
       "peak_kib": 0.219
     },
     "task_scheduler.append": {
-      "median_ms": 0.285194,
+      "median_ms": 0.232541,
       "factor": 4.0,
       "peak_kib": 5.563
     },
     "mysql_stream.parse_20k_rows": {
-      "median_ms": 12.251262,
+      "median_ms": 9.378972,
       "factor": 3.0,
       "peak_kib": 431.097
     },
     "lazy_module.cached_attr x1000": {
-      "median_ms": 0.125013,
+      "median_ms": 0.08903,
       "factor": 3.0,
       "peak_kib": 0.117
     },
     "command_catalog.lookup x1000": {
-      "median_ms": 0.09711,
+      "median_ms": 0.078043,
       "factor": 3.0,
       "peak_kib": 0.047
     },
     "del_redis.parallel_nodes": {
-      "median_ms": 20.733286,
+      "median_ms": 20.386261,
       "factor": 3.0,
       "peak_kib": 29.186
     },
     "parallel_batch_execute.8x10ms": {
-      "median_ms": 20.777311,
+      "median_ms": 20.390427,
       "factor": 3.0,
       "peak_kib": 24.756
     },
     "gonghao.analyze_realtime_20k": {
-      "median_ms": 17.765538,
+      "median_ms": 13.471921,
       "factor": 3.0,
       "peak_kib": 1801.423
     },
     "report.dpzs_generate_5k": {
-      "median_ms": 3.457179,
+      "median_ms": 2.41007,
       "factor": 3.0,
       "peak_kib": 20.521
     },
     "task_scheduler.should_run_task x3": {
-      "median_ms": 0.469437,
+      "median_ms": 0.30124,
       "factor": 4.0,
       "peak_kib": 73.757
     },
     "cli.startup.version": {
-      "median_ms": 41.546582,
+      "median_ms": 24.308921,
       "factor": 4.0
     },
     "cli.startup.help": {
-      "median_ms": 42.300661,
+      "median_ms": 24.926201,
       "factor": 4.0
     }
   }

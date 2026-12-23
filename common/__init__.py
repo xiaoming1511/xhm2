@@ -18,13 +18,16 @@ from __future__ import annotations
 import importlib
 import os
 import sys
-from typing import TYPE_CHECKING, Any
 
 _XHM_PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _XHM_PKG_DIR not in sys.path:
     sys.path.insert(0, _XHM_PKG_DIR)
 
-if TYPE_CHECKING:  # 仅供静态检查：运行期由 __getattr__ 惰性加载 common.utils
+# 仅类型检查可见：运行期注解已由 future annotations 延迟求值，
+# 避免 CLI 冷启动加载 typing（见 common/cli.py 同款处理）。
+if False:  # pragma: no cover - TYPE_CHECKING
+    from typing import Any
+
     from common.utils import (
         ConfigParseError,
         MySQLQueryError,

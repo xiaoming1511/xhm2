@@ -17,15 +17,32 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, List, TypeVar
-
 from common.command_catalog import get_command_spec, iter_commands
 
-#: 命令 handler 统一签名：接收剩余参数列表，返回退出码或任意结果。
-# 这是运行期求值的类型别名，不能用 PEP 585 的 ``list[str]``（Python 3.8
-# 会抛 ``'type' object is not subscriptable``），故保留 ``typing.List``。
-CommandHandler = Callable[[List[str]], Any]
-_F = TypeVar("_F", bound=CommandHandler)
+# 以下类型别名/TypeVar 只服务静态检查与外部显式访问 CommandHandler；
+# 冷启动路径（python -m xhm version）不需要 typing，故不在导入期求值。
+# ``if False`` 仍是 mypy 可见的作用域（等同 TYPE_CHECKING），但不会在
+# 运行期执行 ``from typing import ...``（typing 冷启动自耗时约 3ms）。
+if False:  # pragma: no cover - TYPE_CHECKING
+    from typing import Any, Callable, List, TypeVar
+
+    #: 命令 handler 统一签名：接收剩余参数列表，返回退出码或任意结果。
+    # 这是运行期求值的类型别名，不能用 PEP 585 的 ``list[str]``（Python 3.8
+    # 会抛 ``'type' object is not subscriptable``），故保留 ``typing.List``。
+    CommandHandler = Callable[[List[str]], Any]
+    _F = TypeVar("_F", bound=CommandHandler)
+
+
+def __getattr__(name: str) -> object:
+    """按需提供 ``CommandHandler``（PEP 562）：访问时才加载 typing。"""
+    if name == "CommandHandler":
+        from typing import Any, Callable, List
+
+        handler_type = Callable[[List[str]], Any]
+        globals()[name] = handler_type
+        return handler_type
+    raise AttributeError("module {!r} has no attribute {!r}".format(__name__, name))
+
 
 # 全局命令注册表：只存 canonical name -> handler。
 # 别名与帮助文本不在这里——统一查 command_catalog，避免出现「注册时写一套、

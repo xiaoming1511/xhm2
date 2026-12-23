@@ -8,10 +8,13 @@ text.py - 统一文本处理工具
 
 from __future__ import annotations
 
-import contextlib
 import os
 import sys
-from typing import IO, Sequence
+
+# 仅类型检查可见：运行期注解已由 future annotations 延迟求值，
+# 避免 CLI 冷启动（common.__init__ 会导入本模块对齐 stdout 编码）加载 typing。
+if False:  # pragma: no cover - TYPE_CHECKING
+    from typing import IO, Sequence
 
 # 默认编码回退列表
 DEFAULT_ENCODINGS: Sequence[str] = ("utf-8", "gbk", "gb18030", "latin-1")
@@ -56,8 +59,12 @@ def align_stdio_encoding(encoding: str | None = None) -> None:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
-        with contextlib.suppress(AttributeError, LookupError, ValueError, OSError):
+        try:
             reconfigure(encoding=target, errors="replace")
+        except (AttributeError, LookupError, ValueError, OSError):
+            # 不改用 contextlib.suppress：本模块位于 CLI 冷启动路径，
+            # 顶层 import contextlib 会连锁加载 collections/functools 约 1.3ms。
+            continue
 
 
 def decode_bytes(data: bytes, encodings: Sequence[str] | None = None) -> str:

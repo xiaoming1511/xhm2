@@ -37,7 +37,10 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+# 仅类型检查可见：运行期注解已由 future annotations 延迟求值，
+# 避免 CLI 冷启动加载 typing（见 common/cli.py 同款处理）。
+if False:  # pragma: no cover - TYPE_CHECKING
+    from typing import Sequence
 
 #: 分组展示顺序（help 输出按此顺序打印）
 _GROUP_ORDER: tuple[str, ...] = ("监控", "数据", "部署", "告警", "工具", "菜单", "内置")

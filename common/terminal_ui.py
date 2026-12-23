@@ -7,7 +7,11 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
-from typing import Any, Sequence
+
+# 仅类型检查可见：运行期注解已由 future annotations 延迟求值，
+# 避免 `xhm help` 首次渲染命令表时加载 typing。
+if False:  # pragma: no cover - TYPE_CHECKING
+    from typing import Any, Sequence
 
 # 终端显示宽度：优先使用 wcwidth（正确处理组合字符/零宽字符/emoji），
 # 缺失时回退到下方手写的东亚宽度实现（评审 P2-*：可选依赖带 try/except）。

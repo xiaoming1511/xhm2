@@ -61,6 +61,9 @@ GBK 编码与文件写出。CLI 启动用子进程测量 `python -m xhm version/
 
 ## 本地运行
 
+本地开发 venv 的按精确版本重建（`scripts/rebuild-dev-venv.sh`）与 CI
+`benchmark-results` artifact 核对步骤见 [`docs/DEV_VENV.md`](DEV_VENV.md)。
+
 ```bash
 # 仅报告（不比对基线）
 python3 -m benchmarks.run
@@ -88,7 +91,7 @@ pass（即 `median_ms` 对应的那组样本），单 pass 样本数与 `repeats
 
 表格另有一列 `peak(KiB)`：在计时样本之外单独执行一次 `work()`，用
 `tracemalloc` 记录 Python 峰值分配（见下节）。单次运行通常只需数秒到十余秒
-（当前 13 条用例 + 11 条断言，本地约 5 秒）。
+（当前 13 条用例 + 12 条断言，本地约 5 秒）。
 
 ## 内存指标（report-only）
 

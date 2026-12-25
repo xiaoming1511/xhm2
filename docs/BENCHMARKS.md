@@ -36,6 +36,10 @@
 | `cli.startup.help` | `python -m xhm help` 端到端启动 | 退出码 0 且渲染出命令目录 |
 | —（仅算法性断言） | `common` 包门面惰性再导出 | `import common.command_catalog` 不加载 `common.utils`/`yaml` |
 
+> 说明：`task_scheduler.should_run_task x3` 的名称是 `baseline.json` 的固定键，
+> 不能改名；其单次 work() 仅约 0.3ms，因此该用例把单 pass 采样轮数设为 201
+> （默认 21），拉长采样窗口以降低 runner 短时抖动对中位数的影响。
+
 算法性断言比绝对时间更稳：它们验证实现语义（有没有重复读盘、有没有退化成
 全量重写、并行是否真的生效），不随 runner 快慢漂移。
 

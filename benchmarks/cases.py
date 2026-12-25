@@ -510,6 +510,15 @@ def _make_report_generate() -> Tuple[Callable[[], Any], Callable[[], None]]:
 #: 调度状态文件里的任务数（模拟长期运行后累积的任务表）。
 _SCHED_SELECT_TASKS = 200
 
+#: 该用例单 pass 的采样轮数（Case.repeats）。
+#:
+#: 单次 work() 只有约 0.25~0.8ms（亚毫秒），21 轮采样窗口仅数毫秒，runner 上的
+#: 短暂调度/IO 抖动足以把整段 pass 中位数抬高。baseline 键里的 ``x3`` 是固定
+#: 基线键不能改，而加大单次 work() 的查询数会把 median 同比放大、撞上不可
+#: 修改的基线门禁；因此保持每次 work() 仍为 3 次查询，只把采样轮数
+#: 21 -> 201 拉长采样窗口，用更多样本稳定中位数（benchmark 口径不变）。
+_SCHED_SELECT_REPEATS = 201
+
 
 def _make_scheduler_select() -> Tuple[Callable[[], Any], Callable[[], None]]:
     """任务调度热路径：200 任务状态下做任务选择/状态推进（3 次查询）。
@@ -652,7 +661,7 @@ CASES: List[Case] = [
         "任务调度状态推进：200 任务下 3 次任务选择",
         _make_scheduler_select,
         warmup=5,
-        repeats=21,
+        repeats=_SCHED_SELECT_REPEATS,
         factor=4.0,  # 亚毫秒用例，相对离散度偏高，放宽一档
     ),
     Case(

@@ -35,13 +35,14 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from benchmarks.cases import CASES
+from benchmarks.cases import _SCHED_SELECT_REPEATS, CASES, _make_scheduler_select
 from benchmarks.run import (
     _compare,
     _load_baseline,
     _write_baseline,
     main,
 )
+from modules.sql.execute_sql import task_scheduler
 
 BASELINE_PATH = os.path.join(REPO_ROOT, "benchmarks", "baseline.json")
 
@@ -329,6 +330,41 @@ class RepositoryBaselineTest(unittest.TestCase):
         """
         stale = sorted(set(self.payload["cases"]) - self.case_names)
         self.assertEqual(stale, [], "基线存在已不在 CASES 中的用例名: {}".format(stale))
+
+
+class SchedulerSelectCaseStabilityTest(unittest.TestCase):
+    """``task_scheduler.should_run_task x3``：固定基线键、工作量不变、采样轮数足够。"""
+
+    CASE_NAME = "task_scheduler.should_run_task x3"
+
+    def _find_case(self):
+        for case in CASES:
+            if case.name == self.CASE_NAME:
+                return case
+        self.fail("缺少基线用例: {}".format(self.CASE_NAME))
+
+    def test_baseline_key_and_sampling_contract(self):
+        """用例名是 baseline 键不能改；加大的是采样轮数而不是单次 work 量。"""
+        case = self._find_case()
+        with open(BASELINE_PATH, encoding="utf-8") as handle:
+            baseline = json.load(handle)
+        self.assertIn(self.CASE_NAME, baseline["cases"])
+        self.assertEqual(case.repeats, _SCHED_SELECT_REPEATS)
+        self.assertGreaterEqual(case.repeats, 101, "采样轮数不得退回 21")
+        self.assertEqual(case.runs, 2, "min-of-two 口径（runs=2）不得改变")
+        self.assertEqual(case.factor, 4.0, "factor 不得改变")
+
+    def test_single_work_keeps_three_queries_round(self):
+        """单次 work() 仍是 3 轮 × 3 次 should_run_task（9 次），median 量级不变。"""
+        work, cleanup = _make_scheduler_select()
+        try:
+            original = task_scheduler.should_run_task
+            with mock.patch.object(task_scheduler, "should_run_task", wraps=original) as should:
+                work()
+        finally:
+            if cleanup is not None:
+                cleanup()
+        self.assertEqual(should.call_count, 9)
 
 
 class MainListTest(unittest.TestCase):

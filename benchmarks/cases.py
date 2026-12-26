@@ -519,6 +519,15 @@ _SCHED_SELECT_TASKS = 200
 #: 21 -> 201 拉长采样窗口，用更多样本稳定中位数（benchmark 口径不变）。
 _SCHED_SELECT_REPEATS = 201
 
+#: ``lazy_module.cached_attr x1000`` 单 pass 的采样轮数（Case.repeats）。
+#:
+#: 单次 work() 仅约 0.13ms（1000 次缓存属性访问，亚毫秒），21 轮采样窗口太短，
+#: runner 上的短时调度/IO 抖动足以抬高单 pass 中位数。baseline 键
+#: ``lazy_module.cached_attr x1000`` 与 factor 3.0 均不能改，而加大单次 work()
+#: 的访问次数会把 median 同比放大、撞上固定基线门禁；因此保持单次 work() 仍是
+#: 1000 次属性访问，仅把采样轮数 21 -> 201 拉长采样窗口，用更多样本稳定中位数。
+_LAZY_CACHED_ATTR_REPEATS = 201
+
 
 def _make_scheduler_select() -> Tuple[Callable[[], Any], Callable[[], None]]:
     """任务调度热路径：200 任务状态下做任务选择/状态推进（3 次查询）。
@@ -619,7 +628,7 @@ CASES: List[Case] = [
         "惰性模块代理：加载后 1000 次属性访问",
         _make_lazy_module_cached,
         warmup=10,
-        repeats=21,
+        repeats=_LAZY_CACHED_ATTR_REPEATS,
     ),
     Case(
         "command_catalog.lookup x1000",

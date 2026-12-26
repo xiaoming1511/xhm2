@@ -39,6 +39,10 @@
 > 说明：`task_scheduler.should_run_task x3` 的名称是 `baseline.json` 的固定键，
 > 不能改名；其单次 work() 仅约 0.3ms，因此该用例把单 pass 采样轮数设为 201
 > （默认 21），拉长采样窗口以降低 runner 短时抖动对中位数的影响。
+>
+> 同理，`lazy_module.cached_attr x1000` 也是 `baseline.json` 的固定键，单次
+> work() 仅约 0.13ms（1000 次缓存属性访问），采样轮数同样设为 201（默认 21）；
+> 单次 work() 的 1000 次访问与 `factor` 3.0 均保持不变。
 
 算法性断言比绝对时间更稳：它们验证实现语义（有没有重复读盘、有没有退化成
 全量重写、并行是否真的生效），不随 runner 快慢漂移。

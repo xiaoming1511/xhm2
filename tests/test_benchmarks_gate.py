@@ -35,13 +35,20 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from benchmarks.cases import _SCHED_SELECT_REPEATS, CASES, _make_scheduler_select
+from benchmarks.cases import (
+    _LAZY_CACHED_ATTR_REPEATS,
+    _SCHED_SELECT_REPEATS,
+    CASES,
+    _make_lazy_module_cached,
+    _make_scheduler_select,
+)
 from benchmarks.run import (
     _compare,
     _load_baseline,
     _write_baseline,
     main,
 )
+from common.importer import LazyModule
 from modules.sql.execute_sql import task_scheduler
 
 BASELINE_PATH = os.path.join(REPO_ROOT, "benchmarks", "baseline.json")
@@ -365,6 +372,42 @@ class SchedulerSelectCaseStabilityTest(unittest.TestCase):
             if cleanup is not None:
                 cleanup()
         self.assertEqual(should.call_count, 9)
+
+
+class LazyModuleCachedAttrCaseStabilityTest(unittest.TestCase):
+    """``lazy_module.cached_attr x1000``：固定基线键、单次 1000 次访问、采样轮数足够。"""
+
+    CASE_NAME = "lazy_module.cached_attr x1000"
+
+    def _find_case(self):
+        for case in CASES:
+            if case.name == self.CASE_NAME:
+                return case
+        self.fail("缺少基线用例: {}".format(self.CASE_NAME))
+
+    def test_baseline_key_and_sampling_contract(self):
+        """用例名是 baseline 键不能改；加大的是采样轮数而不是单次 work 量。"""
+        case = self._find_case()
+        with open(BASELINE_PATH, encoding="utf-8") as handle:
+            baseline = json.load(handle)
+        self.assertIn(self.CASE_NAME, baseline["cases"])
+        self.assertEqual(case.repeats, _LAZY_CACHED_ATTR_REPEATS)
+        self.assertGreaterEqual(case.repeats, 101, "采样轮数不得退回 21")
+        self.assertEqual(case.runs, 2, "min-of-two 口径（runs=2）不得改变")
+        self.assertEqual(case.factor, 3.0, "factor 不得改变")
+
+    def test_single_work_keeps_1000_cached_attr_reads(self):
+        """单次 work() 仍恰好做 1000 次缓存属性读取（工厂里首次触发加载的不计入）。"""
+        work, cleanup = _make_lazy_module_cached()
+        try:
+            with mock.patch.object(
+                LazyModule, "__getattr__", autospec=True, wraps=LazyModule.__getattr__
+            ) as getattr_reads:
+                work()
+        finally:
+            if cleanup is not None:
+                cleanup()
+        self.assertEqual(getattr_reads.call_count, 1000)
 
 
 class MainListTest(unittest.TestCase):

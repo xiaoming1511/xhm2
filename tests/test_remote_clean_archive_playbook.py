@@ -206,6 +206,46 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
         self.assertTrue(os.path.exists(first))
         self.assertTrue(os.path.exists(second))
 
+    def test_clean_glob_expanding_to_sensitive_file_rejected_and_kept(self):
+        """F2：通配符展开出的真实文件必须逐项复核，命中 .bashrc 等即中止删除。"""
+        bashrc = self._make_file("glob_sensitive/.bashrc", "export X=1")
+        profile = self._make_file("glob_sensitive/.profile", "export Y=2")
+        keep = self._make_file("glob_sensitive/keep.tmp", "keep")
+        base = os.path.join(self.tmpdir, "glob_sensitive")
+        for pattern in (
+            os.path.join(base, ".bash*"),
+            os.path.join(base, ".bashr?"),
+            os.path.join(base, ".profil?"),
+        ):
+            with self.subTest(pattern=pattern):
+                proc = self._run(
+                    "remote_clean.yml",
+                    {"target": _HOST, "clean_path": pattern, "confirm": "true"},
+                )
+                self.assertEqual(proc.returncode, 2, (pattern, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout)
+                self.assertTrue(os.path.exists(bashrc), "敏感文件 .bashrc 被删除")
+                self.assertTrue(os.path.exists(profile), "敏感文件 .profile 被删除")
+                self.assertTrue(os.path.exists(keep), "被拒绝的清理仍删除了匹配文件")
+
+    def test_clean_dir_mode_revalidation_aborts_whole_deletion(self):
+        """目录模式匹配到的真实文件同样逐项复核，任一违规即中止整个删除块。"""
+        keyword_file = self._make_file("dir_sensitive/catalog.tmp", "x")
+        other_file = self._make_file("dir_sensitive/other.tmp", "x")
+        proc = self._run(
+            "remote_clean.yml",
+            {
+                "target": _HOST,
+                "clean_dir": os.path.join(self.tmpdir, "dir_sensitive"),
+                "clean_pattern": "*.tmp",
+                "confirm": "true",
+            },
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout[-2000:])
+        self.assertIn("[安全拦截]", proc.stdout)
+        self.assertTrue(os.path.exists(keyword_file), "违规文件不应被删除")
+        self.assertTrue(os.path.exists(other_file), "任一违规时应中止整个删除（其他文件保留）")
+
     # --- remote_archive.yml -----------------------------------------------
     def test_archive_without_transfer_to_succeeds(self):
         src_dir = os.path.join(self.tmpdir, "arch_src")
@@ -313,6 +353,41 @@ class RemoteCleanArchivePlaybookTest(unittest.TestCase):
                 self.assertIn("[安全拦截]", proc.stdout, src)
                 self.assertIn("transfer_to", proc.stdout, src)
                 self.assertIn("fetch", proc.stdout, src)
+                self.assertFalse(os.path.exists(dest), "被拒绝的 archive 仍创建了压缩包")
+                self.assertFalse(
+                    os.path.exists(os.path.join(transfer_dest, os.path.basename(dest))),
+                    "被拒绝的 archive 仍把压缩包传到对端",
+                )
+
+    def test_archive_transfer_to_glob_source_rejected(self):
+        """F2：archive 模块原生展开 glob，带 transfer_to 时源路径禁通配符。"""
+        self._make_file("glob_src/secret.txt", "payload")
+        dest = os.path.join(self.tmpdir, "glob_src_out.tar.gz")
+        transfer_dest = os.path.join(self.tmpdir, "glob_src_received") + "/"
+        patterns = (
+            os.path.join(self.tmpdir, "glob_src", "*"),
+            os.path.join(self.tmpdir, "glob_src", "secret.tx?"),
+            "/etc*",
+            "/u?r",
+            "/home/u/.ss*",
+            "/var/spool/cro*",
+        )
+        for src in patterns:
+            with self.subTest(src=src):
+                proc = self._run(
+                    "remote_archive.yml",
+                    {
+                        "target": _HOST,
+                        "src": src,
+                        "dest": dest,
+                        "transfer_to": _PEER,
+                        "transfer_dest": transfer_dest,
+                    },
+                )
+                self.assertEqual(proc.returncode, 2, (src, proc.stdout[-2000:]))
+                self.assertIn("[安全拦截]", proc.stdout, src)
+                self.assertIn("transfer_to", proc.stdout, src)
+                self.assertIn("glob", proc.stdout, src)
                 self.assertFalse(os.path.exists(dest), "被拒绝的 archive 仍创建了压缩包")
                 self.assertFalse(
                     os.path.exists(os.path.join(transfer_dest, os.path.basename(dest))),

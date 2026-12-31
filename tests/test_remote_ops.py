@@ -99,6 +99,40 @@ class RegisterRemoteOpValidationTest(unittest.TestCase):
         self.assertEqual(replacement.playbook, "pb2")
         self.assertEqual(replacement.min_args, 2)
 
+    def test_allow_kv_extras_requires_explicit_whitelist(self):
+        with self.assertRaises(ValueError) as ctx:
+            register_remote_op("op", "pb", 1, _builder, allow_kv_extras=True)
+        self.assertIn("allowed_kv_keys", str(ctx.exception))
+
+    def test_allow_kv_extras_whitelist_rejects_bad_keys(self):
+        for bad in (("",), ("_internal",), ("has space",), ("k=v",), (1,)):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    register_remote_op(
+                        "op",
+                        "pb",
+                        1,
+                        _builder,
+                        allow_kv_extras=True,
+                        allowed_kv_keys=bad,  # type: ignore[arg-type]
+                    )
+
+    def test_allow_kv_extras_whitelist_normalized(self):
+        op = register_remote_op(
+            "op",
+            "pb",
+            1,
+            _builder,
+            allow_kv_extras=True,
+            allowed_kv_keys=(" clean_dir ", "clean_pattern"),
+        )
+        self.assertTrue(op.allow_kv_extras)
+        self.assertEqual(op.allowed_kv_keys, frozenset({"clean_dir", "clean_pattern"}))
+        # allow_kv_extras=False 时即使误传白名单也保持空集合（不接受任何 k=v）。
+        plain = register_remote_op("plain", "pb", 1, _builder, allowed_kv_keys=("anything",))
+        self.assertFalse(plain.allow_kv_extras)
+        self.assertEqual(plain.allowed_kv_keys, frozenset())
+
     def test_name_is_stripped_and_lookup_tolerates_spaces(self):
         op = register_remote_op("  op  ", " pb ", 0, _builder)
         self.assertEqual(op.name, "op")

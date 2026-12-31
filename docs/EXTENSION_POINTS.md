@@ -333,7 +333,12 @@ register_remote_op(
   `op.playbook` 对应的 playbook。
 - `guard(extra_vars, argv)` 返回 `None` 放行、返回整数则作为退出码（内置
   `apply_clean_guard` 拒删 `log` 路径、`apply_archive_guard` 拒删系统目录）。
-- `allow_kv_extras=True` 时才接受 `k=v` 形式的额外变量。
+- `allow_kv_extras=True` 时才接受 `k=v` 形式的额外变量，且必须同时提供
+  `allowed_kv_keys=(...)` 显式白名单：未列入的键、`_` 开头的键（含 playbook
+  内部安全变量如 `clean_deny_exact` / `_allow_re` / `_src_norm` / `_cfg_allow_re`）
+  在进入 guard 前即被拒绝（fail-closed，退出码 2），避免 Ansible `-e` 覆盖
+  playbook 内部判定变量。内置 clean/archive/cfg 的白名单见
+  `common/remote_ops.py` 各 `register_remote_op`。
 
 ## 19. 报表推送路由：`modules/report/dpzs_data/dpzs_common.py`
 

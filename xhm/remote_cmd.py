@@ -204,12 +204,33 @@ def _split_payload(op: RemoteOp, argv: Sequence[str]) -> tuple[list[str], list[s
 
 
 def _build_extra_vars(op: RemoteOp, positional: list[str], extras: list[str]) -> dict[str, object]:
-    """调用登记表的 build_extra_vars，并合入命令行 k=v 额外变量。"""
+    """调用登记表的 build_extra_vars，并按显式白名单合入命令行 k=v 额外变量。
+
+    安全关键（F1）：Ansible ``-e`` extra vars 优先级高于 play ``vars:``，若任意
+    ``k=v`` 都能进入 extra vars，调用方就能用 ``clean_deny_exact=x``、
+    ``_src_norm=/etc``、``_cfg_allow_re=^/`` 等键覆盖 playbook 内部安全变量并
+    绕过 clean/archive/cfg 守卫。因此这里在**进入 guard 之前**强制校验：
+    key 必须以 ``key=value`` 形式给出、不得以 ``_`` 开头（保留给 CLI 放行标记
+    与 playbook 内部变量）、必须在该操作登记的 ``allowed_kv_keys`` 白名单内，
+    且不得覆盖位置参数已确定的键；任一不满足即抛 ValueError（run() 捕获后以
+    rc=2 报错、写审计并中止，guard 永远不会看到被污染的 extra vars）。
+    """
     extra_vars: dict[str, object] = op.build_extra_vars(positional)
+    allowed = op.allowed_kv_keys if op.allow_kv_extras else frozenset()
     for item in extras:
-        key, _, value = item.partition("=")
-        if key and key not in extra_vars:
-            extra_vars[key] = value
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ValueError("额外变量格式非法: {!r}（应为 key=value）".format(item))
+        if key.startswith("_"):
+            raise ValueError("额外变量不允许覆盖下划线开头的内部/安全变量: {}".format(key))
+        if key not in allowed:
+            allowed_text = ", ".join(sorted(allowed)) or "（无）"
+            raise ValueError(
+                "额外变量 {} 不在允许列表中；{} 仅接受: {}".format(key, op.name, allowed_text)
+            )
+        if key in extra_vars:
+            raise ValueError("额外变量 {} 与已确定的参数冲突".format(key))
+        extra_vars[key] = value
     return extra_vars
 
 

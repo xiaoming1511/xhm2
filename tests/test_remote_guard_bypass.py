@@ -1561,6 +1561,149 @@ class ArchiveTransferSourceGuardTest(unittest.TestCase):
                 self.assertIsNone(rc)
                 self.assertNotIn(REJECT_REASON_KEY, extra)
 
+    def test_transfer_to_rejects_glob_source_patterns(self):
+        """F2：archive 模块原生 glob 展开，带 transfer_to 时源路径禁止通配符。"""
+        for src in (
+            "/etc*",
+            "/u?r",
+            "/home/u/.ss*",
+            "/var/spool/cro*",
+            "/etc/[a-z]*",
+            "/tmp/x[0-9]",
+            "/tmp/x{a,b}",
+        ):
+            with self.subTest(src=src):
+                extra = _archive_extra(src=src, transfer_to="local2", transfer_dest="/tmp/arch/")
+                rc, stderr = self._run(extra, self._argv(src))
+                self.assertEqual(rc, 2)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertIn("transfer_to", stderr)
+                self.assertIn("fetch", stderr)
+                self.assertIn("通配符", stderr)
+                self.assertIn("glob", stderr)
+
+    def test_without_transfer_to_glob_source_still_allowed(self):
+        """不带 transfer_to 的本机归档保留既有 glob 行为（不扩大拒绝面）。"""
+        for src in ("/tmp/x*", "/etc*"):
+            with self.subTest(src=src):
+                extra = _archive_extra(src=src, remove_source="false")
+                rc, _stderr = self._run(
+                    extra, ["archive", "jara1", src, "/tmp/old.tar.gz", "--yes"]
+                )
+                self.assertIsNone(rc)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
+
+class CleanGlobBypassGuardTest(unittest.TestCase):
+    """F2：clean 通配符可展开到敏感文件/系统目录，CLI 侧必须提前拒绝。"""
+
+    def _run(self, extra, argv):
+        return _call_guard(apply_clean_guard, extra, argv, count_inventory=_inventory(2))
+
+    def test_clean_path_glob_patterns_rejected(self):
+        for pattern in (
+            "/home/u/.bash*",
+            "/home/u/.bashr?",
+            "/home/u/.profil?",
+            "/home/u/.netr?",
+            "/home/u/.my.cn?",
+            "/etc*",
+            "/u?r",
+            "/var/spool/cro*",
+        ):
+            with self.subTest(clean_path=pattern):
+                extra = {"target": "jara1", "clean_path": pattern}
+                rc, stderr = self._run(extra, ["clean", "jara1", pattern, "--yes"])
+                self.assertEqual(rc, 2)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertIn("通配符", stderr)
+
+    def test_clean_dir_mode_glob_patterns_rejected(self):
+        for clean_dir in ("/home/u/.bash*", "/etc*", "/home/u/.my.cn?"):
+            with self.subTest(clean_dir=clean_dir):
+                extra = {
+                    "target": "jara1",
+                    "clean_dir": clean_dir,
+                    "clean_pattern": "*.tmp",
+                }
+                rc, stderr = self._run(
+                    extra,
+                    [
+                        "clean",
+                        "jara1",
+                        "clean_dir={}".format(clean_dir),
+                        "clean_pattern=*.tmp",
+                        "--yes",
+                    ],
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertIn("通配符", stderr)
+        for pattern in (
+            ".bash*",
+            ".bashr?",
+            ".profil?",
+            ".netr?",
+            ".my.cn?",
+            ".bashrc",
+            ".bash_profile",
+            ".profile",
+            ".netrc",
+            ".my.cnf",
+            ".ssh",
+        ):
+            with self.subTest(clean_pattern=pattern):
+                extra = {
+                    "target": "jara1",
+                    "clean_dir": "/home/u",
+                    "clean_pattern": pattern,
+                }
+                rc, stderr = self._run(
+                    extra,
+                    [
+                        "clean",
+                        "jara1",
+                        "clean_dir=/home/u",
+                        "clean_pattern={}".format(pattern),
+                        "--yes",
+                    ],
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn(REJECT_REASON_KEY, extra)
+                self.assertIn("通配符", stderr)
+
+    def test_safe_glob_patterns_still_allowed(self):
+        for pattern in (
+            "/tmp/x/*.tmp",
+            "/tmp/cache/*.dat",
+            "/home/app/cache/*.tmp",
+            "/tmp/x/file?.dat",
+        ):
+            with self.subTest(clean_path=pattern):
+                extra = {"target": "jara1", "clean_path": pattern}
+                rc, stderr = self._run(extra, ["clean", "jara1", pattern, "--yes"])
+                self.assertIsNone(rc, stderr)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+        for clean_dir, pattern in (("/tmp/cache", "*.tmp"), ("/home/u", "*.tmp")):
+            with self.subTest(clean_dir=clean_dir, clean_pattern=pattern):
+                extra = {
+                    "target": "jara1",
+                    "clean_dir": clean_dir,
+                    "clean_pattern": pattern,
+                }
+                rc, stderr = self._run(
+                    extra,
+                    [
+                        "clean",
+                        "jara1",
+                        "clean_dir={}".format(clean_dir),
+                        "clean_pattern={}".format(pattern),
+                        "--yes",
+                    ],
+                )
+                self.assertIsNone(rc, stderr)
+                self.assertNotIn(REJECT_REASON_KEY, extra)
+
 
 if __name__ == "__main__":
     unittest.main()

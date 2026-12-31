@@ -12,6 +12,10 @@
 # 安全限制：
 #   1. 禁止清理文件名含违规关键字的文件（审计合规）
 #   2. 删除前必须输入 YES 确认（防误删）
+#   3. 通配符（clean_path 的 compgen -G 与目录模式的 find）展开后，对每个
+#      真实文件在删除前重新校验：绝对路径、无 '..'、命中允许前缀白名单、
+#      不在系统/顶层拒绝目录、不命中用户级敏感路径、不含违规关键字；
+#      任一真实文件违规即 fail-closed 中止整个删除（校验对象必须等于删除对象）
 #
 # 用法：
 #   # 清理单个文件
@@ -394,23 +398,34 @@
             msg: "查找过程提示: {{ glob_files.stderr | default('') }}"
           when: glob_files.stderr | default('') | trim | length > 0
 
-        # OCR 批次二十八：与上方头部校验的 `| lower` 口径对齐——过滤改为
-        # ignorecase=true，否则两层对「禁止关键字」的判断不一致。
-        - name: "过滤违规关键字"
-          ansible.builtin.set_fact:
-            safe_glob_files: "{{ glob_files.stdout_lines | default([]) | reject('search', forbidden_keyword, ignorecase=true) | list }}"
+        # [安全] F2：上面的头部校验只看了模式字面量，而 compgen -G 会把模式
+        # 展开成真实文件（/home/u/.bash* -> /home/u/.bashrc、.bashr? 同理）。
+        # 删除前必须对每个展开出的真实文件重新执行完整校验：绝对路径、无 '..'
+        # 段、命中允许前缀白名单、不在系统/顶层拒绝目录、不命中敏感路径正则、
+        # 不含禁止关键字。任一文件违规即 fail-closed 中止整个删除块（文件不会
+        # 被删），绝不让校验对象（模式）与删除对象（真实文件）不一致。
+        - name: "复核通配符展开后的真实文件"
+          ansible.builtin.assert:
+            that:
+              - _f is match('^/')
+              - "'..' not in _f.split('/')"
+              - (_f | lower) not in _clean_deny_exact
+              - (_f | lower) is not search(_sensitive_path_re)
+              - _f is search(_allow_re)
+              - forbidden_keyword not in (_f | lower)
+            fail_msg: >-
+              [安全拦截] 通配符展开后的真实文件未通过清理校验: {{ _f }}
+              （要求绝对路径、无 '..'、命中 {{ clean_allow_prefixes | join(', ') }}，
+              不能是系统/顶层目录本身，不含违规关键字，且禁止 .ssh/.bashrc/.profile/.netrc
+              等用户级敏感路径；任一展开文件违规即中止本次全部删除）
+            quiet: true
+          loop: "{{ glob_files.stdout_lines | default([]) }}"
+          loop_control:
+            loop_var: _f
 
-        # OCR 批次二十八：被关键字过滤掉的文件显式留痕——原实现静默丢弃，
-        # [完成] 消息却声称清理了全部文件，运维以为 a.log 已删实际没动。
-        - name: "报告被关键字过滤跳过的文件"
-          ansible.builtin.debug:
-            msg: >-
-              [跳过] 以下文件命中禁止关键字 '{{ forbidden_keyword }}'，本次未清理:
-              {{ glob_files.stdout_lines | default([])
-              | select('search', forbidden_keyword, ignorecase=true) | list | join(', ') }}
-          when: >-
-            glob_files.stdout_lines | default([])
-            | select('search', forbidden_keyword, ignorecase=true) | list | length > 0
+        - name: "记录已复核的待清理文件"
+          ansible.builtin.set_fact:
+            safe_glob_files: "{{ glob_files.stdout_lines | default([]) }}"
 
         - name: "无匹配文件"
           ansible.builtin.debug:
@@ -539,20 +554,32 @@
             recurse: false
           register: found_files
 
-        # OCR 批次二十八：ignorecase=true 与头部校验口径对齐，并报告被过滤文件
-        - name: "过滤违规关键字"
-          ansible.builtin.set_fact:
-            safe_files: "{{ found_files.files | rejectattr('path', 'search', forbidden_keyword, ignorecase=true) | list }}"
+        # [安全] F2 对称防线：目录模式按 clean_pattern 匹配到的真实文件同样
+        # 可能与字面 clean_dir 不同（如 clean_dir=/home/u clean_pattern='.bash*'
+        # 会匹配 .bashrc）。删除前对每个真实文件重新执行完整校验，任一违规
+        # 即 fail-closed 中止整个删除块。
+        - name: "复核目录模式匹配到的真实文件"
+          ansible.builtin.assert:
+            that:
+              - _f is match('^/')
+              - "'..' not in _f.split('/')"
+              - (_f | lower) not in _clean_deny_exact
+              - (_f | lower) is not search(_sensitive_path_re)
+              - _f is search(_allow_re)
+              - forbidden_keyword not in (_f | lower)
+            fail_msg: >-
+              [安全拦截] 目录模式匹配到的真实文件未通过清理校验: {{ _f }}
+              （要求绝对路径、无 '..'、命中 {{ clean_allow_prefixes | join(', ') }}，
+              不能是系统/顶层目录本身，不含违规关键字，且禁止 .ssh/.bashrc/.profile/.netrc
+              等用户级敏感路径；任一真实文件违规即中止本次全部删除）
+            quiet: true
+          loop: "{{ found_files.files | map(attribute='path') | list }}"
+          loop_control:
+            loop_var: _f
 
-        - name: "报告被关键字过滤跳过的文件（目录模式）"
-          ansible.builtin.debug:
-            msg: >-
-              [跳过] 以下文件命中禁止关键字 '{{ forbidden_keyword }}'，本次未清理:
-              {{ found_files.files | selectattr('path', 'search', forbidden_keyword, ignorecase=true)
-              | map(attribute='path') | list | join(', ') }}
-          when: >-
-            found_files.files | selectattr('path', 'search', forbidden_keyword, ignorecase=true)
-            | list | length > 0
+        - name: "记录已复核的待清理文件"
+          ansible.builtin.set_fact:
+            safe_files: "{{ found_files.files }}"
 
         - name: "无匹配文件"
           ansible.builtin.debug:

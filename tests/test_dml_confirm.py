@@ -10,7 +10,9 @@ sql_dml 是唯一会**删改生产数据**的入口，它的两道闸门都在�
 
 import argparse
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -103,22 +105,49 @@ class DdlGateTest(unittest.TestCase):
             )
         return result, execute, audit
 
+    # F3：这些 DDL 在扩展正则之前 contains_ddl=False，会直接绕过 --allow-ddl
+    NEW_DDL_STATEMENTS = (
+        "CREATE PROCEDURE p() SELECT 1;",
+        "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET @x=1;",
+        "CREATE FUNCTION f() RETURNS INT RETURN 1;",
+        "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT 1;",
+        "CREATE DEFINER = 'root'@'localhost' PROCEDURE p() SELECT 1;",
+        "CREATE OR REPLACE DEFINER=CURRENT_USER() VIEW v AS SELECT 1;",
+        "ALTER VIEW v AS SELECT 1;",
+        "ALTER DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW v AS SELECT 1;",
+        "ALTER EVENT e DISABLE;",
+        "ALTER PROCEDURE p COMMENT 'x';",
+        "ALTER FUNCTION f COMMENT 'x';",
+        "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS ();",
+        "CREATE TABLESPACE ts ADD DATAFILE 'x.ibd';",
+        "CREATE RESOURCE GROUP rg TYPE = SYSTEM;",
+        "CREATE SPATIAL REFERENCE SYSTEM 4120 NAME 'wgs84';",
+        "DROP SERVER s;",
+        "DROP TABLESPACE ts;",
+        "INSTALL PLUGIN p SONAME 'p.so';",
+        "UNINSTALL PLUGIN p;",
+    )
+
     def test_ddl_blocked_without_flag(self):
         for content in (
             "DROP TABLE t;",
             "TRUNCATE TABLE t;",
             "ALTER TABLE t ADD COLUMN c INT;",
             "CREATE TABLE x (id INT);",
+            *self.NEW_DDL_STATEMENTS,
         ):
-            result, execute, audit = self._run(content)
-            execute.assert_not_called()  # 关键：一行都没执行
-            self.assertEqual(result["status"], "failed")
-            self.assertIn("--allow-ddl", result["error"])
-            audit.assert_called_once()
+            with self.subTest(content=content):
+                result, execute, audit = self._run(content)
+                execute.assert_not_called()  # 关键：一行都没执行
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["error"], "DDL 未授权: 需要 --allow-ddl")
+                audit.assert_called_once()
 
     def test_ddl_allowed_with_flag(self):
-        _result, execute, _audit = self._run("DROP TABLE t;", allow_ddl=True)
-        execute.assert_called_once()
+        for content in ("DROP TABLE t;", *self.NEW_DDL_STATEMENTS):
+            with self.subTest(content=content):
+                _result, execute, _audit = self._run(content, allow_ddl=True)
+                execute.assert_called_once()
 
     def test_dml_not_blocked(self):
         for content in ("UPDATE t SET a=1 WHERE id=1;", "DELETE FROM t WHERE id=1;"):
@@ -130,6 +159,47 @@ class DdlGateTest(unittest.TestCase):
         execute.assert_not_called()
         self.assertEqual(result["status"], "skipped")
         audit.assert_called_once()
+
+    def test_dry_run_does_not_bypass_ddl_gate(self):
+        """--dry-run 也不能解锁 DDL：闸门在 dry-run 判定之前，且直接判失败。"""
+        for content in self.NEW_DDL_STATEMENTS:
+            with self.subTest(content=content):
+                result, execute, audit = self._run(content, dry_run=True)
+                execute.assert_not_called()
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["error"], "DDL 未授权: 需要 --allow-ddl")
+                audit.assert_called_once()
+        # 显式 --allow-ddl + --dry-run 才走到 dry-run 跳过路径
+        result, execute, _audit = self._run("CREATE PROCEDURE p() SELECT 1;", True, True)
+        execute.assert_not_called()
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["error"], "dry-run")
+
+    def test_process_one_file_blocks_new_ddl_without_flag(self):
+        """端到端走 __main__ 的 process_one_file 链路：读文件→校验→DDL 闸门。"""
+        work = tempfile.mkdtemp(prefix="xhm_ddl_gate_")
+        self.addCleanup(shutil.rmtree, work, True)
+        task = {"login_path": "p", "database": "d", "charset": "utf8mb4"}
+        for idx, content in enumerate(self.NEW_DDL_STATEMENTS):
+            path = os.path.join(work, "case{}.sql".format(idx))
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(content)
+            with (
+                mock.patch.object(cli, "print_file_start"),
+                mock.patch.object(cli, "print_step"),
+                mock.patch.object(cli, "print_result"),
+                mock.patch.object(cli, "write_audit_log"),
+                mock.patch.object(cli, "_validate_sql_syntax", return_value=True),
+                mock.patch.object(cli, "confirm_high_risk", return_value=True),
+                mock.patch.object(cli, "execute_sql_file") as execute,
+            ):
+                result = cli.process_one_file(
+                    1, 1, path, self._args(), task, "batch", os.path.join(work, "x.log")
+                )
+            with self.subTest(content=content):
+                execute.assert_not_called()
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["error"], "DDL 未授权: 需要 --allow-ddl")
 
 
 class RollbackClaimTest(unittest.TestCase):
@@ -164,6 +234,29 @@ class RollbackClaimTest(unittest.TestCase):
         _ok, _n, _rows, _err, rolled_back = self._run("SET autocommit=1; DELETE FROM t;")
         self.assertFalse(rolled_back)
 
+    def test_new_ddl_failure_does_not_claim_rollback(self):
+        # F3：这些 DDL 原先 has_implicit_commit=False，失败时会谎报 rolled_back=True
+        statements = (
+            "CREATE PROCEDURE p() SELECT 1;",
+            "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET @x=1;",
+            "CREATE FUNCTION f() RETURNS INT RETURN 1;",
+            "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT 1;",
+            "CREATE DEFINER = 'root'@'localhost' PROCEDURE p() SELECT 1;",
+            "ALTER VIEW v AS SELECT 1;",
+            "ALTER EVENT e DISABLE;",
+            "ALTER PROCEDURE p COMMENT 'x';",
+            "ALTER FUNCTION f COMMENT 'x';",
+            "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS ();",
+            "CREATE TABLESPACE ts ADD DATAFILE 'x.ibd';",
+            "DROP SERVER s;",
+            "DROP TABLESPACE ts;",
+            "INSTALL PLUGIN p SONAME 'p.so';",
+        )
+        for sql in statements:
+            with self.subTest(sql=sql):
+                _ok, _n, _rows, _err, rolled_back = self._run(sql)
+                self.assertFalse(rolled_back, "含 DDL 时不能承诺回滚")
+
     def test_success_never_rolled_back(self):
         _ok, _n, _rows, _err, rolled_back = self._run("DELETE FROM t WHERE id=1;", ok=True)
         self.assertTrue(_ok)
@@ -191,10 +284,34 @@ class ImplicitCommitDetectionTest(unittest.TestCase):
         ("DROP TABLE t;", True),
         ("TRUNCATE TABLE t;", True),
         ("GRANT ALL ON *.* TO u;", True),
+        # F3：新增识别的 DDL 同样必须放弃回滚承诺
+        ("CREATE PROCEDURE p() SELECT 1;", True),
+        ("CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET @x=1;", True),
+        ("CREATE FUNCTION f() RETURNS INT RETURN 1;", True),
+        ("CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT 1;", True),
+        (
+            "CREATE DEFINER = CURRENT_USER TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET @x=1;",
+            True,
+        ),
+        ("ALTER VIEW v AS SELECT 1;", True),
+        ("ALTER EVENT e DISABLE;", True),
+        ("CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS ();", True),
+        ("CREATE TABLESPACE ts ADD DATAFILE 'x.ibd';", True),
+        ("ALTER INSTANCE ROTATE INNODB MASTER KEY;", True),
+        ("INSTALL PLUGIN p SONAME 'p.so';", True),
+        # 手册隐式提交清单里补齐的表维护 / 索引缓存语句
+        ("CHECK TABLE t;", True),
+        ("CACHE INDEX t IN k;", True),
+        ("LOAD INDEX INTO CACHE t;", True),
         # 字符串字面量 / 注释里的关键字不能误判（否则正常 DML 会被无谓降级）
         ("INSERT INTO t VALUES ('LOCK TABLES x');", False),
         ("UPDATE t SET note='BEGIN' WHERE id=1;", False),
         ("-- LOCK TABLES 写在注释里\nDELETE FROM t WHERE id=1;", False),
+        ("SELECT 'CREATE PROCEDURE p() SELECT 1;';", False),
+        ("SELECT 'ALTER VIEW v AS SELECT 1';", False),
+        ("/* CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET @x=1 */ SELECT 1;", False),
+        # LOAD DATA 仅对 NDB 表隐式提交（手册明确限定），InnoDB 下不纳入
+        ("LOAD DATA LOCAL INFILE 'x.csv' INTO TABLE t;", False),
     ]
 
     def test_matrix(self):

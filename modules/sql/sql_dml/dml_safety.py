@@ -34,21 +34,76 @@ RISK_HIGH = "HIGH"
 # OCR 批次四：动词与对象之间允许修饰符，否则 `CREATE TEMPORARY TABLE`、
 # `CREATE UNIQUE INDEX`、`CREATE OR REPLACE VIEW`、`DROP TEMPORARY TABLE`
 # 识别不到，会绕过 --allow-ddl 闸门，也逃过隐式提交检测。
+# 评审 F3：按 MySQL 手册「Data Definition Statements」补齐全部对象族与真实
+# 修饰符组合。原实现 CREATE 只认 TABLE/DATABASE/INDEX/VIEW/USER/ROLE、ALTER
+# 只认 TABLE/DATABASE/USER，导致 `CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`、
+# `ALTER VIEW`、`CREATE SERVER/TABLESPACE/...` 等 contains_ddl=False，直接
+# 绕过 sql_dml 的 --allow-ddl 硬闸门，且失败时谎报「事务已回滚」。
+#
+# 修饰符顺序按手册可为任意组合：
+#   CREATE [OR REPLACE] [ALGORITHM = ...] [DEFINER = user] [SQL SECURITY ...]
+#          [TEMPORARY] [AGGREGATE] [UNIQUE | FULLTEXT | SPATIAL] [UNDO] <对象>
+#   ALTER 同样允许 [ALGORITHM = ...] [DEFINER = user] [SQL SECURITY ...]
+#          [ONLINE | OFFLINE | IGNORE] [UNDO] <对象>
+# DEFINER 的取值可能是 'u'@'h'、`u`@`h`、u@h 或 CURRENT_USER / CURRENT_USER()；
+# 字符串字面量在 _prepare_for_scan 里已被遮蔽成 ''（如 'u'@'h' -> ''@''），
+# 所以这里同时接受 ''/`...`/裸 token，且允许 @ 两侧有空白。
+_DEFINER_CLAUSE = r"DEFINER\s*=\s*(?:CURRENT_USER(?:\s*\(\s*\))?|[^\s;]+(?:\s*@\s*[^\s;]+)?)"
+
+_DDL_MODIFIERS = (
+    r"(?:(?:OR\s+REPLACE|TEMPORARY|AGGREGATE|UNIQUE|FULLTEXT|SPATIAL|UNDO|"
+    r"ONLINE|OFFLINE|IGNORE|"
+    r"SQL\s+SECURITY\s+(?:DEFINER|INVOKER)|"
+    r"ALGORITHM\s*=\s*[A-Za-z_]+|" + _DEFINER_CLAUSE + r")\s+)*"
+)
+
+# 手册 CREATE/ALTER/DROP 的对象族（DATABASE/SCHEMA 为同义词；UNDO 为
+# TABLESPACE 修饰符；LOGFILE GROUP / RESOURCE GROUP / SPATIAL REFERENCE
+# SYSTEM 为多词对象）。
+_DDL_OBJECT_NAMES = (
+    r"TABLE|DATABASE|SCHEMA|INDEX|VIEW|USER|ROLE|TRIGGER|PROCEDURE|FUNCTION|EVENT|"
+    r"SERVER|TABLESPACE|LOGFILE\s+GROUP|RESOURCE\s+GROUP|SPATIAL\s+REFERENCE\s+SYSTEM"
+)
+_DDL_OBJECTS = r"(?:" + _DDL_OBJECT_NAMES + r")"
+
 _DDL_PATTERN = re.compile(
-    r"\b(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMPORARY\s+)?(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?"
-    r"(?:TABLE|DATABASE|INDEX|VIEW|USER|ROLE)|"
-    r"ALTER\s+(?:TABLE|DATABASE|USER)|"
-    r"DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|"
+    r"\b(?:"
+    r"CREATE\s+" + _DDL_MODIFIERS + _DDL_OBJECTS + r"|"
+    # ALTER INSTANCE（轮换 InnoDB 密钥/redo log 等）同属手册 DDL 章节
+    r"ALTER\s+" + _DDL_MODIFIERS + r"(?:" + _DDL_OBJECT_NAMES + r"|INSTANCE)|"
+    r"DROP\s+(?:(?:TEMPORARY|UNDO)\s+)*" + _DDL_OBJECTS + r"|"
     r"TRUNCATE(?:\s+TABLE)?|"
     r"RENAME\s+(?:TABLE|USER)|"
+    r"(?:UN)?INSTALL\s+(?:PLUGIN|COMPONENT)|"
     r"GRANT\b|REVOKE\b|SET\s+PASSWORD)\b",
     re.IGNORECASE,
 )
 
 # 高风险操作正则
+# 原有：DROP / TRUNCATE / ALTER TABLE（评审 M6 前即如此，行为保持不变）。
+# 评审 F3 新增：
+#   - CREATE [OR REPLACE] [DEFINER=...] PROCEDURE/FUNCTION/TRIGGER/EVENT 与
+#     ALTER ... 同对象：会在服务端持久化可执行代码/触发器/定时事件（FUNCTION
+#     还可用 SONAME 加载原生库），后续 DML 或应用调用可间接触发，远超普通
+#     DDL 的「改结构」风险，故按 HIGH 处理。
+#   - ALTER VIEW：改写既有视图定义会让依赖该视图的生产查询结果被静默篡改，
+#     且同样隐式提交，与 ALTER TABLE / DROP VIEW 同档 HIGH（CREATE VIEW 仍按
+#     普通 DDL 判 MEDIUM，保持既有行为）。
+#   - DROP SERVER/TABLESPACE/LOGFILE GROUP/RESOURCE GROUP/SPATIAL REFERENCE
+#     SYSTEM：删除服务端级资源、不可回滚，按 HIGH。
+#   - INSTALL/UNINSTALL PLUGIN/COMPONENT：向服务端装载/卸载原生代码，HIGH。
 _HIGH_RISK_DDL_PATTERN = re.compile(
-    r"\b(?:DROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE)|"
-    r"TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)\b",
+    r"\b(?:"
+    r"DROP\s+(?:(?:TEMPORARY|UNDO)\s+)*"
+    r"(?:TABLE|DATABASE|SCHEMA|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|USER|ROLE|"
+    r"SERVER|TABLESPACE|LOGFILE\s+GROUP|RESOURCE\s+GROUP|SPATIAL\s+REFERENCE\s+SYSTEM)|"
+    r"TRUNCATE(?:\s+TABLE)?|"
+    r"ALTER\s+"
+    + _DDL_MODIFIERS
+    + r"(?:TABLE|VIEW|PROCEDURE|FUNCTION|TRIGGER|EVENT|SERVER|TABLESPACE|"
+    r"LOGFILE\s+GROUP|RESOURCE\s+GROUP|SPATIAL\s+REFERENCE\s+SYSTEM)|"
+    r"CREATE\s+" + _DDL_MODIFIERS + r"(?:PROCEDURE|FUNCTION|TRIGGER|EVENT)|"
+    r"(?:UN)?INSTALL\s+(?:PLUGIN|COMPONENT))\b",
     re.IGNORECASE,
 )
 
@@ -69,10 +124,18 @@ _CALL_STMT_PATTERN = re.compile(r"^\s*CALL\b", re.IGNORECASE)
 # 原实现只认 DDL，于是 `LOCK TABLES ...; DELETE ...; <出错>` 这类脚本仍被
 # 事务包裹，失败后报告「事务已回滚，数据库状态 = 执行前」—— 而 LOCK 那一步
 # 之后的删除可能已经落库。删数据的工具给出错误的安全承诺，比不承诺更危险。
+#
+# 评审 F3 按手册核对补齐：ANALYZE/OPTIMIZE/REPAIR 之外，CHECK TABLE、
+# CACHE INDEX、LOAD INDEX INTO CACHE 同列于手册的隐式提交清单（都会先提交
+# 当前事务），一并纳入；LOAD DATA 仅对 NDB 表隐式提交（手册明确限定），
+# 对默认的 InnoDB 不成立，故不纳入，避免误伤正常批量导入。
+# 另：手册规定 CREATE/DROP TEMPORARY TABLE 不隐式提交，但现有已测行为把它们
+# 视为 DDL（contains_ddl=True、隐式提交 True），本次沿用既有语义不改动。
 _IMPLICIT_COMMIT_PATTERN = re.compile(
     r"\b(?:LOCK\s+TABLES|UNLOCK\s+TABLES|"
     r"SET\s+AUTOCOMMIT\s*=\s*(?:1|ON|TRUE)|"
-    r"ANALYZE\s+TABLE|OPTIMIZE\s+TABLE|REPAIR\s+TABLE|"
+    r"(?:ANALYZE|CHECK|OPTIMIZE|REPAIR)\s+TABLE|"
+    r"CACHE\s+INDEX|LOAD\s+INDEX\s+INTO\s+CACHE|"
     r"FLUSH\b|RESET\b|"
     r"START\s+TRANSACTION|BEGIN)\b",
     re.IGNORECASE,

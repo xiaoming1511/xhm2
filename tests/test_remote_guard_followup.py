@@ -529,19 +529,31 @@ class AuditTest(unittest.TestCase):
         self.assertIn("rc=2", kwargs["detail"])
 
     def test_guard_rejection_redacts_sensitive_vars(self):
-        rc, _run_mock, audit_mock, _stderr = self._run(
-            ["clean", "all", "/tmp/x", "token=SECRET-VALUE"]
-        )
-        self.assertEqual(rc, 2)
+        # clean 只接受白名单 k=v（F1）；敏感键脱敏由 _audit_remote 的
+        # redact_config 覆盖，这里直接驱动审计入口验证打码。
+        with mock.patch("common.audit.log_audit") as audit_mock:
+            remote_cmd._audit_remote(
+                "clean",
+                {"target": "all", "clean_path": "/tmp/x", "token": "SECRET-VALUE"},
+                2,
+                detail="guard 拒绝 (rc=2)",
+            )
         kwargs = audit_mock.call_args.kwargs
         self.assertNotIn("SECRET-VALUE", kwargs["command"])
         self.assertIn("***", kwargs["command"])
 
     def test_execution_audit_redacts_sensitive_vars(self):
-        rc, _run_mock, audit_mock, _stderr = self._run(
-            ["clean", "jar_a", "/tmp/x", "token=SECRET-VALUE", "--yes"]
-        )
-        self.assertEqual(rc, 0)
+        with mock.patch("common.audit.log_audit") as audit_mock:
+            remote_cmd._audit_remote(
+                "clean",
+                {
+                    "target": "jar_a",
+                    "clean_path": "/tmp/x",
+                    "confirm": "true",
+                    "token": "SECRET-VALUE",
+                },
+                0,
+            )
         kwargs = audit_mock.call_args.kwargs
         self.assertTrue(kwargs["ok"])
         self.assertNotIn("SECRET-VALUE", kwargs["command"])

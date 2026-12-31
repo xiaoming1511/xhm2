@@ -85,6 +85,21 @@ SENSITIVE_PATH_RE = re.compile(
     r"(^|/)(\.ssh|\.bashrc|\.bash_profile|\.profile|\.netrc|\.my\.cnf)(/|$)"
 )
 
+#: 与 ``SENSITIVE_PATH_RE`` 对齐的敏感 basename 列表（glob 模式匹配判定用）。
+_SENSITIVE_BASENAMES = (
+    ".ssh",
+    ".bashrc",
+    ".bash_profile",
+    ".profile",
+    ".netrc",
+    ".my.cnf",
+)
+
+#: 通配符元字符：* ? [ ] { }。bash compgen -G、find 与 Python glob 都可能因
+#: 模式展开到与字面量不同的真实路径，安全校验必须按展开后的对象判定或直接
+#: 拒绝（fail-closed）。
+_GLOB_META_CHARS = "*?[]{}"
+
 #: 单次 clean/archive 允许的目标主机数上限（清单可解析时校验）。
 DEFAULT_MAX_TARGETS = 100
 
@@ -94,6 +109,7 @@ class RemoteOp(object):
 
     __slots__ = (
         "allow_kv_extras",
+        "allowed_kv_keys",
         "build_extra_vars",
         "description",
         "guard",
@@ -113,6 +129,7 @@ class RemoteOp(object):
         *,
         usage_args: str = "",
         allow_kv_extras: bool = False,
+        allowed_kv_keys: Sequence[str] = (),
         description: str = "",
         guard: RemoteGuard | None = None,
         strips_own_flags: bool = True,
@@ -123,6 +140,9 @@ class RemoteOp(object):
         self.build_extra_vars = build_extra_vars
         self.usage_args = usage_args
         self.allow_kv_extras = allow_kv_extras
+        #: 允许通过命令行 k=v 传入的显式白名单；allow_kv_extras 为假时恒为空，
+        #: 保证任何未登记的键（含 _ 开头与 playbook 内部安全变量）都会被拒绝。
+        self.allowed_kv_keys = frozenset(allowed_kv_keys) if allow_kv_extras else frozenset()
         self.description = description
         self.guard = guard
         #: 该子命令是否把 --yes/-y 当自己的确认选项（从载荷里剥离）。
@@ -165,6 +185,36 @@ def _validate_remote_op_args(
         raise TypeError("远程操作 {} 的 guard 必须可调用".format(key))
 
 
+def _validate_allowed_kv_keys(allowed_kv_keys: Sequence[str], key: str) -> frozenset[str]:
+    """校验 allow_kv_extras 的显式允许键白名单，返回去空白后的集合。
+
+    启用 ``k=v`` 额外变量的操作必须显式给出白名单（缺失即登记失败，避免未来
+    新增操作忘配白名单而 fail-open）；白名单键不得为空、含空白/``=`` 或以
+    ``_`` 开头（``_`` 前缀保留给 playbook 内部变量与 CLI 放行标记）。
+    """
+    if not allowed_kv_keys:
+        raise ValueError(
+            "远程操作 {} 启用 allow_kv_extras 时必须提供 allowed_kv_keys 白名单".format(key)
+        )
+    keys: set[str] = set()
+    for item in allowed_kv_keys:
+        if not isinstance(item, str):
+            raise ValueError("远程操作 {} 的 allowed_kv_keys 必须是字符串: {!r}".format(key, item))
+        name = item.strip()
+        if not name:
+            raise ValueError("远程操作 {} 的 allowed_kv_keys 不能包含空键名".format(key))
+        if name.startswith("_"):
+            raise ValueError(
+                "远程操作 {} 的 allowed_kv_keys 不能放行 _ 开头的内部键: {}".format(key, name)
+            )
+        if any(ch.isspace() for ch in name) or "=" in name:
+            raise ValueError(
+                "远程操作 {} 的 allowed_kv_keys 键名不能含空白或 '=': {!r}".format(key, name)
+            )
+        keys.add(name)
+    return frozenset(keys)
+
+
 def _ensure_remote_op_not_registered(key: str, replace: bool) -> None:
     """同名登记且未允许覆盖时拒绝。"""
     if key in _REMOTE_OPS and not replace:
@@ -179,6 +229,7 @@ def register_remote_op(
     *,
     usage_args: str = "",
     allow_kv_extras: bool = False,
+    allowed_kv_keys: Sequence[str] = (),
     description: str = "",
     guard: RemoteGuard | None = None,
     strips_own_flags: bool = True,
@@ -194,6 +245,9 @@ def register_remote_op(
         usage_args: 用法行里的参数占位（如 ``"<target> <clean_path> [k=v...]"``）
         allow_kv_extras: 是否把 ``k=v`` 解析成额外变量（默认否，
             避免 ``echo a=b`` 这类载荷被当成 extra vars）
+        allowed_kv_keys: allow_kv_extras=True 时允许的键白名单（必填）；
+            未列入的键（含 ``_`` 开头与 playbook 内部安全变量）在进入 guard
+            前即被拒绝，防止 ``-e`` 覆盖 playbook 内部判定变量
         description: 人类可读说明（用于用法表）
         guard: 执行前的安全校验回调，返回 None 继续、返回退出码则中止
         strips_own_flags: 是否把 ``--yes`` / ``-y`` 当本子命令自己的选项并从
@@ -204,11 +258,13 @@ def register_remote_op(
 
     Raises:
         TypeError: build_extra_vars/guard 不可调用
-        ValueError: 名字为空/含空白、min_args 非法、playbook 为空或重名
+        ValueError: 名字为空/含空白、min_args 非法、playbook 为空、
+            allow_kv_extras 缺少/含非法白名单键或重名
     """
     key = _normalize_remote_op_name(name)
     _validate_remote_op_args(playbook, min_args, build_extra_vars, guard, key)
     _ensure_remote_op_not_registered(key, replace)
+    kv_keys = _validate_allowed_kv_keys(allowed_kv_keys, key) if allow_kv_extras else frozenset()
     op = RemoteOp(
         key,
         playbook.strip(),
@@ -216,6 +272,7 @@ def register_remote_op(
         build_extra_vars,
         usage_args=str(usage_args or ""),
         allow_kv_extras=bool(allow_kv_extras),
+        allowed_kv_keys=tuple(kv_keys),
         description=str(description or ""),
         guard=guard,
         strips_own_flags=bool(strips_own_flags),
@@ -1053,6 +1110,64 @@ def _normalize_guard_path(value: str) -> str:
     return normalized
 
 
+def _has_glob_meta(value: str) -> bool:
+    """路径/模式是否含通配符元字符（* ? [ ] { }）。"""
+    return any(ch in value for ch in _GLOB_META_CHARS)
+
+
+def _glob_segment_matches(pattern_segment: str, literal_segment: str) -> bool:
+    """单个路径段模式是否可能匹配给定字面段（大小写折叠，与 CLI casefold 对齐）。"""
+    return fnmatch.fnmatchcase(literal_segment.casefold(), pattern_segment.casefold())
+
+
+def _glob_pattern_rejection(value: str) -> str | None:
+    """路径/模式是否会落到敏感名或系统/顶层拒绝目录，命中返回原因。
+
+    失败关闭（fail-closed）：模式只要可能匹配用户级敏感 basename（如
+    ``.bash*`` / ``.bashr?`` 匹配 ``.bashrc``，目录模式的 ``clean_pattern``
+    可能是字面 ``.bashrc``）或系统/顶层拒绝路径（如 ``/etc*`` 匹配 ``/etc``、
+    ``/u?r`` 匹配 ``/usr``、``/var/spool/cro*`` 匹配 ``/var/spool/cron``），
+    就拒绝整个模式，绝不把字面模式当成实际删除对象。
+
+    说明：``*`` 这类宽泛 basename 模式按 fnmatch 语义也会匹配 ``.bashrc``
+    等敏感名（目录模式 find 确实会匹配点文件），因此同样按保守规则拒绝；
+    ``*.tmp``、``/tmp/x/*.tmp`` 这类不会命中敏感名的模式保持放行。
+    """
+    normalized = _normalize_guard_path(value)
+    segments = [segment for segment in normalized.split("/") if segment]
+    for segment in segments:
+        for sensitive in _SENSITIVE_BASENAMES:
+            if _glob_segment_matches(segment, sensitive):
+                return "通配符/模式可能匹配敏感路径名 {}".format(sensitive)
+    if not _has_glob_meta(value):
+        return None
+    # 相对模式（如 clean_pattern=.bash*）只匹配目录内 basename，不参与系统
+    # 绝对路径前缀判定；敏感 basename 已在上面统一拦截。
+    if not normalized.startswith("/"):
+        return None
+    for exact in _DENY_EXACT_PATHS_CASEFOLD:
+        if exact == "/":
+            continue
+        exact_segments = [segment for segment in exact.split("/") if segment]
+        if len(segments) == len(exact_segments) and all(
+            _glob_segment_matches(pattern_segment, literal_segment)
+            for pattern_segment, literal_segment in zip(segments, exact_segments, strict=True)
+        ):
+            return "通配符可能匹配拒绝目录 {}".format(exact)
+    for prefix in _DENY_SYSTEM_PREFIXES_CASEFOLD | _DENY_SYSTEM_SUBPATHS_CASEFOLD:
+        if prefix == "/":
+            continue
+        prefix_segments = [segment for segment in prefix.split("/") if segment]
+        if len(segments) >= len(prefix_segments) and all(
+            _glob_segment_matches(pattern_segment, literal_segment)
+            for pattern_segment, literal_segment in zip(
+                segments[: len(prefix_segments)], prefix_segments, strict=True
+            )
+        ):
+            return "通配符可能命中系统路径 {}".format(prefix)
+    return None
+
+
 def _is_sensitive_path(value: str) -> bool:
     """是否命中 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径。
 
@@ -1182,7 +1297,10 @@ def _confirm_archive_remove_source(
 
 
 def _reject_unsafe_paths(
-    extra_vars: dict[str, object], fields: Sequence[tuple[str, str]]
+    extra_vars: dict[str, object],
+    fields: Sequence[tuple[str, str]],
+    *,
+    forbid_glob: bool = True,
 ) -> int | None:
     """传输类路径三级校验：相对路径（含 --yes 也拒）、敏感路径、系统目录拒绝名单。
 
@@ -1190,6 +1308,12 @@ def _reject_unsafe_paths(
     一致：先拦相对路径（无法确认落点），再判所有字段的敏感路径，最后统一判
     系统目录。空值表示可选字段未提供（如未传 transfer_dest），交给 playbook
     默认值/必填校验处理。
+
+    ``forbid_glob`` 默认 True（fail-closed）：拒绝含通配符元字符的字段。
+    ``community.general.archive`` 会原生 glob 展开 ``src``（``expand_paths``），
+    ``/etc*``、``/u?r``、``/home/u/.ss*`` 等模式能绕过字面量路径校验；直接
+    拒绝通配符而不是展开后校验。copy/fetch 的路径语义不属于 glob 展开面，
+    调用方显式传 False 保持原行为。
     """
     for key, label in fields:
         value = str(extra_vars.get(key) or "")
@@ -1198,6 +1322,14 @@ def _reject_unsafe_paths(
                 extra_vars,
                 "{}必须是绝对路径，无法确认相对路径的落点: {}".format(label, value),
             )
+    if forbid_glob:
+        for key, label in fields:
+            value = str(extra_vars.get(key) or "")
+            if _has_glob_meta(value):
+                return _reject(
+                    extra_vars,
+                    "{}不支持通配符（glob 展开会绕过路径校验）: {}".format(label, value),
+                )
     for key, label in fields:
         value = str(extra_vars.get(key) or "")
         if _is_sensitive_path(value):
@@ -1234,6 +1366,13 @@ def _validate_archive_transfer(
     判定顺序与原实现一致：先拦未确认的广播传输，再按
     ``transfer_dest``/``dest`` 顺序做路径三级校验，最后带 ``transfer_to``
     时按 fetch 的 ``src_path`` 同口径校验 ``src``（不删源也要拦，防止读出来外送）。
+
+    带 ``transfer_to`` 时 ``src`` 额外拒绝任何 glob 元字符（``*?[]{}``）：
+    ``community.general.archive`` 会原生展开 ``path`` 中的通配符（``expand_paths``），
+    字面量校验会被 ``/etc*``、``/u?r``、``/home/u/.ss*`` 这类模式绕过，
+    把敏感/系统路径打包外送。``dest``/``transfer_dest`` 不参与 archive 的
+    glob 展开（分别是输出文件路径与 copy 目标目录），但同一路径校验入口按
+    fail-closed 同口径拒绝 glob 元字符（路径含通配符本就无法确定确定的落点）。
     """
     if _is_archive_transfer_broadcast(transfer_to) and not _has_yes(argv):
         return _reject(
@@ -1248,10 +1387,12 @@ def _validate_archive_transfer(
         return rc
 
     if transfer_to:
-        # fetch 读不出来的系统/敏感路径不能经 archive + transfer_to 读出来外送。
+        # fetch 读不出来的系统/敏感路径不能经 archive + transfer_to 读出来外送；
+        # src 的 glob 会被 archive 模块展开，必须直接拒绝（不做展开后校验）。
         rc = _reject_unsafe_paths(
             extra_vars,
             (("src", "带 transfer_to 时源路径（与 fetch 的 src_path 同口径）"),),
+            forbid_glob=True,
         )
         if rc is not None:
             return rc
@@ -1382,6 +1523,11 @@ def _find_sensitive_clean_path(clean_path: str, clean_dir: str) -> str | None:
 def _validate_clean_scope(extra_vars: dict[str, object]) -> int | None:
     """校验 clean 的目标组合、路径白名单与用户级敏感路径。
 
+    对通配符模式额外做保守的展开风险校验（:func:`_glob_pattern_rejection`）：
+    CLI 侧必须与 playbook 侧同样拒绝能展开到敏感 basename 或系统/顶层拒绝
+    目录的模式（如 ``/home/u/.bash*``、``.bashr?``、``/etc*``），不能只校验
+    字面量；playbook 侧还会在展开后逐项复核真实文件（双保险）。
+
     Returns:
         None 表示通过，否则为应返回的退出码
     """
@@ -1417,6 +1563,24 @@ def _validate_clean_scope(extra_vars: dict[str, object]) -> int | None:
             extra_vars,
             "禁止删除用户级敏感路径（.ssh/.bashrc/.profile/.netrc 等）: {}".format(sensitive_path),
         )
+
+    # 通配符模式按展开风险拒绝：字面量通过不代表展开后的真实文件安全。
+    for pattern in _clean_target_paths(clean_path, clean_dir):
+        glob_reason = _glob_pattern_rejection(pattern)
+        if glob_reason is not None:
+            return _reject(
+                extra_vars,
+                "禁止删除可展开到敏感/系统路径的通配符模式: {}（{}）".format(pattern, glob_reason),
+            )
+    if clean_pattern:
+        glob_reason = _glob_pattern_rejection(clean_pattern)
+        if glob_reason is not None:
+            return _reject(
+                extra_vars,
+                "禁止使用可匹配敏感/系统路径的通配符模式: {}（{}）".format(
+                    clean_pattern, glob_reason
+                ),
+            )
     return None
 
 
@@ -1466,7 +1630,11 @@ def apply_transfer_guard(extra_vars: dict[str, object], argv: Sequence[str]) -> 
                     "{}目标为广播范围（{!r}），必须显式传 --yes".format(direction, value),
                 )
             broadcast_confirmed = True
-    rc = _reject_unsafe_paths(extra_vars, (("src_path", "源路径"), ("dest_path", "目标路径")))
+    rc = _reject_unsafe_paths(
+        extra_vars,
+        (("src_path", "源路径"), ("dest_path", "目标路径")),
+        forbid_glob=False,
+    )
     if rc is not None:
         return rc
     if broadcast_confirmed:
@@ -1494,6 +1662,16 @@ register_remote_op(
     build_extra_vars=_build_cfg,
     usage_args="<target> <config_path> <k=v...>",
     allow_kv_extras=True,
+    # 显式白名单：只放行 remote_config.yml 消费的业务配置参数；target/config_path
+    # 是位置参数，_cfg_allow_re/_mode/config_allow_prefixes 等内部安全变量一律拒绝。
+    allowed_kv_keys=(
+        "config_line",
+        "config_block",
+        "config_regexp",
+        "config_mode",
+        "config_marker",
+        "config_backup",
+    ),
     description="改配置行/块",
     guard=apply_broadcast_target_guard,
     # 同 cmd：--yes 不剥离（目标之前的选项区仍会剥离，见 _split_payload）。
@@ -1524,6 +1702,14 @@ register_remote_op(
     build_extra_vars=_build_clean,
     usage_args="<target> [clean_path] [k=v...]",
     allow_kv_extras=True,
+    # 显式白名单：目录模式参数 + 确认参数；clean_path 走位置参数，
+    # _clean_deny_exact/_allow_re/clean_allow_prefixes 等内部安全变量一律拒绝。
+    allowed_kv_keys=(
+        "clean_dir",
+        "clean_pattern",
+        "clean_age_days",
+        "confirm",
+    ),
     description="清理路径（clean_dir=... 目录模式）",
     guard=apply_clean_guard,
 )
@@ -1534,6 +1720,15 @@ register_remote_op(
     build_extra_vars=_build_archive,
     usage_args="<target> <src> <dest> [k=v...] [--yes]",
     allow_kv_extras=True,
+    # 显式白名单：压缩/删源/传输业务参数 + 确认参数；src/dest 走位置参数，
+    # _src_norm/_src_key/_dest_key/_sensitive_path_re 等内部安全变量一律拒绝。
+    allowed_kv_keys=(
+        "format",
+        "remove_source",
+        "confirm",
+        "transfer_to",
+        "transfer_dest",
+    ),
     description="打包归档",
     guard=apply_archive_guard,
 )

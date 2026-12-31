@@ -290,6 +290,242 @@ class RunIntegrationTest(unittest.TestCase):
         self.assertEqual(kwargs["detail"], "rc=0")
 
 
+class AllowKvExtrasWhitelistTest(unittest.TestCase):
+    """F1：allow_kv_extras 必须走显式白名单，禁止 k=v 覆盖 playbook 内部安全变量。"""
+
+    @staticmethod
+    def _run(argv):
+        out = io.StringIO()
+        err = io.StringIO()
+        with ExitStack() as stack:
+            run_mock = stack.enter_context(
+                mock.patch.object(remote_cmd, "_run_playbook", return_value=0)
+            )
+            audit_mock = stack.enter_context(mock.patch("common.audit.log_audit"))
+            stack.enter_context(mock.patch("sys.stdin.isatty", return_value=False))
+            stack.enter_context(
+                mock.patch("common.remote_ops._target_host_count", return_value=(1, ""))
+            )
+            stack.enter_context(
+                mock.patch("common.host_target.normalize_host_token", side_effect=lambda t: t)
+            )
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            rc = remote_cmd.run(list(argv))
+        return rc, run_mock, audit_mock, out.getvalue(), err.getvalue()
+
+    def test_clean_internal_and_deny_keys_rejected_before_guard(self):
+        for key in (
+            "_clean_deny_exact",
+            "clean_deny_exact",
+            "_allow_re",
+            "clean_allow_prefixes",
+            "_clean_path_raw",
+            "_clean_path_sensitive_re",
+            "_sensitive_path_re",
+            "_xhm_allow_broadcast",
+            "forbidden_keyword",
+        ):
+            with self.subTest(key=key):
+                rc, run_mock, audit_mock, _out, err = self._run(
+                    ["clean", "jar_a", "/home", "--yes", "{}=x".format(key)]
+                )
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn("[!]", err)
+                self.assertIn(key, err)
+                self.assertFalse(audit_mock.call_args.kwargs["ok"])
+                self.assertIn("参数校验失败", audit_mock.call_args.kwargs["detail"])
+
+    def test_archive_internal_keys_rejected_before_guard(self):
+        for key in (
+            "_src_norm",
+            "_src_key",
+            "_dest_key",
+            "_dest_norm",
+            "_transfer_dest_key",
+            "_transfer_dest_norm",
+            "_sensitive_path_re",
+            "_rollback_allow",
+            "_xhm_allow_broadcast",
+        ):
+            with self.subTest(key=key):
+                rc, run_mock, audit_mock, _out, err = self._run(
+                    [
+                        "archive",
+                        "jar_a",
+                        "/tmp/existing",
+                        "/tmp/x.tgz",
+                        "remove_source=true",
+                        "--yes",
+                        "{}=x".format(key),
+                    ]
+                )
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn("[!]", err)
+                self.assertIn(key, err)
+                self.assertFalse(audit_mock.call_args.kwargs["ok"])
+
+    def test_cfg_internal_keys_rejected_before_guard(self):
+        for key in (
+            "_cfg_allow_re",
+            "config_allow_prefixes",
+            "_mode",
+            "_backup",
+            "_xhm_allow_broadcast",
+        ):
+            with self.subTest(key=key):
+                rc, run_mock, audit_mock, _out, err = self._run(
+                    [
+                        "cfg",
+                        "jar_a",
+                        "/etc/passwd",
+                        "{}=x".format(key),
+                        "config_mode=append",
+                        "config_block=x",
+                    ]
+                )
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn("[!]", err)
+                self.assertIn(key, err)
+                self.assertFalse(audit_mock.call_args.kwargs["ok"])
+
+    def test_unknown_business_keys_and_malformed_extras_rejected(self):
+        cases = (
+            (["clean", "jar_a", "/tmp/x", "--yes", "foo=bar"], "foo"),
+            (
+                ["archive", "jar_a", "/tmp/x", "/tmp/x.tgz", "foo=bar"],
+                "foo",
+            ),
+            (["cfg", "jar_a", "/app/x.conf", "foo=bar"], "foo"),
+            (["clean", "jar_a", "/tmp/x", "--yes", "=empty"], "格式非法"),
+        )
+        for argv, expected in cases:
+            with self.subTest(argv=argv):
+                rc, run_mock, _audit_mock, _out, err = self._run(argv)
+                self.assertEqual(rc, 2)
+                run_mock.assert_not_called()
+                self.assertIn(expected, err)
+
+    def test_clean_legal_directory_mode_still_works(self):
+        rc, run_mock, audit_mock, _out, err = self._run(
+            [
+                "clean",
+                "jar_a",
+                "clean_dir=/tmp/cache/",
+                "clean_pattern=*.tmp",
+                "clean_age_days=7",
+                "--yes",
+            ]
+        )
+        self.assertEqual(rc, 0, err)
+        extra = run_mock.call_args.args[1]
+        self.assertEqual(extra["target"], "jar_a")
+        self.assertEqual(extra["clean_dir"], "/tmp/cache/")
+        self.assertEqual(extra["clean_pattern"], "*.tmp")
+        self.assertEqual(extra["clean_age_days"], "7")
+        self.assertEqual(extra["confirm"], "true")
+        self.assertNotIn("clean_path", extra)
+        self.assertTrue(audit_mock.call_args.kwargs["ok"])
+
+    def test_archive_legal_extras_still_work(self):
+        rc, run_mock, audit_mock, _out, err = self._run(
+            [
+                "archive",
+                "jar_a",
+                "/tmp/x",
+                "/tmp/x.tgz",
+                "format=zip",
+                "remove_source=true",
+                "confirm=true",
+                "transfer_to=jara2",
+                "transfer_dest=/tmp/arch/",
+                "--yes",
+            ]
+        )
+        self.assertEqual(rc, 0, err)
+        extra = run_mock.call_args.args[1]
+        self.assertEqual(extra["remove_source"], "true")
+        self.assertEqual(extra["transfer_to"], "jara2")
+        self.assertEqual(extra["transfer_dest"], "/tmp/arch/")
+        self.assertEqual(extra["format"], "zip")
+        self.assertEqual(extra["confirm"], "true")
+        self.assertTrue(audit_mock.call_args.kwargs["ok"])
+
+    def test_cfg_all_mode_parameters_still_work(self):
+        cases = (
+            [
+                "cfg",
+                "jar_a",
+                "/app/x.conf",
+                "config_line=worker_processes 4;",
+                "config_regexp=^worker",
+                "config_mode=replace",
+                "config_marker=# M",
+                "config_backup=false",
+            ],
+            [
+                "cfg",
+                "jar_a",
+                "/app/x.conf",
+                "config_block=export X=1",
+                "config_mode=append",
+            ],
+            [
+                "cfg",
+                "jar_a",
+                "/app/x.conf",
+                "config_block=b",
+                "config_regexp=^x",
+                "config_mode=insertbefore",
+            ],
+            [
+                "cfg",
+                "jar_a",
+                "/app/x.conf",
+                "config_block=b",
+                "config_regexp=^x",
+                "config_mode=insertafter",
+            ],
+            [
+                "cfg",
+                "jar_a",
+                "/app/x.conf",
+                "config_regexp=^old",
+                "config_mode=absent",
+            ],
+        )
+        for argv in cases:
+            with self.subTest(argv=argv):
+                rc, run_mock, audit_mock, _out, err = self._run(argv)
+                self.assertEqual(rc, 0, err)
+                extra = run_mock.call_args.args[1]
+                self.assertEqual(extra["target"], "jar_a")
+                self.assertEqual(extra["config_path"], "/app/x.conf")
+                self.assertTrue(audit_mock.call_args.kwargs["ok"])
+
+    def test_underscore_prefix_always_rejected_even_if_registered(self):
+        op = remote_cmd.get_remote_op("clean")
+        with self.assertRaises(ValueError) as ctx:
+            remote_cmd._build_extra_vars(op, ["jar_a", "/tmp/x"], ["_anything=1"])
+        self.assertIn("内部/安全变量", str(ctx.exception))
+
+    def test_duplicate_builder_key_rejected(self):
+        op = remote_cmd.RemoteOp(
+            "noop",
+            "noop",
+            0,
+            lambda positional: {"k": "built"},
+            allow_kv_extras=True,
+            allowed_kv_keys=("k",),
+        )
+        with self.assertRaises(ValueError) as ctx:
+            remote_cmd._build_extra_vars(op, [], ["k=other"])
+        self.assertIn("冲突", str(ctx.exception))
+
+
 class NormalizeTargetsTest(unittest.TestCase):
     def test_only_target_keys_are_normalized(self):
         def fake(token):

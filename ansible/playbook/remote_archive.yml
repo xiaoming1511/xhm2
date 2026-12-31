@@ -32,6 +32,9 @@
 #                   "non-interactive session" 错误失败。
 #   transfer_to   — 压缩后传输到的目标主机IP（可选）
 #   transfer_dest — 传输到目标主机的目录（可选，默认 /tmp/）
+#   注意：带 transfer_to 时源路径 src 不支持 glob（* ? [ ] { }）；
+#         community.general.archive 会原生展开 path 通配符，可能把 /etc*、
+#         /home/u/.ss* 等敏感/系统路径打包外送，playbook 与 CLI 两侧对称拒绝。
 # ============================================================
 
 # ============================================================
@@ -257,6 +260,10 @@
     # 与 fetch 的 src_path 同口径拒绝系统目录与用户级敏感路径（与 CLI guard
     # 对齐，直接调用 playbook 也 fail-closed；不带 transfer_to 的本机归档
     # 保持原行为，系统路径仍可打包）。
+    # 带 transfer_to 时源路径不支持 glob（* ? [ ] { }）：community.general.archive
+    # 会原生展开 path 中的通配符（expand_paths），仅校验字面模式会被 /etc*、
+    # /u?r、/home/u/.ss* 等绕过并把敏感/系统路径打包外送，因此与 CLI 对称地
+    # 直接拒绝任何通配符元字符（fail-closed，不做展开后校验）。
     # 独立于源路径是否存在：与 CLI guard 同口径，非法/敏感路径在 stat 之前
     # 就 fail-closed（Linux 上 /ETC 不存在、stat 失败会跳过校验，导致
     # playbook 放行而 CLI 拒绝的不对称）。
@@ -266,6 +273,7 @@
           - _src_key is match('^/')
           - "'..' not in _src_key.split('/')"
           - _src_key not in ['/']
+          - _src_norm is not search('[*?\[\]{}]')
           # 与传输 guard 的 DENY_SYSTEM_PREFIXES 对齐：12 个系统根及其子路径。
           - _src_key is not match('^(/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/dev|/proc|/sys|/root)(/|$)')
           # 工作根下的代码执行/持久化通道（crontab / at 任务）同样拒绝。
@@ -274,7 +282,8 @@
         fail_msg: >-
           [安全拦截] 带 transfer_to 时源路径与 fetch 的 src_path 同口径校验失败:
           {{ _src_norm }}（禁止系统目录及其子路径、/var/spool/cron、
-          /var/spool/at 与 .ssh/.bashrc/.profile/.netrc 等用户级敏感路径）
+          /var/spool/at、glob 通配符（* ? [ ] { }）与 .ssh/.bashrc/.profile/.netrc
+          等用户级敏感路径）
         quiet: true
       when: transfer_to is defined
 

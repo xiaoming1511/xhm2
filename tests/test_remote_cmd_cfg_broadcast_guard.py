@@ -472,13 +472,13 @@ class HelperBranchTest(unittest.TestCase):
     def test_apply_guard_without_guard_returns_none(self):
         self.assertIsNone(remote_cmd._apply_guard(self._bare_op(), "noop", {}, []))
 
-    def test_build_extra_vars_ignores_empty_and_existing_keys(self):
+    def test_build_extra_vars_rejects_unknown_and_malformed_keys(self):
         op = self._bare_op()
         op.build_extra_vars = lambda positional: {"k": "built"}
-        self.assertEqual(
-            remote_cmd._build_extra_vars(op, [], ["k=other", "=empty"]),
-            {"k": "built"},
-        )
+        with self.assertRaises(ValueError):
+            remote_cmd._build_extra_vars(op, [], ["k=other"])
+        with self.assertRaises(ValueError):
+            remote_cmd._build_extra_vars(op, [], ["=empty"])
 
     def test_format_usage_line_without_description(self):
         line = _format_usage_line(self._bare_op(usage_args="<target>"))
